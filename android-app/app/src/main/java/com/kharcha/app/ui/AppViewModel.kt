@@ -9,11 +9,14 @@ import com.kharcha.app.db.Budget
 import com.kharcha.app.db.Goal
 import com.kharcha.app.db.OVERALL_BUDGET_ID
 import com.kharcha.app.db.RuleRow
+import com.kharcha.app.db.SearchDao
 import com.kharcha.app.db.TransactionRow
 import com.kharcha.app.db.Wallet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.YearMonth
@@ -31,10 +34,26 @@ fun monthRange(month: YearMonth, zone: ZoneId = ZoneId.systemDefault()): Pair<Lo
 class AppViewModel(app: Application) : AndroidViewModel(app) {
     private val db = (app as KharchaApp).database
     val dao get() = db.dao()
+    val searchDao get() = db.searchDao()
 
     val transactions: StateFlow<List<TransactionRow>> =
         dao.allTransactions()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    val searchQuery: MutableStateFlow<String> = MutableStateFlow("")
+
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class, kotlinx.coroutines.FlowPreview::class)
+    val searchResults: StateFlow<List<TransactionRow>> = searchQuery
+        .debounce(150)
+        .flatMapLatest { q ->
+            val formatted = SearchDao.formatFtsQuery(q)
+            if (formatted.isBlank()) {
+                dao.allTransactions()
+            } else {
+                searchDao.searchTransactions(formatted)
+            }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
     val wallets: StateFlow<List<Wallet>> =
         dao.allWallets().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())

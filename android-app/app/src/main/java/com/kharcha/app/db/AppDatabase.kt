@@ -158,13 +158,22 @@ interface KharchaDao {
 }
 
 @Database(
-    entities = [TransactionRow::class, Category::class, RuleRow::class, Wallet::class, Budget::class, Goal::class],
-    version = 6,
+    entities = [
+        TransactionRow::class,
+        TransactionFts::class,
+        Category::class,
+        RuleRow::class,
+        Wallet::class,
+        Budget::class,
+        Goal::class,
+    ],
+    version = 7,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): KharchaDao
     abstract fun captureDao(): CaptureDao
+    abstract fun searchDao(): SearchDao
 
     companion object {
         private val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -202,6 +211,40 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        // Phase 1 owns 6→7: indices on transactions and Room FTS4 virtual table for instant search.
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_isDeleted_timestampMs` ON `transactions` (`isDeleted`, `timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_isDeleted_categoryId_timestampMs` ON `transactions` (`isDeleted`, `categoryId`, `timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_isDeleted_isIncome_timestampMs` ON `transactions` (`isDeleted`, `isIncome`, `timestampMs`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_upiRef` ON `transactions` (`upiRef`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_transactions_contentHash` ON `transactions` (`contentHash`)")
+
+                db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS `transactions_fts` USING FTS4(`merchant` TEXT NOT NULL, `note` TEXT, `upiRef` TEXT, content=`transactions`)")
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_transactions_fts_BEFORE_UPDATE BEFORE UPDATE ON `transactions` BEGIN
+                        DELETE FROM `transactions_fts` WHERE `docid` = OLD.`id`;
+                    END
+                """)
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_transactions_fts_BEFORE_DELETE BEFORE DELETE ON `transactions` BEGIN
+                        DELETE FROM `transactions_fts` WHERE `docid` = OLD.`id`;
+                    END
+                """)
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_transactions_fts_AFTER_UPDATE AFTER UPDATE ON `transactions` BEGIN
+                        INSERT INTO `transactions_fts`(`docid`, `merchant`, `note`, `upiRef`) VALUES (NEW.`id`, NEW.`merchant`, NEW.`note`, NEW.`upiRef`);
+                    END
+                """)
+                db.execSQL("""
+                    CREATE TRIGGER IF NOT EXISTS room_fts_content_sync_transactions_fts_AFTER_INSERT AFTER INSERT ON `transactions` BEGIN
+                        INSERT INTO `transactions_fts`(`docid`, `merchant`, `note`, `upiRef`) VALUES (NEW.`id`, NEW.`merchant`, NEW.`note`, NEW.`upiRef`);
+                    END
+                """)
+                db.execSQL("INSERT INTO `transactions_fts`(`docid`, `merchant`, `note`, `upiRef`) SELECT `id`, `merchant`, `note`, `upiRef` FROM `transactions`")
+            }
+        }
+
         /** Throttled VACUUM (30d): single-user DB fragments slowly; no scheduler yet, on-open check is enough. */
         private fun vacuumIfDue(context: Context, db: SupportSQLiteDatabase) {
             CoroutineScope(Dispatchers.IO).launch {
@@ -220,7 +263,8 @@ abstract class AppDatabase : RoomDatabase() {
 
         fun create(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "kharcha.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+                .fallbackToDestructiveMigration()
                 .addCallback(SeedCallback())
                 .addCallback(object : RoomDatabase.Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {

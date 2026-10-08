@@ -694,6 +694,7 @@ fun AllTransactionsScreen(
     onAdd: () -> Unit = {},
 ) {
     val txns by vm.transactions.collectAsState()
+    val searchResults by vm.searchResults.collectAsState()
     val loaded by vm.dataLoaded.collectAsState()
     val wallets by vm.wallets.collectAsState()
     var query by remember { mutableStateOf("") }
@@ -716,11 +717,8 @@ fun AllTransactionsScreen(
     val catEmoji: (Long?) -> String = { id -> categories.firstOrNull { it.id == id }?.emoji ?: "🧾" }
     val catName: (Long?) -> String = { id -> categories.firstOrNull { it.id == id }?.name ?: "Uncategorised" }
 
-    val visible = txns.filter { t ->
-        val q = query.trim()
-        val matchQuery = q.isEmpty() ||
-            t.merchant.contains(q, ignoreCase = true) ||
-            (t.note?.contains(q, ignoreCase = true) == true)
+    val baseList = if (query.isNotBlank()) searchResults else txns
+    val visible = baseList.filter { t ->
         val matchFilter = when (filter) {
             AllFilter.ALL -> true
             AllFilter.NEEDS_REVIEW -> t.needsReview
@@ -735,7 +733,7 @@ fun AllTransactionsScreen(
         val to = dateTo
         val matchDate = (from == null || t.timestampMs >= from) &&
             (to == null || t.timestampMs < to)
-        matchQuery && matchFilter && matchCat && matchMethod && matchAmount && matchWallet && matchDate
+        matchFilter && matchCat && matchMethod && matchAmount && matchWallet && matchDate
     }
     val filtering = query.isNotBlank() || filter != AllFilter.ALL || catId != null ||
         method != null || minPaise > 0 || walletId != null || dateFrom != null
@@ -804,7 +802,10 @@ fun AllTransactionsScreen(
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(
             value = query,
-            onValueChange = { query = it },
+            onValueChange = {
+                query = it
+                vm.searchQuery.value = it
+            },
             label = { Text("Search merchant, note") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Search transactions" },

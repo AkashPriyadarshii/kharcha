@@ -2,6 +2,8 @@ package com.kharcha.app.db
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.Fts4
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** Whole-month ceiling key in budgets. Seed category ids start at 1, so 0 never collides. */
@@ -26,7 +28,16 @@ data class RuleRow(
     val categoryId: Long,
 )
 
-@Entity(tableName = "transactions")
+@Entity(
+    tableName = "transactions",
+    indices = [
+        Index(value = ["isDeleted", "timestampMs"]),
+        Index(value = ["isDeleted", "categoryId", "timestampMs"]),
+        Index(value = ["isDeleted", "isIncome", "timestampMs"]),
+        Index(value = ["upiRef"]),
+        Index(value = ["contentHash"]),
+    ],
+)
 data class TransactionRow(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
     /** Integer paise — exact, matches kharcha-core. */
@@ -50,6 +61,14 @@ data class TransactionRow(
     @ColumnInfo(defaultValue = "0") val isDeleted: Boolean = false,
     /** Manual-entry payment method: UPI | Cash | Card | Wallet. Null = unknown/captured. */
     @ColumnInfo(defaultValue = "NULL") val paymentMethod: String? = null,
+)
+
+@Entity(tableName = "transactions_fts")
+@Fts4(contentEntity = TransactionRow::class)
+data class TransactionFts(
+    val merchant: String,
+    val note: String?,
+    val upiRef: String?,
 )
 
 @Entity(tableName = "wallets")
