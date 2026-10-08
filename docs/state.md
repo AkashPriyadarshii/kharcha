@@ -4,9 +4,18 @@
 
 ## Current status
 
-**v0.1.2 — Autopay Mandates, Reports Upgrade, Pan-Indian Core Sync. Released 2026-09-20.**
+**v0.1.3 — UPI App Notification Hardening & Strict Allowlist. Released 2026-10-08.**
+`kharcha-v0.1.3-arm64-v8a.apk` (~34 MB, versionCode 4) signed release APK built and published to [GitHub Releases](https://github.com/AkashPriyadarshii/kharcha/releases/tag/v0.1.3).
 
-`kharcha-v0.1.2-arm64-v8a.apk` (~34 MB, versionCode 3) signed release APK built and published to [GitHub Releases](https://github.com/AkashPriyadarshii/kharcha/releases/tag/v0.1.2).
+**What shipped in v0.1.3:**
+- **UPI App Allowlist & Notification Capture Hardening:**
+  - `UpiNotificationListener`: Corrected Play Store package IDs for Paytm, CRED, Amazon Pay, Navi, Jupiter, Fi, etc., plus primary bank UPI apps.
+  - Multi-field push notification capture using `EXTRA_BIG_TEXT`, title deduplication, and zero-width whitespace normalization.
+  - Amazon shopping notification filter dropping retail updates.
+- **`kharcha-core` v0.1.3 sync:**
+  - Strict non-transaction filters for gamification rewards, scratch cards, collect requests, mandate reminders.
+  - Payee resolution prioritized for incoming credits; expanded account masks (`••••1234`, `**1234`, `- 1234`, `XX1234`).
+  - 77/77 tests passing green (24 unit + 39 parity + 14 notification), zero clippy warnings.
 
 **What shipped in v0.1.2:**
 - **Autopay & Recurring Subscriptions Engine:**

@@ -43,14 +43,19 @@ fn compiled() -> &'static Regex {
             // 3. OTP & Security verification codes
             r#"otp\b|one time password|verification code|security code|secret code|do not share|"#,
             r#"is your code|auth code|use code [0-9]|pin for txn|"#,
-            // 4. Marketing promos, Loan offers, Lottery, Referral & Investment spam
+            // 4. Marketing promos, Loan offers, Rewards, Gamification, Lottery, Referral & Investment spam
             r#"pre-approved|pre approved|loan offer|apply for loan|instant loan|personal loan of|personal loan|"#,
             r#"eligible for .*?(?:loan|credit)|loan sanctioned|approved loan|get a loan|quick cash|instant cash|"#,
+            r#"zero paperwork|instant disbursal|"#,
             r#"convert (?:your )?(?:recent )?spend|convert to emi|into (?:easy )?emis|into [0-9]+ (?:easy )?emis|"#,
             r#"credit limit of|limit (?:has been )?increased|limit enhancement|credit limit upgrade|increased to (?:rs|inr|₹)|"#,
-            r#"win up to|stand a chance to win|congratulations you won|congratulations!|congratulations\b|claim your reward|"#,
-            r#"flat off|supercoins|free delivery|shop for|save extra|enjoy flat|use code|"#,
-            r#"scratch card|refer and earn|invite and earn|voucher of (?:rs|inr|₹)|"#,
+            r#"win up to|stand a chance to win|congratulations you won|congratulations!|congratulations\b|"#,
+            r#"claim (?:your )?(?:reward|cashback|bonus|gift|prize)|claim now|"#,
+            r#"flat off|supercoins|reward points|coins credited|coins earned|free delivery|shop for|save extra|enjoy flat|use code|"#,
+            r#"scratch card|scratch now|tap to scratch|mystery reward|mystery box|spin the wheel|spin to win|spin now|jackpot|unlocked (?:a )?(?:reward|mystery)|"#,
+            r#"cashback waiting for you|cashback offer|special offer|"#,
+            r#"refer and earn|refer & earn|invite and earn|invite & earn|refer a friend|"#,
+            r#"voucher of (?:rs|inr|₹)|"#,
             // Premortem: "received Rs 100 cashback voucher" promos carry receive
             // verbs but move no money. Plain "voucher" is NOT enough to void a
             // message (audit #6): "Paid ₹200 to Swiggy using voucher" and "INR
@@ -62,14 +67,19 @@ fn compiled() -> &'static Regex {
             r#"electricity.*disconnected|disconnected tonight|power.*disconnected|"#,
             r#"fastag|toll.*due|challan|parivahan|"#,
             // 5. Payment requests & Collect requests & Pending/Initiated (not completed payments)
-            r#"requesting payment|requested payment|payment request|has requested|collect request|"#,
+            r#"requesting payment|requested payment|payment request|has requested|collect request|money request|request received|"#,
             r#"approve request|autopay request|mandate request|request to pay|request of (?:rs|inr|₹)|"#,
-            r#"requested\b|standing instruction|mandate created|autopay scheduled|autopay reminder|"#,
-            r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|"#,
+            r#"pay now or decline|approve or decline|approve before|requested from you|"#,
+            r#"requested\b|standing instruction|mandate created|autopay scheduled|autopay reminder|upcoming autopay|mandate reminder|"#,
+            r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|"#,
             r#"will be debited|will be deducted|will be charged|will be credited|"#,
             // 6. Failed, Declined, Blocked & Attempted transactions
             r#"attempted (?:txn|transaction)|blocked by bank|was blocked|blocked due to|"#,
-            r#"failed|declined|unsuccessful|cancelled|canceled|could not be processed|timed out|aborted|rejected"#,
+            r#"failed|declined|unsuccessful|cancelled|canceled|could not be processed|timed out|aborted|rejected|"#,
+            // 7. Orders & Deliveries & Security/Auth (not payment transfers)
+            r#"out for delivery|order placed|order confirmed|item dispatched|shipment|tracking id|"#,
+            r#"refund initiated|refund will reflect|"#,
+            r#"logged in from|login alert|device registered|pin reset|linked successfully"#,
             r#")\b)"#,
         ))
         .expect("static non-transaction pattern")

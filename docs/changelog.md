@@ -2,6 +2,18 @@
 
 All notable changes to Kharcha. Format: `[Version] — Date — Summary`.
 
+## [v0.1.3] — 2026-10-08 — UPI App Notification Hardening & Strict Allowlist
+- **UPI App Allowlist & Notification Capture Hardening:**
+  - `UpiNotificationListener`: Replaced placeholder package IDs with genuine Play Store package identifiers (`net.one97.paytm`, `com.dreamplug.androidapp`, `in.amazon.mShop.android.shopping`, `com.naviapp`, `indwin.c3.shareperks`, `co.epifi.vietnam`, etc., plus top bank UPI apps).
+  - Multi-field push notification capture using `EXTRA_BIG_TEXT` over truncated text, title deduplication, and zero-width whitespace normalization.
+  - Amazon shopping notification filter: drops non-payment retail and package delivery notifications.
+  - `CaptureEngine`: Explicit `"Cashback"` note tagging for genuine reward credits.
+- **kharcha-core v0.1.3 Engine Sync:**
+  - Rejection of gamification rewards (scratch cards, mystery rewards, spin the wheel, cashback prompts), collect requests, and upcoming mandate reminders.
+  - Priority payee resolution for incoming credits; support for bullet (`••••1234`), asterisk (`**1234`), dash (`- 1234`), and `XX1234` account masks.
+  - 77/77 tests passing green (24 unit + 39 parity + 14 notification).
+- **APK rebuilt & published:** `kharcha-v0.1.3-arm64-v8a.apk` (33.7 MB, versionCode 4).
+
 ## [v0.1.2] — 2026-09-20 — Autopay Mandates, Reports Upgrade, Pan-Indian Core Sync
 
 - **Autopay & Recurring Subscriptions Engine (Roadmap Item 2):**

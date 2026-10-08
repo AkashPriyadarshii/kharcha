@@ -3,6 +3,14 @@
 Discipline: dated section per tag BEFORE tagging. The release workflow fails
 the build when `Cargo.toml` version and tag disagree.
 
+## v0.1.3 — 2026-10-08
+
+UPI app push notification parser hardening & allowlist upgrade (77 tests):
+- Push parser: incoming sender prioritized before merchant recipient for income credits (fixes bank name misidentification on GPay/PhonePe).
+- Account masks: added support for bullet (`••••1234`), asterisk (`**1234`), dash (`- 1234`), and `XX1234` masks while preserving bare accounts.
+- Gamification & promo rejection: strict filter drops scratch cards, mystery rewards, spin the wheel, cash back claim prompts, payment collect requests, autopay mandate reminders, and order delivery updates.
+- Corpus: added 14 new real-world test cases covering GPay, PhonePe, Paytm, CRED, Super.money, Navi, genuine cashback credits, and promo rejections.
+
 ## v0.1.2 — 2026-09-20
 
 Deterministic fixes + max-best regex follow-up (76 tests, filter/mandate/corpus + docs sync).

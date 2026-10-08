@@ -91,14 +91,14 @@ static_re!(
     RECIPIENT_MERCHANT_RE,
     concat!(
         r"(?:spent on .*? at|(?:paid|payment|transferred|sent)[ \t\n\x0B\f\r]+(?:(?:₹|rs\.?|inr)[ \t\n\x0B\f\r]*[0-9,.]+[ \t\n\x0B\f\r]+)?(?:to|at|on)|paid to|transferred to|sent to|payment to|sent .{0,12}to|done at|\bto\b|\bat\b)[ \t\n\x0B\f\r]+",
-        r"(?!(?:you|your|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b(?!@))([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
+        r"(?!(?:you|your|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b(?!@))([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
 static_re!(
     FALLBACK_MERCHANT_RE,
     concat!(
         r"(?:from|towards|for|debited (?:at|from))[ \t\n\x0B\f\r]+",
-        r"(?!(?:you|your|a/c|acct|account|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b)([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
+        r"(?!(?:you|your|a/c|acct|account|rs\.?|inr|₹)\b)(?![0-9]{1,7}\b|[0-9]{11,}\b)([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of[ \t\n\x0B\f\r]*(?:₹|Rs\.?|INR|[0-9])|upi|ref|utr|trans|txn|bal|balance|on[ \t\n\x0B\f\r]+[0-9]|on[ \t\n\x0B\f\r]+[A-Za-z]|at[ \t\n\x0B\f\r]+[0-9]|money|into|via|bank|a/c|by|from|using|credited|debited|successful|is[ \t\n\x0B\f\r]+successful|was[ \t\n\x0B\f\r]+successful))",
     )
 );
 static_re!(
@@ -133,12 +133,13 @@ static_re!(
 static_re!(
     ACCOUNT_MASK_RE,
     concat!(
-        r"(?:a/c|acct|account|card|credit card|debit card)",
+        r"(?:a/c|acct|account|card|credit card|debit card|bank)",
         r"(?:[ \t\n\x0B\f\r]*no\.?|[ \t\n\x0B\f\r]*number)?",
         r"(?:[ \t\n\x0B\f\r]*ending[ \t\n\x0B\f\r]*(?:in|with))?",
-        r"[ \t\n\x0B\f\r]*(?:x|X|\*)*([0-9]{3,18})\b"
+        r"[ \t\n\x0B\f\r]*(?:x|X|\*|•|●|-)*[ \t\n\x0B\f\r]*([0-9]{3,18})\b"
     )
 );
+static_re!(BULLET_MASK_RE, r"[•●]{2,}[ \t\n\x0B\f\r]*([0-9]{3,6})\b");
 static_re!(
     BANK_NAME_RE,
     r"\b(SBI|HDFC|ICICI|Axis|Kotak|PNB|BOB|IDFC|IndusInd|Yes Bank|Canara|Union Bank|Indian Bank|State Bank of India|Bank of Baroda|Paytm Payments Bank|Airtel Payments Bank|Jio Payments Bank|Federal Bank|South Indian Bank|Bank of India|IDBI|RBL|UCO|Indian Overseas|Karnataka Bank|Karur Vysya|AU Small Finance|Citi|HSBC|Standard Chartered|DBS)\b"
@@ -155,7 +156,7 @@ static_re!(
     BAL_RE,
     r"(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
 );
-static_re!(TRAILING_KEYWORD_RE, r"[ \t\n\x0B\f\r]+(?:via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$");
+static_re!(TRAILING_KEYWORD_RE, r"[ \t\n\x0B\f\r]+(?:subscription|via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$");
 static_re!(TRAILING_PUNCT_RE, r"[ \t\n\x0B\f\r.,:;/\-]+$");
 static_re!(
     GENERIC_NAME_RE,
@@ -376,6 +377,9 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         && (!has_spend
             || lower.contains("paid you")
             || lower.contains("sent you")
+            || lower.contains("cashback credited")
+            || lower.contains("cashback received")
+            || lower.contains("cashback added")
             || is_match(&CREDIT_TO_YOU_RE, clean)
             || is_match(&CREDITED_TO_ACCT_RE, clean)
             || lower.contains("credited with")
@@ -432,6 +436,40 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         if let Some(cand) = group1(&REFUND_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
             if cand != "Unknown" {
                 merchant = Some(cand);
+            }
+        }
+    }
+
+    if is_income {
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
+            if let Some(cand) = group1(&FALLBACK_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
+                if cand != "Unknown" {
+                    merchant = Some(cand);
+                }
+            }
+        }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
+            if let Some(sender) = group1(&INCOME_SENDER_RE, clean) {
+                let cand = clean_merchant(&sender);
+                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                    merchant = Some(cand);
+                }
+            }
+        }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
+            if let Some(sender) = group1(&INCOME_CREDITED_BY_RE, clean) {
+                let cand = clean_merchant(&sender);
+                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                    merchant = Some(cand);
+                }
+            }
+        }
+        if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
+            if let Some(sender) = group1(&INCOME_MID_SENDER_RE, clean) {
+                let cand = clean_merchant(&sender);
+                if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
+                    merchant = Some(cand);
+                }
             }
         }
     }
@@ -534,7 +572,8 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         .and_then(|raw_bal| parse_amount_paise(Some(&raw_bal.replace(',', ""))));
 
     // 6. Account mask and bank name.
-    let account_mask = group1(&ACCOUNT_MASK_RE, clean);
+    let account_mask = group1(&ACCOUNT_MASK_RE, clean)
+        .or_else(|| group1(&BULLET_MASK_RE, clean));
     let bank_name = group1(&BANK_NAME_RE, clean);
 
     Some(ParsedPayment {

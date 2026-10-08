@@ -88,7 +88,12 @@ object CaptureEngine {
                 val lowerBody = body.lowercase()
                 val isMandateBody = lowerBody.contains("mandate") || lowerBody.contains("autopay") ||
                         lowerBody.contains("auto-debit") || lowerBody.contains("nach") || lowerBody.contains("standing instruction")
-                val initialNote = if (isMandateBody) "Autopay Mandate" else null
+                val isCashback = lowerBody.contains("cashback")
+                val initialNote = when {
+                    isMandateBody -> "Autopay Mandate"
+                    isCashback -> "Cashback"
+                    else -> null
+                }
                 val txnId = txnDao.insert(
                     TransactionRow(
                         amountPaise = payment.amountPaise,

@@ -244,13 +244,103 @@ fn notification_has_no_account_mask_or_bank() {
 }
 
 #[test]
+fn notification_with_bank_and_mask_details() {
+    // Google Pay with bullet mask
+    let gpay = parsed("You paid ₹450.00 to Ramesh Tea Stall using State Bank of India ••••1234");
+    assert_eq!(gpay.amount_paise, 45000);
+    assert_eq!(gpay.merchant, "Ramesh Tea Stall");
+    assert_eq!(gpay.bank_name.as_deref(), Some("State Bank of India"));
+    assert_eq!(gpay.account_mask.as_deref(), Some("1234"));
+    assert!(!gpay.is_income);
+
+    // Google Pay credit with bullet mask
+    let gpay_cr = parsed("₹2,500.00 received from Anita Roy. Deposited to Axis Bank ••••4321");
+    assert_eq!(gpay_cr.amount_paise, 250000);
+    assert_eq!(gpay_cr.merchant, "Anita Roy");
+    assert_eq!(gpay_cr.bank_name.as_deref(), Some("Axis"));
+    assert_eq!(gpay_cr.account_mask.as_deref(), Some("4321"));
+    assert!(gpay_cr.is_income);
+
+    // PhonePe with dash mask and UTR
+    let phonepe = parsed("Payment of ₹1,299 to Swiggy successful. Debited from HDFC Bank - 5678. UTR: 429182749102");
+    assert_eq!(phonepe.amount_paise, 129900);
+    assert_eq!(phonepe.merchant, "Swiggy");
+    assert_eq!(phonepe.bank_name.as_deref(), Some("HDFC"));
+    assert_eq!(phonepe.account_mask.as_deref(), Some("5678"));
+    assert_eq!(phonepe.upi_ref.as_deref(), Some("429182749102"));
+    assert!(!phonepe.is_income);
+
+    // Paytm with star mask
+    let paytm = parsed("Paid ₹85 to Chai Point Money sent successfully from HDFC Bank **5678");
+    assert_eq!(paytm.amount_paise, 8500);
+    assert_eq!(paytm.merchant, "Chai Point");
+    assert_eq!(paytm.bank_name.as_deref(), Some("HDFC"));
+    assert_eq!(paytm.account_mask.as_deref(), Some("5678"));
+    assert!(!paytm.is_income);
+
+    // CRED with XX mask
+    let cred = parsed("Payment of ₹3,490 to Blinkit debited from ICICI Bank XX9012 via CRED UPI");
+    assert_eq!(cred.amount_paise, 349000);
+    assert_eq!(cred.merchant, "Blinkit");
+    assert_eq!(cred.bank_name.as_deref(), Some("ICICI"));
+    assert_eq!(cred.account_mask.as_deref(), Some("9012"));
+    assert!(!cred.is_income);
+
+    // Super.money and Navi UPI
+    let super_money = parsed("Super UPI: ₹220 paid to BigBasket");
+    assert_eq!(super_money.amount_paise, 22000);
+    assert_eq!(super_money.merchant, "BigBasket");
+    assert!(!super_money.is_income);
+
+    let navi = parsed("Paid ₹150 to Local Kirana Store via Navi UPI");
+    assert_eq!(navi.amount_paise, 15000);
+    assert_eq!(navi.merchant, "Local Kirana Store");
+    assert!(!navi.is_income);
+
+    // Autopay mandate debit with dash mask
+    let autopay = parsed("AutoPay debit successful ₹199 debited for Netflix subscription from Kotak Bank - 1122");
+    assert_eq!(autopay.amount_paise, 19900);
+    assert_eq!(autopay.merchant, "Netflix");
+    assert_eq!(autopay.bank_name.as_deref(), Some("Kotak"));
+    assert_eq!(autopay.account_mask.as_deref(), Some("1122"));
+    assert!(!autopay.is_income);
+
+    // Real cashback credited notification
+    let cb = parsed("₹12 Cashback Credited! Flat 5% cashback on your payment to Starbucks credited directly.");
+    assert_eq!(cb.amount_paise, 1200);
+    assert!(cb.is_income);
+}
+
+#[test]
 fn promoting_and_unrelated_notifications_are_null() {
     for text in [
         "Celebrate! Flat 50% off on your next Swiggy order",
         "Your order is out for delivery from Blinkit",
         "Netflix: New season of your favourite show is here",
         "Loan offer: Get instant personal loan of Rs 5,00,000",
+        // Offers, rewards, scratch cards & gamification
+        "You won a scratch card! 🎁 Earn up to ₹100 on your recent payment.",
+        "You just unlocked a mystery reward 🪙 Spin the wheel to win cashback on your recent UPI payment.",
+        "Play CRED UPI jackpot to win ₹10,000",
+        "Claim your cashback of up to ₹50 now!",
+        "Special offer: Pay your electricity bill and get ₹50 back",
+        "Navi Coins: 50 coins credited for your payment",
+        // Collect & payment requests (NOT completed transactions)
+        "Uber has requested ₹420. Approve before 15 mins to complete your ride booking.",
+        "Payment request from Zomato: Zomato requested ₹389.00. Pay now or decline.",
+        "Money request received from rahul@upi for ₹500",
+        // Upcoming mandate reminders (NOT debited yet)
+        "AutoPay scheduled: ₹199 will be debited tomorrow for Netflix",
+        "Mandate reminder: ₹499 will be auto-debited on 12th Oct for Spotify",
+        // Order placed & delivery status
+        "Your order of ₹499 is out for delivery from Swiggy",
+        "Order placed successfully for ₹650 on Zomato",
+        // Prospective refunds (NOT completed)
+        "Refund initiated of ₹250. Will reflect in 3-5 business days.",
+        // Loans & credit limits
+        "Pre-approved ₹2,00,000 Loan! Instant cash in your bank account in 2 mins.",
+        "Zero paperwork loan of ₹3,00,000 waiting for you",
     ] {
-        assert!(parse_upi_notification(text).is_none(), "{text}");
+        assert!(parse_upi_notification(text).is_none(), "expected null for non-transaction: {text}");
     }
 }
