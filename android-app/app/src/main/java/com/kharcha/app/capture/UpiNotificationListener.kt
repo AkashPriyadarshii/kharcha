@@ -1,5 +1,8 @@
 package com.kharcha.app.capture
 
+import android.content.ComponentName
+import android.content.pm.PackageManager
+import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.kharcha.app.KharchaApp
@@ -18,8 +21,32 @@ import kotlinx.coroutines.launch
  * extras don't matter). (2) `!isOngoing` gate dropped: GPay posts its payment
  * confirmation as a sticky/ongoing notification; skipping it lost captures.
  * Dedupe in Rust handles any repeats.
+ *
+ * Resilience: Implements native 2-step component rebind cycle upon disconnection
+ * to resurrect from aggressive OEM process termination (HyperOS/OneUI/ColorOS).
  */
 class UpiNotificationListener : NotificationListenerService() {
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            try {
+                val cn = ComponentName(this, UpiNotificationListener::class.java)
+                packageManager.setComponentEnabledSetting(
+                    cn,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                packageManager.setComponentEnabledSetting(
+                    cn,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                requestRebind(cn)
+            } catch (e: Exception) {
+                CrashLog.log(applicationContext, "UpiListener", "rebind failed: ${e.message}")
+            }
+        }
+    }
     private val scope = CoroutineScope(
         SupervisorJob() + Dispatchers.IO +
             CoroutineExceptionHandler { _, e ->
