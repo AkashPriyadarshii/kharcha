@@ -47,6 +47,10 @@ android {
     buildTypes {
         release {
             isMinifyEnabled = false
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro"
+            )
             // Real key (CN=Akash Priyadarshi) when key.properties exists —
             // REQUIRED to update an already-installed build (same signature).
             // Fallback: debug key so fresh-clone sideloads still install.
