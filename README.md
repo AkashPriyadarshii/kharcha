@@ -23,7 +23,7 @@
 
 Kotlin + Rust, fully offline, zero cloud, zero AI. Parsing and dedupe run in a deterministic Rust core (`kharcha-core`); the Compose app only stores what Rust decides. Your money data never leaves the device.
 
-**by Akash Priyadarshi** · [github.com/AkashPriyadarshii](https://github.com/AkashPriyadarshii) · [akashpriyadarshi.is-a.dev](https://akashpriyadarshi.is-a.dev)
+**by Akash Priyadarshi** · [github.com/AkashPriyadarshii](https://github.com/AkashPriyadarshii) · [akashpriyadarshi.is-a.dev](https://akashpriyadarshi.is-a.dev) · [Project page](https://akashpriyadarshi.is-a.dev/projects/kharcha/)
 
 **🌐 Website:** [**kharcha.github.io**](https://AkashPriyadarshii.github.io/kharcha/)
 
