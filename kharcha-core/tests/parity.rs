@@ -596,3 +596,131 @@ fn whatsapp_bigbasket_promo_is_null_via_engine() {
     // Same text via bank sender is not suppressed (engine only gates messaging senders)
     assert!(kharcha_core::parse_upi_notification("Cashback of ₹50 credited to your Paytm wallet").is_some());
 }
+
+#[test]
+fn rupay_credit_card_on_upi() {
+    let hdfc = parsed("Alert: You've spent Rs.1,200.00 on CREDIT CARD xx4589 at Swiggy on 12-Oct-26 via UPI. Avl Lmt: Rs.45,000.00. - HDFC Bank");
+    assert_eq!(hdfc.amount_paise, 120000);
+    assert_eq!(hdfc.merchant, "Swiggy");
+    assert_eq!(hdfc.account_mask.as_deref(), Some("4589"));
+    assert_eq!(hdfc.bank_name.as_deref(), Some("HDFC"));
+    assert_eq!(hdfc.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(hdfc.balance_paise, Some(4500000));
+
+    let icici = parsed("Dear Customer, your ICICI Bank Credit Card ending 1092 has been debited with INR 350.00 on 12-Oct-26 14:30:00 at Chai Point via UPI. Avl Lmt: INR 85,000.00. - ICICI Bank");
+    assert_eq!(icici.amount_paise, 35000);
+    assert_eq!(icici.merchant, "Chai Point");
+    assert_eq!(icici.account_mask.as_deref(), Some("1092"));
+    assert_eq!(icici.bank_name.as_deref(), Some("ICICI"));
+    assert_eq!(icici.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(icici.balance_paise, Some(8500000));
+
+    let sbi = parsed("Rs.500.00 spent on your SBI Credit Card ending 3341 on 12/10/26 at Zepto via UPI. Avl Lmt: Rs.25,000.00. - SBI Card");
+    assert_eq!(sbi.amount_paise, 50000);
+    assert_eq!(sbi.merchant, "Zepto");
+    assert_eq!(sbi.account_mask.as_deref(), Some("3341"));
+    assert_eq!(sbi.bank_name.as_deref(), Some("SBI"));
+    assert_eq!(sbi.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(sbi.balance_paise, Some(2500000));
+
+    let axis = parsed("Transaction alert: INR 750.00 spent on Axis Bank Credit Card XX9912 via UPI at Uber on 12-10-26 18:20:00. Avl Lmt: INR 60,000.00.");
+    assert_eq!(axis.amount_paise, 75000);
+    assert_eq!(axis.merchant, "Uber");
+    assert_eq!(axis.account_mask.as_deref(), Some("9912"));
+    assert_eq!(axis.bank_name.as_deref(), Some("Axis"));
+    assert_eq!(axis.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(axis.balance_paise, Some(6000000));
+
+    let kotak = parsed("Sent INR 300.00 from Kotak Credit Card XX7821 to Starbucks on 12-Oct-26 via UPI. Avl limit: INR 50,000.00.");
+    assert_eq!(kotak.amount_paise, 30000);
+    assert_eq!(kotak.merchant, "Starbucks");
+    assert_eq!(kotak.account_mask.as_deref(), Some("7821"));
+    assert_eq!(kotak.bank_name.as_deref(), Some("Kotak"));
+    assert_eq!(kotak.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(kotak.balance_paise, Some(5000000));
+
+    let rupay_cc = parsed("Paid INR 1,200.00 on RuPay CC ending 4589 via UPI to Swiggy. Total Outstanding: ₹14,200.00. UPI Ref 429012345678");
+    assert_eq!(rupay_cc.amount_paise, 120000);
+    assert_eq!(rupay_cc.merchant, "Swiggy");
+    assert_eq!(rupay_cc.account_mask.as_deref(), Some("4589"));
+    assert_eq!(rupay_cc.upi_ref.as_deref(), Some("429012345678"));
+    assert_eq!(rupay_cc.payment_method.as_deref(), Some("RUPAY_CC"));
+
+    let rupay_card = parsed("Spent Rs 350.00 with RuPay Card **1092 via UPI at Chai Point on 12-Oct-26. Avail Lmt: Rs 85,000.00");
+    assert_eq!(rupay_card.amount_paise, 35000);
+    assert_eq!(rupay_card.merchant, "Chai Point");
+    assert_eq!(rupay_card.account_mask.as_deref(), Some("1092"));
+    assert_eq!(rupay_card.payment_method.as_deref(), Some("RUPAY_CC"));
+    assert_eq!(rupay_card.balance_paise, Some(8500000));
+}
+
+#[test]
+fn credit_line_on_upi() {
+    let spend = parsed("Dear Customer, INR 2,450.00 has been drawn from your Pre-sanctioned Credit Line A/C ending 8912 for payment to Zomato via UPI on 12-Oct-26. Utilized Limit: INR 12,450.00, Avl Credit Line: INR 37,550.00.");
+    assert_eq!(spend.amount_paise, 245000);
+    assert_eq!(spend.merchant, "Zomato");
+    assert_eq!(spend.account_mask.as_deref(), Some("8912"));
+    assert_eq!(spend.payment_method.as_deref(), Some("CREDIT_LINE"));
+
+    let spend2 = parsed("Debited ₹2,450.00 from your Credit Line on UPI ending XX8912 at Zomato. Avail Limit: ₹47,550.00. Ref: 428912345678");
+    assert_eq!(spend2.amount_paise, 245000);
+    assert_eq!(spend2.merchant, "Zomato");
+    assert_eq!(spend2.account_mask.as_deref(), Some("8912"));
+    assert_eq!(spend2.upi_ref.as_deref(), Some("428912345678"));
+    assert_eq!(spend2.payment_method.as_deref(), Some("CREDIT_LINE"));
+
+    // Statement generation / due notification must be dropped
+    assert!(parse_upi_notification("Your Credit Line on UPI A/C 8912 Statement for Oct is generated. Total Due: Rs.2,450, Min Due: Rs.500, Due Date: 05-Nov-2026. AutoPay scheduled.").is_none());
+}
+
+#[test]
+fn upi_circle_delegation() {
+    let full1 = parsed("UPI Circle Alert: ₹450.00 debited from A/c XX3412 by delegated user Rohan at Zepto on 12-Oct-26. Circle Spend this month: ₹450/₹15,000.");
+    assert_eq!(full1.amount_paise, 45000);
+    assert_eq!(full1.merchant, "Zepto");
+    assert_eq!(full1.note.as_deref(), Some("UPI Circle: Rohan"));
+    assert_eq!(full1.account_mask.as_deref(), Some("3412"));
+    assert_eq!(full1.payment_method.as_deref(), Some("UPI_CIRCLE"));
+
+    let full2 = parsed("UPI Circle: ₹450.00 debited from A/c XX3412 for payment made by Rohan to Zepto. Avail Bal: ₹22,100.00. UTR: 429112345678");
+    assert_eq!(full2.amount_paise, 45000);
+    assert_eq!(full2.merchant, "Zepto");
+    assert_eq!(full2.note.as_deref(), Some("UPI Circle: Rohan"));
+    assert_eq!(full2.upi_ref.as_deref(), Some("429112345678"));
+    assert_eq!(full2.payment_method.as_deref(), Some("UPI_CIRCLE"));
+
+    // Partial delegation request must be dropped
+    assert!(parse_upi_notification("UPI Circle Approval Request: Rohan has requested payment of ₹1,200 to Amazon. Tap to approve using your UPI PIN before 15 mins.").is_none());
+    assert!(parse_upi_notification("Rohan has requested approval for ₹1,200 payment to Amazon via UPI Circle. Approve in app before 15 mins.").is_none());
+}
+
+#[test]
+fn upi_lite_spend_and_topup() {
+    let spend1 = parsed("UPI LITE: ₹120.00 paid to Mother Dairy. Remaining UPI LITE balance: ₹880.00.");
+    assert_eq!(spend1.amount_paise, 12000);
+    assert_eq!(spend1.merchant, "Mother Dairy");
+    assert_eq!(spend1.balance_paise, Some(88000));
+    assert_eq!(spend1.payment_method.as_deref(), Some("UPI_LITE"));
+
+    let spend2 = parsed("Paid ₹120.00 from UPI Lite to Mother Dairy. Lite Bal: ₹880.00. Ref: 429212345678");
+    assert_eq!(spend2.amount_paise, 12000);
+    assert_eq!(spend2.merchant, "Mother Dairy");
+    assert_eq!(spend2.balance_paise, Some(88000));
+    assert_eq!(spend2.upi_ref.as_deref(), Some("429212345678"));
+    assert_eq!(spend2.payment_method.as_deref(), Some("UPI_LITE"));
+
+    // Wallet top-up is rejected from spend kharcha
+    assert!(parse_upi_notification("Your A/c 9912 debited by Rs.1,000 on 12-Oct-26 towards UPI LITE top-up. Ref no 429212345678.").is_none());
+    assert!(parse_upi_notification("₹1,000 debited from A/c XX9912 towards UPI Lite top-up. Avail Bal: ₹14,000.").is_none());
+}
+
+#[test]
+fn international_nipl_upi() {
+    let p = parsed("Debited INR 1,845.50 (SGD 28.50) from A/c XX4412 at Toast Box Singapore via UPI. Forex markup incl. Ref: 429312345678");
+    assert_eq!(p.amount_paise, 184550);
+    assert_eq!(p.merchant, "Toast Box Singapore");
+    assert_eq!(p.note.as_deref(), Some("SGD 28.50"));
+    assert_eq!(p.account_mask.as_deref(), Some("4412"));
+    assert_eq!(p.upi_ref.as_deref(), Some("429312345678"));
+    assert_eq!(p.payment_method.as_deref(), Some("INTERNATIONAL_UPI"));
+}

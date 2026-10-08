@@ -1251,7 +1251,10 @@ data class ParsedPayment (
     var `bankName`: kotlin.String?
     , 
     var `needsReview`: kotlin.Boolean
-    
+    ,
+    var `paymentMethod`: kotlin.String? = null
+    ,
+    var `note`: kotlin.String? = null
 ){
     
 
@@ -1275,6 +1278,8 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalString.read(buf),
             FfiConverterOptionalString.read(buf),
             FfiConverterBoolean.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -1286,7 +1291,9 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalLong.allocationSize(value.`balancePaise`) +
             FfiConverterOptionalString.allocationSize(value.`accountMask`) +
             FfiConverterOptionalString.allocationSize(value.`bankName`) +
-            FfiConverterBoolean.allocationSize(value.`needsReview`)
+            FfiConverterBoolean.allocationSize(value.`needsReview`) +
+            FfiConverterOptionalString.allocationSize(value.`paymentMethod`) +
+            FfiConverterOptionalString.allocationSize(value.`note`)
     )
 
     override fun write(value: ParsedPayment, buf: ByteBuffer) {
@@ -1298,6 +1305,8 @@ public object FfiConverterTypeParsedPayment: FfiConverterRustBuffer<ParsedPaymen
             FfiConverterOptionalString.write(value.`accountMask`, buf)
             FfiConverterOptionalString.write(value.`bankName`, buf)
             FfiConverterBoolean.write(value.`needsReview`, buf)
+            FfiConverterOptionalString.write(value.`paymentMethod`, buf)
+            FfiConverterOptionalString.write(value.`note`, buf)
     }
 }
 

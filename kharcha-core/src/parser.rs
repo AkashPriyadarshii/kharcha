@@ -35,6 +35,8 @@ pub struct ParsedPayment {
     pub account_mask: Option<String>,
     pub bank_name: Option<String>,
     pub needs_review: bool,
+    pub payment_method: Option<String>,
+    pub note: Option<String>,
 }
 
 macro_rules! static_re {
@@ -57,7 +59,7 @@ static_re!(
 );
 static_re!(
     SPEND_RE,
-    r"\b(?:debited|paid|transferred|sent|spent|payment|txn|transaction|purchase|withdrawn|charged|deducted)\b"
+    r"\b(?:debited|paid|transferred|sent|spent|payment|txn|transaction|purchase|withdrawn|drawn|charged|deducted)\b"
 );
 static_re!(
     RECEIVE_RE,
@@ -139,6 +141,10 @@ static_re!(
         r"[ \t\n\x0B\f\r]*(?:x|X|\*|•|●|-)*[ \t\n\x0B\f\r]*([0-9]{3,18})\b"
     )
 );
+static_re!(
+    CARD_MASK_RE,
+    r"(?:credit card|rupay card|rupay cc|rupay|credit line|credit line on upi)[ \t\n\x0B\f\r]+(?:a/c[ \t\n\x0B\f\r]+)?(?:ending[ \t\n\x0B\f\r]+)?(?:[xX*•●\-]*)([0-9]{3,6})\b"
+);
 static_re!(BULLET_MASK_RE, r"[•●]{2,}[ \t\n\x0B\f\r]*([0-9]{3,6})\b");
 static_re!(
     BANK_NAME_RE,
@@ -154,7 +160,19 @@ static_re!(
 );
 static_re!(
     BAL_RE,
-    r"(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+    r"(?:bal|balance|avl[ \t\n\x0B\f\r]*(?:bal|balance|lmt|limit)|available[ \t\n\x0B\f\r]*(?:bal|balance|limit)|curr[ \t\n\x0B\f\r]*bal|ledger[ \t\n\x0B\f\r]*bal|closing[ \t\n\x0B\f\r]*bal|eff[ \t\n\x0B\f\r]*avl[ \t\n\x0B\f\r]*bal|clr[ \t\n\x0B\f\r]*bal|avail[ \t\n\x0B\f\r]*lmt|avl[ \t\n\x0B\f\r]*limit|outstanding|total[ \t\n\x0B\f\r]*bal|lite[ \t\n\x0B\f\r]*bal|remaining[ \t\n\x0B\f\r]+(?:upi[ \t\n\x0B\f\r]+lite[ \t\n\x0B\f\r]+)?bal(?:ance)?|avl[ \t\n\x0B\f\r]*credit[ \t\n\x0B\f\r]*line)[^0-9]*?(?:₹|Rs\.?|INR)?[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)"
+);
+static_re!(
+    UPI_CIRCLE_RE,
+    r"(?:by delegated user|payment made by)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 ]{1,40}?)[ \t\n\x0B\f\r]+(?:at|to)[ \t\n\x0B\f\r]+([A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=[ \t\n\x0B\f\r]*(?:\.|,)|[ \t\n\x0B\f\r]+(?:on|via|Ref|UTR|Circle|at|Avail|Avl)|$)"
+);
+static_re!(
+    CARD_UPI_MERCHANT_RE,
+    r"(?:on|with)[ \t\n\x0B\f\r]+(?:credit card|rupay cc|rupay card|rupay|card|credit line)[^.\n]*?(?:via upi|using upi)[ \t\n\x0B\f\r]+(?:to|at)[ \t\n\x0B\f\r]+([+A-Za-z0-9_][A-Za-z0-9 &.\-_@]{1,60}?)(?=,|\.|$|:|[ \t\n\x0B\f\r]+(?:of|upi|ref|utr|trans|txn|bal|avail|total|on|at))"
+);
+static_re!(
+    FOREIGN_CURRENCY_RE,
+    r"\(([A-Z]{3}[ \t\n\x0B\f\r]*[0-9,]+(?:\.[0-9]{1,2})?)\)|\b(SGD|USD|EUR|GBP|AED|NPR|THB|AUD|CAD|JPY)[ \t\n\x0B\f\r]*([0-9,]+(?:\.[0-9]{1,2})?)\b"
 );
 static_re!(TRAILING_KEYWORD_RE, r"[ \t\n\x0B\f\r]+(?:subscription|via|using|on|through|in|UPI|Ref|UTR|Bank|A/c|Account|Pv|Pvt|Ltd|Limited|is|was|successful|successfully)$");
 static_re!(TRAILING_PUNCT_RE, r"[ \t\n\x0B\f\r.,:;/\-]+$");
@@ -395,6 +413,22 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
     let mut merchant: Option<String> = None;
     let mut upi_ref: Option<String> = None;
 
+    // UPI Circle spender attribution + merchant
+    let mut spender_note: Option<String> = None;
+    if clean.to_lowercase().contains("upi circle") {
+        if let Some(caps) = captures(&UPI_CIRCLE_RE, clean) {
+            if let Some(spender) = group(&caps, 1) {
+                spender_note = Some(format!("UPI Circle: {}", spender.trim()));
+            }
+            if let Some(m) = group(&caps, 2) {
+                let cand = clean_merchant(&m);
+                if cand != "Unknown" {
+                    merchant = Some(cand);
+                }
+            }
+        }
+    }
+
     // Bank narration first: "UPI/DR/123456789012/SWIGGY".
     if let Some(caps) = captures(&BANK_NARRATION_RE, clean) {
         upi_ref = group(&caps, 1);
@@ -470,6 +504,14 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
                 if cand.to_lowercase() != "you" && cand.to_lowercase() != "i" {
                     merchant = Some(cand);
                 }
+            }
+        }
+    }
+
+    if merchant.as_deref().is_none_or(|m: &str| m == "Unknown") {
+        if let Some(cand) = group1(&CARD_UPI_MERCHANT_RE, clean).map(|g| clean_merchant(&g)) {
+            if cand != "Unknown" {
+                merchant = Some(cand);
             }
         }
     }
@@ -573,8 +615,43 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
 
     // 6. Account mask and bank name.
     let account_mask = group1(&ACCOUNT_MASK_RE, clean)
+        .or_else(|| group1(&CARD_MASK_RE, clean))
         .or_else(|| group1(&BULLET_MASK_RE, clean));
     let bank_name = group1(&BANK_NAME_RE, clean);
+
+    // 7. Forex note & payment method classification.
+    let forex_note: Option<String> = if let Some(caps) = captures(&FOREIGN_CURRENCY_RE, clean) {
+        group(&caps, 1).or_else(|| {
+            let code = group(&caps, 2)?;
+            let amt = group(&caps, 3)?;
+            Some(format!("{code} {amt}"))
+        })
+    } else {
+        None
+    };
+
+    let mut payment_method: Option<String> = None;
+    let mut note: Option<String> = None;
+
+    if let Some(sn) = spender_note {
+        note = Some(sn);
+        payment_method = Some("UPI_CIRCLE".to_string());
+    } else if let Some(fn_str) = forex_note {
+        note = Some(fn_str);
+        payment_method = Some("INTERNATIONAL_UPI".to_string());
+    } else if lower.contains("credit line") {
+        payment_method = Some("CREDIT_LINE".to_string());
+    } else if lower.contains("upi circle") {
+        payment_method = Some("UPI_CIRCLE".to_string());
+    } else if lower.contains("upi lite") || lower.contains("upi lite x") {
+        payment_method = Some("UPI_LITE".to_string());
+    } else if (lower.contains("rupay") || lower.contains("credit card") || lower.contains(" cc ") || lower.contains(" cc.") || lower.ends_with(" cc")) && lower.contains("upi") {
+        payment_method = Some("RUPAY_CC".to_string());
+    } else if lower.contains("credit card") || lower.contains("debit card") || lower.contains("rupay") {
+        payment_method = Some("CARD".to_string());
+    } else if lower.contains("upi") {
+        payment_method = Some("UPI".to_string());
+    }
 
     Some(ParsedPayment {
         amount_paise,
@@ -585,6 +662,8 @@ pub fn parse_upi_notification(text: &str) -> Option<ParsedPayment> {
         account_mask,
         bank_name,
         needs_review: used_contextual_amount || used_fallback_merchant,
+        payment_method,
+        note,
     })
 }
 

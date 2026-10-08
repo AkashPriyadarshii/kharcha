@@ -344,3 +344,27 @@ fn promoting_and_unrelated_notifications_are_null() {
         assert!(parse_upi_notification(text).is_none(), "expected null for non-transaction: {text}");
     }
 }
+
+#[test]
+fn upi_lite_notification() {
+    let p = parsed("UPI LITE: ₹120.00 paid to Mother Dairy. Remaining UPI LITE balance: ₹880.00.");
+    assert_eq!(p.amount_paise, 12000);
+    assert_eq!(p.merchant, "Mother Dairy");
+    assert_eq!(p.balance_paise, Some(88000));
+    assert_eq!(p.payment_method.as_deref(), Some("UPI_LITE"));
+}
+
+#[test]
+fn credit_line_and_rupay_notifications() {
+    let cl = parsed("Debited ₹2,450.00 from your Credit Line on UPI ending XX8912 at Zomato. Avail Limit: ₹47,550.00. Ref: 428912345678");
+    assert_eq!(cl.amount_paise, 245000);
+    assert_eq!(cl.merchant, "Zomato");
+    assert_eq!(cl.account_mask.as_deref(), Some("8912"));
+    assert_eq!(cl.payment_method.as_deref(), Some("CREDIT_LINE"));
+
+    let rp = parsed("Alert: You've spent Rs.1,200.00 on CREDIT CARD xx4589 at Swiggy on 12-Oct-26 via UPI. Avl Lmt: Rs.45,000.00. - HDFC Bank");
+    assert_eq!(rp.amount_paise, 120000);
+    assert_eq!(rp.merchant, "Swiggy");
+    assert_eq!(rp.account_mask.as_deref(), Some("4589"));
+    assert_eq!(rp.payment_method.as_deref(), Some("RUPAY_CC"));
+}

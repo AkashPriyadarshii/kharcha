@@ -99,7 +99,7 @@ object CaptureEngine {
                         amountPaise = payment.amountPaise,
                         merchant = merchantName,
                         categoryId = categoryId,
-                        note = initialNote,
+                        note = payment.note ?: initialNote,
                         upiRef = payment.upiRef,
                         bankName = payment.bankName,
                         accountMask = payment.accountMask,
@@ -108,6 +108,7 @@ object CaptureEngine {
                         timestampMs = parsed.timestampMs,
                         contentHash = parsed.contentHash.toLong(),
                         sender = parsed.sender,
+                        paymentMethod = payment.paymentMethod,
                     )
                 )
                 if (payment.bankName != null || payment.accountMask != null) {

@@ -36,10 +36,10 @@ fn compiled() -> &'static Regex {
             r#"(?:jio|airtel|vi|bsnl) prepaid|"#,
             r#"benefits:[ \t\n\x0B\f\r]*[0-9]|"#,
             // 2. Bill due / Payment due reminders / Statements
-            r#"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|"#,
+            r#"is due|due date|due on|bill generated|bill due|overdue|payment reminder|reminder:|total due|min due|minimum due|"#,
             r#"bill of (?:rs|inr|₹)|bill amount of|pay before|pay your bill|outstanding bill|"#,
             r#"outstanding amount|payable amount|amount payable|minimum amount due|total amount due|"#,
-            r#"statement for|statement generated|e-statement|"#,
+            r#"statement for|statement generated|statement is generated|e-statement|"#,
             // 3. OTP & Security verification codes
             r#"otp\b|one time password|verification code|security code|secret code|do not share|"#,
             r#"is your code|auth code|use code [0-9]|pin for txn|"#,
@@ -69,7 +69,9 @@ fn compiled() -> &'static Regex {
             // 5. Payment requests & Collect requests & Pending/Initiated (not completed payments)
             r#"requesting payment|requested payment|payment request|has requested|collect request|money request|request received|"#,
             r#"approve request|autopay request|mandate request|request to pay|request of (?:rs|inr|₹)|"#,
-            r#"pay now or decline|approve or decline|approve before|requested from you|"#,
+            r#"pay now or decline|approve or decline|approve before|requested from you|requested approval|"#,
+            r#"approval request|tap to approve|approve in app|"#,
+            r#"upi lite top-up|lite top-up|towards upi lite|"#,
             r#"requested\b|standing instruction|mandate created|autopay scheduled|autopay reminder|upcoming autopay|mandate reminder|"#,
             r#"\bpending\b|\binitiated\b|in progress|processing payment|\bprocessing\b|scheduled for|scheduled on|"#,
             r#"will be debited|will be deducted|will be charged|will be credited|"#,
@@ -159,6 +161,11 @@ mod tests {
             // it at the payment-verb gate, not here. Covered in tests/parity.rs.
             "Invest Rs 500 in top mutual funds today.",
             "Your ICICI Credit Card statement for Dec has been generated. Total amount due: Rs 4,500.",
+            "Your Credit Line on UPI A/C 8912 Statement for Oct is generated. Total Due: Rs.2,450, Min Due: Rs.500, Due Date: 05-Nov-2026. AutoPay scheduled.",
+            "UPI Circle Approval Request: Rohan has requested payment of ₹1,200 to Amazon. Tap to approve using your UPI PIN before 15 mins.",
+            "Rohan has requested approval for ₹1,200 payment to Amazon via UPI Circle. Approve in app before 15 mins.",
+            "Your A/c 9912 debited by Rs.1,000 on 12-Oct-26 towards UPI LITE top-up. Ref no 429212345678.",
+            "₹1,000 debited from A/c XX9912 towards UPI Lite top-up. Avail Bal: ₹14,000.",
         ] {
             assert!(is_non_transaction(s), "{s}");
         }
@@ -174,6 +181,15 @@ mod tests {
             "Paid Rs 200 to Swiggy using voucher. UPI Ref 123456789012",
             "INR 500.00 debited for Amazon voucher purchase. UPI Ref 987654321012",
             "INR 899.00 refunded to your A/c XX1234 from Amazon. UPI Ref: 102938475610",
+            "Dear Customer, INR 2,450.00 has been drawn from your Pre-sanctioned Credit Line A/C ending 8912 for payment to Zomato via UPI on 12-Oct-26. Utilized Limit: INR 12,450.00, Avl Credit Line: INR 37,550.00.",
+            "UPI Circle Alert: ₹450.00 debited from A/c XX3412 by delegated user Rohan at Zepto on 12-Oct-26. Circle Spend this month: ₹450/₹15,000.",
+            "UPI LITE: ₹120.00 paid to Mother Dairy. Remaining UPI LITE balance: ₹880.00.",
+            "Debited INR 1,845.50 (SGD 28.50) from A/c XX4412 at Toast Box Singapore via UPI. Forex markup incl. Ref: 429312345678",
+            "Alert: You've spent Rs.1,200.00 on CREDIT CARD xx4589 at Swiggy on 12-Oct-26 via UPI. Avl Lmt: Rs.45,000.00. - HDFC Bank",
+            "Dear Customer, your ICICI Bank Credit Card ending 1092 has been debited with INR 350.00 on 12-Oct-26 14:30:00 at Chai Point via UPI. Avl Lmt: INR 85,000.00. - ICICI Bank",
+            "Rs.500.00 spent on your SBI Credit Card ending 3341 on 12/10/26 at Zepto via UPI. Avl Lmt: Rs.25,000.00. - SBI Card",
+            "Transaction alert: INR 750.00 spent on Axis Bank Credit Card XX9912 via UPI at Uber on 12-10-26 18:20:00. Avl Lmt: INR 60,000.00.",
+            "Sent INR 300.00 from Kotak Credit Card XX7821 to Starbucks on 12-Oct-26 via UPI. Avl limit: INR 50,000.00.",
         ] {
             assert!(!is_non_transaction(s), "{s}");
         }
