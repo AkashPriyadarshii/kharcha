@@ -477,16 +477,40 @@ private fun HomeSummaryCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.secondary,
                 )
-                // Daily burn rate: only meaningful with an overall cap on the live month.
+                // Spend Velocity & Budget Pacing Meter (Phase 8)
                 val overallCap = budgets.firstOrNull { it.categoryId == OVERALL_BUDGET_ID }
                 if (showBurnPref && overallCap != null && isCurrentMonth) {
                     val remaining = overallCap.monthlyLimitPaise - totals.spend
-                    val daysLeft = remember(month, today) { month.lengthOfMonth() - today.dayOfMonth + 1 }
+                    val currentDay = today.dayOfMonth.coerceAtLeast(1)
+                    val daysLeft = remember(month, today) { month.lengthOfMonth() - currentDay + 1 }
+                    val dailyRunRate = totals.spend / currentDay
+                    val dailyAllowance = (remaining / daysLeft.coerceAtLeast(1)).coerceAtLeast(0)
+                    val isOverPacing = remaining < 0 || dailyRunRate > dailyAllowance
+
+                    Spacer(Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(4.dp),
+                            color = if (isOverPacing) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer,
+                        ) {
+                            Text(
+                                text = if (remaining < 0) "Burn Warning (+${formatPaiseCompact(-remaining)} over cap)"
+                                else if (isOverPacing) "Burn Warning (${formatPaiseCompact(dailyRunRate)}/day > ${formatPaiseCompact(dailyAllowance)} cap)"
+                                else "Under pacing (${formatPaiseCompact(dailyAllowance)}/day left)",
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (isOverPacing) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        if (remaining >= 0) "${formatPaiseCompact(remaining / daysLeft.coerceAtLeast(1))}/day · $daysLeft days left"
-                        else "${formatPaiseCompact(-remaining)} over pace",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = if (remaining >= 0) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.error,
+                        "Run rate: ${formatPaiseCompact(dailyRunRate)}/day · $daysLeft days remaining",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.secondary,
                     )
                 }
             }
