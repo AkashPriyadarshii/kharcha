@@ -23,6 +23,24 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.unit.dp
+import com.kharcha.app.export.FinancialExport
+
 private val exportDateFmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ENGLISH)
 
 /** RFC-4180 field: wrap in quotes, double internal quotes. */
@@ -34,7 +52,7 @@ private fun csvSafeText(raw: String): String {
     return csvField(guarded)
 }
 
-/** CSV export to Downloads via MediaStore (scoped storage, API 29+). Falls back to legacy file pre-Q. */
+/** Universal financial export to Downloads (CSV, OFX 2.0, QIF, Lossless JSON v1). */
 @Composable
 fun ExportButton(
     vm: AppViewModel,
@@ -44,14 +62,83 @@ fun ExportButton(
     val context = LocalContext.current
     val txns = vm.transactions.collectAsState().value
     val scope = rememberCoroutineScope()
-    Button(modifier = modifier, onClick = {
-        scope.launch(Dispatchers.IO) {
-            val result = exportCsv(context, txns, categories)
-            withContext(Dispatchers.Main) {
-                Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
-            }
-        }
-    }) { Text("Export CSV") }
+    var showDialog by remember { mutableStateOf(false) }
+    var selectedFormat by remember { mutableStateOf("CSV") }
+
+    Button(modifier = modifier, onClick = { showDialog = true }) {
+        Text("Export Data")
+    }
+
+    if (showDialog) {
+        AlertDialog(
+            onDismissRequest = { showDialog = false },
+            title = { Text("Export Transactions") },
+            text = {
+                Column {
+                    listOf(
+                        "CSV" to "Standard spreadsheet format",
+                        "OFX" to "Open Financial Exchange (GnuCash / Ledger)",
+                        "QIF" to "Quicken Interchange Format",
+                        "JSON" to "Lossless JSON v1 (Full Schema Backup)",
+                    ).forEach { (format, desc) ->
+                        Row(
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedFormat = format }
+                                .padding(vertical = 4.dp),
+                        ) {
+                            RadioButton(
+                                selected = (selectedFormat == format),
+                                onClick = { selectedFormat = format },
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Column {
+                                Text(format, fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+                                Text(desc, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.secondary)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDialog = false
+                    scope.launch(Dispatchers.IO) {
+                        val stamp = System.currentTimeMillis()
+                        val result = when (selectedFormat) {
+                            "OFX" -> {
+                                val content = FinancialExport.generateOfx(txns)
+                                FinancialExport.saveToDownloads(context, "kharcha-$stamp.ofx", "application/x-ofx", content)
+                            }
+                            "QIF" -> {
+                                val content = FinancialExport.generateQif(txns, categories)
+                                FinancialExport.saveToDownloads(context, "kharcha-$stamp.qif", "text/plain", content)
+                            }
+                            "JSON" -> {
+                                val content = FinancialExport.generateLosslessJson(txns, categories)
+                                FinancialExport.saveToDownloads(context, "kharcha-$stamp.json", "application/json", content)
+                            }
+                            else -> {
+                                val r = exportCsv(context, txns, categories)
+                                FinancialExport.Result(r.ok, r.message)
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            Toast.makeText(context, result.message, Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }) {
+                    Text("Export")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 data class ExportResult(val ok: Boolean, val message: String)
