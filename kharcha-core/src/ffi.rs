@@ -6,9 +6,17 @@ use crate::{
     categorize::categorize as categorize_core, dedupe::decide_capture as decide_capture_core,
     engine, filter::TransactionFilter, money::parse_amount_paise,
     non_transaction::is_non_transaction, categorize::normalize_merchant,
-    parser::encode_inbox_line as encode_inbox_line_core, split::split_bill_paisa,
+    parser::encode_inbox_line as encode_inbox_line_core,
+    split::{simplify_debts as simplify_debts_core, split_bill_paisa, DebtSettlement},
     CaptureDecision, ExistingRow, ParsedTransaction, Rule, TxRow,
 };
+
+/// One balance input entry for offline debt simplification.
+#[derive(Debug, Clone, uniffi::Record)]
+pub struct BalanceInput {
+    pub name: String,
+    pub net_balance_paise: i64,
+}
 
 /// One batch-drain item (uniffi has no tuples).
 #[derive(Debug, Clone, uniffi::Record)]
@@ -69,6 +77,15 @@ pub fn split_bill(total_paise: i64, count: u64) -> Vec<i64> {
     // Audit: try_from can't truncate — absurd counts funnel into the 10k
     // clamp in split_bill_paisa and come back empty (see INTEGRATION.md).
     split_bill_paisa(total_paise, usize::try_from(count).unwrap_or(usize::MAX))
+}
+
+#[uniffi::export]
+pub fn simplify_debts(balances: Vec<BalanceInput>) -> Vec<DebtSettlement> {
+    let input: Vec<(String, i64)> = balances
+        .into_iter()
+        .map(|b| (b.name, b.net_balance_paise))
+        .collect();
+    simplify_debts_core(&input)
 }
 
 #[uniffi::export]

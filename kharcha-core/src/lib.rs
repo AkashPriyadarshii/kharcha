@@ -21,6 +21,6 @@ pub use filter::{TransactionFilter, TxRow};
 pub use money::parse_amount_paise;
 pub use non_transaction::is_non_transaction;
 pub use parser::{encode_inbox_line, parse_upi_notification, ParsedPayment};
-pub use split::split_bill_paisa;
+pub use split::{simplify_debts, split_bill_paisa, DebtSettlement};
 
 uniffi::setup_scaffolding!();
