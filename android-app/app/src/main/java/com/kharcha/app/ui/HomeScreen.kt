@@ -661,11 +661,17 @@ fun SegmentedMeter(
 }
 
 @Composable
-fun TransactionLine(txn: TransactionRow, emoji: String, category: String) {
+fun TransactionLine(txn: TransactionRow, emoji: String, category: String, onClick: () -> Unit = {}) {
     val amountColor = if (txn.isIncome) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onBackground
     val sign = if (txn.isIncome) "+" else "−"
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(vertical = 6.dp),
+        Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .padding(vertical = 4.dp)
+            .pressFeedback()
+            .clickable { onClick() }
+            .padding(vertical = 4.dp, horizontal = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BrandAvatar(txn.merchant, emoji)
@@ -698,13 +704,43 @@ fun TransactionLine(txn: TransactionRow, emoji: String, category: String) {
 
 @Composable
 fun EmptyState(title: String, body: String, actionLabel: String, onAction: () -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(vertical = 16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        Text("🧾", fontSize = 40.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(title, style = MaterialTheme.typography.titleMedium)
-        Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.secondary)
-        Spacer(Modifier.height(12.dp))
-        Button(onClick = onAction, modifier = Modifier.heightIn(min = 48.dp)) { Text(actionLabel) }
+    Card(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("₹", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onPrimaryContainer)
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                body,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.secondary,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 8.dp),
+            )
+            Spacer(Modifier.height(16.dp))
+            Button(
+                onClick = onAction,
+                modifier = Modifier.heightIn(min = 44.dp).pressFeedback(),
+            ) {
+                Text(actionLabel)
+            }
+        }
     }
 }
 

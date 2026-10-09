@@ -193,6 +193,7 @@ fun AddSheet(
                 }
             }
             error?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             Button(
                 enabled = paisePreview != null,
                 onClick = {
@@ -200,6 +201,7 @@ fun AddSheet(
                         error = "Enter an amount like 240"; return@Button
                     }
                     val name = merchant.ifBlank { "Manual" }
+                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
                     scope.launch {
                         vm.saveTransaction(
                             TransactionRow(
@@ -215,7 +217,7 @@ fun AddSheet(
                     }
                     onDismiss()
                 },
-                modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 12.dp).pressFeedback(),
             ) {
                 Text(
                     if (paisePreview != null) "Save ${formatPaiseCompact(paisePreview)}" else "Save",
@@ -257,10 +259,11 @@ fun QuickAddSheet(
     var focused by remember { mutableStateOf(false) }
 
     val paise = runCatching { parseAmount(amount.ifBlank { null }) }.getOrNull()
-    val scope = rememberCoroutineScope()
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     val save: () -> Unit = {
         val p = paise
         if (p != null) {
+            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.Confirm)
             scope.launch {
                 vm.saveTransaction(
                     TransactionRow(
@@ -322,7 +325,7 @@ fun QuickAddSheet(
             Button(
                 enabled = paise != null,
                 onClick = { save() },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp).pressFeedback(),
             ) {
                 Text(if (paise != null) "Save ${formatPaiseCompact(paise)}" else "Save")
             }

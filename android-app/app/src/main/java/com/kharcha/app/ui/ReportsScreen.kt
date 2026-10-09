@@ -283,32 +283,62 @@ private fun CategoryBar(
     trend: String = "",
     isIncrease: Boolean = false,
 ) {
-    val ratio = if (total <= 0) 0f else amount.toFloat() / total
-    Column(Modifier.fillMaxWidth().semantics {
-        contentDescription = "$label: ${formatPaise(amount)}, $count transactions $trend"
-    }) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(label, style = MaterialTheme.typography.bodyLarge)
-                if (trend.isNotBlank()) {
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        trend,
-                        style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
-                        color = if (isIncrease) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+    val targetRatio = if (total <= 0) 0f else (amount.toFloat() / total).coerceIn(0f, 1f)
+    val animRatio by androidx.compose.animation.core.animateFloatAsState(
+        targetValue = targetRatio,
+        animationSpec = androidx.compose.animation.core.spring(
+            dampingRatio = androidx.compose.animation.core.Spring.DampingRatioLowBouncy,
+            stiffness = androidx.compose.animation.core.Spring.StiffnessMediumLow,
+        ),
+        label = "cat_bar",
+    )
+    val pct = (targetRatio * 100).toInt()
+
+    Card(
+        modifier = Modifier.fillMaxWidth().pressFeedback(),
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+    ) {
+        Column(
+            Modifier.fillMaxWidth().padding(12.dp).semantics {
+                contentDescription = "$label: ${formatPaise(amount)}, $count transactions $trend"
+            }
+        ) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(label, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                    if (trend.isNotBlank()) {
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            trend,
+                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                            color = if (isIncrease) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                Text(
+                    formatPaiseCompact(amount),
+                    style = TextStyle(fontFamily = TabularNumerals, fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.weight(1f).height(6.dp)
+                        .clip(RoundedCornerShape(3.dp))
+                        .background(MaterialTheme.colorScheme.surfaceVariant),
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(animRatio).fillMaxSize()
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(MaterialTheme.colorScheme.primary),
                     )
                 }
+                Spacer(Modifier.width(10.dp))
+                Text("$pct% · $count×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
             }
-            Text(formatPaiseCompact(amount), style = TextStyle(fontFamily = TabularNumerals), color = MaterialTheme.colorScheme.secondary)
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.weight(ratio.coerceIn(0.02f, 1f)).height(10.dp)
-                    .clip(RoundedCornerShape(5.dp))
-                    .background(MaterialTheme.colorScheme.primary),
-            )
-            Spacer(Modifier.width(8.dp))
-            Text("$count×", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.secondary)
         }
     }
 }

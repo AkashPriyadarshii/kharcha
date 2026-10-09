@@ -36,19 +36,48 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 
-/** Rolling hero number: interpolates on every Room emission, 300ms ease. Two-tone fractional paise. */
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.Spring
+
+/** Rolling hero number: per-digit vertical ticker with spring physics. Monospaced Tabular numerals. */
 @Composable
 fun AnimatedCurrencyText(paise: Long, style: TextStyle) {
-    val anim by animateIntAsState(paise.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(), tween(300), label = "spend")
+    val anim by animateIntAsState(
+        targetValue = paise.coerceIn(0, Int.MAX_VALUE.toLong()).toInt(),
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioLowBouncy,
+            stiffness = Spring.StiffnessMediumLow,
+        ),
+        label = "spend_spring",
+    )
     val (rupees, decimal) = formatPaiseParts(anim.toLong())
     val baseStyle = style.copy(fontFeatureSettings = NumberFontFeatures)
-    if (decimal.isEmpty()) {
-        Text(rupees, style = baseStyle)
-    } else {
-        Row(verticalAlignment = Alignment.Bottom) {
-            Text(rupees, style = baseStyle)
+
+    Row(verticalAlignment = Alignment.Bottom) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            rupees.forEachIndexed { index, char ->
+                AnimatedContent(
+                    targetState = char,
+                    transitionSpec = {
+                        slideInVertically(
+                            animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
+                        ) { it } togetherWith slideOutVertically(
+                            animationSpec = spring(Spring.DampingRatioNoBouncy, Spring.StiffnessMedium)
+                        ) { -it }
+                    },
+                    label = "digit_${index}",
+                ) { targetChar ->
+                    Text(text = targetChar.toString(), style = baseStyle)
+                }
+            }
+        }
+        if (decimal.isNotEmpty()) {
             Text(
-                decimal,
+                text = decimal,
                 style = baseStyle.copy(
                     fontSize = (baseStyle.fontSize.value * 0.62f).sp,
                     color = baseStyle.color.copy(alpha = 0.65f),

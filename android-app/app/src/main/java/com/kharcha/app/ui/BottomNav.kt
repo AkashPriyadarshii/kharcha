@@ -30,9 +30,14 @@ internal object Tab {
 @Composable
 fun RowScope.TabItem(label: String, icon: ImageVector, route: String, nav: NavHostController) {
     val backStack by nav.currentBackStackEntryAsState()
+    val isSelected = backStack?.destination?.route == route
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     NavigationBarItem(
-        selected = backStack?.destination?.route == route,
+        selected = isSelected,
         onClick = {
+            if (!isSelected) {
+                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.KeyboardTap)
+            }
             CrashLog.log("Navigation", "User navigated to $label")
             nav.navigate(route) {
                 popUpTo(nav.graph.startDestinationId) { saveState = true }
