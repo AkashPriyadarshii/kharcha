@@ -92,25 +92,12 @@ fun GoalsScreen(
         Spacer(Modifier.height(8.dp))
 
         if (goals.isEmpty()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("No savings goals yet", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Set a target for an emergency fund, travel, or gadget, and log savings as you go.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = onAddGoal) {
-                    Text("Create a goal")
-                }
-            }
+            EmptyState(
+                title = "No savings goals",
+                body = "Track targets for an emergency fund, travel, or big buys, and allocate savings as you go.",
+                actionLabel = "Create savings goal",
+                onAction = onAddGoal,
+            )
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -123,12 +110,12 @@ fun GoalsScreen(
                     val status = if (done) "Target reached ✓" else "${formatPaiseCompact(target - g.savedPaise)} left"
 
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().pressFeedback(),
+                        shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     ) {
-                        Column(Modifier.padding(14.dp)) {
+                        Column(Modifier.padding(16.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

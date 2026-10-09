@@ -92,26 +92,14 @@ fun BudgetsScreen(
         Spacer(Modifier.height(8.dp))
 
         if (budgets.isEmpty()) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                verticalArrangement = Arrangement.Center,
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                Text("No budgets set yet", style = MaterialTheme.typography.titleMedium)
-                Spacer(Modifier.height(4.dp))
-                Text(
-                    "Set caps on categories to track spending limits and rollover surplus.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.secondary,
-                )
-                Spacer(Modifier.height(16.dp))
-                Button(onClick = onAddBudget) {
-                    Text("Set your first budget")
-                }
-            }
+            EmptyState(
+                title = "No budgets configured",
+                body = "Set monthly spending limits per category with automatic surplus rollover.",
+                actionLabel = "Create monthly budget",
+                onAction = onAddBudget,
+            )
         } else {
+            val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -131,12 +119,12 @@ fun BudgetsScreen(
                     }
 
                     Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier.fillMaxWidth().pressFeedback(),
+                        shape = RoundedCornerShape(10.dp),
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
                     ) {
-                        Column(Modifier.padding(14.dp)) {
+                        Column(Modifier.padding(16.dp)) {
                             Row(
                                 Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,

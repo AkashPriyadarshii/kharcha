@@ -61,31 +61,41 @@ fun WalletsScreen(
         }
         Spacer(Modifier.height(8.dp))
         if (wallets.isEmpty()) {
-            Text(
-                "No accounts yet — they appear when bank SMS names them.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.secondary,
-                modifier = Modifier.padding(top = 24.dp),
+            EmptyState(
+                title = "No bank accounts detected",
+                body = "Accounts and cards are detected automatically as UPI alerts and bank SMS arrive.",
+                actionLabel = "Back to home",
+                onAction = onBack,
             )
         } else {
-            LazyColumn(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(wallets, key = { it.id }) { w ->
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(w.name, style = MaterialTheme.typography.bodyLarge)
-                            Text(
-                                if (w.isArchived) "Archived"
-                                else w.balancePaise?.let { "Balance ${formatPaiseCompact(it)}" } ?: "Balance unknown",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.secondary,
+                    Card(
+                        modifier = Modifier.fillMaxWidth().pressFeedback(),
+                        shape = androidx.compose.foundation.shape.RoundedCornerShape(8.dp),
+                        colors = androidx.compose.material3.CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                    ) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(w.name, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
+                                Text(
+                                    if (w.isArchived) "Archived account"
+                                    else w.balancePaise?.let { "Balance: ${formatPaiseCompact(it)}" } ?: "Balance unrecorded",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                )
+                            }
+                            TextButton(onClick = { renaming = w }) { Text("Rename") }
+                            TextButton(onClick = { balancing = w }) { Text("Balance") }
+                            Switch(
+                                checked = !w.isArchived,
+                                onCheckedChange = { scope.launch { vm.setWalletArchived(w.id, !it) } },
                             )
                         }
-                        TextButton(onClick = { renaming = w }) { Text("Rename") }
-                        TextButton(onClick = { balancing = w }) { Text("Balance") }
-                        Switch(
-                            checked = !w.isArchived,
-                            onCheckedChange = { scope.launch { vm.setWalletArchived(w.id, !it) } },
-                        )
                     }
                 }
                 item { Spacer(Modifier.height(88.dp)) }
