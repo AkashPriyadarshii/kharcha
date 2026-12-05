@@ -1,0 +1,42 @@
+package expo.modules.kharchaengine
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.provider.Telephony
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+
+class KharchaSmsReceiver : BroadcastReceiver() {
+
+    companion object {
+        private const val OPPO_SMS_ACTION = "android.provider.OppoSpeechAssist.SMS_RECEIVED"
+        private val recentFingerprints = ConcurrentHashMap<String, Long>()
+        private const val DEDUPE_TTL_MS = 5_000L
+
+        private fun md5(raw: String): String =
+            MessageDigest.getInstance("MD5").digest(raw.toByteArray(Charsets.UTF_8))
+                .joinToString("") { "%02x".format(it) }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val action = intent.action ?: return
+        if (action != Telephony.Sms.Intents.SMS_RECEIVED_ACTION && action != OPPO_SMS_ACTION) return
+
+        val parts = Telephony.Sms.Intents.getMessagesFromIntent(intent) ?: return
+        if (parts.isEmpty()) return
+
+        val sender = parts.first().displayOriginatingAddress ?: parts.first().originatingAddress ?: ""
+        val body = parts.joinToString(separator = "") { it.displayMessageBody ?: it.messageBody ?: "" }
+        val timestampMs = parts.first().timestampMillis
+        if (body.isBlank()) return
+
+        val fp = md5("$sender|$body|$timestampMs")
+        val now = System.currentTimeMillis()
+        val prev = recentFingerprints[fp]
+        if (prev != null && (now - prev) < DEDUPE_TTL_MS) return
+        recentFingerprints[fp] = now
+
+        KharchaCapturePipeline.ingest(context.applicationContext, body, sender, timestampMs)
+    }
+}
