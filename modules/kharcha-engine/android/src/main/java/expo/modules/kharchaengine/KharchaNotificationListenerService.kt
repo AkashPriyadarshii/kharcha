@@ -5,10 +5,14 @@ import android.content.ComponentName
 import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 class KharchaNotificationListenerService : NotificationListenerService() {
 
     companion object {
+        private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+
         val DEFAULT_UPI_PACKAGES = setOf(
             "com.google.android.apps.nbu.paisa.user",
             "com.phonepe.app",
@@ -47,6 +51,10 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         val combined = listOf(title, text).filter { it.isNotEmpty() }.joinToString(" · ")
         if (combined.isEmpty()) return
 
-        KharchaCapturePipeline.ingest(applicationContext, combined, pkg, sbn.postTime)
+        val appContext = applicationContext
+        val postTime = sbn.postTime
+        executor.execute {
+            KharchaCapturePipeline.ingest(appContext, combined, pkg, postTime)
+        }
     }
 }

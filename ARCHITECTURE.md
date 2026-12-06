@@ -7,7 +7,7 @@
 modules/kharcha-engine/android/
    ├── KharchaNotificationListenerService.kt
    ├── KharchaSmsReceiver.kt (OppoSpeechAssist dedup)
-   ├── SmsInboxBacklogDrainer.kt (Telephony.Sms.Inbox)
+   ├── KharchaCapturePipeline.kt (Telephony.Sms.Inbox)
    ├── KharchaDb.kt (SQLite: amount_paise INTEGER, content_hash TEXT)
    └── KharchaEngineModule.kt (Expo Modules API) ──▶ libkharcha_core.so (UniFFI 0.33.0)
    │

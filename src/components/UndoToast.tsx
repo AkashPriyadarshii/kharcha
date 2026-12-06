@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
+import Animated, { FadeInDown, FadeOutDown, useReducedMotion } from 'react-native-reanimated';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 
@@ -12,6 +13,7 @@ export function UndoToast() {
   const clearLastDeleted = useKharchaStore((s) => s.clearLastDeleted);
   const themeMode = useKharchaStore((s) => s.themeMode);
   const theme = Palette[themeMode];
+  const reduced = useReducedMotion();
 
   useEffect(() => {
     if (!lastDeleted) return;
@@ -29,7 +31,9 @@ export function UndoToast() {
       accessibilityLiveRegion="polite"
       style={[styles.wrap, { bottom: Math.max(insets.bottom, 10) + 80 }]}
     >
-      <View
+      <Animated.View
+        entering={reduced ? undefined : FadeInDown.duration(180)}
+        exiting={reduced ? undefined : FadeOutDown.duration(150)}
         style={[
           styles.pill,
           {
@@ -55,7 +59,7 @@ export function UndoToast() {
         >
           <Text style={[styles.undoText, { color: theme.accent }]}>Undo</Text>
         </Pressable>
-      </View>
+      </Animated.View>
     </View>
   );
 }

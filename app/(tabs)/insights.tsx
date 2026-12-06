@@ -57,7 +57,10 @@ export default function InsightsScreen() {
           <View style={styles.ringRow}>
             <Svg width={92} height={92} viewBox="0 0 100 100" accessibilityLabel="Spend breakdown chart">
               <Circle cx={50} cy={50} r={radius} fill="none" stroke={theme.surface2} strokeWidth={10} />
-              {categories.map(([cat, amt], idx) => {
+              {(categories.length > 4
+                ? [...categories.slice(0, 4), ['Other', categories.slice(4).reduce((sum, [, amt]) => sum + amt, 0)] as [string, number]]
+                : categories
+              ).map(([cat, amt], idx) => {
                 const frac = grandTotal > 0 ? amt / grandTotal : 0;
                 const dash = frac * circ;
                 const currentOffset = offset;
@@ -83,20 +86,37 @@ export default function InsightsScreen() {
               {categories.length === 0 ? (
                 <Text style={[styles.emptyLegend, { color: theme.ink2 }]}>No expenses logged yet.</Text>
               ) : (
-                categories.slice(0, 4).map(([cat, amt], idx) => {
-                  const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
-                  return (
-                    <View key={cat} style={styles.legendRow}>
-                      <View style={styles.legendLeft}>
-                        <View
-                          style={[styles.swatch, { backgroundColor: theme.ringColors[idx % theme.ringColors.length] }]}
-                        />
-                        <Text style={[styles.legendCat, { color: theme.ink }]}>{cat}</Text>
+                <>
+                  {categories.slice(0, 4).map(([cat, amt], idx) => {
+                    const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
+                    return (
+                      <View key={cat} style={styles.legendRow}>
+                        <View style={styles.legendLeft}>
+                          <View
+                            style={[styles.swatch, { backgroundColor: theme.ringColors[idx % theme.ringColors.length] }]}
+                          />
+                          <Text style={[styles.legendCat, { color: theme.ink }]}>{cat}</Text>
+                        </View>
+                        <Text style={[styles.legendPct, { color: theme.ink2 }]}>{pct}%</Text>
                       </View>
-                      <Text style={[styles.legendPct, { color: theme.ink2 }]}>{pct}%</Text>
-                    </View>
-                  );
-                })
+                    );
+                  })}
+                  {categories.length > 4 && (() => {
+                    const otherAmt = categories.slice(4).reduce((sum, [, amt]) => sum + amt, 0);
+                    const otherPct = grandTotal > 0 ? Math.round((otherAmt / grandTotal) * 100) : 0;
+                    return (
+                      <View key="Other" style={styles.legendRow}>
+                        <View style={styles.legendLeft}>
+                          <View
+                            style={[styles.swatch, { backgroundColor: theme.ringColors[4 % theme.ringColors.length] }]}
+                          />
+                          <Text style={[styles.legendCat, { color: theme.ink }]}>Other</Text>
+                        </View>
+                        <Text style={[styles.legendPct, { color: theme.ink2 }]}>{otherPct}%</Text>
+                      </View>
+                    );
+                  })()}
+                </>
               )}
             </View>
           </View>

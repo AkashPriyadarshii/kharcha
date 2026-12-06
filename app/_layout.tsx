@@ -24,7 +24,7 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const [loaded, error] = useFonts({
+  const [, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
   });
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
@@ -39,12 +39,12 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (loaded && settingsHydrated) {
+    if (settingsHydrated) {
       SplashScreen.hideAsync();
     }
-  }, [loaded, settingsHydrated]);
+  }, [settingsHydrated]);
 
-  if (!loaded || !settingsHydrated) {
+  if (!settingsHydrated) {
     return null;
   }
 

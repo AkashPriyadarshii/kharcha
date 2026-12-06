@@ -46,6 +46,7 @@ class KharchaEngineModule : Module() {
                 return@AsyncFunction 0
             }
             var inserted = 0
+            var processed = 0
             ctx.contentResolver.query(
                 Telephony.Sms.Inbox.CONTENT_URI,
                 arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
@@ -53,7 +54,8 @@ class KharchaEngineModule : Module() {
                 arrayOf(sinceMs.toString()),
                 "${Telephony.Sms.DATE} ASC"
             )?.use { c ->
-                while (c.moveToNext()) {
+                while (processed < 500 && c.moveToNext()) {
+                    processed += 1
                     val sender = c.getString(0) ?: ""
                     val body = c.getString(1) ?: ""
                     val dateMs = c.getLong(2)
@@ -67,24 +69,24 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("getTransactions") {
             val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
-            KharchaDb(ctx).getAllLive().map { it.toMap() }
+            KharchaDb.getInstance(ctx).getAllLive().map { it.toMap() }
         }
 
         AsyncFunction("updateTransaction") { id: Long, merchant: String, category: String, note: String? ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaDb(ctx).updateTransaction(id, merchant, category, note)
+            KharchaDb.getInstance(ctx).updateTransaction(id, merchant, category, note)
             null
         }
 
         AsyncFunction("softDeleteTransaction") { id: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaDb(ctx).softDelete(id)
+            KharchaDb.getInstance(ctx).softDelete(id)
             null
         }
 
         AsyncFunction("restoreTransaction") { id: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaDb(ctx).restoreTransaction(id)
+            KharchaDb.getInstance(ctx).restoreTransaction(id)
             null
         }
 
@@ -121,7 +123,7 @@ class KharchaEngineModule : Module() {
                     isDeleted = raw["isDeleted"] as? Boolean ?: false
                 )
             }
-            KharchaDb(ctx).replaceTransactions(validated)
+            KharchaDb.getInstance(ctx).replaceTransactions(validated)
             null
         }
 
@@ -145,19 +147,24 @@ class KharchaEngineModule : Module() {
                 contentHash = "0",
                 isDeleted = false
             )
-            val id = KharchaDb(ctx).insertTransaction(row)
+            val id = KharchaDb.getInstance(ctx).insertTransaction(row)
             row.copy(id = id).toMap()
         }
 
         Function("splitBill") { totalPaise: Long, count: Long ->
+            require(count in 1..10_000) { "Invalid split count: $count" }
             splitBill(totalPaise, count.toULong())
         }
 
         Function("simplifyDebts") { balances: List<Map<String, Any>> ->
             val input = balances.map {
+                val name = it["name"] as? String
+                    ?: throw IllegalArgumentException("Missing or invalid 'name' in balance entry")
+                val netBalancePaise = (it["netBalancePaise"] as? Number)?.toLong()
+                    ?: throw IllegalArgumentException("Missing or invalid 'netBalancePaise' in balance entry")
                 BalanceInput(
-                    name = it["name"] as String,
-                    netBalancePaise = (it["netBalancePaise"] as Number).toLong()
+                    name = name,
+                    netBalancePaise = netBalancePaise
                 )
             }
             simplifyDebts(input).map {
@@ -171,7 +178,7 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("detectRecurring") {
             val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
-            val inputs = KharchaDb(ctx).getAllLive()
+            val inputs = KharchaDb.getInstance(ctx).getAllLive()
                 .filter { !it.isIncome }
                 .map { RecurringInput(it.merchant, it.amountPaise, it.timestampMs) }
             detectRecurringSubscriptions(inputs).map {

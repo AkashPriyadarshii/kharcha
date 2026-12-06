@@ -95,17 +95,33 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
+  const sheetHeight = useSharedValue(400);
+
+  const handleClose = () => {
+    if (reduced) {
+      onClose();
+      return;
+    }
+    translateY.value = withTiming(sheetHeight.value, { duration: 160 }, (done) => {
+      if (done) runOnJS(onClose)();
+    });
+  };
 
   useEffect(() => {
     if (!visible) return;
-    translateY.value = 0;
+    if (reduced) {
+      translateY.value = 0;
+    } else {
+      translateY.value = sheetHeight.value;
+      translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
+    }
     setAmount('');
     setMerchant('');
     setCategory('Food');
     setCategoryTouched(false);
     setSaving(false);
     setError(null);
-  }, [visible, translateY]);
+  }, [visible, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
@@ -117,10 +133,10 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = 400;
+          translateY.value = sheetHeight.value;
           runOnJS(onClose)();
         } else {
-          translateY.value = withTiming(400, { duration: 160 }, (done) => {
+          translateY.value = withTiming(sheetHeight.value, { duration: 160 }, (done) => {
             if (done) runOnJS(onClose)();
           });
         }
@@ -154,7 +170,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     try {
       await addManual(parsedPaise, merchant.trim() || 'Cash Expense', category);
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onClose();
+      handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save expense');
     } finally {
@@ -167,8 +183,8 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       visible={visible}
       transparent
       statusBarTranslucent={true}
-      animationType={reduced ? 'none' : 'slide'}
-      onRequestClose={onClose}
+      animationType="none"
+      onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
@@ -177,9 +193,12 @@ export function AddExpenseModal({ visible, onClose }: Props) {
         >
           <Pressable
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-            onPress={onClose}
+            onPress={handleClose}
           />
           <Animated.View
+            onLayout={(e) => {
+              sheetHeight.value = e.nativeEvent.layout.height;
+            }}
             style={[
               styles.sheet,
               {

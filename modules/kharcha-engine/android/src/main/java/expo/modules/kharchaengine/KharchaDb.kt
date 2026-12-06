@@ -44,7 +44,17 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 1) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 1) {
+
+    companion object {
+        @Volatile
+        private var instance: KharchaDb? = null
+
+        fun getInstance(context: Context): KharchaDb =
+            instance ?: synchronized(this) {
+                instance ?: KharchaDb(context.applicationContext).also { instance = it }
+            }
+    }
 
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -56,10 +56,8 @@ export function FloatingTabBar({
   const safeInsets = useSafeAreaInsets();
   const bottomInset = tabBarInsets?.bottom ?? safeInsets.bottom;
   const themeMode = useKharchaStore((s) => s.themeMode);
-  const transactions = useKharchaStore((s) => s.transactions);
-  const reviewCount = useMemo(
-    () => transactions.filter((t) => t.needsReview && !t.isDeleted).length,
-    [transactions]
+  const reviewCount = useKharchaStore((s) =>
+    s.transactions.reduce((n, t) => n + (t.needsReview && !t.isDeleted ? 1 : 0), 0)
   );
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();

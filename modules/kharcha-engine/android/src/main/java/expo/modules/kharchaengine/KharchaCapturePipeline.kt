@@ -26,7 +26,7 @@ object KharchaCapturePipeline {
     @Synchronized
     fun ingest(context: Context, body: String, sender: String, timestampMs: Long): StoredTransaction? {
         val hit = parseCapture(body, sender, timestampMs) ?: return null
-        val db = KharchaDb(context.applicationContext)
+        val db = KharchaDb.getInstance(context.applicationContext)
         val livePairs = db.queryLiveRowsForDedupe(hit.payment.upiRef, hit.timestampMs)
         val existingRows = livePairs.map { it.second }
 
