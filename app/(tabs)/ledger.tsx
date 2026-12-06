@@ -59,20 +59,19 @@ export default function LedgerScreen() {
           styles.rowWrap,
           { backgroundColor: theme.surface1, borderColor: theme.hairline },
           index === 0 && styles.firstRow,
-          index === filtered.length - 1 && styles.lastRow,
         ]}
       >
         <TransactionRow
           tx={item}
           theme={theme}
           stealth={stealth}
-          isLast={index === filtered.length - 1}
+          isLast={false}
           onPress={setSelectedTx}
           onDelete={softDeleteTx}
         />
       </View>
     ),
-    [theme, stealth, filtered.length, softDeleteTx]
+    [theme, stealth, softDeleteTx]
   );
 
   const listBottomPad = Math.max(insets.bottom, 10) + 96;
@@ -138,6 +137,7 @@ export default function LedgerScreen() {
                 }}
                 accessibilityLabel="Export filtered transactions as CSV"
                 accessibilityRole="button"
+                hitSlop={8}
                 style={[styles.exportBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
               >
                 <Export size={14} color={theme.ink2} weight="bold" />
@@ -154,7 +154,23 @@ export default function LedgerScreen() {
           renderItem={renderItem}
           ListEmptyComponent={
             <View style={[styles.emptyBox, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-              <Text style={[styles.emptyText, { color: theme.ink2 }]}>No matching transactions.</Text>
+              <Text style={[styles.emptyText, { color: theme.ink2 }]}>
+                {transactions.length === 0 ? 'No transactions yet' : 'No matching transactions'}
+              </Text>
+              {query.length > 0 || activeFilter !== 'all' ? (
+                <PressableScale
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    setQuery('');
+                    setActiveFilter('all');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Clear filters"
+                  style={[styles.clearBtn, { backgroundColor: theme.surface2, borderColor: theme.hairlineStrong }]}
+                >
+                  <Text style={[styles.clearBtnText, { color: theme.ink }]}>Clear filters</Text>
+                </PressableScale>
+              ) : null}
             </View>
           }
         />
@@ -180,6 +196,8 @@ const styles = StyleSheet.create({
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg },
   lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg },
-  emptyBox: { padding: 24, borderRadius: Radius.lg, borderWidth: 1, alignItems: 'center' },
+  emptyBox: { padding: 24, borderRadius: Radius.lg, borderWidth: 1, alignItems: 'center', gap: 12 },
   emptyText: { fontSize: 13 },
+  clearBtn: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  clearBtnText: { fontSize: 12, fontWeight: '600' },
 });

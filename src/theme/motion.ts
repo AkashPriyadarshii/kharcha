@@ -9,7 +9,7 @@ export const SPRING = {
 export const EASE_OUT = Easing.bezier(0.23, 1, 0.32, 1);
 
 export const TIMING = {
-  pressMs: 120,
+  pressMs: 90,
   exitMs: 170,
   enterMs: 260,
 } as const;

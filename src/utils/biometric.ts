@@ -27,14 +27,10 @@ export async function enableBiometricLock(): Promise<BiometricResult> {
       disableDeviceFallback: false,
     });
     if (result.success) {
-      try {
-        await SecureStore.setItemAsync(BIOMETRIC_KEY, 'enabled', {
-          requireAuthentication: true,
-          keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-        });
-      } catch {
-        await SecureStore.setItemAsync(BIOMETRIC_KEY, 'enabled');
-      }
+      await SecureStore.setItemAsync(BIOMETRIC_KEY, 'enabled', {
+        requireAuthentication: true,
+        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+      });
       return { ok: true };
     }
     return { ok: false, error: result.error };

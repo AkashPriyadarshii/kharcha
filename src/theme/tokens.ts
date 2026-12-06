@@ -74,8 +74,18 @@ export const Space = {
 } as const;
 
 export const Type = {
-  heroRupees: { fontSize: 44, fontWeight: '700' as const, letterSpacing: -1.8 },
-  heroPaise: { fontSize: 24, fontWeight: '600' as const, letterSpacing: -0.5 },
+  heroRupees: {
+    fontSize: 44,
+    fontWeight: '700' as const,
+    letterSpacing: -1.8,
+    fontVariant: ['tabular-nums'] as const,
+  },
+  heroPaise: {
+    fontSize: 24,
+    fontWeight: '600' as const,
+    letterSpacing: -0.5,
+    fontVariant: ['tabular-nums'] as const,
+  },
   sectionTitle: { fontSize: 13, fontWeight: '700' as const, letterSpacing: -0.1 },
   rowTitle: { fontSize: 15, fontWeight: '600' as const, letterSpacing: -0.2 },
   rowSub: { fontSize: 12, fontWeight: '400' as const },

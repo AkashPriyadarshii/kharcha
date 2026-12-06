@@ -12,6 +12,7 @@
       "bundleIdentifier": "com.akashpriyadarshii.kharcha"
     },
     "android": {
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -48,6 +49,12 @@
         "expo-local-authentication",
         {
           "faceIDPermission": "Allow Kharcha to unlock your financial ledger."
+        }
+      ],
+      [
+        "expo-font",
+        {
+          "fonts": ["./assets/fonts/SpaceMono-Regular.ttf"]
         }
       ]
     ],

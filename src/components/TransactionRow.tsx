@@ -103,7 +103,7 @@ export const TransactionRow = React.memo(function TransactionRow({
     <PressableScale
       onPress={onPress ? handlePress : undefined}
       accessibilityRole="button"
-      accessibilityLabel={`${tx.merchant}, ${tx.category}, ${priceText}`}
+      accessibilityLabel={`${tx.merchant}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
       accessibilityActions={onDelete ? [{ name: 'delete', label: 'Delete transaction' }] : undefined}
       onAccessibilityAction={onDelete ? handleAccessibilityAction : undefined}
       style={[
@@ -136,7 +136,12 @@ export const TransactionRow = React.memo(function TransactionRow({
       </View>
 
       <View style={styles.right}>
-        <Text style={[Type.amount, { color: tx.isIncome ? theme.income : theme.ink }]}>
+        <Text
+          numberOfLines={1}
+          adjustsFontSizeToFit
+          minimumFontScale={0.8}
+          style={[Type.amount, { color: tx.isIncome ? theme.income : theme.ink }]}
+        >
           {priceText}
         </Text>
         {tx.needsReview ? (

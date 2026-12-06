@@ -16,9 +16,8 @@ export default function SplitScreen() {
   const [billRupees, setBillRupees] = useState('100.00');
   const [peopleCount, setPeopleCount] = useState('3');
   const [balances, setBalances] = useState([
-    { name: 'Akash', netRupees: '1500' },
-    { name: 'Rohan', netRupees: '-900' },
-    { name: 'Priya', netRupees: '-600' },
+    { name: '', netRupees: '' },
+    { name: '', netRupees: '' },
   ]);
 
   const splitParts = useMemo(() => {
@@ -39,7 +38,7 @@ export default function SplitScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.flex}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.flex}>
         <ScrollView
           contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPad }]}
           keyboardShouldPersistTaps="handled"
@@ -117,12 +116,39 @@ export default function SplitScreen() {
           </View>
           ) : (
           <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2, marginBottom: 12 }]}>
-              Settle Up
-            </Text>
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
+                Settle Up
+              </Text>
+              <PressableScale
+                onPress={() =>
+                  setBalances([
+                    { name: '', netRupees: '' },
+                    { name: '', netRupees: '' },
+                  ])
+                }
+                accessibilityRole="button"
+                accessibilityLabel="Clear participants"
+                hitSlop={10}
+                style={{ paddingHorizontal: 10, paddingVertical: 4 }}
+              >
+                <Text style={{ fontSize: 12, fontWeight: '700', color: theme.accent }}>Clear</Text>
+              </PressableScale>
+            </View>
             {balances.map((b, idx) => (
-              <View key={b.name} style={styles.debtRow}>
-                <Text style={[styles.debtName, { color: theme.ink }]}>{b.name}</Text>
+              <View key={idx} style={styles.debtRow}>
+                <TextInput
+                  value={b.name}
+                  onChangeText={(val) => {
+                    const next = [...balances];
+                    next[idx] = { ...next[idx], name: val };
+                    setBalances(next);
+                  }}
+                  placeholder={`Person ${idx + 1}`}
+                  placeholderTextColor={theme.ink3}
+                  accessibilityLabel={`Participant ${idx + 1} name`}
+                  style={[styles.debtName, { flex: 1, marginRight: 10, minHeight: 44, borderRadius: Radius.sm, borderWidth: 1, paddingHorizontal: 10, backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink }]}
+                />
                 <TextInput
                   value={b.netRupees}
                   onChangeText={(val) => {
@@ -130,8 +156,10 @@ export default function SplitScreen() {
                     next[idx] = { ...next[idx], netRupees: val };
                     setBalances(next);
                   }}
+                  placeholder="0"
+                  placeholderTextColor={theme.ink3}
                   keyboardType="numbers-and-punctuation"
-                  accessibilityLabel={`${b.name} net balance in rupees`}
+                  accessibilityLabel={`${b.name || `Participant ${idx + 1}`} net balance in rupees`}
                   style={[styles.debtInput, { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink }]}
                 />
               </View>

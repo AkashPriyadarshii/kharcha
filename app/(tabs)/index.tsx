@@ -82,41 +82,48 @@ export default function PulseScreen() {
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
   const { spend, income, remaining, pct, reviewCount, recent, wallets } = useMemo(() => {
-    const sp = transactions
-      .filter((t) => !t.isIncome && t.category !== 'Transfer')
-      .reduce((s, t) => s + t.amountPaise, 0);
-    const inc = transactions.filter((t) => t.isIncome).reduce((s, t) => s + t.amountPaise, 0);
-    const rem = monthlyLimitPaise - sp;
+    let sp = 0;
+    let inc = 0;
+    let rev = 0;
     const walletMap = new Map<string, { bank: string; mask: string; bal: number }>();
+    const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
-      if (t.balancePaise == null || !t.bankName) continue;
-      const key = `${t.bankName}-${t.accountMask ?? ''}`;
-      if (!walletMap.has(key)) {
-        walletMap.set(key, {
-          bank: t.bankName,
-          mask: t.accountMask ? `••${t.accountMask}` : 'Wallet',
-          bal: t.balancePaise,
-        });
+      if (!t.isIncome && t.category !== 'Transfer') sp += t.amountPaise;
+      if (t.isIncome) inc += t.amountPaise;
+      if (t.needsReview) rev += 1;
+      if (rec.length < 6) rec.push(t);
+      if (t.balancePaise != null && t.bankName) {
+        const key = `${t.bankName}-${t.accountMask ?? ''}`;
+        if (!walletMap.has(key)) {
+          walletMap.set(key, {
+            bank: t.bankName,
+            mask: t.accountMask ? `••${t.accountMask}` : 'Wallet',
+            bal: t.balancePaise,
+          });
+        }
       }
     }
+    const rem = monthlyLimitPaise - sp;
     return {
       spend: sp,
       income: inc,
       remaining: rem,
       pct: Math.min(100, Math.round((sp / monthlyLimitPaise) * 100)),
-      reviewCount: transactions.filter((t) => t.needsReview).length,
-      recent: transactions.slice(0, 6),
+      reviewCount: rev,
+      recent: rec,
       wallets: [...walletMap.values()],
     };
   }, [transactions, monthlyLimitPaise]);
 
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
-  const now = new Date();
-  const daysLeft = Math.max(
-    1,
-    new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1
-  );
+  const daysLeft = useMemo(() => {
+    const now = new Date();
+    return Math.max(
+      1,
+      new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1
+    );
+  }, []);
   const dailySafe = Math.max(0, Math.floor(remaining / daysLeft));
 
   const heroAccessibilityLabel = stealth

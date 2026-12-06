@@ -103,12 +103,12 @@ interface KharchaState {
   addManual: (amountPaise: number, merchant: string, category: string) => Promise<void>;
   updateTx: (id: number, merchant: string, category: string, note: string | null) => Promise<void>;
   softDeleteTx: (id: number) => Promise<void>;
-  undoDelete: () => void;
+  undoDelete: () => Promise<void>;
   clearLastDeleted: () => void;
   clearError: () => void;
   drainSms: () => Promise<number>;
   exportJsonBackup: () => string;
-  restoreFromJson: (raw: string) => number;
+  restoreFromJson: (raw: string) => Promise<number>;
   wipeAllData: () => Promise<void>;
 }
 
@@ -210,26 +210,31 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   },
 
   addManual: async (amountPaise, merchant, category) => {
-    const created = await KharchaEngine.addManualTransaction(amountPaise, merchant, category);
-    const tx: KharchaTransaction = created ?? {
-      id: Date.now(),
-      amountPaise,
-      merchant,
-      category,
-      isIncome: false,
-      upiRef: null,
-      balancePaise: null,
-      accountMask: null,
-      bankName: null,
-      needsReview: false,
-      paymentMethod: 'CASH',
-      note: null,
-      sender: 'MANUAL',
-      timestampMs: Date.now(),
-      contentHash: '0',
-      isDeleted: false,
-    };
-    set((s) => ({ transactions: [tx, ...s.transactions] }));
+    try {
+      const created = await KharchaEngine.addManualTransaction(amountPaise, merchant, category);
+      const tx: KharchaTransaction = created ?? {
+        id: Date.now(),
+        amountPaise,
+        merchant,
+        category,
+        isIncome: false,
+        upiRef: null,
+        balancePaise: null,
+        accountMask: null,
+        bankName: null,
+        needsReview: false,
+        paymentMethod: 'CASH',
+        note: null,
+        sender: 'MANUAL',
+        timestampMs: Date.now(),
+        contentHash: '0',
+        isDeleted: false,
+      };
+      set((s) => ({ transactions: [tx, ...s.transactions], errorMsg: null }));
+    } catch (err) {
+      set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transaction' });
+      throw err;
+    }
   },
 
   updateTx: async (id, merchant, category, note) => {
@@ -276,7 +281,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     }
   },
 
-  undoDelete: () => {
+  undoDelete: async () => {
     const stack = get().deletedStack;
     const target = stack[stack.length - 1] ?? get().lastDeleted;
     if (!target) return;
@@ -292,8 +297,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       };
     });
     if (KharchaEngine.isNativeAvailable()) {
-      void (KharchaEngine as unknown as { restoreTransaction?: (id: number) => Promise<void> })
-        .restoreTransaction?.(target.id);
+      try {
+        await (KharchaEngine as unknown as { restoreTransaction?: (id: number) => Promise<void> })
+          .restoreTransaction?.(target.id);
+      } catch (err) {
+        set((s) => ({
+          transactions: s.transactions.filter((t) => t.id !== target.id),
+          deletedStack: [...s.deletedStack, target],
+          lastDeleted: target,
+          errorMsg: err instanceof Error ? err.message : 'Failed to restore transaction',
+        }));
+        throw err;
+      }
     }
   },
 
@@ -321,7 +336,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       transactions: get().transactions,
     }),
 
-  restoreFromJson: (raw) => {
+  restoreFromJson: async (raw) => {
     const parsed = JSON.parse(raw, (key, value) =>
       key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : value
     ) as {
@@ -350,8 +365,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       errorMsg: null,
     });
     if (KharchaEngine.isNativeAvailable()) {
-      void (KharchaEngine as unknown as { replaceTransactions?: (txs: KharchaTransaction[]) => Promise<void> })
+      await (KharchaEngine as unknown as { replaceTransactions?: (txs: KharchaTransaction[]) => Promise<void> })
         .replaceTransactions?.(validTxs);
+      await get().hydrate();
     }
     persistSettings(get());
     return validTxs.length;
