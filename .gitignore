@@ -47,3 +47,25 @@ modules/**/android/build/
 # generated native folders
 /ios
 /android
+
+# signing & credentials
+keystore.properties
+*.cer
+
+# binary outputs & heap dumps
+*.apk
+*.aab
+*.ipa
+*.hprof
+
+# IDE & OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+Desktop.ini
+
+# logs & coverage
+*.log
+coverage/
+.nyc_output/

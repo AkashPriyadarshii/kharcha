@@ -1,7 +1,7 @@
 # kharcha-rn — State
 
 ## Current Status
-- **Stage**: Hardened Local Build Ready (`kharcha-rn` + `kharcha-core` `v0.2.0`)
+- **Stage**: `v1.0.0` GitHub Release Ready (`kharcha-rn` + `kharcha-core` `v0.2.0`)
 - **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`, `cargo test` 95/95 passing)
 - **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
 
@@ -12,7 +12,8 @@
 - [x] Apple HIG `FloatingTabBar`, `Safe-to-Spend`, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`, `useKharchaStore`, `PressableScale`
 - [x] `eslint.config.js` + `npm run lint` (`npx expo lint`) wired with `eslint` `9.39.5` and `eslint-config-expo` `58.0.4`
 - [x] Debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`) and `:kharcha-engine:compileDebugKotlin` verified
-- [x] Verification: `npm test` 115/115 passing, `npm run typecheck` (`tsc --noEmit`) 0 errors, `cargo test` (`kharcha-core`) 95/95 passing
+- [x] Verification: `npm test` 117/117 passing, `npm run typecheck` (`tsc --noEmit`) 0 errors, `cargo test` (`kharcha-core`) 95/95 passing
+- [x] `v1.0.0` release docs (`CHANGELOG.md`, `STATE.md`, and GitHub release notes) prepared
 
 ## Open / Next
 - [ ] Resolve 27 `npx expo lint` findings (20 `react-hooks/*` React Compiler errors, 7 warnings) across `app/` and `src/`
