@@ -1,6 +1,6 @@
 ---
 version: alpha
-name: kharcha-rn
+name: kharcha
 description: Design system for Kharcha, an offline-first Indian personal expense and UPI ledger app with Obsidian Metal (dark) and Paper Alabaster (light) themes.
 colors:
   bg: "#09090C"

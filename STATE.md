@@ -1,7 +1,7 @@
-# kharcha-rn — State
+# kharcha — State
 
 ## Current Status
-- **Stage**: `v1.0.0` GitHub Release Ready (`kharcha-rn` + `kharcha-core` `v0.2.0`)
+- **Stage**: `v1.0.0` GitHub Release Ready (`kharcha` + `kharcha-core` `v0.2.0`)
 - **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`, `cargo test` 95/95 passing)
 - **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
 

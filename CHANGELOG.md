@@ -3,7 +3,7 @@
 ## [1.0.0] - 2026-12-07
 
 ### Features
-- Initial `kharcha-rn` Expo Prebuild + TypeScript release (`version: "1.0.0"`, `android.versionCode: 1`).
+- Initial `kharcha` Expo Prebuild + TypeScript release (`version: "1.0.0"`, `android.versionCode: 1`).
 - Integrated `kharcha-core` v0.2.0 (`uniffi 0.33.0`) via `modules/kharcha-engine` Expo Kotlin Module (`arm64-v8a`, `x86_64`).
 - Implemented Obsidian Metal (dark) and Paper Alabaster (light) 4-tab UI (`Pulse`, `Ledger`, `Insights`, `Split`) with `FloatingTabBar`, `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, and `UndoToast`.
 - Added on-device notification and SMS capture pipeline (`KharchaNotificationListenerService`, `KharchaSmsReceiver`, `KharchaCapturePipeline`, `KharchaDb`).

@@ -1,4 +1,4 @@
-# kharcha-rn — Architecture
+# kharcha — Architecture
 
 ```text
 [UPI Notification / SMS]

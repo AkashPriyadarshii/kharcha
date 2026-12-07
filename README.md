@@ -4,6 +4,7 @@
 
 Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notifications are parsed on-device into integer paise, deduplicated across channels, and stored locally on your phone.
 
+[![Website](https://img.shields.io/badge/site-kharcha--site.vercel.app-black?style=flat-square)](https://kharcha-site.vercel.app/)
 [![Release](https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha?style=flat-square&label=release&color=16A34A)](https://github.com/AkashPriyadarshii/kharcha/releases/latest)
 [![Download APK](https://img.shields.io/badge/Download-Android_APK_(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.0-arm64-v8a.apk)
 [![Downloads](https://img.shields.io/github/downloads/AkashPriyadarshii/kharcha/total?style=flat-square&label=downloads)](https://github.com/AkashPriyadarshii/kharcha/releases)
