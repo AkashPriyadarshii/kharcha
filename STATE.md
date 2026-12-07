@@ -10,7 +10,8 @@
 - [x] `kharcha-core` `arm64-v8a` + `x86_64` `.so` built via `cargo-ndk` (NDK `28.2.13676358`) and staged with `kharcha_core.kt`
 - [x] `modules/kharcha-engine/` Kotlin bridge (`KharchaDb`, `KharchaCapturePipeline`, `KharchaNotificationListenerService`, `KharchaSmsReceiver`, `KharchaEngineModule`)
 - [x] Apple HIG `FloatingTabBar`, `Safe-to-Spend`, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`, `useKharchaStore`, `PressableScale`
-- [x] Deployed and verified live on `T8EUQK7DUKOBXK5L`
+- [x] Deployed and verified live on `T8EUQK7DUKOBXK5L` (Release APK cold-start `465ms`, 0 `logcat` errors)
+- [x] Pre-launch verification passed (`npm test` 13/13, `npm run typecheck` 0 errors, `adb` tab smoke tests)
 
 ## Open / Next
-- [ ] Run full pre-launch verification (`npx tsc --noEmit`, `node --test src/utils/money.test.mjs`, and device smoke tests) before release.
+- [ ] Optional Play Store hardening: SQLCipher DB encryption, `eas.json` / CI workflow, and `eslint` devDependency for offline `npm run lint`.
