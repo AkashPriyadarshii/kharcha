@@ -1,17 +1,20 @@
 # kharcha-rn — State
 
 ## Current Status
-- **Stage**: Live on Device (`T8EUQK7DUKOBXK5L`), Apple HIG UI + Rust Core Active
-- **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`)
-- **UI**: Obsidian Metal (dark) + Paper Alabaster (light), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
+- **Stage**: Hardened Local Build Ready (`kharcha-rn` + `kharcha-core` `v0.2.0`)
+- **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`, `cargo test` 95/95 passing)
+- **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
 
 ## Completed
-- [x] `AGENTS.md`, `STATE.md`, `DESIGN.md`, `ARCHITECTURE.md`, `CHANGELOG.md` created
+- [x] `AGENTS.md`, `STATE.md`, `DESIGN.md`, `ARCHITECTURE.md`, `CHANGELOG.md` created and synced with live code
 - [x] `kharcha-core` `arm64-v8a` + `x86_64` `.so` built via `cargo-ndk` (NDK `28.2.13676358`) and staged with `kharcha_core.kt`
 - [x] `modules/kharcha-engine/` Kotlin bridge (`KharchaDb`, `KharchaCapturePipeline`, `KharchaNotificationListenerService`, `KharchaSmsReceiver`, `KharchaEngineModule`)
 - [x] Apple HIG `FloatingTabBar`, `Safe-to-Spend`, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`, `useKharchaStore`, `PressableScale`
-- [x] Deployed and verified live on `T8EUQK7DUKOBXK5L` (Release APK cold-start `465ms`, 0 `logcat` errors)
-- [x] Pre-launch verification passed (`npm test` 13/13, `npm run typecheck` 0 errors, `adb` tab smoke tests)
+- [x] `eslint.config.js` + `npm run lint` (`npx expo lint`) wired with `eslint` `9.39.5` and `eslint-config-expo` `58.0.4`
+- [x] Debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`) and `:kharcha-engine:compileDebugKotlin` verified
+- [x] Verification: `npm test` 115/115 passing, `npm run typecheck` (`tsc --noEmit`) 0 errors, `cargo test` (`kharcha-core`) 95/95 passing
 
 ## Open / Next
-- [ ] Optional Play Store hardening: SQLCipher DB encryption, `eas.json` / CI workflow, and `eslint` devDependency for offline `npm run lint`.
+- [ ] Resolve 27 `npx expo lint` findings (20 `react-hooks/*` React Compiler errors, 7 warnings) across `app/` and `src/`
+- [ ] Configure release signing keystore and build a signed release APK (`buildTypes.release` intentionally omits `signingConfigs.debug`)
+- [ ] Optional Play Store hardening: SQLCipher DB encryption and `eas.json` / CI workflow

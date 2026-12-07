@@ -69,3 +69,20 @@ test('computeConsistencyScore: distinct days within window and ignores out-of-wi
     label: 'Steady rhythm',
   });
 });
+
+test('computeConsistencyScore: handles NaN/Infinity windowDays safely', () => {
+  const nowMs = localTimestamp(2026, 12, 14, 15, 0);
+  const txs = [{ timestampMs: nowMs }];
+  assert.deepEqual(computeConsistencyScore(txs, Number.NaN, nowMs), {
+    activeDays: 0,
+    windowDays: 0,
+    scorePct: 0,
+    label: 'Fresh slate',
+  });
+  assert.deepEqual(computeConsistencyScore(txs, Number.POSITIVE_INFINITY, nowMs), {
+    activeDays: 0,
+    windowDays: 0,
+    scorePct: 0,
+    label: 'Fresh slate',
+  });
+});

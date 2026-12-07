@@ -1,3 +1,7 @@
+import { AlloFont, MonoFont, alloType, bodyType, monoType } from './typography';
+
+export { AlloFont, MonoFont, alloType, bodyType, monoType };
+
 export type ThemeMode = 'dark' | 'light';
 
 export const Palette = {
@@ -8,7 +12,14 @@ export const Palette = {
     surface3: '#202029',
     hairline: 'rgba(255, 255, 255, 0.075)',
     hairlineStrong: 'rgba(255, 255, 255, 0.14)',
-    specularTop: 'rgba(255, 255, 255, 0.09)',
+    specularTop: 'rgba(255, 255, 255, 0.14)',
+    glassSurface: 'rgba(20, 20, 26, 0.78)',
+    glassSurfaceElevated: 'rgba(24, 24, 32, 0.86)',
+    glassRim: 'rgba(255, 255, 255, 0.14)',
+    glassSpecular: 'rgba(255, 255, 255, 0.20)',
+    glassInnerShadow: 'rgba(0, 0, 0, 0.36)',
+    glassPillBg: 'rgba(255, 255, 255, 0.10)',
+    glassPillRim: 'rgba(255, 255, 255, 0.18)',
     ink: '#F4F4F6',
     ink2: '#A1A1AA',
     ink3: '#8A8A96',
@@ -23,7 +34,7 @@ export const Palette = {
     warnInk: '#111115',
     warnTint: 'rgba(251, 191, 36, 0.12)',
     backdrop: 'rgba(0, 0, 0, 0.56)',
-    tabBarBg: 'rgba(20, 20, 26, 0.94)',
+    tabBarBg: 'rgba(20, 20, 26, 0.84)',
     ringColors: ['#22C58B', '#60A5FA', '#FBBF24', '#FB7185', '#A78BFA'],
   },
   light: {
@@ -33,22 +44,29 @@ export const Palette = {
     surface3: '#E2DDD2',
     hairline: 'rgba(17, 17, 20, 0.08)',
     hairlineStrong: 'rgba(17, 17, 20, 0.15)',
-    specularTop: 'rgba(255, 255, 255, 0.95)',
+    specularTop: 'rgba(255, 255, 255, 0.96)',
+    glassSurface: 'rgba(255, 255, 255, 0.82)',
+    glassSurfaceElevated: 'rgba(255, 255, 255, 0.90)',
+    glassRim: 'rgba(17, 17, 20, 0.10)',
+    glassSpecular: 'rgba(255, 255, 255, 0.98)',
+    glassInnerShadow: 'rgba(17, 17, 20, 0.06)',
+    glassPillBg: 'rgba(11, 110, 79, 0.10)',
+    glassPillRim: 'rgba(11, 110, 79, 0.22)',
     ink: '#111114',
     ink2: '#52525B',
-    ink3: '#676771',
+    ink3: '#5C5C66',
     accent: '#0B6E4F',
     accentInk: '#FFFFFF',
     accentTint: 'rgba(11, 110, 79, 0.09)',
     accentBorder: 'rgba(11, 110, 79, 0.16)',
-    income: '#047857',
-    spendOver: '#D92D20',
+    income: '#046C4E',
+    spendOver: '#B42318',
     spendOverInk: '#FFFFFF',
     warn: '#92400E',
     warnInk: '#FFFFFF',
     warnTint: 'rgba(180, 83, 9, 0.09)',
     backdrop: 'rgba(0, 0, 0, 0.45)',
-    tabBarBg: 'rgba(255, 255, 255, 0.95)',
+    tabBarBg: 'rgba(255, 255, 255, 0.88)',
     ringColors: ['#0B6E4F', '#2563EB', '#D97706', '#DC2626', '#7C3AED'],
   },
 } as const;
@@ -74,25 +92,16 @@ export const Space = {
 } as const;
 
 export const Type = {
-  heroRupees: {
-    fontSize: 44,
-    fontWeight: '700' as const,
-    letterSpacing: -1.8,
-    fontVariant: ['tabular-nums'] as const,
-  },
-  heroPaise: {
-    fontSize: 24,
-    fontWeight: '600' as const,
-    letterSpacing: -0.5,
-    fontVariant: ['tabular-nums'] as const,
-  },
-  sectionTitle: { fontSize: 13, fontWeight: '700' as const, letterSpacing: -0.1 },
-  rowTitle: { fontSize: 15, fontWeight: '600' as const, letterSpacing: -0.2 },
-  rowSub: { fontSize: 12, fontWeight: '400' as const },
-  amount: {
-    fontSize: 15,
-    fontWeight: '600' as const,
-    letterSpacing: -0.3,
-    fontVariant: ['tabular-nums'] as const,
-  },
+  heroRupees: alloType(44, '700', { letterSpacing: -1.8, tabular: true }),
+  heroPaise: alloType(24, '600', { letterSpacing: -0.5, tabular: true }),
+  sectionTitle: alloType(13, '700', { letterSpacing: -0.1 }),
+  rowTitle: alloType(15, '600', { letterSpacing: -0.2 }),
+  rowSub: bodyType(12, '400', { lineHeight: 16 }),
+  amount: alloType(15, '600', { letterSpacing: -0.3, tabular: true }),
+  body: bodyType(14, '400', { lineHeight: 20 }),
+  meta: bodyType(12, '500', { lineHeight: 16 }),
+  badge: bodyType(11, '600', { letterSpacing: 0.2 }),
+  input: bodyType(14, '400'),
+  mono: monoType(12),
+  monoSm: monoType(11),
 } as const;

@@ -14,7 +14,7 @@
     "android": {
       "allowBackup": false,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0B6E4F",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
@@ -35,7 +35,11 @@
         {
           "image": "./assets/images/splash-icon.png",
           "resizeMode": "contain",
-          "backgroundColor": "#ffffff"
+          "backgroundColor": "#F6F4EF",
+          "dark": {
+            "image": "./assets/images/android-icon-foreground.png",
+            "backgroundColor": "#09090C"
+          }
         }
       ],
       [
@@ -54,7 +58,14 @@
       [
         "expo-font",
         {
-          "fonts": ["./assets/fonts/SpaceMono-Regular.ttf"]
+          "fonts": [
+            "./assets/fonts/SpaceMono-Regular.ttf",
+            "./assets/fonts/Allo-Regular.otf",
+            "./assets/fonts/Allo-Medium.otf",
+            "./assets/fonts/Allo-SemiBold.otf",
+            "./assets/fonts/Allo-Bold.otf",
+            "./assets/fonts/Allo-ExtraBold.otf"
+          ]
         }
       ]
     ],

@@ -1,16 +1,19 @@
-import React, { useCallback, useDeferredValue, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
+import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Export } from 'phosphor-react-native';
+import { CaretRight, Export, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
+import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { TransactionRow } from '../../src/components/TransactionRow';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { buildTransactionsCsv } from '../../src/utils/csv';
+import { filterTransactions, type LedgerFilterId, reconcileSelectedIds } from '../../src/utils/ledgerFilter';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -28,53 +31,146 @@ export default function LedgerScreen() {
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
+  const { filter, category, q } = useLocalSearchParams<{ filter?: string; category?: string; q?: string }>();
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [activeFilter, setActiveFilter] = useState<(typeof FILTERS)[number]['id']>('all');
+  const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [showChipScrollHint, setShowChipScrollHint] = useState(false);
+  const chipsLayoutWidthRef = useRef(0);
+  const chipsContentWidthRef = useRef(0);
+  const selectedIdsRef = useRef(selectedIds);
+  selectedIdsRef.current = selectedIds;
 
-  const filtered = useMemo(() => {
-    const tokens = deferredQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return transactions.filter((t) => {
-      if (activeFilter === 'debit' && t.isIncome) return false;
-      if (activeFilter === 'income' && !t.isIncome) return false;
-      if (activeFilter === 'transfer' && t.category !== 'Transfer') return false;
-      if (activeFilter === 'rupay' && t.paymentMethod !== 'RUPAY_CC') return false;
-      if (activeFilter === 'lite' && t.paymentMethod !== 'UPI_LITE') return false;
-      if (activeFilter === 'review' && !t.needsReview) return false;
-      if (tokens.length === 0) return true;
-      const amt = (t.amountPaise / 100).toString();
-      const hay = `${t.merchant} ${t.category} ${t.note ?? ''} ${t.upiRef ?? ''} ${amt}`.toLowerCase();
-      return tokens.every((tok) => hay.includes(tok));
+  const toggleSelection = useCallback((id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
     });
-  }, [transactions, deferredQuery, activeFilter]);
+  }, []);
+
+  const enterSelectionMode = useCallback(
+    (id: number) => {
+      if (hapticsEnabled) Haptics.selectionAsync();
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        next.add(id);
+        return next;
+      });
+    },
+    [hapticsEnabled]
+  );
+
+  const handleRowPress = useCallback(
+    (tx: KharchaTransaction) => {
+      if (selectedIdsRef.current.size > 0) {
+        toggleSelection(tx.id);
+      } else {
+        setSelectedTx(tx);
+      }
+    },
+    [toggleSelection]
+  );
+
+  const handleRowLongPress = useCallback(
+    (tx: KharchaTransaction) => {
+      enterSelectionMode(tx.id);
+    },
+    [enterSelectionMode]
+  );
+
+  useEffect(() => {
+    if (filter && FILTERS.some((f) => f.id === filter)) {
+      setActiveFilter(filter as LedgerFilterId);
+    }
+  }, [filter]);
+
+  useEffect(() => {
+    if (category) {
+      setActiveCategory(category);
+      setQuery('');
+    }
+  }, [category]);
+
+  useEffect(() => {
+    if (q) {
+      setQuery(q);
+      setActiveCategory(null);
+    }
+  }, [q]);
+
+  const filtered = useMemo(
+    () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
+    [transactions, deferredQuery, activeFilter, activeCategory]
+  );
+  const filteredLengthRef = useRef(filtered.length);
+  filteredLengthRef.current = filtered.length;
+
+  useEffect(() => {
+    setSelectedIds((prev) => reconcileSelectedIds(prev, filtered));
+  }, [filtered]);
+
+  useEffect(() => {
+    if (selectedIds.size === 0 && confirmBatchDelete) {
+      setConfirmBatchDelete(false);
+    }
+  }, [selectedIds.size, confirmBatchDelete]);
+
+  const updateChipScrollHint = useCallback((scrollX = 0) => {
+    const canScrollMore = chipsContentWidthRef.current - chipsLayoutWidthRef.current - scrollX > 12;
+    setShowChipScrollHint(canScrollMore);
+  }, []);
 
   const keyExtractor = useCallback((item: KharchaTransaction) => String(item.id), []);
 
   const renderItem = useCallback(
-    ({ item, index }: { item: KharchaTransaction; index: number }) => (
-      <View
-        style={[
-          styles.rowWrap,
-          { backgroundColor: theme.surface1, borderColor: theme.hairline },
-          index === 0 && styles.firstRow,
-        ]}
-      >
-        <TransactionRow
-          tx={item}
-          theme={theme}
-          stealth={stealth}
-          isLast={false}
-          onPress={setSelectedTx}
-          onDelete={softDeleteTx}
-        />
-      </View>
-    ),
-    [theme, stealth, softDeleteTx]
+    ({ item, index }: { item: KharchaTransaction; index: number }) => {
+      const isSelected = selectedIdsRef.current.has(item.id);
+      const isLast = index === filteredLengthRef.current - 1;
+      return (
+        <View
+          style={[
+            styles.rowWrap,
+            {
+              backgroundColor: isSelected ? theme.surface2 : theme.surface1,
+              borderColor: isSelected ? theme.accent : theme.hairline,
+            },
+            index === 0 && styles.firstRow,
+            isLast && styles.lastRow,
+          ]}
+        >
+          <TransactionRow
+            tx={item}
+            theme={theme}
+            stealth={stealth}
+            isLast={isLast}
+            selected={isSelected}
+            onPress={handleRowPress}
+            onLongPress={handleRowLongPress}
+            onDelete={softDeleteTx}
+            onSplit={(t) =>
+              router.push({
+                pathname: '/(tabs)/split',
+                params: { amount: String(t.amountPaise / 100), merchant: t.merchant },
+              })
+            }
+          />
+        </View>
+      );
+    },
+    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress]
   );
 
-  const listBottomPad = Math.max(insets.bottom, 10) + 96;
+  const listBottomPad = Math.max(insets.bottom, 10) + 96 + (selectedIds.size > 0 ? 72 : 0);
+  const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
+  const isEmptyLedger = transactions.length === 0;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
@@ -83,19 +179,83 @@ export default function LedgerScreen() {
         style={styles.flex}
       >
         <View style={styles.header}>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Search merchant, #tag, UPI ref, or amount"
-            placeholderTextColor={theme.ink3}
-            accessibilityLabel="Search transactions"
-            returnKeyType="search"
-            style={[
-              styles.searchInput,
-              { backgroundColor: theme.surface1, borderColor: theme.hairline, color: theme.ink },
-            ]}
-          />
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+          <Text accessibilityRole="header" style={[styles.screenTitle, { color: theme.ink }]}>
+            Ledger
+          </Text>
+          <View style={styles.searchWrap}>
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search merchant, #tag, UPI ref, or amount"
+              placeholderTextColor={theme.ink3}
+              accessibilityLabel="Search transactions"
+              returnKeyType="search"
+              style={[
+                styles.searchInput,
+                { backgroundColor: theme.surface1, borderColor: theme.hairline, color: theme.ink },
+              ]}
+            />
+            {query.length > 0 ? (
+              <PressableScale
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setQuery('');
+                  router.setParams({ q: undefined });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Clear search"
+                hitSlop={6}
+                style={styles.searchClearBtn}
+              >
+                <X size={16} color={theme.ink3} weight="bold" />
+              </PressableScale>
+            ) : null}
+          </View>
+          <View style={styles.chipsWrap}>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              fadingEdgeLength={24}
+              scrollEventThrottle={32}
+              onLayout={(e) => {
+                chipsLayoutWidthRef.current = e.nativeEvent.layout.width;
+                updateChipScrollHint(0);
+              }}
+              onContentSizeChange={(w) => {
+                chipsContentWidthRef.current = w;
+                updateChipScrollHint(0);
+              }}
+              onScroll={(e) => {
+                updateChipScrollHint(e.nativeEvent.contentOffset.x);
+              }}
+              style={styles.chipsScroll}
+              contentContainerStyle={styles.chips}
+            >
+            {activeCategory ? (
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setActiveCategory(null);
+                  router.setParams({ category: undefined });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Clear category filter ${activeCategory}`}
+                style={[
+                  styles.chip,
+                  styles.categoryChip,
+                  {
+                    backgroundColor: theme.accentTint,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.chipText, { color: theme.accent, maxWidth: 180 }]}>
+                  Category: {activeCategory}
+                </Text>
+                <X size={12} color={theme.accent} weight="bold" />
+              </PressableScale>
+            ) : null}
             {FILTERS.map((f) => {
               const selected = activeFilter === f.id;
               return (
@@ -103,8 +263,9 @@ export default function LedgerScreen() {
                   key={f.id}
                   hitSlop={6}
                   onPress={() => {
-                    Haptics.selectionAsync();
+                    if (hapticsEnabled) Haptics.selectionAsync();
                     setActiveFilter(f.id);
+                    router.setParams({ filter: f.id === 'all' ? undefined : f.id });
                   }}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -122,23 +283,45 @@ export default function LedgerScreen() {
                 </PressableScale>
               );
             })}
-          </ScrollView>
+            </ScrollView>
+            {showChipScrollHint ? (
+              <View
+                pointerEvents="none"
+                style={[styles.chipsScrollHint, { backgroundColor: theme.bg }]}
+              >
+                <CaretRight size={14} color={theme.ink3} weight="bold" />
+              </View>
+            ) : null}
+          </View>
           <View style={styles.metaRow}>
             <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Transactions</Text>
             <View style={styles.metaRight}>
               <Text style={[styles.countText, { color: theme.ink3 }]}>{filtered.length}</Text>
               <PressableScale
-                onPress={() => {
-                  Haptics.selectionAsync();
-                  Share.share({
-                    message: buildTransactionsCsv(filtered),
-                    title: 'kharcha-export.csv',
-                  });
+                disabled={filtered.length === 0}
+                onPress={async () => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  try {
+                    await Share.share({
+                      message: buildTransactionsCsv(filtered),
+                      title: 'kharcha-export.csv',
+                    });
+                  } catch {
+                    // Ignore cancelled or failed share sheet
+                  }
                 }}
                 accessibilityLabel="Export filtered transactions as CSV"
                 accessibilityRole="button"
+                accessibilityState={{ disabled: filtered.length === 0 }}
                 hitSlop={8}
-                style={[styles.exportBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+                style={[
+                  styles.exportBtn,
+                  {
+                    backgroundColor: theme.surface1,
+                    borderColor: theme.hairline,
+                    opacity: filtered.length === 0 ? 0.4 : 1,
+                  },
+                ]}
               >
                 <Export size={14} color={theme.ink2} weight="bold" />
               </PressableScale>
@@ -148,34 +331,139 @@ export default function LedgerScreen() {
 
         <FlashList
           data={filtered}
+          extraData={selectedIds}
           keyExtractor={keyExtractor}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}
           renderItem={renderItem}
           ListEmptyComponent={
-            <View style={[styles.emptyBox, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-              <Text style={[styles.emptyText, { color: theme.ink2 }]}>
-                {transactions.length === 0 ? 'No transactions yet' : 'No matching transactions'}
-              </Text>
-              {query.length > 0 || activeFilter !== 'all' ? (
-                <PressableScale
-                  onPress={() => {
-                    Haptics.selectionAsync();
-                    setQuery('');
-                    setActiveFilter('all');
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel="Clear filters"
-                  style={[styles.clearBtn, { backgroundColor: theme.surface2, borderColor: theme.hairlineStrong }]}
-                >
-                  <Text style={[styles.clearBtnText, { color: theme.ink }]}>Clear filters</Text>
-                </PressableScale>
-              ) : null}
-            </View>
+            <ExpressiveEmptyState
+              theme={theme}
+              icon={
+                hasActiveFilters ? (
+                  <MagnifyingGlass size={32} color={theme.ink3} weight="duotone" />
+                ) : (
+                  <Receipt size={32} color={theme.ink3} weight="duotone" />
+                )
+              }
+              title={isEmptyLedger ? 'No transactions yet' : 'No matching transactions'}
+              subtitle={
+                hasActiveFilters
+                  ? 'Try adjusting your search or clearing active filters.'
+                  : isEmptyLedger
+                    ? 'Add an expense on Pulse or import SMS to see your ledger.'
+                    : undefined
+              }
+              actionLabel={
+                hasActiveFilters
+                  ? 'Clear filters'
+                  : isEmptyLedger
+                    ? 'Go to Pulse'
+                    : undefined
+              }
+              onAction={
+                hasActiveFilters
+                  ? () => {
+                      if (hapticsEnabled) Haptics.selectionAsync();
+                      setQuery('');
+                      setActiveFilter('all');
+                      setActiveCategory(null);
+                      router.setParams({ filter: undefined, category: undefined, q: undefined });
+                    }
+                  : isEmptyLedger
+                    ? () => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        router.push('/(tabs)');
+                      }
+                    : undefined
+              }
+            />
           }
         />
       </KeyboardAvoidingView>
+      {selectedIds.size > 0 ? (
+        <View
+          style={[
+            styles.batchBar,
+            {
+              bottom: Math.max(insets.bottom, 10) + 80,
+              backgroundColor: theme.surface2,
+              borderColor: theme.hairlineStrong,
+            },
+          ]}
+        >
+          <Text style={[styles.batchCount, { color: theme.ink }]}>
+            {selectedIds.size} selected
+          </Text>
+          <View style={styles.batchActions}>
+            <PressableScale
+              onPress={() => setConfirmBatchDelete(true)}
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${selectedIds.size} selected transactions`}
+              style={[styles.batchBtn, { backgroundColor: theme.spendOver }]}
+            >
+              <Text style={[styles.batchBtnText, { color: theme.spendOverInk }]}>Delete</Text>
+            </PressableScale>
+            <PressableScale
+              onPress={() => setSelectedIds(new Set())}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel selection"
+              style={[styles.batchBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline, borderWidth: 1 }]}
+            >
+              <Text style={[styles.batchBtnText, { color: theme.ink }]}>Cancel</Text>
+            </PressableScale>
+          </View>
+        </View>
+      ) : null}
       <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+      <Modal
+        visible={confirmBatchDelete && selectedIds.size > 0}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setConfirmBatchDelete(false)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setConfirmBatchDelete(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel batch delete"
+          />
+          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.modalTitle, { color: theme.ink }]}>
+              Delete transactions?
+            </Text>
+            <Text style={[Type.body, styles.modalBody, { color: theme.ink2 }]}>
+              Delete {selectedIds.size} selected transaction{selectedIds.size === 1 ? '' : 's'}? You can undo from the toast.
+            </Text>
+            <View style={styles.modalActions}>
+              <PressableScale
+                onPress={() => setConfirmBatchDelete(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Cancel delete"
+                style={styles.modalCancelBtn}
+              >
+                <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
+              </PressableScale>
+              <PressableScale
+                onPress={async () => {
+                  setConfirmBatchDelete(false);
+                  const ids = Array.from(selectedIds);
+                  await Promise.allSettled(ids.map((id) => softDeleteTx(id)));
+                  if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                  setSelectedIds(new Set());
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Confirm delete selected transactions"
+                style={[styles.modalDeleteBtn, { backgroundColor: theme.spendOver }]}
+              >
+                <Text style={[styles.modalBtnText, { color: theme.spendOverInk }]}>Delete</Text>
+              </PressableScale>
+            </View>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -184,20 +472,56 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   flex: { flex: 1 },
   header: { paddingHorizontal: Space[5], paddingTop: Space[3] },
-  searchInput: { minHeight: 46, borderRadius: Radius.md, borderWidth: 1, paddingHorizontal: 14, fontSize: 14, marginBottom: 10 },
-  chips: { gap: 8, paddingBottom: 12 },
+  screenTitle: { fontSize: 22, fontFamily: AlloFont.bold, letterSpacing: -0.4, marginBottom: 10 },
+  searchWrap: { position: 'relative', justifyContent: 'center', marginBottom: 10 },
+  searchInput: { minHeight: 46, borderRadius: Radius.md, borderWidth: 1, paddingLeft: 14, paddingRight: 40, fontSize: 14 },
+  searchClearBtn: { position: 'absolute', right: 6, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  batchBar: {
+    position: 'absolute',
+    left: Space[5],
+    right: Space[5],
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+  },
+  batchCount: { fontSize: 13, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  batchActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  batchBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radius.sm },
+  batchBtnText: { fontSize: 12, fontFamily: AlloFont.bold },
+  chipsWrap: { position: 'relative', justifyContent: 'center' },
+  chipsScroll: { marginHorizontal: -Space[5] },
+  chipsScrollHint: {
+    position: 'absolute',
+    right: -Space[5],
+    top: 0,
+    bottom: 12,
+    width: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    opacity: 0.9,
+  },
+  chips: { gap: 8, paddingHorizontal: Space[5], paddingBottom: 12 },
   chip: { minHeight: 38, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
-  chipText: { fontSize: 12, fontWeight: '600' },
+  categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  chipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  exportBtn: { width: 36, height: 36, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  countText: { fontSize: 12, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
-  firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg },
-  lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg },
-  emptyBox: { padding: 24, borderRadius: Radius.lg, borderWidth: 1, alignItems: 'center', gap: 12 },
-  emptyText: { fontSize: 13 },
-  clearBtn: { minHeight: 44, paddingHorizontal: 14, paddingVertical: 8, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
-  clearBtnText: { fontSize: 12, fontWeight: '600' },
+  firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },
+  lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg, overflow: 'hidden' },
+  modalBackdrop: { flex: 1, justifyContent: 'center', padding: Space[5] },
+  modalCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
+  modalTitle: { marginBottom: 6 },
+  modalBody: { marginBottom: 16 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 },
+  modalCancelBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  modalDeleteBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: Radius.pill, justifyContent: 'center', alignItems: 'center' },
+  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
 });

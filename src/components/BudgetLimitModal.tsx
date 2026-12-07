@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -15,16 +15,17 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { SPRING, TIMING } from '../theme/motion';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { parseRupeesToPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -39,45 +40,85 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
   const setMonthlyLimit = useKharchaStore((s) => s.setMonthlyLimit);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const [value, setValue] = useState('');
+  const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
+  const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
+  const sheetHeight = useSharedValue(400);
+
+  const clearFocusTimer = () => {
+    if (focusTimerRef.current) {
+      clearTimeout(focusTimerRef.current);
+      focusTimerRef.current = null;
+    }
+  };
+
+  const handleClose = () => {
+    if (reduced) {
+      onClose();
+      return;
+    }
+    translateY.set(
+      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+        if (done) scheduleOnRN(onClose);
+      })
+    );
+  };
 
   useEffect(() => {
-    if (!visible) return;
-    translateY.value = 0;
+    if (!visible) {
+      cancelAnimation(translateY);
+      clearFocusTimer();
+      return;
+    }
+    if (reduced) {
+      translateY.set(0);
+    } else {
+      translateY.set(sheetHeight.get());
+      translateY.set(withSpring(0, SPRING.snap));
+    }
     setValue(String(Math.round(monthlyLimitPaise / 100)));
-  }, [visible, monthlyLimitPaise, translateY]);
+    clearFocusTimer();
+    focusTimerRef.current = setTimeout(() => {
+      focusTimerRef.current = null;
+      amountInputRef.current?.focus();
+    }, 180);
+    return () => clearFocusTimer();
+  }, [visible, monthlyLimitPaise, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = 400;
-          runOnJS(onClose)();
+          translateY.set(sheetHeight.get());
+          scheduleOnRN(onClose);
         } else {
-          translateY.value = withTiming(400, { duration: 160 }, (done) => {
-            if (done) runOnJS(onClose)();
-          });
+          translateY.set(
+            withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+              if (done) scheduleOnRN(onClose);
+            })
+          );
         }
       } else if (reduced) {
-        translateY.value = 0;
+        translateY.set(0);
       } else {
-        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+        translateY.set(withSpring(0, SPRING.snap));
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
 
   const parsedPaise = parseRupeesToPaise(value);
@@ -86,8 +127,10 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
   const handleSave = () => {
     if (!canSave || !parsedPaise) return;
     setMonthlyLimit(parsedPaise);
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-    onClose();
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+    handleClose();
   };
 
   return (
@@ -95,19 +138,25 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
       visible={visible}
       transparent
       statusBarTranslucent={true}
-      animationType={reduced ? 'none' : 'slide'}
-      onRequestClose={onClose}
+      animationType="none"
+      onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.backdropWrap}
         >
           <Pressable
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-            onPress={onClose}
+            onPress={handleClose}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
           />
           <Animated.View
+            accessibilityViewIsModal
+            onLayout={(e) => {
+              sheetHeight.set(e.nativeEvent.layout.height);
+            }}
             style={[
               styles.sheet,
               {
@@ -127,7 +176,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
                     Monthly Budget
                   </Text>
                   <PressableScale
-                    onPress={onClose}
+                    onPress={handleClose}
                     accessibilityRole="button"
                     accessibilityLabel="Close budget editor"
                     style={[styles.closeBtn, { backgroundColor: theme.surface3 }]}
@@ -144,18 +193,24 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
             >
               <Text style={[styles.label, { color: theme.ink2 }]}>Monthly limit (₹)</Text>
               <TextInput
+                ref={amountInputRef}
                 value={value}
                 onChangeText={setValue}
                 placeholder="30000"
                 placeholderTextColor={theme.ink3}
                 keyboardType="decimal-pad"
-                autoFocus
+                maxLength={10}
                 accessibilityLabel="Monthly budget limit"
                 style={[
                   styles.amountInput,
                   { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
                 ]}
               />
+              {value.trim().length > 0 && !canSave ? (
+                <Text accessibilityLiveRegion="polite" style={[styles.hintText, { color: theme.warn }]}>
+                  {parsedPaise === null ? 'Enter a valid amount' : 'Minimum monthly budget is ₹100'}
+                </Text>
+              ) : null}
 
               <View style={styles.presets}>
                 {PRESETS.map((rupees) => {
@@ -165,7 +220,9 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
                     <PressableScale
                       key={rupees}
                       onPress={() => {
-                        Haptics.selectionAsync();
+                        if (hapticsEnabled && Platform.OS !== 'web') {
+                          void Haptics.selectionAsync().catch(() => {});
+                        }
                         setValue(String(rupees));
                       }}
                       accessibilityRole="button"
@@ -192,13 +249,14 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
                 onPress={handleSave}
                 accessibilityRole="button"
                 accessibilityLabel="Save monthly budget"
+                accessibilityHint={!canSave ? 'Enter at least 100 rupees to save' : undefined}
                 accessibilityState={{ disabled: !canSave }}
                 style={[
                   styles.saveBtn,
                   { backgroundColor: canSave ? theme.accent : theme.surface3 },
                 ]}
               >
-                <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink3 }]}>
+                <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
                   Save Budget
                 </Text>
               </PressableScale>
@@ -240,15 +298,15 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   label: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     marginBottom: 6,
   },
   amountInput: {
@@ -257,9 +315,15 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingHorizontal: 14,
     fontSize: 22,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
     fontVariant: ['tabular-nums'],
     marginBottom: 14,
+  },
+  hintText: {
+    fontSize: 12,
+    fontFamily: AlloFont.medium,
+    marginTop: -8,
+    marginBottom: 12,
   },
   presets: {
     flexDirection: 'row',
@@ -268,7 +332,7 @@ const styles = StyleSheet.create({
     marginBottom: 18,
   },
   chip: {
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: 12,
     borderRadius: Radius.pill,
     borderWidth: 1,
@@ -276,7 +340,7 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     fontVariant: ['tabular-nums'],
   },
   saveBtn: {
@@ -288,6 +352,6 @@ const styles = StyleSheet.create({
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
   },
 });

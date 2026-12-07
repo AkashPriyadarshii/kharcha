@@ -1,6 +1,7 @@
 package expo.modules.kharchaengine
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
@@ -10,6 +11,7 @@ import androidx.core.content.ContextCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import uniffi.kharcha_core.BalanceInput
+import uniffi.kharcha_core.Cadence
 import uniffi.kharcha_core.RecurringInput
 import uniffi.kharcha_core.detectRecurringSubscriptions
 import uniffi.kharcha_core.simplifyDebts
@@ -31,7 +33,13 @@ class KharchaEngineModule : Module() {
             val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            ctx.startActivity(intent)
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                try {
+                    ctx.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    // Ignore if no settings activity handles this intent
+                }
+            }
             null
         }
 
@@ -40,29 +48,39 @@ class KharchaEngineModule : Module() {
             KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs)?.toMap()
         }
 
+        Function("getRecentUnrecognized") {
+            KharchaCapturePipeline.getRecentUnrecognized().map { it.toMap() }
+        }
+
+        Function("clearUnrecognized") {
+            KharchaCapturePipeline.clearUnrecognized()
+        }
+
         AsyncFunction("drainSmsInbox") { sinceMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction 0
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
                 return@AsyncFunction 0
             }
             var inserted = 0
-            var processed = 0
-            ctx.contentResolver.query(
-                Telephony.Sms.Inbox.CONTENT_URI,
-                arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
-                "${Telephony.Sms.DATE} >= ?",
-                arrayOf(sinceMs.toString()),
-                "${Telephony.Sms.DATE} ASC"
-            )?.use { c ->
-                while (processed < 500 && c.moveToNext()) {
-                    processed += 1
-                    val sender = c.getString(0) ?: ""
-                    val body = c.getString(1) ?: ""
-                    val dateMs = c.getLong(2)
-                    if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs) != null) {
-                        inserted += 1
+            try {
+                ctx.contentResolver.query(
+                    Telephony.Sms.Inbox.CONTENT_URI,
+                    arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
+                    "${Telephony.Sms.DATE} >= ?",
+                    arrayOf(sinceMs.toString()),
+                    "${Telephony.Sms.DATE} DESC"
+                )?.use { c ->
+                    while (c.moveToNext()) {
+                        val sender = c.getString(0) ?: ""
+                        val body = c.getString(1) ?: ""
+                        val dateMs = c.getLong(2)
+                        if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs, isRealtime = false) != null) {
+                            inserted += 1
+                        }
                     }
                 }
+            } catch (_: SecurityException) {
+                return@AsyncFunction 0
             }
             inserted
         }
@@ -72,9 +90,15 @@ class KharchaEngineModule : Module() {
             KharchaDb.getInstance(ctx).getAllLive().map { it.toMap() }
         }
 
-        AsyncFunction("updateTransaction") { id: Long, merchant: String, category: String, note: String? ->
+        AsyncFunction("updateTransaction") { id: Long, merchant: String, category: String, note: String?, isIncome: Boolean? ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaDb.getInstance(ctx).updateTransaction(id, merchant, category, note)
+            KharchaDb.getInstance(ctx).updateTransaction(id, merchant, category, note, isIncome)
+            null
+        }
+
+        AsyncFunction("wipeAllTransactions") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            KharchaDb.getInstance(ctx).wipeAllTransactions()
             null
         }
 
@@ -104,8 +128,9 @@ class KharchaEngineModule : Module() {
                     ?: throw IllegalArgumentException("Missing or invalid timestampMs")
                 val sender = (raw["sender"] as? String) ?: "IMPORT"
                 val contentHash = (raw["contentHash"] as? String) ?: "0"
+                val explicitId = (raw["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: 0L
                 StoredTransaction(
-                    id = 0L,
+                    id = explicitId,
                     amountPaise = amountPaise,
                     merchant = merchant,
                     category = category,
@@ -127,21 +152,22 @@ class KharchaEngineModule : Module() {
             null
         }
 
-        AsyncFunction("addManualTransaction") { amountPaise: Long, merchant: String, category: String ->
+        AsyncFunction("addManualTransaction") { amountPaise: Long, merchant: String, category: String, isIncome: Boolean, note: String? ->
             val ctx = appContext.reactContext ?: throw IllegalStateException("No context")
+            val trimmedNote = note?.trim()?.takeIf { it.isNotEmpty() }
             val row = StoredTransaction(
                 id = 0L,
                 amountPaise = amountPaise,
                 merchant = merchant,
                 category = category,
-                isIncome = false,
+                isIncome = isIncome,
                 upiRef = null,
                 balancePaise = null,
                 accountMask = null,
                 bankName = null,
                 needsReview = false,
                 paymentMethod = "CASH",
-                note = null,
+                note = trimmedNote,
                 sender = "MANUAL",
                 timestampMs = System.currentTimeMillis(),
                 contentHash = "0",
@@ -149,6 +175,43 @@ class KharchaEngineModule : Module() {
             )
             val id = KharchaDb.getInstance(ctx).insertTransaction(row)
             row.copy(id = id).toMap()
+        }
+
+        AsyncFunction("addManualBatch") { items: List<Map<String, Any?>> ->
+            val ctx = appContext.reactContext ?: throw IllegalStateException("No context")
+            if (items.isEmpty()) return@AsyncFunction emptyList<Map<String, Any?>>()
+            val baseNow = System.currentTimeMillis()
+            val rows = items.mapIndexed { idx, raw ->
+                val amountPaise = (raw["amountPaise"] as? Number)?.toLong() ?: 0L
+                val merchant = raw["merchant"] as? String ?: ""
+                val category = raw["category"] as? String ?: "Other"
+                val isIncome = raw["isIncome"] as? Boolean ?: false
+                val trimmedNote = (raw["note"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val timestampMs = (raw["timestampMs"] as? Number)?.toLong()?.takeIf { it > 0L } ?: (baseNow + idx)
+                val paymentMethod = (raw["paymentMethod"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "CASH"
+                val upiRef = (raw["upiRef"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val sender = (raw["sender"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "MANUAL"
+                StoredTransaction(
+                    id = 0L,
+                    amountPaise = amountPaise,
+                    merchant = merchant,
+                    category = category,
+                    isIncome = isIncome,
+                    upiRef = upiRef,
+                    balancePaise = null,
+                    accountMask = null,
+                    bankName = null,
+                    needsReview = false,
+                    paymentMethod = paymentMethod,
+                    note = trimmedNote,
+                    sender = sender,
+                    timestampMs = timestampMs,
+                    contentHash = "0",
+                    isDeleted = false
+                )
+            }
+            val ids = KharchaDb.getInstance(ctx).insertTransactionsBatch(rows)
+            rows.mapIndexed { idx, row -> row.copy(id = ids[idx]).toMap() }
         }
 
         Function("splitBill") { totalPaise: Long, count: Long ->
@@ -182,10 +245,15 @@ class KharchaEngineModule : Module() {
                 .filter { !it.isIncome }
                 .map { RecurringInput(it.merchant, it.amountPaise, it.timestampMs) }
             detectRecurringSubscriptions(inputs).map {
+                val cadenceLabel = when (it.cadence) {
+                    Cadence.WEEKLY -> "Weekly"
+                    Cadence.MONTHLY -> "Monthly"
+                    Cadence.YEARLY -> "Yearly"
+                }
                 mapOf(
                     "merchant" to it.merchant,
                     "amountPaise" to it.amountPaise,
-                    "cadence" to it.cadence.name,
+                    "cadence" to cadenceLabel,
                     "occurrences" to it.occurrences.toInt(),
                     "lastTimestampMs" to it.lastTimestampMs,
                     "nextExpectedMs" to it.nextExpectedMs

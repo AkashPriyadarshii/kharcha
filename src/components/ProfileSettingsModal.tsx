@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import {
   Alert,
+  AppState,
   KeyboardAvoidingView,
   Modal,
+  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -18,37 +20,44 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import {
   ArrowCounterClockwise,
   Bell,
   CaretRight,
+  ChatText,
+  DownloadSimple,
   Export,
   Eye,
   EyeSlash,
   Lock,
   MagnifyingGlass,
   Moon,
+  ShieldCheck,
   Sun,
   Trash,
+  Vibrate,
   Wallet,
   X,
 } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
+import { UnrecognizedSmsModal } from './UnrecognizedSmsModal';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { SPRING, TIMING } from '../theme/motion';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import {
   canUseBiometrics,
   disableBiometricLock,
   enableBiometricLock,
 } from '../utils/biometric';
 import { buildTransactionsCsv } from '../utils/csv';
+import { parseTransactionsCsv } from '../utils/csvImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -72,6 +81,8 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const drainSms = useKharchaStore((s) => s.drainSms);
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
   const restoreFromJson = useKharchaStore((s) => s.restoreFromJson);
+  const addManual = useKharchaStore((s) => s.addManual);
+  const addManualBatch = useKharchaStore((s) => s.addManualBatch);
   const wipeAllData = useKharchaStore((s) => s.wipeAllData);
 
   const theme = Palette[themeMode];
@@ -86,19 +97,103 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const [restoreText, setRestoreText] = useState('');
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [restoring, setRestoring] = useState(false);
+  const [biometricBusy, setBiometricBusy] = useState(false);
+  const [showCsvImport, setShowCsvImport] = useState(false);
+  const [csvText, setCsvText] = useState('');
+  const [csvStatus, setCsvStatus] = useState<string | null>(null);
+  const [csvError, setCsvError] = useState<string | null>(null);
+  const [csvBusy, setCsvBusy] = useState(false);
+
+  const csvPreview = React.useMemo(
+    () => (showCsvImport && csvText.trim().length > 0 ? parseTransactionsCsv(csvText) : { rows: [], errors: [] }),
+    [showCsvImport, csvText]
+  );
+
+  const handleImportCsv = async () => {
+    if (csvBusy || csvPreview.rows.length === 0) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setCsvBusy(true);
+    setCsvStatus(null);
+    setCsvError(null);
+    try {
+      if (typeof addManualBatch === 'function') {
+        await addManualBatch(
+          csvPreview.rows.map((row) => ({
+            amountPaise: row.amountPaise,
+            merchant: row.merchant,
+            category: row.category,
+            note: row.note,
+            isIncome: row.isIncome,
+            timestampMs: row.timestampMs,
+            paymentMethod: row.paymentMethod,
+            upiRef: row.upiRef,
+            sender: 'CSV_IMPORT',
+          }))
+        );
+      } else {
+        await Promise.all(
+          csvPreview.rows.map((row) =>
+            addManual(row.amountPaise, row.merchant, row.category, row.note, {
+              isIncome: row.isIncome,
+            })
+          )
+        );
+      }
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const skipped = csvPreview.errors.length;
+      setCsvStatus(
+        skipped > 0
+          ? `Imported ${csvPreview.rows.length} transactions (${skipped} skipped).`
+          : `Imported ${csvPreview.rows.length} transactions.`
+      );
+      setCsvText('');
+    } catch (err) {
+      setCsvError(err instanceof Error ? err.message : 'Failed to import CSV.');
+    } finally {
+      setCsvBusy(false);
+    }
+  };
   const [confirmWipe, setConfirmWipe] = useState(false);
+  const [wipeInput, setWipeInput] = useState('');
+  const [wiping, setWiping] = useState(false);
+  const [confirmSmsDisclosure, setConfirmSmsDisclosure] = useState(false);
+  const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
+  const [showUnrecognizedSms, setShowUnrecognizedSms] = useState(false);
   const translateY = useSharedValue(0);
+  const sheetHeight = useSharedValue(400);
 
   useEffect(() => {
-    if (!visible) return;
-    translateY.value = 0;
+    if (!visible) {
+      cancelAnimation(translateY);
+      return;
+    }
+    translateY.set(0);
     setListenerActive(KharchaEngine.isNotificationListenerEnabled());
     setScanResult(null);
     setShowRestore(false);
     setRestoreText('');
     setRestoreStatus(null);
     setRestoreError(null);
+    setRestoring(false);
+    setBiometricBusy(false);
+    setShowCsvImport(false);
+    setCsvText('');
+    setCsvStatus(null);
+    setCsvError(null);
+    setCsvBusy(false);
     setConfirmWipe(false);
+    setWipeInput('');
+    setWiping(false);
+    setConfirmSmsDisclosure(false);
+    setShowPrivacyPolicy(false);
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+      }
+    });
+
+    return () => sub.remove();
   }, [visible, translateY]);
 
   const panGesture = Gesture.Pan()
@@ -106,108 +201,171 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = 400;
-          runOnJS(onClose)();
+          translateY.set(sheetHeight.get());
+          scheduleOnRN(onClose);
         } else {
-          translateY.value = withTiming(400, { duration: 160 }, (done) => {
-            if (done) runOnJS(onClose)();
-          });
+          translateY.set(
+            withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+              if (done) scheduleOnRN(onClose);
+            })
+          );
         }
       } else if (reduced) {
-        translateY.value = 0;
+        translateY.set(0);
       } else {
-        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+        translateY.set(withSpring(0, SPRING.snap));
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
 
-  const handleScanSms = async () => {
+  const runSmsScan = async () => {
     if (scanning) return;
-    Haptics.selectionAsync();
+    if (hapticsEnabled) Haptics.selectionAsync();
     setScanning(true);
     setScanResult(null);
     try {
       const count = await drainSms();
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      if (count === 0 && Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        if (!granted) {
+          if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+          setScanResult('Permission denied');
+          return;
+        }
+      }
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setScanResult(count > 0 ? `Imported ${count} new` : 'Up to date');
+    } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      Alert.alert('SMS Scan Failed', err instanceof Error ? err.message : 'Could not scan SMS inbox.');
     } finally {
       setScanning(false);
     }
   };
 
+  const handleScanSms = async () => {
+    if (scanning) return;
+    if (Platform.OS === 'android') {
+      const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+      if (!granted) {
+        if (hapticsEnabled) Haptics.selectionAsync();
+        setConfirmSmsDisclosure(true);
+        return;
+      }
+    }
+    await runSmsScan();
+  };
+
   const handleExportCsv = async () => {
-    Haptics.selectionAsync();
-    const csv = buildTransactionsCsv(transactions);
-    await Share.share({
-      message: csv,
-      title: 'kharcha-export.csv',
-    });
+    if (hapticsEnabled) Haptics.selectionAsync();
+    try {
+      const csv = buildTransactionsCsv(transactions);
+      await Share.share({
+        message: csv,
+        title: 'kharcha-export.csv',
+      });
+    } catch (err) {
+      Alert.alert('Export Failed', err instanceof Error ? err.message : 'Could not export CSV.');
+    }
   };
 
   const handleBackupJson = async () => {
-    Haptics.selectionAsync();
-    const json = exportJsonBackup();
-    await Share.share({
-      message: json,
-      title: 'kharcha-backup.json',
-    });
+    if (hapticsEnabled) Haptics.selectionAsync();
+    try {
+      const json = exportJsonBackup();
+      await Share.share({
+        message: json,
+        title: 'kharcha-backup.json',
+      });
+    } catch (err) {
+      Alert.alert('Backup Failed', err instanceof Error ? err.message : 'Could not export JSON backup.');
+    }
   };
 
-  const handleRestoreJson = () => {
-    Haptics.selectionAsync();
+  const handleRestoreJson = async () => {
+    if (restoring || restoreText.trim().length === 0) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setRestoring(true);
     setRestoreStatus(null);
     setRestoreError(null);
     try {
-      const count = restoreFromJson(restoreText);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      const count = await restoreFromJson(restoreText);
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setRestoreStatus(`Restored ${count} transactions`);
       setRestoreText('');
     } catch (err) {
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setRestoreError(err instanceof Error ? err.message : 'Invalid JSON');
+    } finally {
+      setRestoring(false);
     }
   };
 
-  const handleWipeData = async () => {
-    if (!confirmWipe) {
-      Haptics.selectionAsync();
-      setConfirmWipe(true);
-      return;
-    }
-    Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-    await wipeAllData();
+  const handleOpenWipeDialog = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setWipeInput('');
+    setConfirmWipe(true);
+  };
+
+  const handleCancelWipe = () => {
+    if (wiping) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmWipe(false);
-    onClose();
+    setWipeInput('');
+  };
+
+  const handleConfirmWipe = async () => {
+    if (wipeInput !== 'DELETE' || wiping) return;
+    setWiping(true);
+    try {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      await wipeAllData();
+      setConfirmWipe(false);
+      setWipeInput('');
+      onClose();
+    } catch (err) {
+      Alert.alert('Wipe Failed', err instanceof Error ? err.message : 'Could not wipe local data.');
+    } finally {
+      setWiping(false);
+    }
   };
 
   const handleToggleBiometric = async (next: boolean) => {
-    Haptics.selectionAsync();
-    if (next) {
-      const available = await canUseBiometrics();
-      if (!available) {
-        Alert.alert(
-          'Biometrics Unavailable',
-          'Biometric hardware is unavailable or no biometrics are enrolled on this device.'
-        );
-        return;
+    if (biometricBusy) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setBiometricBusy(true);
+    try {
+      if (next) {
+        const available = await canUseBiometrics();
+        if (!available) {
+          Alert.alert(
+            'Biometrics Unavailable',
+            'Biometric hardware is unavailable or no biometrics are enrolled on this device.'
+          );
+          return;
+        }
+        const res = await enableBiometricLock();
+        if (res.ok) {
+          setBiometricEnabled(true);
+        }
+      } else {
+        await disableBiometricLock();
+        setBiometricEnabled(false);
       }
-      const res = await enableBiometricLock();
-      if (res.ok) {
-        setBiometricEnabled(true);
-      }
-    } else {
-      await disableBiometricLock();
-      setBiometricEnabled(false);
+    } finally {
+      setBiometricBusy(false);
     }
   };
+
+  const hasInnerDialog = confirmSmsDisclosure || showPrivacyPolicy || confirmWipe;
 
   return (
     <Modal
@@ -219,21 +377,31 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.backdropWrap}
         >
           <Pressable
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
             onPress={onClose}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss settings"
+            accessibilityElementsHidden={hasInnerDialog}
+            importantForAccessibility={hasInnerDialog ? 'no-hide-descendants' : 'auto'}
           />
           <Animated.View
+            accessibilityViewIsModal={!hasInnerDialog}
+            accessibilityElementsHidden={hasInnerDialog}
+            importantForAccessibility={hasInnerDialog ? 'no-hide-descendants' : 'auto'}
+            onLayout={(e) => {
+              sheetHeight.set(e.nativeEvent.layout.height);
+            }}
             style={[
               styles.sheet,
               {
                 backgroundColor: theme.surface2,
                 borderColor: theme.hairlineStrong,
                 borderTopColor: theme.specularTop,
-                paddingBottom: Math.max(insets.bottom, 16) + Space[4],
+                paddingBottom: insets.bottom,
               },
               sheetAnimStyle,
             ]}
@@ -250,6 +418,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   </Text>
                   <PressableScale
                     onPress={onClose}
+                    hitSlop={8}
                     accessibilityLabel="Close settings"
                     accessibilityRole="button"
                     style={[styles.closeBtn, { backgroundColor: theme.surface3 }]}
@@ -262,8 +431,11 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
 
             <ScrollView
               keyboardShouldPersistTaps="handled"
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.scrollContent}
+              showsVerticalScrollIndicator={true}
+              contentContainerStyle={[
+                styles.scrollContent,
+                { paddingBottom: Space[5] },
+              ]}
             >
               <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
                 ON-DEVICE CAPTURE
@@ -271,7 +443,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
               <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
                 <PressableScale
                   onPress={() => {
-                    Haptics.selectionAsync();
+                    if (hapticsEnabled) Haptics.selectionAsync();
                     KharchaEngine.openNotificationListenerSettings();
                   }}
                   accessibilityRole="button"
@@ -302,7 +474,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   disabled={scanning}
                   accessibilityRole="button"
                   accessibilityLabel="Scan 30d SMS"
-                  accessibilityState={{ disabled: scanning }}
+                  accessibilityState={{ disabled: scanning, busy: scanning }}
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
@@ -323,9 +495,29 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </View>
                 </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowUnrecognizedSms(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Unrecognized SMS"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <ChatText size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized SMS</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
               </View>
               <Text style={[styles.trustNote, { color: theme.ink3 }]}>
-                100% on-device · never leaves your phone
+                100% on-device · only leaves your phone if you export
               </Text>
 
               <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
@@ -334,7 +526,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
               <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
                 <PressableScale
                   onPress={() => {
-                    Haptics.selectionAsync();
+                    if (hapticsEnabled) Haptics.selectionAsync();
                     onClose();
                     onOpenBudget();
                   }}
@@ -372,7 +564,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                     <Switch
                       value={themeMode === 'dark'}
                       onValueChange={() => {
-                        Haptics.selectionAsync();
+                        if (hapticsEnabled) Haptics.selectionAsync();
                         toggleTheme();
                       }}
                       accessibilityLabel="Dark appearance"
@@ -396,7 +588,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   <Switch
                     value={stealth}
                     onValueChange={() => {
-                      Haptics.selectionAsync();
+                      if (hapticsEnabled) Haptics.selectionAsync();
                       toggleStealth();
                     }}
                     accessibilityLabel="Stealth Mode"
@@ -409,6 +601,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
 
                 <View style={styles.row}>
                   <View style={styles.rowLeft}>
+                    <Vibrate size={18} color={theme.ink2} weight="regular" />
                     <Text style={[styles.rowTitle, { color: theme.ink }]}>Haptic Feedback</Text>
                   </View>
                   <Switch
@@ -432,8 +625,10 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   </View>
                   <Switch
                     value={biometricEnabled}
+                    disabled={biometricBusy}
                     onValueChange={handleToggleBiometric}
                     accessibilityLabel="Biometric App Lock"
+                    accessibilityState={{ disabled: biometricBusy, busy: biometricBusy }}
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
                   />
@@ -486,7 +681,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
 
                 <PressableScale
                   onPress={() => {
-                    Haptics.selectionAsync();
+                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowRestore((v) => !v);
                     setRestoreStatus(null);
                     setRestoreError(null);
@@ -510,6 +705,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                       onChangeText={setRestoreText}
                       placeholder="Paste backup JSON here"
                       placeholderTextColor={theme.ink3}
+                      editable={!restoring}
                       accessibilityLabel="Backup JSON input"
                       multiline
                       style={[
@@ -542,11 +738,27 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                       </View>
                       <PressableScale
                         onPress={handleRestoreJson}
+                        disabled={restoring || restoreText.trim().length === 0}
                         accessibilityRole="button"
                         accessibilityLabel="Restore backup"
-                        style={[styles.restoreBtn, { backgroundColor: theme.accent }]}
+                        accessibilityHint={
+                          restoreText.trim().length === 0 && !restoring
+                            ? 'Paste backup JSON to enable restore'
+                            : undefined
+                        }
+                        accessibilityState={{
+                          disabled: restoring || restoreText.trim().length === 0,
+                          busy: restoring,
+                        }}
+                        style={[
+                          styles.restoreBtn,
+                          { backgroundColor: theme.accent },
+                          (restoring || restoreText.trim().length === 0) && { opacity: 0.45 },
+                        ]}
                       >
-                        <Text style={[styles.restoreBtnText, { color: theme.accentInk }]}>Restore</Text>
+                        <Text style={[styles.restoreBtnText, { color: theme.accentInk }]}>
+                          {restoring ? 'Restoring…' : 'Restore'}
+                        </Text>
                       </PressableScale>
                     </View>
                   </View>
@@ -555,15 +767,125 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
                 <PressableScale
-                  onPress={handleWipeData}
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowCsvImport((v) => !v);
+                    setCsvStatus(null);
+                    setCsvError(null);
+                  }}
                   accessibilityRole="button"
-                  accessibilityLabel={confirmWipe ? 'Tap again to wipe all data' : 'Wipe Local Data'}
+                  accessibilityLabel="Import CSV"
+                  accessibilityState={{ expanded: showCsvImport }}
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <DownloadSimple size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Import CSV</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
+                </PressableScale>
+
+                {showCsvImport && (
+                  <View style={[styles.restoreBox, { borderTopColor: theme.hairline }]}>
+                    <TextInput
+                      value={csvText}
+                      onChangeText={setCsvText}
+                      placeholder="Paste CSV (merchant, category, amount_inr)"
+                      placeholderTextColor={theme.ink3}
+                      accessibilityLabel="CSV import input"
+                      multiline
+                      style={[
+                        styles.restoreInput,
+                        {
+                          color: theme.ink,
+                          backgroundColor: theme.surface2,
+                          borderColor: theme.hairline,
+                        },
+                      ]}
+                    />
+                    <View style={styles.restoreFooter}>
+                      <View style={styles.restoreFeedback}>
+                        {csvText.trim().length > 0 && (
+                          <Text style={[styles.statusText, { color: theme.ink2 }]}>
+                            {csvPreview.rows.length} valid row{csvPreview.rows.length === 1 ? '' : 's'}
+                            {csvPreview.errors.length > 0 ? ` · ${csvPreview.errors.length} error(s)` : ''}
+                          </Text>
+                        )}
+                        {csvStatus && (
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            style={[styles.statusText, { color: theme.accent }]}
+                          >
+                            {csvStatus}
+                          </Text>
+                        )}
+                        {csvError && (
+                          <Text
+                            accessibilityLiveRegion="polite"
+                            style={[styles.statusText, { color: theme.spendOver }]}
+                          >
+                            {csvError}
+                          </Text>
+                        )}
+                      </View>
+                      <PressableScale
+                        onPress={handleImportCsv}
+                        disabled={csvBusy || csvPreview.rows.length === 0}
+                        accessibilityRole="button"
+                        accessibilityLabel="Import CSV rows"
+                        accessibilityHint={
+                          csvPreview.rows.length === 0 && !csvBusy
+                            ? 'Paste valid CSV rows to enable import'
+                            : undefined
+                        }
+                        accessibilityState={{
+                          disabled: csvBusy || csvPreview.rows.length === 0,
+                          busy: csvBusy,
+                        }}
+                        style={[
+                          styles.restoreBtn,
+                          { backgroundColor: theme.accent },
+                          (csvBusy || csvPreview.rows.length === 0) && { opacity: 0.45 },
+                        ]}
+                      >
+                        <Text style={[styles.restoreBtnText, { color: theme.accentInk }]}>
+                          {csvBusy ? 'Importing…' : 'Import'}
+                        </Text>
+                      </PressableScale>
+                    </View>
+                  </View>
+                )}
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowPrivacyPolicy(true);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Privacy and Data Policy"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <ShieldCheck size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Privacy &amp; Data Policy</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={handleOpenWipeDialog}
+                  accessibilityRole="button"
+                  accessibilityLabel="Wipe Local Data"
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
                     <Trash size={18} color={theme.spendOver} weight="regular" />
                     <Text style={[styles.rowTitle, { color: theme.spendOver }]}>
-                      {confirmWipe ? 'Tap again to wipe all data' : 'Wipe Local Data'}
+                      Wipe Local Data
                     </Text>
                   </View>
                   <CaretRight size={15} color={theme.spendOver} weight="bold" />
@@ -571,6 +893,235 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
               </View>
             </ScrollView>
           </Animated.View>
+
+          {confirmSmsDisclosure && (
+            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
+              <Pressable
+                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                onPress={() => setConfirmSmsDisclosure(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss SMS disclosure"
+              />
+              <View
+                style={[
+                  styles.wipeDialogCard,
+                  {
+                    backgroundColor: theme.surface2,
+                    borderColor: theme.hairlineStrong,
+                    borderTopColor: theme.specularTop,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
+                >
+                  SMS Access Disclosure
+                </Text>
+                <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
+                  Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to scan
+                  your last 30 days of bank &amp; UPI transaction alerts locally on your device.
+                  Personal messages and OTPs are ignored, and no SMS data is ever uploaded or shared.
+                </Text>
+                <View style={styles.wipeActions}>
+                  <PressableScale
+                    onPress={() => {
+                      if (hapticsEnabled) Haptics.selectionAsync();
+                      setConfirmSmsDisclosure(false);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Not Now"
+                    style={[styles.wipeActionBtn, { backgroundColor: theme.surface3 }]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.ink }]}>Not Now</Text>
+                  </PressableScale>
+                  <PressableScale
+                    onPress={() => {
+                      setConfirmSmsDisclosure(false);
+                      void runSmsScan();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Allow and Scan"
+                    style={[styles.wipeActionBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>
+                      Allow &amp; Scan
+                    </Text>
+                  </PressableScale>
+                </View>
+              </View>
+            </View>
+          )}
+
+          <UnrecognizedSmsModal
+            visible={showUnrecognizedSms}
+            onClose={() => setShowUnrecognizedSms(false)}
+            theme={theme}
+          />
+
+          {showPrivacyPolicy && (
+            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
+              <Pressable
+                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                onPress={() => setShowPrivacyPolicy(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss privacy policy"
+              />
+              <View
+                style={[
+                  styles.wipeDialogCard,
+                  {
+                    backgroundColor: theme.surface2,
+                    borderColor: theme.hairlineStrong,
+                    borderTopColor: theme.specularTop,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
+                >
+                  Privacy &amp; Data Policy
+                </Text>
+                <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
+                  Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
+                  {'\n\n'}• Notifications &amp; SMS: Notification Listener and optional 30-day SMS
+                  scan only parse bank/UPI payment alerts locally. Personal messages are ignored.
+                  {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
+                  biometric lock protects a hardware-keystore token requiring OS biometric
+                  authentication.
+                  {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, and
+                  you can erase everything anytime via Wipe Local Data.
+                </Text>
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowPrivacyPolicy(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close Privacy Policy"
+                  style={[
+                    styles.wipeActionBtn,
+                    { backgroundColor: theme.accent, flex: 0, width: '100%' },
+                  ]}
+                >
+                  <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
+                </PressableScale>
+              </View>
+            </View>
+          )}
+
+          {confirmWipe && (
+            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
+              <Pressable
+                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                onPress={handleCancelWipe}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss wipe confirmation"
+              />
+              <View
+                style={[
+                  styles.wipeDialogCard,
+                  {
+                    backgroundColor: theme.surface2,
+                    borderColor: theme.hairlineStrong,
+                    borderTopColor: theme.specularTop,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
+                >
+                  Wipe Local Data?
+                </Text>
+                <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
+                  This will permanently delete all {transactions.length}{' '}
+                  {transactions.length === 1 ? 'transaction' : 'transactions'} stored on this
+                  device and reset your settings.
+                </Text>
+
+                <PressableScale
+                  onPress={handleBackupJson}
+                  disabled={wiping}
+                  accessibilityRole="button"
+                  accessibilityLabel="Export JSON first"
+                  style={[
+                    styles.wipeExportBtn,
+                    { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong },
+                  ]}
+                >
+                  <Export size={16} color={theme.ink} weight="regular" />
+                  <Text style={[styles.wipeExportBtnText, { color: theme.ink }]}>
+                    Export JSON first
+                  </Text>
+                </PressableScale>
+
+                <Text style={[styles.wipePromptLabel, { color: theme.ink3 }]}>
+                  Type DELETE to confirm
+                </Text>
+                <TextInput
+                  value={wipeInput}
+                  onChangeText={setWipeInput}
+                  placeholder="DELETE"
+                  placeholderTextColor={theme.ink3}
+                  autoCapitalize="characters"
+                  autoCorrect={false}
+                  editable={!wiping}
+                  accessibilityLabel="Type DELETE to confirm"
+                  style={[
+                    styles.wipeInput,
+                    {
+                      color: theme.ink,
+                      backgroundColor: theme.surface1,
+                      borderColor:
+                        wipeInput === 'DELETE' ? theme.spendOver : theme.hairlineStrong,
+                    },
+                  ]}
+                />
+
+                <View style={styles.wipeActions}>
+                  <PressableScale
+                    onPress={handleCancelWipe}
+                    disabled={wiping}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel"
+                    style={[
+                      styles.wipeActionBtn,
+                      { backgroundColor: theme.surface3 },
+                      wiping && { opacity: 0.45 },
+                    ]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.ink }]}>Cancel</Text>
+                  </PressableScale>
+                  <PressableScale
+                    onPress={handleConfirmWipe}
+                    disabled={wipeInput !== 'DELETE' || wiping}
+                    accessibilityRole="button"
+                    accessibilityLabel="Wipe Everything"
+                    accessibilityHint={
+                      wipeInput !== 'DELETE' && !wiping
+                        ? 'Type DELETE above to enable'
+                        : undefined
+                    }
+                    accessibilityState={{
+                      disabled: wipeInput !== 'DELETE' || wiping,
+                      busy: wiping,
+                    }}
+                    style={[
+                      styles.wipeActionBtn,
+                      { backgroundColor: theme.spendOver },
+                      (wipeInput !== 'DELETE' || wiping) && { opacity: 0.45 },
+                    ]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.spendOverInk }]}>
+                      {wiping ? 'Wiping…' : 'Wipe Everything'}
+                    </Text>
+                  </PressableScale>
+                </View>
+              </View>
+            </View>
+          )}
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
@@ -618,11 +1169,10 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     paddingHorizontal: Space[5],
-    paddingBottom: Space[4],
   },
   groupLabel: {
     fontSize: 11,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
     letterSpacing: 0.8,
     marginTop: Space[4],
     marginBottom: Space[2],
@@ -641,22 +1191,26 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   rowLeft: {
+    flex: 1,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
+    paddingRight: Space[2],
   },
   rowRight: {
+    flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
   },
   rowTitle: {
     fontSize: 15,
-    fontWeight: '500',
+    fontFamily: AlloFont.medium,
   },
   statusText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     fontVariant: ['tabular-nums'],
   },
   divider: {
@@ -700,6 +1254,74 @@ const styles = StyleSheet.create({
   },
   restoreBtnText: {
     fontSize: 13,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
+  },
+  wipeDialogWrap: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: Space[5],
+  },
+  wipeDialogCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    padding: Space[5],
+  },
+  wipeDialogTitle: {
+    fontSize: 18,
+    fontFamily: AlloFont.bold,
+    letterSpacing: -0.3,
+    marginBottom: Space[2],
+  },
+  wipeDialogBody: {
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: Space[4],
+  },
+  wipeExportBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Space[2],
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingVertical: Space[3],
+    marginBottom: Space[4],
+  },
+  wipeExportBtnText: {
+    fontSize: 14,
+    fontFamily: AlloFont.semiBold,
+  },
+  wipePromptLabel: {
+    fontSize: 12,
+    fontFamily: AlloFont.semiBold,
+    marginBottom: Space[2],
+  },
+  wipeInput: {
+    borderWidth: 1,
+    borderRadius: Radius.md,
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[3],
+    fontSize: 15,
+    fontFamily: AlloFont.bold,
+    letterSpacing: 1,
+    marginBottom: Space[4],
+  },
+  wipeActions: {
+    flexDirection: 'row',
+    gap: Space[3],
+  },
+  wipeActionBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: Radius.pill,
+    paddingVertical: Space[3],
+  },
+  wipeActionText: {
+    fontSize: 14,
+    fontFamily: AlloFont.bold,
   },
 });

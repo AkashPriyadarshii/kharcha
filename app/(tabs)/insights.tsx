@@ -1,16 +1,31 @@
-import React, { useCallback, useMemo, useState } from 'react';
-import { FlatList, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
+import { Repeat, X } from 'phosphor-react-native';
 import type { RecurringSubscription } from '../../modules/kharcha-engine';
+import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
+import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
+import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../../src/theme/tokens';
-import { formatPaise } from '../../src/utils/money';
+import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../../src/utils/money';
+import { computeCategoryBudgets, type BudgetTrafficStatus } from '../../src/utils/categoryBudgets';
 import { computeConsistencyScore } from '../../src/utils/consistency';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
+
+type PeriodFilter = '7d' | '30d' | '1y';
+const PERIOD_OPTIONS: { key: PeriodFilter; label: string; days: number }[] = [
+  { key: '7d', label: 'Week', days: 7 },
+  { key: '30d', label: 'Month', days: 30 },
+  { key: '1y', label: 'Year', days: 365 },
+];
 
 export default function InsightsScreen() {
   const insets = useSafeAreaInsets();
@@ -18,31 +33,162 @@ export default function InsightsScreen() {
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
   const recurring = useKharchaStore((s) => s.recurring);
+  const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
+  const setCategoryLimit = useKharchaStore((s) => s.setCategoryLimit);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [period, setPeriod] = useState<PeriodFilter>('30d');
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
+  const [editingCategory, setEditingCategory] = useState<string | null>(null);
+  const [limitInput, setLimitInput] = useState('');
+  const [limitError, setLimitError] = useState<string | null>(null);
+  const [dismissedRecurringKeys, setDismissedRecurringKeys] = useState<Set<string>>(() => new Set());
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
-  const { categories, grandTotal } = useMemo(() => {
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(DISMISSED_RECURRING_STORAGE_KEY)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return;
+        const loaded = parsed.filter((k): k is string => typeof k === 'string');
+        if (loaded.length === 0) return;
+        setDismissedRecurringKeys((prev) => new Set([...prev, ...loaded]));
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const visibleRecurring = useMemo(
+    () =>
+      recurring.filter(
+        (sub) => !dismissedRecurringKeys.has(`${sub.merchant}-${sub.amountPaise}-${sub.cadence}`)
+      ),
+    [recurring, dismissedRecurringKeys]
+  );
+
+  const dismissRecurring = useCallback((key: string) => {
+    Haptics.selectionAsync().catch(() => {});
+    setDismissedRecurringKeys((prev) => {
+      const next = new Set(prev);
+      next.add(key);
+      AsyncStorage.setItem(DISMISSED_RECURRING_STORAGE_KEY, JSON.stringify([...next])).catch(() => {});
+      return next;
+    });
+  }, []);
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setNowMs(Date.now());
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
+  const { categories, displayCategories, grandTotal } = useMemo(() => {
+    const days = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
+    const cutoffMs = nowMs - days * 86_400_000;
     const totals = new Map<string, number>();
     let grand = 0;
     for (const t of transactions) {
-      if (t.isIncome || t.category === 'Transfer') continue;
+      if (t.isIncome || t.category === 'Transfer' || t.timestampMs < cutoffMs) continue;
       totals.set(t.category, (totals.get(t.category) ?? 0) + t.amountPaise);
       grand += t.amountPaise;
     }
     const sorted = [...totals.entries()].sort((a, b) => b[1] - a[1]);
-    return { categories: sorted, grandTotal: grand };
-  }, [transactions]);
+    const display =
+      sorted.length > 4
+        ? [
+            ...sorted.slice(0, 4),
+            ['Other', sorted.slice(4).reduce((sum, [, amt]) => sum + amt, 0)] as [string, number],
+          ]
+        : sorted;
+    return { categories: sorted, displayCategories: display, grandTotal: grand };
+  }, [transactions, period, nowMs]);
 
   const consistency = useMemo(
     () => computeConsistencyScore(transactions, 14),
     [transactions],
   );
 
+  const monthlySpendByCategoryPaise = useMemo(() => {
+    const now = new Date(nowMs);
+    const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const map: Record<string, number> = {};
+    for (const t of transactions) {
+      if (t.isDeleted || t.isIncome || t.category === 'Transfer' || t.timestampMs < monthStartMs) continue;
+      map[t.category] = (map[t.category] ?? 0) + t.amountPaise;
+    }
+    return map;
+  }, [transactions, nowMs]);
+
+  const categoryBudgets = useMemo(
+    () => computeCategoryBudgets(monthlySpendByCategoryPaise, categoryLimitsPaise),
+    [monthlySpendByCategoryPaise, categoryLimitsPaise],
+  );
+
+  const unbudgetedCategories = useMemo(
+    () => CATEGORIES.filter((c) => !(categoryLimitsPaise[c] > 0)),
+    [categoryLimitsPaise],
+  );
+
+  const openBudgetModal = useCallback(
+    (category: string) => {
+      Haptics.selectionAsync().catch(() => {});
+      const existing = categoryLimitsPaise[category];
+      setLimitInput(existing ? String(Math.round(existing / 100)) : '');
+      setLimitError(null);
+      setEditingCategory(category);
+    },
+    [categoryLimitsPaise],
+  );
+
+  const closeBudgetModal = useCallback(() => {
+    setEditingCategory(null);
+    setLimitError(null);
+  }, []);
+
+  const saveBudgetLimit = useCallback(() => {
+    if (!editingCategory) return;
+    const trimmed = limitInput.trim();
+    if (trimmed === '') {
+      setCategoryLimit(editingCategory, null);
+      closeBudgetModal();
+      return;
+    }
+    const paise = parseRupeesToPaise(trimmed);
+    if (paise === null) {
+      setLimitError('Enter a valid amount in ₹.');
+      return;
+    }
+    if (paise === 0) {
+      setCategoryLimit(editingCategory, null);
+      closeBudgetModal();
+      return;
+    }
+    setCategoryLimit(editingCategory, paise);
+    closeBudgetModal();
+  }, [editingCategory, limitInput, setCategoryLimit, closeBudgetModal]);
+
+  const statusColor = useCallback(
+    (status: BudgetTrafficStatus) => {
+      if (status === 'over') return theme.spendOver;
+      if (status === 'warn') return theme.warn;
+      return theme.accent;
+    },
+    [theme.accent, theme.spendOver, theme.warn],
+  );
+
   const header = useMemo(() => {
-    const radius = 36;
+    const radius = 42;
     const circ = 2 * Math.PI * radius;
+    const activePeriodLabel = PERIOD_OPTIONS.find((p) => p.key === period)?.label ?? 'Month';
     let offset = 0;
 
     return (
@@ -54,73 +200,211 @@ export default function InsightsScreen() {
               {stealth ? '••••' : formatPaise(grandTotal)}
             </Text>
           </View>
-          <View style={styles.ringRow}>
-            <Svg width={92} height={92} viewBox="0 0 100 100" accessibilityLabel="Spend breakdown chart">
-              <Circle cx={50} cy={50} r={radius} fill="none" stroke={theme.surface2} strokeWidth={10} />
-              {(categories.length > 4
-                ? [...categories.slice(0, 4), ['Other', categories.slice(4).reduce((sum, [, amt]) => sum + amt, 0)] as [string, number]]
-                : categories
-              ).map(([cat, amt], idx) => {
-                const frac = grandTotal > 0 ? amt / grandTotal : 0;
-                const dash = frac * circ;
-                const currentOffset = offset;
-                offset += dash;
-                return (
-                  <Circle
-                    key={cat}
-                    cx={50}
-                    cy={50}
-                    r={radius}
-                    fill="none"
-                    stroke={theme.ringColors[idx % theme.ringColors.length]}
-                    strokeWidth={10}
-                    strokeDasharray={`${dash} ${circ - dash}`}
-                    strokeDashoffset={-currentOffset}
-                    rotation={-90}
-                    origin="50, 50"
-                  />
-                );
-              })}
-            </Svg>
-            <View style={styles.legend}>
-              {categories.length === 0 ? (
-                <Text style={[styles.emptyLegend, { color: theme.ink2 }]}>No expenses logged yet.</Text>
-              ) : (
-                <>
-                  {categories.slice(0, 4).map(([cat, amt], idx) => {
-                    const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
+          <View accessibilityRole="tablist" style={[styles.segmented, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}>
+            {PERIOD_OPTIONS.map((opt) => {
+              const active = period === opt.key;
+              return (
+                <PressableScale
+                  key={opt.key}
+                  accessibilityRole="tab"
+                  accessibilityLabel={`${opt.label} period`}
+                  accessibilityState={{ selected: active }}
+                  onPress={() => {
+                    Haptics.selectionAsync().catch(() => {});
+                    setPeriod(opt.key);
+                  }}
+                  containerStyle={styles.flex}
+                  style={[
+                    styles.segmentBtn,
+                    active && { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                  ]}
+                >
+                  <Text style={[styles.segmentText, { color: active ? theme.ink : theme.ink3 }]}>
+                    {opt.label}
+                  </Text>
+                </PressableScale>
+              );
+            })}
+          </View>
+          {categories.length === 0 ? (
+            <ExpressiveEmptyState
+              title="No expenses logged yet"
+              subtitle="Add an expense or scan your SMS inbox to see your category breakdown."
+              theme={theme}
+              actionLabel="Go to Pulse"
+              onAction={() => {
+                Haptics.selectionAsync().catch(() => {});
+                router.push('/(tabs)');
+              }}
+              style={styles.emptyDonutState}
+            />
+          ) : (
+            <View style={styles.ringRow}>
+              <View style={styles.donutWrap}>
+                <Svg width={116} height={116} viewBox="0 0 116 116" accessibilityLabel="Spend breakdown chart">
+                  <Circle cx={58} cy={58} r={radius} fill="none" stroke={theme.surface2} strokeWidth={11} />
+                  {displayCategories.map(([cat, amt], idx) => {
+                    const frac = grandTotal > 0 ? amt / grandTotal : 0;
+                    const dash = frac * circ;
+                    const currentOffset = offset;
+                    offset += dash;
+                    const isSelected = selectedCategory === cat;
+                    const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
                     return (
-                      <View key={cat} style={styles.legendRow}>
-                        <View style={styles.legendLeft}>
-                          <View
-                            style={[styles.swatch, { backgroundColor: theme.ringColors[idx % theme.ringColors.length] }]}
-                          />
-                          <Text style={[styles.legendCat, { color: theme.ink }]}>{cat}</Text>
-                        </View>
-                        <Text style={[styles.legendPct, { color: theme.ink2 }]}>{pct}%</Text>
-                      </View>
+                      <Circle
+                        key={cat}
+                        cx={58}
+                        cy={58}
+                        r={radius}
+                        fill="none"
+                        stroke={theme.ringColors[idx % theme.ringColors.length]}
+                        strokeWidth={isSelected ? 13 : 11}
+                        opacity={hasSelection && !isSelected ? 0.35 : 1}
+                        strokeDasharray={`${dash} ${circ - dash}`}
+                        strokeDashoffset={-currentOffset}
+                        rotation={-90}
+                        origin="58, 58"
+                        onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
+                      />
                     );
                   })}
-                  {categories.length > 4 && (() => {
-                    const otherAmt = categories.slice(4).reduce((sum, [, amt]) => sum + amt, 0);
-                    const otherPct = grandTotal > 0 ? Math.round((otherAmt / grandTotal) * 100) : 0;
-                    return (
-                      <View key="Other" style={styles.legendRow}>
-                        <View style={styles.legendLeft}>
-                          <View
-                            style={[styles.swatch, { backgroundColor: theme.ringColors[4 % theme.ringColors.length] }]}
-                          />
-                          <Text style={[styles.legendCat, { color: theme.ink }]}>Other</Text>
-                        </View>
-                        <Text style={[styles.legendPct, { color: theme.ink2 }]}>{otherPct}%</Text>
+                </Svg>
+                {(() => {
+                  const selectedEntry = displayCategories.find(([c]) => c === selectedCategory) ?? null;
+                  const centerAmount = selectedEntry ? selectedEntry[1] : grandTotal;
+                  const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
+                  return (
+                    <View style={styles.donutCenter} pointerEvents="none">
+                      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.donutTotal, { color: theme.ink }]}>
+                        {stealth ? '••••' : formatPaise(centerAmount)}
+                      </Text>
+                      <Text numberOfLines={1} style={[styles.donutPeriod, { color: theme.ink3 }]}>
+                        {selectedEntry ? `${selectedEntry[0]} · ${centerPct}%` : activePeriodLabel}
+                      </Text>
+                    </View>
+                  );
+                })()}
+              </View>
+              <View style={styles.legend}>
+                {displayCategories.map(([cat, amt], idx) => {
+                  const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
+                  const isSelected = selectedCategory === cat;
+                  const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
+                  return (
+                    <Pressable
+                      key={cat}
+                      hitSlop={8}
+                      onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Select ${cat} category`}
+                      style={[styles.legendRow, hasSelection && !isSelected && { opacity: 0.5 }]}
+                    >
+                      <View style={styles.legendLeft}>
+                        <View
+                          style={[styles.swatch, { backgroundColor: theme.ringColors[idx % theme.ringColors.length] }]}
+                        />
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.legendCat,
+                            { color: theme.ink, flexShrink: 1 },
+                            isSelected && { fontFamily: AlloFont.bold },
+                          ]}
+                        >
+                          {cat}
+                        </Text>
                       </View>
-                    );
-                  })()}
-                </>
-              )}
+                      <Text style={[styles.legendPct, { color: isSelected ? theme.ink : theme.ink2 }]}>{pct}%</Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
             </View>
-          </View>
+          )}
         </View>
+
+        <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+          <View style={styles.cardHead}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
+              Category Budgets
+            </Text>
+            <Text style={[styles.subLabel, { color: theme.ink3 }]}>Tap to set</Text>
+          </View>
+          {categoryBudgets.length === 0 ? (
+            <View>
+              <Text style={[styles.emptyLegend, { color: theme.ink2, marginBottom: 10 }]}>
+                Set a monthly limit per category to track traffic-light alerts.
+              </Text>
+              <Text style={[styles.subLabel, { color: theme.ink3, marginBottom: 6 }]}>Quick templates</Text>
+              <View style={[styles.budgetChipsWrap, { marginBottom: 10 }]}>
+                {[
+                  { category: 'Food', limitPaise: 500000, label: 'Food ₹5,000' },
+                  { category: 'Transport', limitPaise: 200000, label: 'Transport ₹2,000' },
+                  { category: 'Shopping', limitPaise: 300000, label: 'Shopping ₹3,000' },
+                ].map((tpl) => (
+                  <Pressable
+                    key={tpl.category}
+                    onPress={() => setCategoryLimit(tpl.category, tpl.limitPaise)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Set ${tpl.label} budget`}
+                    style={[styles.budgetChip, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                  >
+                    <Text style={[styles.budgetChipText, { color: theme.ink }]}>{tpl.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : (
+            <View style={styles.budgetList}>
+              {categoryBudgets.map((b) => {
+                const barColor = statusColor(b.status);
+                return (
+                  <Pressable
+                    key={b.category}
+                    hitSlop={6}
+                    onPress={() => openBudgetModal(b.category)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${b.category} budget ${b.pct} percent`}
+                    style={styles.budgetRow}
+                  >
+                    <View style={styles.budgetRowHead}>
+                      <Text numberOfLines={1} style={[styles.legendCat, { color: theme.ink, flexShrink: 1 }]}>{b.category}</Text>
+                      <Text style={[styles.subLabel, { color: barColor }]}>
+                        {stealth ? '••••' : `${formatPaise(b.spendPaise)} / ${formatPaise(b.limitPaise)}`} ({b.pct}%)
+                      </Text>
+                    </View>
+                    <View style={[styles.progressTrack, { backgroundColor: theme.surface2 }]}>
+                      <View
+                        style={[
+                          styles.progressFill,
+                          { backgroundColor: barColor, width: `${b.barPct}%` },
+                        ]}
+                      />
+                    </View>
+                  </Pressable>
+                );
+              })}
+            </View>
+          )}
+          {unbudgetedCategories.length > 0 && (
+            <View style={styles.budgetChipsWrap}>
+              {unbudgetedCategories.map((cat) => (
+                <PressableScale
+                  key={cat}
+                  hitSlop={6}
+                  onPress={() => openBudgetModal(cat)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Set budget for ${cat}`}
+                  style={[styles.budgetChip, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[styles.budgetChipText, { color: theme.ink2 }]}>+ {cat}</Text>
+                </PressableScale>
+              ))}
+            </View>
+          )}
+        </View>
+
+        <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
           <View style={[styles.cardHead, { marginBottom: 10 }]}>
@@ -129,14 +413,13 @@ export default function InsightsScreen() {
               {consistency.scorePct}% · {consistency.label}
             </Text>
           </View>
-          <View style={[styles.progressTrack, { backgroundColor: theme.surface2 }]}>
-            <View
-              style={[
-                styles.progressFill,
-                { backgroundColor: theme.accent, width: `${consistency.scorePct}%` },
-              ]}
-            />
-          </View>
+          <WavyMeter
+            progress={consistency.scorePct / 100}
+            theme={theme}
+            color={theme.accent}
+            trackColor={theme.surface2}
+            accessibilityLabel={`Consistency ${consistency.scorePct} percent`}
+          />
           <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 8 }]}>
             {consistency.activeDays} of {consistency.windowDays} days logged
           </Text>
@@ -144,11 +427,11 @@ export default function InsightsScreen() {
 
         <View style={styles.sectionHead}>
           <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recurring</Text>
-          <Text style={[styles.subLabel, { color: theme.ink3 }]}>{recurring.length} active</Text>
+          <Text style={[styles.subLabel, { color: theme.ink3 }]}>{visibleRecurring.length} active</Text>
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories, consistency, recurring.length]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -189,82 +472,184 @@ export default function InsightsScreen() {
   );
 
   const keyExtractor = useCallback(
-    (sub: RecurringSubscription) => `${sub.merchant}-${sub.amountPaise}`,
+    (sub: RecurringSubscription, index: number) => `${sub.merchant}-${sub.amountPaise}-${sub.cadence}-${index}`,
     []
   );
 
   const renderItem = useCallback(
-    ({ item: sub, index }: { item: RecurringSubscription; index: number }) => (
-      <View
-        style={[
-          styles.rowWrap,
-          { backgroundColor: theme.surface1, borderColor: theme.hairline },
-          index === 0 && styles.firstRow,
-          index === recurring.length - 1 && styles.lastRow,
-        ]}
-      >
-        <View
+    ({ item: sub, index }: { item: RecurringSubscription; index: number }) => {
+      const subKey = `${sub.merchant}-${sub.amountPaise}-${sub.cadence}`;
+      return (
+        <Pressable
+          hitSlop={6}
+          onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { q: sub.merchant } })}
+          accessibilityRole="button"
+          accessibilityLabel={`Search ledger for ${sub.merchant}`}
           style={[
-            styles.subRow,
-            index < recurring.length - 1 && {
-              borderBottomWidth: StyleSheet.hairlineWidth,
-              borderBottomColor: theme.hairline,
-            },
+            styles.rowWrap,
+            { backgroundColor: theme.surface1, borderColor: theme.hairline },
+            index === 0 && styles.firstRow,
+            index === visibleRecurring.length - 1 && styles.lastRow,
           ]}
         >
-          <View>
-            <Text style={[Type.rowTitle, { color: theme.ink }]}>{sub.merchant}</Text>
-            <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-              {sub.cadence} · {sub.occurrences} charges · Next {SHORT_DATE_FMT.format(new Date(sub.nextExpectedMs))}
+          <View
+            style={[
+              styles.subRow,
+              index < visibleRecurring.length - 1 && {
+                borderBottomWidth: StyleSheet.hairlineWidth,
+                borderBottomColor: theme.hairline,
+              },
+            ]}
+          >
+            <View style={styles.subInfo}>
+              <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>{sub.merchant}</Text>
+              <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink2 }]}>
+                {sub.cadence} · {sub.occurrences} charges · Next {SHORT_DATE_FMT.format(new Date(sub.nextExpectedMs))}
+              </Text>
+            </View>
+            <Text style={[Type.amount, { color: theme.ink }]}>
+              {stealth ? '••••' : formatPaise(sub.amountPaise)}
             </Text>
+            <Pressable
+              hitSlop={8}
+              onPress={(e) => {
+                e.stopPropagation?.();
+                dismissRecurring(subKey);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Dismiss ${sub.merchant} recurring detection`}
+              style={styles.dismissBtn}
+            >
+              <X size={14} weight="bold" color={theme.ink3} />
+            </Pressable>
           </View>
-          <Text style={[Type.amount, { color: theme.ink }]}>
-            {stealth ? '••••' : formatPaise(sub.amountPaise)}
-          </Text>
-        </View>
-      </View>
-    ),
-    [theme, stealth, recurring.length]
+        </Pressable>
+      );
+    },
+    [theme, stealth, visibleRecurring.length, dismissRecurring]
   );
 
-  const listBottomPad = Math.max(insets.bottom, 10) + 96;
+  const listBottomPad = Math.max(insets.bottom, 10) + 124;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <FlatList
-        data={recurring}
+        data={visibleRecurring}
         keyExtractor={keyExtractor}
         ListHeaderComponent={header}
         ListFooterComponent={footer}
         showsVerticalScrollIndicator={false}
         contentContainerStyle={[styles.container, { paddingBottom: listBottomPad }]}
         ListEmptyComponent={
-          <View style={[styles.emptyCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <Text style={[styles.emptyTitle, { color: theme.ink }]}>No recurring subscriptions yet</Text>
-            <Text style={[styles.emptySub, { color: theme.ink2 }]}>
-              Repeated charges from the same merchant will appear here automatically.
-            </Text>
-          </View>
+          <ExpressiveEmptyState
+            icon={<Repeat size={28} weight="duotone" color={theme.accent} />}
+            title="No recurring subscriptions yet"
+            subtitle="Repeated charges from the same merchant will appear here automatically."
+            theme={theme}
+            style={[styles.emptyCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+          />
         }
         renderItem={renderItem}
       />
+      <Modal
+        visible={editingCategory !== null}
+        transparent
+        animationType="fade"
+        onRequestClose={closeBudgetModal}
+      >
+        <KeyboardAvoidingView
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+          style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}
+        >
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={closeBudgetModal}
+            accessibilityLabel="Close budget modal"
+            accessibilityRole="button"
+          />
+          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink, marginBottom: 6 }]}>
+              {editingCategory} Budget
+            </Text>
+            <Text style={[styles.emptyLegend, { color: theme.ink2, marginBottom: 12 }]}>
+              Monthly limit in ₹ (leave empty or 0 to clear)
+            </Text>
+            <TextInput
+              value={limitInput}
+              onChangeText={(val) => {
+                setLimitInput(val);
+                if (limitError) setLimitError(null);
+              }}
+              keyboardType="numeric"
+              placeholder="e.g. 5000"
+              placeholderTextColor={theme.ink3}
+              accessibilityLabel={`${editingCategory ?? 'Category'} monthly budget in rupees`}
+              autoFocus
+              style={[
+                styles.modalInput,
+                {
+                  color: theme.ink,
+                  backgroundColor: theme.surface2,
+                  borderColor: limitError ? theme.spendOver : theme.hairline,
+                },
+              ]}
+            />
+            {limitError ? (
+              <Text accessibilityLiveRegion="polite" style={[styles.modalError, { color: theme.spendOver }]}>{limitError}</Text>
+            ) : null}
+            <View style={styles.modalActions}>
+              {editingCategory && categoryLimitsPaise[editingCategory] ? (
+                <Pressable
+                  onPress={() => {
+                    setCategoryLimit(editingCategory, null);
+                    closeBudgetModal();
+                  }}
+                  accessibilityRole="button"
+                  style={styles.modalBtn}
+                >
+                  <Text style={[styles.modalBtnText, { color: theme.spendOver }]}>Clear</Text>
+                </Pressable>
+              ) : null}
+              <Pressable onPress={closeBudgetModal} accessibilityRole="button" style={styles.modalBtn}>
+                <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
+              </Pressable>
+              <Pressable
+                onPress={saveBudgetLimit}
+                accessibilityRole="button"
+                style={[styles.modalSaveBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={[styles.modalBtnText, { color: theme.accentInk }]}>Save</Text>
+              </Pressable>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  flex: { flex: 1 },
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 },
-  subLabel: { fontSize: 11, fontWeight: '600', fontVariant: ['tabular-nums'] },
+  segmented: { flexDirection: 'row', borderRadius: Radius.pill, borderWidth: 1, padding: 3, marginBottom: 12, gap: 4 },
+  segmentBtn: { paddingVertical: 10, borderRadius: Radius.pill, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+  segmentText: { fontSize: 13, fontFamily: AlloFont.semiBold },
+  subLabel: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  emptyDonutState: { paddingVertical: 20, alignItems: 'center', justifyContent: 'center' },
   ringRow: { flexDirection: 'row', alignItems: 'center', gap: 18 },
+  donutWrap: { width: 116, height: 116, alignItems: 'center', justifyContent: 'center' },
+  donutCenter: { position: 'absolute', width: 72, alignItems: 'center', justifyContent: 'center' },
+  donutTotal: { fontSize: 13, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  donutPeriod: { fontSize: 10, fontFamily: AlloFont.semiBold, marginTop: 1 },
   legend: { flex: 1, gap: 8 },
   legendRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, marginRight: 8 },
   swatch: { width: 12, height: 4, borderRadius: 2 },
-  legendCat: { fontSize: 13, fontWeight: '500' },
-  legendPct: { fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  legendCat: { fontSize: 13, fontFamily: AlloFont.medium },
+  legendPct: { fontSize: 12, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
   emptyLegend: { fontSize: 12 },
   progressTrack: { height: 6, borderRadius: Radius.pill, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: Radius.pill },
@@ -272,12 +657,28 @@ const styles = StyleSheet.create({
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },
   lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg, overflow: 'hidden' },
-  subRow: { padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  subRow: { minHeight: 44, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  subInfo: { flex: 1 },
+  dismissBtn: { padding: 4, alignItems: 'center', justifyContent: 'center' },
   emptyCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
-  emptyTitle: { fontSize: 14, fontWeight: '600', marginBottom: 4 },
+  emptyTitle: { fontSize: 14, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   emptySub: { fontSize: 12 },
   footer: { marginTop: 18 },
   syncBtn: { minHeight: 48, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  syncBtnText: { fontSize: 14, fontWeight: '700' },
+  syncBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
   syncMsg: { fontSize: 12, textAlign: 'center', marginTop: 10 },
+  budgetList: { gap: 12, marginBottom: 12 },
+  budgetRow: { minHeight: 44, justifyContent: 'center', gap: 6 },
+  budgetRowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
+  budgetChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
+  budgetChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.pill, borderWidth: 1 },
+  budgetChipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
+  modalBackdrop: { flex: 1, justifyContent: 'center', padding: Space[5] },
+  modalCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
+  modalInput: { borderRadius: Radius.md, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontVariant: ['tabular-nums'], marginBottom: 10 },
+  modalError: { fontSize: 12, fontFamily: AlloFont.semiBold, marginBottom: 10 },
+  modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 4 },
+  modalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  modalSaveBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: Radius.pill, justifyContent: 'center', alignItems: 'center' },
+  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
 });

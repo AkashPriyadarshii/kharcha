@@ -44,7 +44,9 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 1) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 2) {
+
+    private val writeLock = Any()
 
     companion object {
         @Volatile
@@ -59,6 +61,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     override fun onConfigure(db: SQLiteDatabase) {
         super.onConfigure(db)
         db.enableWriteAheadLogging()
+        db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
     }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -85,11 +88,16 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX idx_tx_ts ON transactions(timestamp_ms DESC)")
-        db.execSQL("CREATE INDEX idx_tx_ref ON transactions(upi_ref)")
+        db.execSQL("CREATE INDEX idx_tx_ref ON transactions(upi_ref COLLATE NOCASE)")
         db.execSQL("CREATE INDEX idx_tx_hash ON transactions(content_hash)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {}
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            db.execSQL("DROP INDEX IF EXISTS idx_tx_ref")
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_tx_ref ON transactions(upi_ref COLLATE NOCASE)")
+        }
+    }
 
     /**
      * Returns live rows matching either `upiRef` (any time) OR within ±5 min of `txnMs`,
@@ -103,7 +111,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             """
             SELECT id, upi_ref, amount_paise, is_income, timestamp_ms, is_deleted, content_hash
             FROM transactions
-            WHERE is_deleted = 0 AND (LOWER(upi_ref) = LOWER(?) OR (timestamp_ms BETWEEN ? AND ?))
+            WHERE is_deleted = 0 AND (upi_ref = ? COLLATE NOCASE OR (timestamp_ms BETWEEN ? AND ?))
             ORDER BY timestamp_ms DESC
             """.trimIndent()
         } else {
@@ -136,6 +144,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     }
 
     private fun toContentValues(tx: StoredTransaction): ContentValues = ContentValues().apply {
+        if (tx.id > 0L) put("id", tx.id)
         put("amount_paise", tx.amountPaise)
         put("merchant", tx.merchant)
         put("category", tx.category)
@@ -153,11 +162,27 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         put("is_deleted", if (tx.isDeleted) 1 else 0)
     }
 
-    fun insertTransaction(tx: StoredTransaction): Long {
-        return writableDatabase.insertOrThrow("transactions", null, toContentValues(tx))
+    fun insertTransaction(tx: StoredTransaction): Long = synchronized(writeLock) {
+        writableDatabase.insertOrThrow("transactions", null, toContentValues(tx))
     }
 
-    fun backfillUpiRef(id: Long, upiRef: String) {
+    fun insertTransactionsBatch(txs: List<StoredTransaction>): List<Long> = synchronized(writeLock) {
+        if (txs.isEmpty()) return emptyList()
+        val db = writableDatabase
+        val ids = ArrayList<Long>(txs.size)
+        db.beginTransaction()
+        try {
+            for (tx in txs) {
+                ids.add(db.insertOrThrow("transactions", null, toContentValues(tx)))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        ids
+    }
+
+    fun backfillUpiRef(id: Long, upiRef: String) = synchronized(writeLock) {
         val cv = ContentValues().apply { put("upi_ref", upiRef) }
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
@@ -192,27 +217,44 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return out
     }
 
-    fun updateTransaction(id: Long, merchant: String, category: String, note: String?) {
+    fun updateTransaction(
+        id: Long,
+        merchant: String,
+        category: String,
+        note: String?,
+        isIncome: Boolean? = null
+    ) = synchronized(writeLock) {
         val cv = ContentValues().apply {
             put("merchant", merchant)
             put("category", category)
             put("note", note)
             put("needs_review", 0)
+            if (isIncome != null) {
+                put("is_income", if (isIncome) 1 else 0)
+            }
         }
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    fun softDelete(id: Long) {
+    fun wipeAllTransactions() = synchronized(writeLock) {
+        val db = writableDatabase
+        db.execSQL("DELETE FROM transactions")
+        db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
+        db.execSQL("VACUUM")
+        KharchaCapturePipeline.clearUnrecognized()
+    }
+
+    fun softDelete(id: Long) = synchronized(writeLock) {
         val cv = ContentValues().apply { put("is_deleted", 1) }
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    fun restoreTransaction(id: Long) {
+    fun restoreTransaction(id: Long) = synchronized(writeLock) {
         val cv = ContentValues().apply { put("is_deleted", 0) }
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    fun replaceTransactions(txs: List<StoredTransaction>) {
+    fun replaceTransactions(txs: List<StoredTransaction>) = synchronized(writeLock) {
         val db = writableDatabase
         db.beginTransaction()
         try {

@@ -7,7 +7,7 @@ import {
   splitRupeeParts,
   CATEGORIES,
 } from './money.ts';
-import { lerpHex, chipInk } from './colorLerp.ts';
+import { lerpHex, budgetBarColor } from './colorLerp.ts';
 import { escapeCsvCell, buildTransactionsCsv } from './csv.ts';
 
 function splitBill(totalPaise, count) {
@@ -19,9 +19,21 @@ function splitBill(totalPaise, count) {
 
 test('parseRupeesToPaise: exact integer paise without float drift', () => {
   assert.equal(parseRupeesToPaise('0.1') + parseRupeesToPaise('0.2'), 30);
-  assert.equal(parseRupeesToPaise('2.345'), 235);
+  assert.equal(parseRupeesToPaise('2.34'), 234);
   assert.equal(parseRupeesToPaise('1,25,000.50'), 12500050);
   assert.equal(parseRupeesToPaise('-5'), null);
+});
+
+test('parseRupeesToPaise & parseSignedRupeesToPaise: reject >2 decimals and malformed signs/dots', () => {
+  assert.equal(parseRupeesToPaise('2.345'), null);
+  assert.equal(parseRupeesToPaise('1.999'), null);
+  assert.equal(parseRupeesToPaise('-+1'), null);
+  assert.equal(parseRupeesToPaise('1.+5'), null);
+  assert.equal(parseRupeesToPaise('1.2.3'), null);
+  assert.equal(parseSignedRupeesToPaise('-+1'), null);
+  assert.equal(parseSignedRupeesToPaise('1.+5'), null);
+  assert.equal(parseSignedRupeesToPaise('1.2.3'), null);
+  assert.equal(parseSignedRupeesToPaise('-2.345'), null);
 });
 
 test('parseRupeesToPaise: rejects safe-integer overflow after x100', () => {
@@ -32,12 +44,15 @@ test('parseRupeesToPaise: rejects safe-integer overflow after x100', () => {
 
 test('parseSignedRupeesToPaise: signed integer paise without float drift', () => {
   assert.equal(parseSignedRupeesToPaise('1500'), 150000);
+  assert.equal(parseSignedRupeesToPaise('+1500'), 150000);
+  assert.equal(parseSignedRupeesToPaise('+250.50'), 25050);
   assert.equal(parseSignedRupeesToPaise('-900.25'), -90025);
   assert.equal(parseSignedRupeesToPaise('-1,250.50'), -125050);
   assert.equal(parseSignedRupeesToPaise('-0.00'), 0);
   assert.equal(Object.is(parseSignedRupeesToPaise('-0'), 0), true);
   assert.equal(parseSignedRupeesToPaise(''), null);
   assert.equal(parseSignedRupeesToPaise('--5'), null);
+  assert.equal(parseSignedRupeesToPaise('+-5'), null);
 });
 
 test('CATEGORIES: includes Transport, Bills, and Health', () => {
@@ -56,20 +71,36 @@ test('splitBill: remainder-preserving exact paise sum', () => {
 test('formatPaise & splitRupeeParts: -0 -> ₹0, showPlus, and en-IN formatting', () => {
   assert.equal(formatPaise(-0), '₹0');
   assert.equal(formatPaise(0, true), '₹0');
+  assert.equal(formatPaise(Number.NaN), '₹0');
+  assert.equal(formatPaise(Number.POSITIVE_INFINITY), '₹0');
   assert.equal(formatPaise(12500050, true), '+₹1,25,000.50');
   assert.equal(formatPaise(-50000), '-₹500');
   assert.deepEqual(splitRupeeParts(125050), { main: '₹1,250', paise: '.50' });
+  assert.deepEqual(splitRupeeParts(Number.NaN), { main: '₹0', paise: '.00' });
 });
 
 test('lerpHex: clamping 0, 1, and midpoint', () => {
   assert.equal(lerpHex('#000000', '#FFFFFF', -0.5), '#000000');
   assert.equal(lerpHex('#000000', '#FFFFFF', 1.5), '#ffffff');
   assert.equal(lerpHex('#000000', '#FFFFFF', 0.5), '#808080');
+  assert.equal(lerpHex('#000000', '#FFFFFF', Number.NaN), '#000000');
 });
 
-test('chipInk: contrast selection on dark and light backgrounds', () => {
-  assert.equal(chipInk('#22C58B'), '#111114');
-  assert.equal(chipInk('#0B6E4F'), '#FFFFFF');
+test('budgetBarColor: handles NaN/Infinity pct safely', () => {
+  const theme = { accent: '#22C58B', warn: '#F59E0B', spendOver: '#EF4444' };
+  assert.equal(budgetBarColor(Number.NaN, false, theme), '#22C58B');
+  assert.equal(budgetBarColor(Number.POSITIVE_INFINITY, false, theme), '#EF4444');
+});
+
+test('budgetBarColor: returns accent <=70%, interpolates 70-100%, and returns spendOver >=100% or overBudget', () => {
+  const theme = { accent: '#22c58b', warn: '#fbbf24', spendOver: '#fb7185' };
+  assert.equal(budgetBarColor(0, false, theme), theme.accent);
+  assert.equal(budgetBarColor(70, false, theme), theme.accent);
+  assert.equal(budgetBarColor(80, false, theme), lerpHex(theme.accent, theme.warn, 0.5));
+  assert.equal(budgetBarColor(90, false, theme), theme.warn);
+  assert.equal(budgetBarColor(95, false, theme), lerpHex(theme.warn, theme.spendOver, 0.5));
+  assert.equal(budgetBarColor(100, false, theme), theme.spendOver);
+  assert.equal(budgetBarColor(50, true, theme), theme.spendOver);
 });
 
 test('escapeCsvCell: formula-injection escaping including leading whitespace', () => {

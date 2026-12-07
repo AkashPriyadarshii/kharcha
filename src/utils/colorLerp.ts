@@ -7,7 +7,8 @@ function hexToRgb(hex: string): [number, number, number] {
 }
 
 export function lerpHex(a: string, b: string, t: number): string {
-  const clamped = Math.max(0, Math.min(1, t));
+  const safeT = Number.isNaN(t) ? 0 : t;
+  const clamped = Math.max(0, Math.min(1, safeT));
   const [r1, g1, b1] = hexToRgb(a);
   const [r2, g2, b2] = hexToRgb(b);
   const r = Math.round(r1 + (r2 - r1) * clamped);
@@ -18,21 +19,8 @@ export function lerpHex(a: string, b: string, t: number): string {
 
 export function budgetBarColor(pct: number, overBudget: boolean, theme: ThemeTokens): string {
   if (overBudget || pct >= 100) return theme.spendOver;
-  if (pct <= 70) return theme.accent;
-  if (pct <= 90) return lerpHex(theme.accent, theme.warn, (pct - 70) / 20);
-  return lerpHex(theme.warn, theme.spendOver, (pct - 90) / 10);
-}
-
-function linearizeSrgb(channel: number): number {
-  const c = channel / 255;
-  return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-}
-
-export function chipInk(hexBg: string): '#111114' | '#FFFFFF' {
-  const [r, g, b] = hexToRgb(hexBg);
-  const L =
-    0.2126 * linearizeSrgb(r) +
-    0.7152 * linearizeSrgb(g) +
-    0.0722 * linearizeSrgb(b);
-  return L > 0.179 ? '#111114' : '#FFFFFF';
+  const safePct = Number.isFinite(pct) ? pct : 0;
+  if (safePct <= 70) return theme.accent;
+  if (safePct <= 90) return lerpHex(theme.accent, theme.warn, (safePct - 70) / 20);
+  return lerpHex(theme.warn, theme.spendOver, (safePct - 90) / 10);
 }

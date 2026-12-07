@@ -3,6 +3,14 @@ import * as SecureStore from 'expo-secure-store';
 
 const BIOMETRIC_KEY = 'kharcha_biometric_lock_v1';
 
+const KEYSTORE_INVALIDATED_RE =
+  /invalidat|keystore|decrypt|not\s*enrolled|biometric.*changed|user\s*not\s*authenticated/i;
+
+function isKeystoreInvalidatedError(err: unknown): boolean {
+  const message = err instanceof Error ? err.message : String(err ?? '');
+  return KEYSTORE_INVALIDATED_RE.test(message);
+}
+
 export interface BiometricResult {
   ok: boolean;
   enrolledChanged?: boolean;
@@ -20,20 +28,21 @@ export async function canUseBiometrics(): Promise<boolean> {
   }
 }
 
+function generateBiometricToken(): string {
+  const randomUuid = globalThis.crypto?.randomUUID?.();
+  if (randomUuid) return randomUuid;
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+
 export async function enableBiometricLock(): Promise<BiometricResult> {
   try {
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Enable Kharcha App Lock',
-      disableDeviceFallback: false,
+    const token = generateBiometricToken();
+    await SecureStore.setItemAsync(BIOMETRIC_KEY, token, {
+      requireAuthentication: true,
+      authenticationPrompt: 'Enable Kharcha App Lock',
+      keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
     });
-    if (result.success) {
-      await SecureStore.setItemAsync(BIOMETRIC_KEY, 'enabled', {
-        requireAuthentication: true,
-        keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-      });
-      return { ok: true };
-    }
-    return { ok: false, error: result.error };
+    return { ok: true };
   } catch (err) {
     return {
       ok: false,
@@ -66,22 +75,23 @@ export async function resetBiometricWithDeviceAuth(): Promise<boolean> {
 
 export async function verifyBiometricUnlock(): Promise<BiometricResult> {
   try {
-    const stored = await SecureStore.getItemAsync(BIOMETRIC_KEY);
+    const stored = await SecureStore.getItemAsync(BIOMETRIC_KEY, {
+      requireAuthentication: true,
+      authenticationPrompt: 'Unlock Kharcha',
+    });
     if (stored === null) {
       return { ok: false, enrolledChanged: true };
     }
-    const result = await LocalAuthentication.authenticateAsync({
-      promptMessage: 'Unlock Kharcha',
-      disableDeviceFallback: false,
-    });
-    if (result.success) {
-      return { ok: true };
-    }
-    return { ok: false, error: result.error };
+    return { ok: true };
   } catch (err) {
+    const message = err instanceof Error ? err.message : 'Biometric authentication failed';
+    if (isKeystoreInvalidatedError(err)) {
+      await disableBiometricLock();
+      return { ok: false, enrolledChanged: true, error: message };
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : 'Biometric authentication failed',
+      error: message,
     };
   }
 }
