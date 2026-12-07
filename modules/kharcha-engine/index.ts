@@ -43,6 +43,18 @@ export interface DebtSettlement {
   amountPaise: number;
 }
 
+export interface ManualTransactionInput {
+  amountPaise: number;
+  merchant: string;
+  category: string;
+  isIncome?: boolean;
+  note?: string | null;
+  timestampMs?: number;
+  paymentMethod?: string | null;
+  upiRef?: string | null;
+  sender?: string;
+}
+
 interface NativeKharchaEngine {
   isAvailable(): boolean;
   isNotificationListenerEnabled(): boolean;
@@ -50,14 +62,26 @@ interface NativeKharchaEngine {
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   drainSmsInbox(sinceMs: number): Promise<number>;
   getTransactions(): Promise<KharchaTransaction[]>;
-  updateTransaction(id: number, merchant: string, category: string, note: string | null): Promise<void>;
+  updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
   softDeleteTransaction(id: number): Promise<void>;
   restoreTransaction(id: number): Promise<void>;
   replaceTransactions(txs: KharchaTransaction[]): Promise<void>;
-  addManualTransaction(amountPaise: number, merchant: string, category: string): Promise<KharchaTransaction>;
+  wipeAllTransactions(): Promise<void>;
+  addManualTransaction(amountPaise: number, merchant: string, category: string, isIncome: boolean, note: string | null): Promise<KharchaTransaction>;
+  addManualBatch(items: ManualTransactionInput[]): Promise<KharchaTransaction[]>;
+  getRecentUnrecognized(): UnrecognizedCapture[];
   splitBill(totalPaise: number, count: number): number[];
   simplifyDebts(balances: Array<{ name: string; netBalancePaise: number }>): DebtSettlement[];
   detectRecurring(): Promise<RecurringSubscription[]>;
+  clearUnrecognized?: () => void;
+}
+
+export interface UnrecognizedCapture {
+  body: string;
+  sender: string;
+  timestampMs: number;
+  recordedAtMs?: number;
+  reason: string;
 }
 
 const Native = requireOptionalNativeModule<NativeKharchaEngine>('KharchaEngine');
@@ -84,9 +108,9 @@ export const KharchaEngine = {
     if (!Native) return [];
     return Native.getTransactions();
   },
-  async updateTransaction(id: number, merchant: string, category: string, note: string | null): Promise<void> {
+  async updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean): Promise<void> {
     if (!Native) return;
-    await Native.updateTransaction(id, merchant, category, note);
+    await Native.updateTransaction(id, merchant, category, note, isIncome ?? null);
   },
   async softDeleteTransaction(id: number): Promise<void> {
     if (!Native) return;
@@ -100,9 +124,27 @@ export const KharchaEngine = {
     if (!Native) return;
     await Native.replaceTransactions(txs);
   },
-  async addManualTransaction(amountPaise: number, merchant: string, category: string): Promise<KharchaTransaction | null> {
+  async wipeAllTransactions(): Promise<void> {
+    if (!Native) return;
+    await Native.wipeAllTransactions();
+  },
+  async addManualTransaction(
+    amountPaise: number,
+    merchant: string,
+    category: string,
+    isIncome = false,
+    note: string | null = null
+  ): Promise<KharchaTransaction | null> {
     if (!Native) return null;
-    return Native.addManualTransaction(amountPaise, merchant, category);
+    return Native.addManualTransaction(amountPaise, merchant, category, isIncome, note);
+  },
+  async addManualBatch(items: ManualTransactionInput[]): Promise<KharchaTransaction[]> {
+    if (!Native || items.length === 0) return [];
+    return Native.addManualBatch(items);
+  },
+  getRecentUnrecognized(): UnrecognizedCapture[] {
+    if (!Native) return [];
+    return Native.getRecentUnrecognized();
   },
   splitBill(totalPaise: number, count: number): number[] {
     if (!Number.isInteger(totalPaise) || !Number.isInteger(count) || count <= 0 || count > 10000) return [];
@@ -133,5 +175,9 @@ export const KharchaEngine = {
   async detectRecurring(): Promise<RecurringSubscription[]> {
     if (!Native) return [];
     return Native.detectRecurring();
+  },
+  clearUnrecognized(): void {
+    if (!Native || typeof Native.clearUnrecognized !== 'function') return;
+    Native.clearUnrecognized();
   },
 };

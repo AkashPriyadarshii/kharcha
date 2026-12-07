@@ -1,37 +1,72 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Appearance, PermissionsAndroid, Platform } from 'react-native';
 import { create } from 'zustand';
-import { KharchaEngine, type KharchaTransaction, type RecurringSubscription } from '../../modules/kharcha-engine';
+import {
+  KharchaEngine,
+  type KharchaTransaction,
+  type ManualTransactionInput,
+  type RecurringSubscription,
+} from '../../modules/kharcha-engine';
 import type { ThemeMode } from '../theme/tokens';
+import { disableBiometricLock } from '../utils/biometric';
+import { createSubmissionDeduper } from '../utils/dedupe';
+import {
+  buildBackupPayload,
+  computeSmsDrainSinceMs,
+  extractBackupSettingsPatch,
+  nextFallbackIdBase,
+} from '../utils/storeHelpers';
+import { dedupeTransactions } from '../utils/txDedupe';
+
+export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
+const manualTxDeduper = createSubmissionDeduper(5000);
+let hydratePromise: Promise<void> | null = null;
+let persistQueue: Promise<void> = Promise.resolve();
+const dirtySettingKeys = new Set<keyof PersistedSettings>();
+
+function markSettingDirty(key: keyof PersistedSettings, settingsHydrated: boolean): void {
+  if (!settingsHydrated) {
+    dirtySettingKeys.add(key);
+  }
+}
 
 interface PersistedSettings {
   monthlyLimitPaise: number;
+  categoryLimitsPaise: Record<string, number>;
   themeMode: ThemeMode;
   stealth: boolean;
   onboardingDismissed: boolean;
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
+  lastSmsSyncMs: number | null;
+  userEditedIds: number[];
 }
 
-function persistSettings(state: PersistedSettings & { settingsHydrated: boolean }): void {
-  if (!state.settingsHydrated) return;
+function persistSettings(state: PersistedSettings & { settingsHydrated: boolean }): Promise<void> {
+  if (!state.settingsHydrated) return Promise.resolve();
   const payload: PersistedSettings = {
     monthlyLimitPaise: state.monthlyLimitPaise,
+    categoryLimitsPaise: state.categoryLimitsPaise,
     themeMode: state.themeMode,
     stealth: state.stealth,
     onboardingDismissed: state.onboardingDismissed,
     hapticsEnabled: state.hapticsEnabled,
     biometricEnabled: state.biometricEnabled,
+    lastSmsSyncMs: state.lastSmsSyncMs,
+    userEditedIds: state.userEditedIds,
   };
-  void (async () => {
-    try {
-      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
-    } catch {
-      // Ignore storage write errors so UI never blocks
-    }
-  })();
+  persistQueue = persistQueue
+    .catch(() => {})
+    .then(async () => {
+      try {
+        await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
+      } catch {
+        // Ignore storage write errors so UI never blocks
+      }
+    });
+  return persistQueue;
 }
 
 function isNullableString(val: unknown): val is string | null {
@@ -84,13 +119,16 @@ interface KharchaState {
   onboardingDismissed: boolean;
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
+  lastSmsSyncMs: number | null;
   monthlyLimitPaise: number;
-  transactions: KharchaTransaction[];
+  categoryLimitsPaise: Record<string, number>;
+  userEditedIds: number[];
+  transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
   hydrated: boolean;
   settingsHydrated: boolean;
-  deletedStack: KharchaTransaction[];
-  lastDeleted: KharchaTransaction | null;
+  deletedStack: StoreTransaction[];
+  lastDeleted: StoreTransaction | null;
   errorMsg: string | null;
   toggleTheme: () => void;
   toggleStealth: () => void;
@@ -98,10 +136,12 @@ interface KharchaState {
   toggleHaptics: () => void;
   setBiometricEnabled: (v: boolean) => void;
   setMonthlyLimit: (paise: number) => void;
+  setCategoryLimit: (category: string, limitPaise: number | null) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
-  addManual: (amountPaise: number, merchant: string, category: string) => Promise<void>;
-  updateTx: (id: number, merchant: string, category: string, note: string | null) => Promise<void>;
+  addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
+  addManualBatch: (items: ManualTransactionInput[]) => Promise<void>;
+  updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean }) => Promise<void>;
   softDeleteTx: (id: number) => Promise<void>;
   undoDelete: () => Promise<void>;
   clearLastDeleted: () => void;
@@ -118,11 +158,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   onboardingDismissed: false,
   hapticsEnabled: true,
   biometricEnabled: false,
+  lastSmsSyncMs: null,
   monthlyLimitPaise: 3_000_000,
-  transactions: SEED_TRANSACTIONS,
-  recurring: [
-    { merchant: 'Netflix', amountPaise: 64900, cadence: 'Monthly', occurrences: 2, lastTimestampMs: now - 2 * DAY_MS, nextExpectedMs: now + 28 * DAY_MS },
-  ],
+  categoryLimitsPaise: {},
+  userEditedIds: [],
+  transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
+  recurring: KharchaEngine.isNativeAvailable()
+    ? []
+    : [
+        { merchant: 'Netflix', amountPaise: 64900, cadence: 'Monthly', occurrences: 2, lastTimestampMs: now - 2 * DAY_MS, nextExpectedMs: now + 28 * DAY_MS },
+      ],
   hydrated: false,
   settingsHydrated: false,
   deletedStack: [],
@@ -130,27 +175,44 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   errorMsg: null,
 
   toggleTheme: () => {
+    markSettingDirty('themeMode', get().settingsHydrated);
     set((s) => ({ themeMode: s.themeMode === 'dark' ? 'light' : 'dark' }));
     persistSettings(get());
   },
   toggleStealth: () => {
+    markSettingDirty('stealth', get().settingsHydrated);
     set((s) => ({ stealth: !s.stealth }));
     persistSettings(get());
   },
   setOnboardingDismissed: (v) => {
+    markSettingDirty('onboardingDismissed', get().settingsHydrated);
     set({ onboardingDismissed: v });
     persistSettings(get());
   },
   toggleHaptics: () => {
+    markSettingDirty('hapticsEnabled', get().settingsHydrated);
     set((s) => ({ hapticsEnabled: !s.hapticsEnabled }));
     persistSettings(get());
   },
   setBiometricEnabled: (v) => {
+    markSettingDirty('biometricEnabled', get().settingsHydrated);
     set({ biometricEnabled: v });
     persistSettings(get());
   },
   setMonthlyLimit: (paise) => {
+    markSettingDirty('monthlyLimitPaise', get().settingsHydrated);
     set({ monthlyLimitPaise: Math.max(10_000, Math.round(paise)) });
+    persistSettings(get());
+  },
+  setCategoryLimit: (category, limitPaise) => {
+    markSettingDirty('categoryLimitsPaise', get().settingsHydrated);
+    const next = { ...get().categoryLimitsPaise };
+    if (limitPaise === null || !Number.isFinite(limitPaise) || limitPaise <= 0) {
+      delete next[category];
+    } else {
+      next[category] = Math.round(limitPaise);
+    }
+    set({ categoryLimitsPaise: next });
     persistSettings(get());
   },
 
@@ -161,93 +223,205 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         const parsed = JSON.parse(raw) as Partial<PersistedSettings>;
         const patch: Partial<KharchaState> = {};
         if (
+          !dirtySettingKeys.has('monthlyLimitPaise') &&
           typeof parsed.monthlyLimitPaise === 'number' &&
           Number.isFinite(parsed.monthlyLimitPaise)
         ) {
           patch.monthlyLimitPaise = Math.max(10_000, Math.round(parsed.monthlyLimitPaise));
         }
-        if (parsed.themeMode === 'dark' || parsed.themeMode === 'light') {
+        if (
+          !dirtySettingKeys.has('categoryLimitsPaise') &&
+          parsed.categoryLimitsPaise &&
+          typeof parsed.categoryLimitsPaise === 'object' &&
+          !Array.isArray(parsed.categoryLimitsPaise)
+        ) {
+          const clean: Record<string, number> = {};
+          for (const [k, v] of Object.entries(parsed.categoryLimitsPaise)) {
+            if (typeof v === 'number' && Number.isFinite(v) && v > 0) {
+              clean[k] = Math.round(v);
+            }
+          }
+          patch.categoryLimitsPaise = clean;
+        }
+        if (!dirtySettingKeys.has('themeMode') && (parsed.themeMode === 'dark' || parsed.themeMode === 'light')) {
           patch.themeMode = parsed.themeMode;
         }
-        if (typeof parsed.stealth === 'boolean') {
+        if (!dirtySettingKeys.has('stealth') && typeof parsed.stealth === 'boolean') {
           patch.stealth = parsed.stealth;
         }
-        if (typeof parsed.onboardingDismissed === 'boolean') {
+        if (!dirtySettingKeys.has('onboardingDismissed') && typeof parsed.onboardingDismissed === 'boolean') {
           patch.onboardingDismissed = parsed.onboardingDismissed;
         }
-        if (typeof parsed.hapticsEnabled === 'boolean') {
+        if (!dirtySettingKeys.has('hapticsEnabled') && typeof parsed.hapticsEnabled === 'boolean') {
           patch.hapticsEnabled = parsed.hapticsEnabled;
         }
-        if (typeof parsed.biometricEnabled === 'boolean') {
+        if (!dirtySettingKeys.has('biometricEnabled') && typeof parsed.biometricEnabled === 'boolean') {
           patch.biometricEnabled = parsed.biometricEnabled;
         }
+        if (
+          !dirtySettingKeys.has('lastSmsSyncMs') &&
+          typeof parsed.lastSmsSyncMs === 'number' &&
+          Number.isFinite(parsed.lastSmsSyncMs) &&
+          parsed.lastSmsSyncMs > 0
+        ) {
+          patch.lastSmsSyncMs = parsed.lastSmsSyncMs;
+        }
+        if (!dirtySettingKeys.has('userEditedIds') && Array.isArray(parsed.userEditedIds)) {
+          patch.userEditedIds = parsed.userEditedIds.filter(
+            (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
+          );
+        }
+        const hadDirty = dirtySettingKeys.size > 0;
+        dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
+        if (hadDirty) {
+          persistSettings(get());
+        }
         return;
       }
     } catch {
       // Ignore storage read/parse errors and mark hydrated
     }
+    const hadDirty = dirtySettingKeys.size > 0;
+    dirtySettingKeys.clear();
     set({ settingsHydrated: true });
+    if (hadDirty) {
+      persistSettings(get());
+    }
   },
 
   hydrate: async () => {
-    if (!KharchaEngine.isNativeAvailable()) {
-      set({ hydrated: true });
-      return;
-    }
-    try {
-      const [txs, subs] = await Promise.all([
-        KharchaEngine.getTransactions(),
-        KharchaEngine.detectRecurring(),
-      ]);
-      set({ transactions: txs, recurring: subs, hydrated: true, errorMsg: null });
-    } catch (err) {
-      set({
-        hydrated: true,
-        errorMsg: err instanceof Error ? err.message : 'Failed to load transactions',
-      });
-    }
+    if (hydratePromise) return hydratePromise;
+    hydratePromise = (async () => {
+      if (!KharchaEngine.isNativeAvailable()) {
+        set({ hydrated: true });
+        return;
+      }
+      try {
+        const [txs, subs] = await Promise.all([
+          KharchaEngine.getTransactions(),
+          KharchaEngine.detectRecurring(),
+        ]);
+        const editedSet = new Set(get().userEditedIds);
+        const annotated: StoreTransaction[] = txs.map((tx) =>
+          editedSet.has(tx.id) ? { ...tx, userEdited: true } : tx
+        );
+        const { unique } = dedupeTransactions(annotated);
+        set({ transactions: unique, recurring: subs, hydrated: true, errorMsg: null });
+      } catch (err) {
+        set({
+          transactions: [],
+          recurring: [],
+          hydrated: true,
+          errorMsg: err instanceof Error ? err.message : 'Failed to load transactions',
+        });
+      }
+    })().finally(() => {
+      hydratePromise = null;
+    });
+    return hydratePromise;
   },
 
-  addManual: async (amountPaise, merchant, category) => {
+  addManual: async (amountPaise, merchant, category, note, opts) => {
+    const isIncome = Boolean(opts?.isIncome);
+    const trimmedNote = note?.trim() || null;
+    const dedupeKey = `${amountPaise}:${merchant.trim().toLowerCase()}:${category}:${isIncome ? '1' : '0'}`;
+    if (!manualTxDeduper.shouldAllow(dedupeKey)) return;
     try {
-      const created = await KharchaEngine.addManualTransaction(amountPaise, merchant, category);
-      const tx: KharchaTransaction = created ?? {
-        id: Date.now(),
-        amountPaise,
-        merchant,
-        category,
-        isIncome: false,
-        upiRef: null,
-        balancePaise: null,
-        accountMask: null,
-        bankName: null,
-        needsReview: false,
-        paymentMethod: 'CASH',
-        note: null,
-        sender: 'MANUAL',
-        timestampMs: Date.now(),
-        contentHash: '0',
-        isDeleted: false,
-      };
-      set((s) => ({ transactions: [tx, ...s.transactions], errorMsg: null }));
+      const created = await KharchaEngine.addManualTransaction(amountPaise, merchant, category, isIncome, trimmedNote);
+      set((s) => {
+        const tx: StoreTransaction = created ?? {
+          id: nextFallbackIdBase(s.transactions),
+          amountPaise,
+          merchant,
+          category,
+          isIncome,
+          upiRef: null,
+          balancePaise: null,
+          accountMask: null,
+          bankName: null,
+          needsReview: false,
+          paymentMethod: 'CASH',
+          note: trimmedNote,
+          sender: 'MANUAL',
+          timestampMs: Date.now(),
+          contentHash: '0',
+          isDeleted: false,
+        };
+        return { transactions: [tx, ...s.transactions], errorMsg: null };
+      });
     } catch (err) {
+      manualTxDeduper.release(dedupeKey);
       set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transaction' });
       throw err;
     }
   },
 
-  updateTx: async (id, merchant, category, note) => {
+  addManualBatch: async (items) => {
+    if (items.length === 0) return;
+    try {
+      const created = KharchaEngine.isNativeAvailable()
+        ? await KharchaEngine.addManualBatch(items)
+        : null;
+      set((s) => {
+        const baseId = nextFallbackIdBase(s.transactions);
+        const baseTs = Date.now();
+        const rows: StoreTransaction[] = created ?? items.map((item, idx) => ({
+          id: baseId + idx,
+          amountPaise: item.amountPaise,
+          merchant: item.merchant,
+          category: item.category,
+          isIncome: Boolean(item.isIncome),
+          upiRef: item.upiRef?.trim() || null,
+          balancePaise: null,
+          accountMask: null,
+          bankName: null,
+          needsReview: false,
+          paymentMethod: item.paymentMethod?.trim() || 'CASH',
+          note: item.note?.trim() || null,
+          sender: item.sender?.trim() || 'MANUAL',
+          timestampMs:
+            typeof item.timestampMs === 'number' && Number.isFinite(item.timestampMs) && item.timestampMs > 0
+              ? item.timestampMs
+              : baseTs + idx,
+          contentHash: '0',
+          isDeleted: false,
+        }));
+        return { transactions: [...rows, ...s.transactions], errorMsg: null };
+      });
+    } catch (err) {
+      set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transactions' });
+      throw err;
+    }
+  },
+
+  updateTx: async (id, merchant, category, note, opts) => {
     const prev = get().transactions;
+    const prevEditedIds = get().userEditedIds;
+    const nextIsIncome = opts?.isIncome;
+    const nextEditedIds = prevEditedIds.includes(id) ? prevEditedIds : [...prevEditedIds, id];
+    markSettingDirty('userEditedIds', get().settingsHydrated);
     set((s) => ({
+      userEditedIds: nextEditedIds,
       transactions: s.transactions.map((t) =>
-        t.id === id ? { ...t, merchant, category, note, needsReview: false } : t
+        t.id === id
+          ? {
+              ...t,
+              merchant,
+              category,
+              note,
+              needsReview: false,
+              userEdited: true,
+              ...(nextIsIncome !== undefined ? { isIncome: nextIsIncome } : {}),
+            }
+          : t
       ),
     }));
     try {
-      await KharchaEngine.updateTransaction(id, merchant, category, note);
+      await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
+      persistSettings(get());
     } catch (err) {
-      set({ transactions: prev });
+      set({ transactions: prev, userEditedIds: prevEditedIds });
       throw err;
     }
   },
@@ -298,8 +472,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     if (KharchaEngine.isNativeAvailable()) {
       try {
-        await (KharchaEngine as unknown as { restoreTransaction?: (id: number) => Promise<void> })
-          .restoreTransaction?.(target.id);
+        await KharchaEngine.restoreTransaction(target.id);
       } catch (err) {
         set((s) => ({
           transactions: s.transactions.filter((t) => t.id !== target.id),
@@ -322,19 +495,28 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         return 0;
       }
     }
-    const thirtyDaysAgo = Date.now() - 30 * DAY_MS;
-    const count = await KharchaEngine.drainSmsInbox(thirtyDaysAgo);
+    const nowMs = Date.now();
+    const sinceMs = computeSmsDrainSinceMs(get().lastSmsSyncMs, nowMs);
+    const count = await KharchaEngine.drainSmsInbox(sinceMs);
+    set({ lastSmsSyncMs: nowMs });
+    persistSettings(get());
     if (count > 0) await get().hydrate();
     return count;
   },
 
-  exportJsonBackup: () =>
-    JSON.stringify({
-      version: 1,
-      exportedAt: new Date().toISOString(),
-      monthlyLimitPaise: get().monthlyLimitPaise,
-      transactions: get().transactions,
-    }),
+  exportJsonBackup: () => {
+    const s = get();
+    return JSON.stringify(
+      buildBackupPayload({
+        monthlyLimitPaise: s.monthlyLimitPaise,
+        categoryLimitsPaise: s.categoryLimitsPaise,
+        themeMode: s.themeMode,
+        stealth: s.stealth,
+        hapticsEnabled: s.hapticsEnabled,
+        transactions: s.transactions,
+      })
+    );
+  },
 
   restoreFromJson: async (raw) => {
     const parsed = JSON.parse(raw, (key, value) =>
@@ -342,6 +524,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     ) as {
       transactions?: unknown;
       monthlyLimitPaise?: unknown;
+      categoryLimitsPaise?: unknown;
+      themeMode?: unknown;
+      stealth?: unknown;
+      hapticsEnabled?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -353,35 +539,64 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       }
       validTxs.push(item);
     }
-    const nextLimit =
-      typeof parsed.monthlyLimitPaise === 'number' && Number.isFinite(parsed.monthlyLimitPaise)
-        ? Math.max(10_000, Math.round(parsed.monthlyLimitPaise))
-        : get().monthlyLimitPaise;
-    set({
-      transactions: validTxs,
-      monthlyLimitPaise: nextLimit,
-      deletedStack: [],
-      lastDeleted: null,
-      errorMsg: null,
+    const s = get();
+    const settingsPatch = extractBackupSettingsPatch(parsed, {
+      monthlyLimitPaise: s.monthlyLimitPaise,
+      categoryLimitsPaise: s.categoryLimitsPaise,
+      themeMode: s.themeMode,
+      stealth: s.stealth,
+      hapticsEnabled: s.hapticsEnabled,
     });
     if (KharchaEngine.isNativeAvailable()) {
-      await (KharchaEngine as unknown as { replaceTransactions?: (txs: KharchaTransaction[]) => Promise<void> })
-        .replaceTransactions?.(validTxs);
+      await KharchaEngine.replaceTransactions(validTxs);
+      set({
+        ...settingsPatch,
+        userEditedIds: [],
+        deletedStack: [],
+        lastDeleted: null,
+        errorMsg: null,
+      });
       await get().hydrate();
+    } else {
+      set({
+        transactions: validTxs.filter((t) => !t.isDeleted),
+        ...settingsPatch,
+        userEditedIds: [],
+        deletedStack: [],
+        lastDeleted: null,
+        errorMsg: null,
+      });
     }
     persistSettings(get());
     return validTxs.length;
   },
 
   wipeAllData: async () => {
-    const current = get().transactions;
     if (KharchaEngine.isNativeAvailable()) {
-      await Promise.all(
-        current
-          .filter((t) => !t.isDeleted)
-          .map((t) => KharchaEngine.softDeleteTransaction(t.id))
-      );
+      await KharchaEngine.wipeAllTransactions();
     }
-    set({ transactions: [], recurring: [], deletedStack: [], lastDeleted: null, errorMsg: null });
+    await persistQueue.catch(() => {});
+    try {
+      await AsyncStorage.removeItem(SETTINGS_STORAGE_KEY);
+    } catch {
+      // Ignore storage deletion errors
+    }
+    await disableBiometricLock();
+    dirtySettingKeys.clear();
+    set({
+      transactions: [],
+      recurring: [],
+      deletedStack: [],
+      lastDeleted: null,
+      errorMsg: null,
+      biometricEnabled: false,
+      lastSmsSyncMs: null,
+      userEditedIds: [],
+      monthlyLimitPaise: 3_000_000,
+      categoryLimitsPaise: {},
+      stealth: false,
+      onboardingDismissed: false,
+      hapticsEnabled: true,
+    });
   },
 }));

@@ -1,0 +1,255 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  Modal,
+  ScrollView,
+  Share,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import * as Haptics from 'expo-haptics';
+import { ChatText, ShareNetwork, Trash, X } from 'phosphor-react-native';
+import { KharchaEngine, type UnrecognizedCapture } from '../../modules/kharcha-engine';
+import { useKharchaStore } from '../store/useKharchaStore';
+import { AlloFont, Radius, Space, Type, type ThemeTokens } from '../theme/tokens';
+import { redactSensitiveSms } from '../utils/smsTeach';
+import { ExpressiveEmptyState } from './ExpressiveEmptyState';
+import { PressableScale } from './PressableScale';
+
+export interface UnrecognizedSmsModalProps {
+  visible: boolean;
+  onClose: () => void;
+  theme: ThemeTokens;
+}
+
+export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSmsModalProps) {
+  const insets = useSafeAreaInsets();
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const [entries, setEntries] = useState<UnrecognizedCapture[]>([]);
+
+  const refresh = useCallback(() => {
+    setEntries(KharchaEngine.getRecentUnrecognized());
+  }, []);
+
+  useEffect(() => {
+    if (visible) {
+      refresh();
+    }
+  }, [visible, refresh]);
+
+  const handleShareRedacted = async (entry: UnrecognizedCapture) => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    const redacted = redactSensitiveSms(entry.body);
+    try {
+      await Share.share({
+        message: `Sender: ${entry.sender}\nReason: ${entry.reason}\nSMS (redacted): ${redacted}`,
+      });
+    } catch {
+      // Ignore share cancellation or errors
+    }
+  };
+
+  const handleClear = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    KharchaEngine.clearUnrecognized();
+    setEntries([]);
+  };
+
+  const canClear = typeof KharchaEngine.clearUnrecognized === 'function' && entries.length > 0;
+
+  return (
+    <Modal
+      visible={visible}
+      animationType="slide"
+      presentationStyle="pageSheet"
+      statusBarTranslucent
+      onRequestClose={onClose}
+    >
+      <View
+        style={[
+          styles.container,
+          {
+            backgroundColor: theme.bg,
+            paddingTop: Math.max(insets.top, 16),
+            paddingBottom: Math.max(insets.bottom, 16),
+          },
+        ]}
+      >
+        <View style={[styles.header, { borderBottomColor: theme.hairline }]}>
+          <Text style={[styles.title, { color: theme.ink }]}>Unrecognized SMS</Text>
+          <View style={styles.headerActions}>
+            {canClear ? (
+              <PressableScale
+                onPress={handleClear}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Clear unrecognized SMS"
+                style={[styles.clearBtn, { borderColor: theme.hairline }]}
+              >
+                <Trash size={14} color={theme.ink2} weight="regular" />
+                <Text style={[styles.clearBtnText, { color: theme.ink2 }]}>Clear</Text>
+              </PressableScale>
+            ) : null}
+            <PressableScale
+              onPress={() => {
+                if (hapticsEnabled) Haptics.selectionAsync();
+                onClose();
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+              accessibilityLabel="Close"
+              style={styles.closeBtn}
+            >
+              <X size={20} color={theme.ink} weight="bold" />
+            </PressableScale>
+          </View>
+        </View>
+
+        <ScrollView
+          contentContainerStyle={[
+            styles.scrollContent,
+            entries.length === 0 ? styles.emptyContainer : undefined,
+          ]}
+        >
+          {entries.length === 0 ? (
+            <ExpressiveEmptyState
+              title="No unrecognized SMS"
+              subtitle="Bank or UPI messages that couldn't be parsed will appear here for review."
+              icon={<ChatText size={28} color={theme.ink3} weight="regular" />}
+              theme={theme}
+            />
+          ) : (
+            entries.map((entry, idx) => (
+              <View
+                key={`${entry.timestampMs}-${idx}`}
+                style={[
+                  styles.card,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                <View style={styles.cardMeta}>
+                  <Text style={[styles.sender, { color: theme.ink }]} numberOfLines={1}>
+                    {entry.sender || 'Unknown sender'}
+                  </Text>
+                  <Text style={[styles.reason, { color: theme.ink3 }]} numberOfLines={1}>
+                    {entry.reason}
+                  </Text>
+                </View>
+                <Text style={[styles.body, { color: theme.ink2 }]}>{entry.body}</Text>
+                <View style={styles.cardFooter}>
+                  <Text style={[styles.timestamp, { color: theme.ink3 }]}>
+                    {new Date(entry.timestampMs).toLocaleString()}
+                  </Text>
+                  <PressableScale
+                    onPress={() => handleShareRedacted(entry)}
+                    hitSlop={8}
+                    accessibilityRole="button"
+                    accessibilityLabel="Copy Redacted"
+                    style={[styles.copyBtn, { backgroundColor: theme.surface2 }]}
+                  >
+                    <ShareNetwork size={14} color={theme.accent} weight="bold" />
+                    <Text style={[styles.copyBtnText, { color: theme.accent }]}>
+                      Copy Redacted
+                    </Text>
+                  </PressableScale>
+                </View>
+              </View>
+            ))
+          )}
+        </ScrollView>
+      </View>
+    </Modal>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Space[4],
+    paddingBottom: Space[3],
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  title: {
+    ...Type.sectionTitle,
+    fontFamily: AlloFont.bold,
+  },
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[2],
+  },
+  clearBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[1],
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[1],
+    borderRadius: Radius.pill,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  clearBtnText: {
+    fontSize: 12,
+    fontFamily: AlloFont.medium,
+  },
+  closeBtn: {
+    padding: Space[2],
+  },
+  scrollContent: {
+    padding: Space[4],
+    gap: Space[3],
+  },
+  emptyContainer: {
+    flexGrow: 1,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  card: {
+    borderRadius: Radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    padding: Space[3],
+    gap: Space[2],
+  },
+  cardMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Space[2],
+  },
+  sender: {
+    ...Type.rowTitle,
+    flex: 1,
+  },
+  reason: {
+    fontSize: 12,
+  },
+  body: {
+    ...Type.body,
+  },
+  cardFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginTop: Space[1],
+  },
+  timestamp: {
+    fontSize: 12,
+  },
+  copyBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[1],
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[1],
+    borderRadius: Radius.pill,
+  },
+  copyBtnText: {
+    fontSize: 12,
+    fontFamily: AlloFont.bold,
+  },
+});

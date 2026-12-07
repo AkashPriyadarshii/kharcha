@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -14,21 +15,37 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  FadeIn,
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { X } from 'phosphor-react-native';
+import { scheduleOnRN } from 'react-native-worklets';
+import { Backspace, CheckCircle, X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
-import { CATEGORIES, parseRupeesToPaise } from '../utils/money';
+import { SPRING, TIMING } from '../theme/motion';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../utils/money';
+import {
+  MANUAL_ENTRY_MODES,
+  type ManualEntryMode,
+  resolveManualEntryConfig,
+} from '../utils/manualEntryMode';
 import { PressableScale } from './PressableScale';
 
 const QUICK_AMOUNTS = ['50', '100', '200', '500'] as const;
+
+const NUMPAD_ROWS = [
+  ['1', '2', '3'],
+  ['4', '5', '6'],
+  ['7', '8', '9'],
+  ['.', '0', '00', 'backspace'],
+] as const;
+
+type NumpadKey = (typeof NUMPAD_ROWS)[number][number];
 
 const MERCHANT_CATEGORY_RULES: ReadonlyArray<{ category: string; pattern: RegExp }> = [
   {
@@ -84,93 +101,206 @@ interface Props {
 export function AddExpenseModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
+  const [mode, setMode] = useState<ManualEntryMode>('expense');
   const [amount, setAmount] = useState('');
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState<string>('Food');
+  const [note, setNote] = useState('');
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [saving, setSaving] = useState(false);
+  const [loggedLabel, setLoggedLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
-  const sheetHeight = useSharedValue(400);
+  const sheetHeight = useSharedValue(560);
+
+  const clearCloseTimer = () => {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+  };
 
   const handleClose = () => {
+    if (saving) return;
+    clearCloseTimer();
     if (reduced) {
       onClose();
       return;
     }
-    translateY.value = withTiming(sheetHeight.value, { duration: 160 }, (done) => {
-      if (done) runOnJS(onClose)();
-    });
+    translateY.set(
+      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+        if (done) scheduleOnRN(onClose);
+      })
+    );
   };
 
   useEffect(() => {
-    if (!visible) return;
-    if (reduced) {
-      translateY.value = 0;
-    } else {
-      translateY.value = sheetHeight.value;
-      translateY.value = withSpring(0, { damping: 22, stiffness: 260 });
+    if (!visible) {
+      cancelAnimation(translateY);
+      clearCloseTimer();
+      return;
     }
+    if (reduced) {
+      translateY.set(0);
+    } else {
+      translateY.set(sheetHeight.get());
+      translateY.set(withSpring(0, SPRING.snap));
+    }
+    setMode('expense');
     setAmount('');
     setMerchant('');
     setCategory('Food');
+    setNote('');
     setCategoryTouched(false);
     setSaving(false);
+    setLoggedLabel(null);
     setError(null);
+    return () => clearCloseTimer();
   }, [visible, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
+    .enabled(!saving)
     .onStart(() => {
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = sheetHeight.value;
-          runOnJS(onClose)();
+          translateY.set(sheetHeight.get());
+          scheduleOnRN(onClose);
         } else {
-          translateY.value = withTiming(sheetHeight.value, { duration: 160 }, (done) => {
-            if (done) runOnJS(onClose)();
-          });
+          translateY.set(
+            withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+              if (done) scheduleOnRN(onClose);
+            })
+          );
         }
       } else if (reduced) {
-        translateY.value = 0;
+        translateY.set(0);
       } else {
-        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+        translateY.set(withSpring(0, SPRING.snap));
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
+
+  const modeConfig = resolveManualEntryConfig(mode, category);
+
+  const triggerSelectionHaptic = () => {
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+  };
+
+  const triggerImpactHaptic = (style: Haptics.ImpactFeedbackStyle) => {
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.impactAsync(style).catch(() => {});
+    }
+  };
+
+  const handleModeChange = (nextMode: ManualEntryMode) => {
+    triggerSelectionHaptic();
+    setMode(nextMode);
+    const next = resolveManualEntryConfig(nextMode, category);
+    setCategory(next.category);
+    setCategoryTouched(nextMode !== 'expense');
+  };
 
   const handleMerchantChange = (text: string) => {
     setMerchant(text);
-    if (categoryTouched) return;
+    if (categoryTouched || mode !== 'expense') return;
     const inferred = inferCategoryFromMerchant(text);
     if (inferred && (CATEGORIES as readonly string[]).includes(inferred)) {
       setCategory(inferred);
     }
   };
 
+  const recentNotes = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const tx of transactions) {
+      if (tx.category !== category) continue;
+      const n = tx.note?.trim();
+      if (!n || seen.has(n)) continue;
+      seen.add(n);
+      out.push(n);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }, [transactions, category]);
+
   const parsedPaise = parseRupeesToPaise(amount);
-  const canSave = parsedPaise != null && parsedPaise > 0 && !saving;
+  const canSave = parsedPaise != null && parsedPaise > 0 && !saving && !loggedLabel;
+
+  const handleNumpadPress = (key: NumpadKey) => {
+    if (saving || loggedLabel) return;
+    Keyboard.dismiss();
+    triggerImpactHaptic(Haptics.ImpactFeedbackStyle.Light);
+    if (key === 'backspace') {
+      setAmount((prev) => prev.slice(0, -1));
+      return;
+    }
+    if (key === '.') {
+      setAmount((prev) => (prev.includes('.') ? prev : prev === '' ? '0.' : `${prev}.`));
+      return;
+    }
+    setAmount((prev) => {
+      if (prev === '' && key === '00') return '0';
+      if (prev === '0') return key === '0' || key === '00' ? '0' : key;
+      const dotIdx = prev.indexOf('.');
+      if (dotIdx !== -1) {
+        const decimals = prev.length - 1 - dotIdx;
+        if (decimals >= 2) return prev;
+        if (key === '00' && decimals === 1) return `${prev}0`;
+        return `${prev}${key}`;
+      }
+      if (prev.length >= 7) return prev;
+      if (key === '00' && prev.length === 6) return `${prev}0`;
+      return `${prev}${key}`;
+    });
+  };
+
+  const handleNumpadClear = () => {
+    if (saving || loggedLabel) return;
+    Keyboard.dismiss();
+    triggerImpactHaptic(Haptics.ImpactFeedbackStyle.Medium);
+    setAmount('');
+  };
 
   const handleSave = async () => {
-    if (!parsedPaise || parsedPaise <= 0) return;
+    if (!parsedPaise || parsedPaise <= 0 || saving || loggedLabel) return;
     setSaving(true);
     setError(null);
     try {
-      await addManual(parsedPaise, merchant.trim() || 'Cash Expense', category);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      handleClose();
+      await addManual(
+        parsedPaise,
+        merchant.trim() || modeConfig.defaultMerchant,
+        mode === 'transfer' ? 'Transfer' : category,
+        note,
+        { isIncome: modeConfig.isIncome },
+      );
+      Keyboard.dismiss();
+      if (hapticsEnabled && Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      setLoggedLabel(`Logged · ${formatPaise(parsedPaise)}`);
+      clearCloseTimer();
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        handleClose();
+      }, 1100);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save expense');
     } finally {
@@ -188,16 +318,19 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.backdropWrap}
         >
           <Pressable
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
             onPress={handleClose}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
           />
           <Animated.View
+            accessibilityViewIsModal
             onLayout={(e) => {
-              sheetHeight.value = e.nativeEvent.layout.height;
+              sheetHeight.set(e.nativeEvent.layout.height);
             }}
             style={[
               styles.sheet,
@@ -218,10 +351,11 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                     accessibilityRole="header"
                     style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
                   >
-                    Add Expense
+                    {modeConfig.title}
                   </Text>
                   <PressableScale
-                    onPress={onClose}
+                    onPress={handleClose}
+                    disabled={saving}
                     accessibilityRole="button"
                     accessibilityLabel="Close add expense"
                     style={[styles.closeBtn, { backgroundColor: theme.surface3 }]}
@@ -232,35 +366,85 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               </View>
             </GestureDetector>
 
+            <View
+              style={[
+                styles.segmentedWrap,
+                { backgroundColor: theme.surface1, borderColor: theme.hairline },
+              ]}
+            >
+              {MANUAL_ENTRY_MODES.map((item) => {
+                const selected = mode === item.key;
+                return (
+                  <PressableScale
+                    key={item.key}
+                    hitSlop={0}
+                    onPress={() => handleModeChange(item.key)}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${item.label} mode`}
+                    accessibilityState={{ selected }}
+                    containerStyle={[
+                      styles.segmentedBtn,
+                      selected && { backgroundColor: theme.accent },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.segmentedText,
+                        { color: selected ? theme.accentInk : theme.ink2 },
+                      ]}
+                    >
+                      {item.label}
+                    </Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+
+            <Text style={[styles.label, { color: theme.ink2 }]}>Amount (₹)</Text>
+            <Pressable
+              onPress={() => Keyboard.dismiss()}
+              accessibilityRole="button"
+              accessibilityLabel={amount ? `Amount ${amount} rupees` : 'Amount 0 rupees'}
+              accessibilityHint="Tap to dismiss keyboard"
+              style={[
+                styles.amountDisplay,
+                { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.amountCurrency,
+                  { color: amount ? theme.ink2 : theme.ink3 },
+                ]}
+              >
+                ₹
+              </Text>
+              <Text
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                style={[
+                  styles.amountValue,
+                  { color: amount ? theme.ink : theme.ink3 },
+                ]}
+              >
+                {amount || '0.00'}
+              </Text>
+            </Pressable>
+
             <ScrollView
               keyboardShouldPersistTaps="handled"
               bounces={false}
               showsVerticalScrollIndicator={false}
             >
-              <Text style={[styles.label, { color: theme.ink2 }]}>Amount (₹)</Text>
-              <TextInput
-                value={amount}
-                onChangeText={setAmount}
-                placeholder="0.00"
-                placeholderTextColor={theme.ink3}
-                keyboardType="decimal-pad"
-                returnKeyType="next"
-                autoFocus
-                accessibilityLabel="Expense amount"
-                style={[
-                  styles.amountInput,
-                  { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
-                ]}
-              />
-
-              <View style={[styles.chips, { marginTop: 10 }]}>
+              <View style={styles.chips}>
                 {QUICK_AMOUNTS.map((val) => {
                   const selected = amount === val;
                   return (
                     <PressableScale
                       key={val}
                       onPress={() => {
-                        Haptics.selectionAsync();
+                        Keyboard.dismiss();
+                        triggerSelectionHaptic();
                         setAmount(val);
                       }}
                       accessibilityRole="button"
@@ -282,6 +466,51 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 })}
               </View>
 
+              <View style={styles.numpad}>
+                {NUMPAD_ROWS.map((row, rowIdx) => (
+                  <View key={rowIdx} style={styles.numpadRow}>
+                    {row.map((key) => {
+                      const isBackspace = key === 'backspace';
+                      const isSecondary = isBackspace || key === '.';
+                      return (
+                        <PressableScale
+                          key={key}
+                          hitSlop={4}
+                          onPress={() => handleNumpadPress(key)}
+                          onLongPress={isBackspace ? handleNumpadClear : undefined}
+                          accessibilityRole="button"
+                              accessibilityLabel={
+                                isBackspace
+                                  ? 'Backspace, long press to clear'
+                                  : key === '.'
+                                    ? 'Decimal point'
+                                    : key === '00'
+                                      ? 'Double zero'
+                                      : `Digit ${key}`
+                              }
+                          containerStyle={styles.numpadKeyWrap}
+                          style={[
+                            styles.numpadKey,
+                            {
+                              backgroundColor: isSecondary ? theme.surface3 : theme.surface1,
+                              borderColor: theme.hairline,
+                            },
+                          ]}
+                        >
+                          {isBackspace ? (
+                            <Backspace size={20} color={theme.ink2} weight="regular" />
+                          ) : (
+                            <Text style={[styles.numpadKeyText, { color: theme.ink }]}>
+                              {key}
+                            </Text>
+                          )}
+                        </PressableScale>
+                      );
+                    })}
+                  </View>
+                ))}
+              </View>
+
               <Text style={[styles.label, { color: theme.ink2 }]}>Merchant</Text>
               <TextInput
                 value={merchant}
@@ -289,6 +518,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 placeholder="e.g. Chai Point, Auto"
                 placeholderTextColor={theme.ink3}
                 returnKeyType="done"
+                maxLength={80}
                 accessibilityLabel="Expense merchant"
                 style={[
                   styles.input,
@@ -296,40 +526,93 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 ]}
               />
 
-              <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
-              <ScrollView
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chips}
-              >
-                {CATEGORIES.map((cat) => {
-                  const selected = category === cat;
-                  return (
-                    <PressableScale
-                      key={cat}
-                      onPress={() => {
-                        Haptics.selectionAsync();
-                        setCategoryTouched(true);
-                        setCategory(cat);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={cat}
-                      accessibilityState={{ selected }}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: selected ? theme.accent : theme.surface3,
-                          borderColor: selected ? theme.accent : theme.hairline,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
-                        {cat}
-                      </Text>
-                    </PressableScale>
-                  );
-                })}
-              </ScrollView>
+              {mode !== 'transfer' ? (
+                <>
+                  <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.chips}
+                  >
+                    {(mode === 'income' ? ['Income', ...CATEGORIES] : CATEGORIES).map((cat) => {
+                      const selected = category === cat;
+                      return (
+                        <PressableScale
+                          key={cat}
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            setCategoryTouched(true);
+                            setCategory(cat);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={cat}
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: selected ? theme.accent : theme.surface3,
+                              borderColor: selected ? theme.accent : theme.hairline,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
+                            {cat}
+                          </Text>
+                        </PressableScale>
+                      );
+                    })}
+                  </ScrollView>
+                </>
+              ) : null}
+
+              <Text style={[styles.label, { color: theme.ink2 }]}>Note</Text>
+              {recentNotes.length > 0 ? (
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={[styles.chips, { marginBottom: 8 }]}
+                >
+                  {recentNotes.map((n) => {
+                    const selected = note === n;
+                    return (
+                      <PressableScale
+                        key={n}
+                        onPress={() => {
+                          triggerSelectionHaptic();
+                          setNote(n);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Use note ${n}`}
+                        accessibilityState={{ selected }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected ? theme.accent : theme.surface3,
+                            borderColor: selected ? theme.accent : theme.hairline,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
+                          {n}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </ScrollView>
+              ) : null}
+              <TextInput
+                value={note}
+                onChangeText={setNote}
+                placeholder="Optional note"
+                placeholderTextColor={theme.ink3}
+                returnKeyType="done"
+                maxLength={200}
+                accessibilityLabel="Expense note"
+                style={[
+                  styles.input,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
+                ]}
+              />
 
               {error ? (
                 <Text
@@ -340,23 +623,43 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 </Text>
               ) : null}
 
-              <PressableScale
-                disabled={!canSave}
-                onPress={handleSave}
-                accessibilityRole="button"
-                accessibilityLabel="Save expense"
-                accessibilityState={{ disabled: !canSave }}
-                style={[
-                  styles.saveBtn,
-                  {
-                    backgroundColor: canSave ? theme.accent : theme.surface3,
-                  },
-                ]}
-              >
-                <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink3 }]}>
-                  {saving ? 'Adding...' : 'Add Expense'}
-                </Text>
-              </PressableScale>
+              {loggedLabel ? (
+                <Animated.View
+                  entering={reduced ? undefined : FadeIn.duration(180)}
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.loggedPill,
+                    {
+                      backgroundColor: theme.accentTint,
+                      borderColor: theme.accentBorder,
+                    },
+                  ]}
+                >
+                  <CheckCircle size={18} color={theme.accent} weight="fill" />
+                  <Text style={[styles.loggedPillText, { color: theme.accent }]}>
+                    {loggedLabel}
+                  </Text>
+                </Animated.View>
+              ) : (
+                <PressableScale
+                  disabled={!canSave}
+                  onPress={handleSave}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save expense"
+                  accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
+                  accessibilityState={{ disabled: !canSave, busy: saving }}
+                  style={[
+                    styles.saveBtn,
+                    {
+                      backgroundColor: canSave ? theme.accent : theme.surface3,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
+                    {saving ? 'Adding...' : modeConfig.submitLabel}
+                  </Text>
+                </PressableScale>
+              )}
             </ScrollView>
           </Animated.View>
         </KeyboardAvoidingView>
@@ -380,6 +683,7 @@ const styles = StyleSheet.create({
     borderRightWidth: 1,
     paddingHorizontal: Space[5],
     paddingTop: 10,
+    overflow: 'hidden',
   },
   grabber: {
     alignSelf: 'center',
@@ -395,26 +699,59 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
   label: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     marginBottom: 6,
   },
-  amountInput: {
-    minHeight: 54,
+  amountDisplay: {
+    minHeight: 56,
     borderRadius: Radius.sm,
     borderWidth: 1,
     paddingHorizontal: 14,
-    fontSize: 22,
-    fontWeight: '700',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginBottom: 10,
+  },
+  amountCurrency: {
+    fontSize: 20,
+    fontFamily: AlloFont.semiBold,
+  },
+  amountValue: {
+    flex: 1,
+    fontSize: 26,
+    fontFamily: AlloFont.bold,
     fontVariant: ['tabular-nums'],
-    marginBottom: 14,
+  },
+  numpad: {
+    gap: 8,
+    marginBottom: 16,
+  },
+  numpadRow: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  numpadKeyWrap: {
+    flex: 1,
+  },
+  numpadKey: {
+    height: 46,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  numpadKeyText: {
+    fontSize: 19,
+    fontFamily: AlloFont.semiBold,
+    fontVariant: ['tabular-nums'],
   },
   input: {
     minHeight: 44,
@@ -430,7 +767,7 @@ const styles = StyleSheet.create({
     paddingBottom: 18,
   },
   chip: {
-    minHeight: 38,
+    minHeight: 44,
     paddingHorizontal: 14,
     borderRadius: Radius.pill,
     borderWidth: 1,
@@ -438,7 +775,7 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
   saveBtn: {
     width: '100%',
@@ -449,11 +786,44 @@ const styles = StyleSheet.create({
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
+  },
+  loggedPill: {
+    width: '100%',
+    height: 48,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  loggedPillText: {
+    fontSize: 14,
+    fontFamily: AlloFont.bold,
+    fontVariant: ['tabular-nums'],
   },
   errorText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: AlloFont.medium,
     marginBottom: 10,
+  },
+  segmentedWrap: {
+    flexDirection: 'row',
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    padding: 3,
+    marginBottom: 14,
+  },
+  segmentedBtn: {
+    flex: 1,
+    minHeight: 42,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentedText: {
+    fontSize: 12,
+    fontFamily: AlloFont.semiBold,
   },
 });

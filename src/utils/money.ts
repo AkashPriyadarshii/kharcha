@@ -13,6 +13,7 @@ export const CATEGORIES = [
 export type Category = (typeof CATEGORIES)[number];
 
 export function formatPaise(paise: number, showPlus = false): string {
+  if (!Number.isFinite(paise)) return '₹0';
   const rounded = Math.round(paise);
   const neg = rounded < 0;
   const abs = Math.abs(rounded);
@@ -25,6 +26,7 @@ export function formatPaise(paise: number, showPlus = false): string {
 }
 
 export function splitRupeeParts(paise: number): { main: string; paise: string } {
+  if (!Number.isFinite(paise)) return { main: '₹0', paise: '.00' };
   const rounded = Math.round(paise);
   const neg = rounded < 0;
   const abs = Math.abs(rounded);
@@ -35,14 +37,13 @@ export function splitRupeeParts(paise: number): { main: string; paise: string } 
 
 export function parseRupeesToPaise(input: string): number | null {
   const s = input.trim().replace(/,/g, '');
-  if (!s || s.startsWith('-') || !/^\d+(?:\.\d+)?$/.test(s)) return null;
+  if (!s || s.startsWith('-') || !/^\d+(?:\.\d{1,2})?$/.test(s)) return null;
   const [intPart, fracPart = ''] = s.split('.');
   const intVal = Number(intPart);
   if (!Number.isSafeInteger(intVal)) return null;
   const p1 = Number(fracPart[0] || 0);
   const p2 = Number(fracPart[1] || 0);
-  const roundUp = Number(fracPart[2] || 0) >= 5;
-  const paise = intVal * 100 + p1 * 10 + p2 + (roundUp ? 1 : 0);
+  const paise = intVal * 100 + p1 * 10 + p2;
   return Number.isSafeInteger(paise) ? paise : null;
 }
 
@@ -50,7 +51,7 @@ export function parseSignedRupeesToPaise(input: string): number | null {
   const s = input.trim().replace(/,/g, '');
   if (!s) return null;
   const neg = s.startsWith('-');
-  const body = neg ? s.slice(1) : s;
+  const body = neg || s.startsWith('+') ? s.slice(1) : s;
   const unsigned = parseRupeesToPaise(body);
   if (unsigned === null) return null;
   if (unsigned === 0) return 0;

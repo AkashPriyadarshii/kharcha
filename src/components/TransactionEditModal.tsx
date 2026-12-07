@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -15,30 +15,24 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
 import { Trash, X } from 'phosphor-react-native';
+import { router } from 'expo-router';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
-import { formatPaise } from '../utils/money';
+import { SPRING, TIMING } from '../theme/motion';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { CATEGORIES as BASE_CATEGORIES, formatPaise } from '../utils/money';
+import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
 import { PressableScale } from './PressableScale';
 
-const CATEGORIES = [
-  'Food',
-  'Groceries',
-  'Travel',
-  'Subscriptions',
-  'Shopping',
-  'Transfer',
-  'Income',
-  'Other',
-] as const;
+const CATEGORIES = Array.from(new Set([...BASE_CATEGORIES, 'Transfer', 'Income', 'Refund', 'Loan']));
 
 interface Props {
   tx: KharchaTransaction | null;
@@ -47,67 +41,126 @@ interface Props {
 
 export function TransactionEditModal({ tx, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const transactions = useKharchaStore((s) => s.transactions);
   const updateTx = useKharchaStore((s) => s.updateTx);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState('Other');
+  const [isIncome, setIsIncome] = useState(false);
   const [note, setNote] = useState('');
   const [saving, setSaving] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
+  const sheetHeight = useSharedValue(400);
+
+  const handleClose = () => {
+    if (saving) return;
+    if (confirmDelete) {
+      setConfirmDelete(false);
+      return;
+    }
+    if (reduced) {
+      onClose();
+      return;
+    }
+    translateY.set(
+      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+        if (done) scheduleOnRN(onClose);
+      })
+    );
+  };
+
+  const recentNotes = useMemo(() => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const item of transactions) {
+      if (item.category !== category) continue;
+      const trimmed = item.note?.trim();
+      if (!trimmed || seen.has(trimmed)) continue;
+      seen.add(trimmed);
+      out.push(trimmed);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }, [transactions, category]);
 
   useEffect(() => {
-    if (!tx) return;
-    translateY.value = 0;
+    if (!tx) {
+      cancelAnimation(translateY);
+      return;
+    }
+    if (reduced) {
+      translateY.set(0);
+    } else {
+      translateY.set(sheetHeight.get());
+      translateY.set(withSpring(0, SPRING.snap));
+    }
     setMerchant(tx.merchant);
     setCategory(tx.category || 'Other');
+    setIsIncome(tx.isIncome);
     setNote(tx.note ?? '');
     setSaving(false);
+    setConfirmDelete(false);
     setError(null);
-  }, [tx, translateY]);
+  }, [tx, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
+    .enabled(!saving && !confirmDelete)
     .onStart(() => {
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = 400;
-          runOnJS(onClose)();
+          translateY.set(sheetHeight.get());
+          scheduleOnRN(onClose);
         } else {
-          translateY.value = withTiming(400, { duration: 160 }, (done) => {
-            if (done) runOnJS(onClose)();
-          });
+          translateY.set(
+            withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+              if (done) scheduleOnRN(onClose);
+            })
+          );
         }
       } else if (reduced) {
-        translateY.value = 0;
+        translateY.set(0);
       } else {
-        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+        translateY.set(withSpring(0, SPRING.snap));
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
 
   const handleSave = async () => {
-    if (!tx) return;
+    if (!tx || saving) return;
     const trimmedMerchant = merchant.trim() || tx.merchant;
     const trimmedNote = note.trim() || null;
     setSaving(true);
     setError(null);
     try {
-      await updateTx(tx.id, trimmedMerchant, category, trimmedNote);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      onClose();
+      await updateTx(tx.id, trimmedMerchant, category, trimmedNote, { isIncome });
+      if (hapticsEnabled && Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      if (reduced) {
+        onClose();
+      } else {
+        translateY.set(
+          withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+            if (done) scheduleOnRN(onClose);
+          })
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save changes');
     } finally {
@@ -115,14 +168,25 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     }
   };
 
-  const handleDelete = async () => {
-    if (!tx) return;
+  const performDelete = async () => {
+    if (!tx || saving) return;
+    setConfirmDelete(false);
     setSaving(true);
     setError(null);
     try {
       await softDeleteTx(tx.id);
-      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-      onClose();
+      if (hapticsEnabled && Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning).catch(() => {});
+      }
+      if (reduced) {
+        onClose();
+      } else {
+        translateY.set(
+          withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+            if (done) scheduleOnRN(onClose);
+          })
+        );
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to delete transaction');
     } finally {
@@ -130,8 +194,13 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     }
   };
 
+  const handleDelete = () => {
+    if (!tx || saving) return;
+    setConfirmDelete(true);
+  };
+
   const amountLabel = tx
-    ? tx.isIncome
+    ? isIncome
       ? `+${formatPaise(tx.amountPaise)}`
       : formatPaise(tx.amountPaise)
     : '';
@@ -141,20 +210,28 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       visible={Boolean(tx)}
       transparent
       statusBarTranslucent={true}
-      animationType={reduced ? 'none' : 'slide'}
-      onRequestClose={onClose}
+      animationType="none"
+      onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.flex}>
         {tx ? (
           <KeyboardAvoidingView
-            behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.backdropWrap}
           >
             <Pressable
               style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-              onPress={onClose}
+              onPress={handleClose}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss"
             />
             <Animated.View
+              accessibilityViewIsModal={!confirmDelete}
+              accessibilityElementsHidden={confirmDelete}
+              importantForAccessibility={confirmDelete ? 'no-hide-descendants' : 'auto'}
+              onLayout={(e) => {
+                sheetHeight.set(e.nativeEvent.layout.height);
+              }}
               style={[
                 styles.sheet,
                 {
@@ -177,14 +254,16 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                       <Text
                         style={[
                           styles.amountText,
-                          { color: tx.isIncome ? theme.income : theme.ink },
+                          { color: isIncome ? theme.income : theme.ink },
                         ]}
                       >
                         {amountLabel}
                       </Text>
                     </View>
                     <PressableScale
-                      onPress={onClose}
+                      onPress={handleClose}
+                      disabled={saving}
+                      hitSlop={6}
                       accessibilityRole="button"
                       accessibilityLabel="Close editor"
                       style={[styles.closeBtn, { backgroundColor: theme.surface3 }]}
@@ -205,6 +284,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                   onChangeText={setMerchant}
                   placeholder="Merchant name"
                   placeholderTextColor={theme.ink3}
+                  maxLength={80}
                   accessibilityLabel="Merchant name"
                   style={[
                     styles.input,
@@ -215,6 +295,54 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                     },
                   ]}
                 />
+
+                <Text style={[styles.label, { color: theme.ink2 }]}>What was this?</Text>
+                <ScrollView
+                  horizontal
+                  showsHorizontalScrollIndicator={false}
+                  contentContainerStyle={styles.chips}
+                >
+                  {RECLASSIFY_OPTIONS.map((opt) => {
+                    const active = note.includes(`[${opt.label}]`);
+                    return (
+                      <PressableScale
+                        key={opt.id}
+                        hitSlop={6}
+                        onPress={() => {
+                          if (hapticsEnabled && Platform.OS !== 'web') {
+                            void Haptics.selectionAsync().catch(() => {});
+                          }
+                          const next = applyReclassification(
+                            { category, isIncome, note },
+                            opt.id,
+                          );
+                          setCategory(next.category);
+                          setIsIncome(next.isIncome);
+                          setNote(next.note);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${opt.label}: ${opt.description}`}
+                        accessibilityState={{ selected: active }}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accentTint : theme.surface3,
+                            borderColor: active ? theme.accentBorder : theme.hairline,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? theme.accent : theme.ink2 },
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </ScrollView>
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
                 <ScrollView
@@ -227,9 +355,15 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                     return (
                       <PressableScale
                         key={cat}
+                        hitSlop={6}
                         onPress={() => {
-                          Haptics.selectionAsync();
+                          if (hapticsEnabled) Haptics.selectionAsync();
                           setCategory(cat);
+                          if (cat === 'Income' || cat === 'Refund') {
+                            setIsIncome(true);
+                          } else if (cat === 'Transfer' || cat !== 'Loan') {
+                            setIsIncome(false);
+                          }
                         }}
                         accessibilityRole="button"
                         accessibilityLabel={cat}
@@ -251,11 +385,54 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 </ScrollView>
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>Note / #tag</Text>
+                {recentNotes.length > 0 ? (
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
+                  >
+                    {recentNotes.map((recentNote) => {
+                      const active = note.trim() === recentNote;
+                      return (
+                        <PressableScale
+                          key={recentNote}
+                          hitSlop={6}
+                          onPress={() => {
+                            if (hapticsEnabled && Platform.OS !== 'web') {
+                              void Haptics.selectionAsync().catch(() => {});
+                            }
+                            setNote(recentNote);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Use note ${recentNote}`}
+                          accessibilityState={{ selected: active }}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? theme.accentTint : theme.surface3,
+                              borderColor: active ? theme.accentBorder : theme.hairline,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? theme.accent : theme.ink2 },
+                            ]}
+                          >
+                            {recentNote}
+                          </Text>
+                        </PressableScale>
+                      );
+                    })}
+                  </ScrollView>
+                ) : null}
                 <TextInput
                   value={note}
                   onChangeText={setNote}
                   placeholder="Optional note or #tag"
                   placeholderTextColor={theme.ink3}
+                  maxLength={200}
                   accessibilityLabel="Transaction note"
                   style={[
                     styles.input,
@@ -284,43 +461,129 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                   </Text>
                 ) : null}
 
-                <View style={styles.actions}>
+                {tx ? (
                   <PressableScale
                     disabled={saving}
-                    onPress={handleDelete}
+                    onPress={() => {
+                      handleClose();
+                      router.push({
+                        pathname: '/(tabs)/split',
+                        params: {
+                          amount: String(tx.amountPaise / 100),
+                          merchant: tx.merchant,
+                        },
+                      });
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel="Delete transaction"
-                    accessibilityState={{ disabled: saving }}
-                    style={[
-                      styles.deleteBtn,
-                      {
-                        backgroundColor: theme.surface3,
-                        borderColor: theme.hairline,
-                      },
-                    ]}
+                    accessibilityLabel="Split this expense"
+                    style={{
+                      minHeight: 44,
+                      justifyContent: 'center',
+                      marginTop: Space[3],
+                      paddingVertical: Space[2],
+                      paddingHorizontal: Space[3],
+                      borderRadius: Radius.md,
+                      borderWidth: 1,
+                      borderColor: theme.hairline,
+                      backgroundColor: theme.surface1,
+                      alignItems: 'center',
+                    }}
                   >
-                    <Trash size={18} color={theme.spendOver} />
-                  </PressableScale>
-
-                  <PressableScale
-                    disabled={saving}
-                    onPress={handleSave}
-                    accessibilityRole="button"
-                    accessibilityLabel="Save changes"
-                    accessibilityState={{ disabled: saving }}
-                    containerStyle={styles.saveWrap}
-                    style={[
-                      styles.saveBtn,
-                      { backgroundColor: saving ? theme.surface3 : theme.accent },
-                    ]}
-                  >
-                    <Text style={[styles.saveText, { color: saving ? theme.ink3 : theme.accentInk }]}>
-                      {saving ? 'Saving...' : tx.needsReview ? 'Approve & Save' : 'Save Changes'}
+                    <Text style={{ fontSize: 13, fontFamily: AlloFont.semiBold, color: theme.accent }}>
+                      Split this expense
                     </Text>
                   </PressableScale>
-                </View>
+                ) : null}
               </ScrollView>
+
+              <View style={styles.actions}>
+                <PressableScale
+                  disabled={saving}
+                  onPress={handleDelete}
+                  accessibilityRole="button"
+                  accessibilityLabel="Delete transaction"
+                  accessibilityState={{ disabled: saving, busy: saving }}
+                  style={[
+                    styles.deleteBtn,
+                    {
+                      backgroundColor: theme.surface3,
+                      borderColor: theme.hairline,
+                    },
+                  ]}
+                >
+                  <Trash size={18} color={theme.spendOver} />
+                </PressableScale>
+
+                <PressableScale
+                  disabled={saving}
+                  onPress={handleSave}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save changes"
+                  accessibilityState={{ disabled: saving, busy: saving }}
+                  containerStyle={styles.saveWrap}
+                  style={[
+                    styles.saveBtn,
+                    { backgroundColor: saving ? theme.surface3 : theme.accent },
+                  ]}
+                >
+                  <Text style={[styles.saveText, { color: saving ? theme.ink3 : theme.accentInk }]}>
+                    {saving ? 'Saving...' : tx.needsReview ? 'Approve & Save' : 'Save Changes'}
+                  </Text>
+                </PressableScale>
+              </View>
             </Animated.View>
+            {confirmDelete ? (
+              <View style={styles.confirmWrap} accessibilityViewIsModal>
+                <Pressable
+                  style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                  onPress={() => setConfirmDelete(false)}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss delete confirmation"
+                />
+                <View
+                  style={[
+                    styles.confirmCard,
+                    {
+                      backgroundColor: theme.surface2,
+                      borderColor: theme.hairlineStrong,
+                      borderTopColor: theme.specularTop,
+                    },
+                  ]}
+                >
+                  <Text
+                    accessibilityRole="header"
+                    style={[styles.confirmTitle, { color: theme.ink }]}
+                  >
+                    Delete Transaction?
+                  </Text>
+                  <Text style={[styles.confirmBody, { color: theme.ink2 }]}>
+                    This removes the transaction from your ledger. You can undo within 4 seconds.
+                  </Text>
+                  <View style={styles.confirmActions}>
+                    <PressableScale
+                      onPress={() => setConfirmDelete(false)}
+                      disabled={saving}
+                      accessibilityRole="button"
+                      accessibilityLabel="Cancel delete"
+                      style={[styles.confirmBtn, { backgroundColor: theme.surface3 }]}
+                    >
+                      <Text style={[styles.confirmBtnText, { color: theme.ink }]}>Cancel</Text>
+                    </PressableScale>
+                    <PressableScale
+                      onPress={() => void performDelete()}
+                      disabled={saving}
+                      accessibilityRole="button"
+                      accessibilityLabel="Confirm delete"
+                      style={[styles.confirmBtn, { backgroundColor: theme.spendOver }]}
+                    >
+                      <Text style={[styles.confirmBtnText, { color: theme.spendOverInk }]}>
+                        Delete
+                      </Text>
+                    </PressableScale>
+                  </View>
+                </View>
+              </View>
+            ) : null}
           </KeyboardAvoidingView>
         ) : null}
       </GestureHandlerRootView>
@@ -359,7 +622,7 @@ const styles = StyleSheet.create({
   },
   amountText: {
     fontSize: 24,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
     letterSpacing: -0.6,
     marginTop: 2,
     fontVariant: ['tabular-nums'],
@@ -373,7 +636,7 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 11,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     marginBottom: 6,
   },
   input: {
@@ -397,7 +660,7 @@ const styles = StyleSheet.create({
   },
   chipText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
   meta: {
     fontSize: 11,
@@ -405,7 +668,7 @@ const styles = StyleSheet.create({
   },
   errorText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontFamily: AlloFont.medium,
     marginBottom: 10,
   },
   actions: {
@@ -434,6 +697,45 @@ const styles = StyleSheet.create({
   },
   saveText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
+  },
+  confirmWrap: {
+    ...StyleSheet.absoluteFill,
+    justifyContent: 'center',
+    alignItems: 'center',
+    padding: Space[5],
+  },
+  confirmCard: {
+    width: '100%',
+    maxWidth: 360,
+    borderRadius: Radius.xl,
+    borderWidth: 1,
+    padding: Space[5],
+    gap: Space[3],
+  },
+  confirmTitle: {
+    fontSize: 17,
+    fontFamily: AlloFont.bold,
+  },
+  confirmBody: {
+    fontSize: 14,
+    lineHeight: 20,
+  },
+  confirmActions: {
+    flexDirection: 'row',
+    gap: Space[2],
+    marginTop: Space[2],
+  },
+  confirmBtn: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Space[4],
+  },
+  confirmBtnText: {
+    fontSize: 14,
+    fontFamily: AlloFont.bold,
   },
 });

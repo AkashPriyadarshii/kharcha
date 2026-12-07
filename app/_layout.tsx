@@ -24,8 +24,13 @@ export const unstable_settings = {
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const [, error] = useFonts({
+  const [fontsLoaded, error] = useFonts({
     SpaceMono: require('../assets/fonts/SpaceMono-Regular.ttf'),
+    'Allo-Regular': require('../assets/fonts/Allo-Regular.otf'),
+    'Allo-Medium': require('../assets/fonts/Allo-Medium.otf'),
+    'Allo-SemiBold': require('../assets/fonts/Allo-SemiBold.otf'),
+    'Allo-Bold': require('../assets/fonts/Allo-Bold.otf'),
+    'Allo-ExtraBold': require('../assets/fonts/Allo-ExtraBold.otf'),
   });
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
 
@@ -36,13 +41,14 @@ export default function RootLayout() {
 
   useEffect(() => {
     void useKharchaStore.getState().hydrateSettings();
+    void useKharchaStore.getState().hydrate();
   }, []);
 
   useEffect(() => {
-    if (settingsHydrated) {
-      SplashScreen.hideAsync();
+    if (fontsLoaded && settingsHydrated) {
+      SplashScreen.hideAsync().catch(() => {});
     }
-  }, [settingsHydrated]);
+  }, [fontsLoaded, settingsHydrated]);
 
   if (!settingsHydrated) {
     return null;

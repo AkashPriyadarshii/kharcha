@@ -24,8 +24,13 @@ export function computeConsistencyScore(
   windowDays = 14,
   nowMs = Date.now(),
 ): ConsistencyResult {
-  if (windowDays <= 0 || !Number.isFinite(nowMs)) {
-    return { activeDays: 0, windowDays, scorePct: 0, label: 'Fresh slate' };
+  if (!Number.isFinite(windowDays) || windowDays <= 0 || !Number.isFinite(nowMs)) {
+    const safeWindow = Number.isFinite(windowDays) && windowDays > 0 ? Math.floor(windowDays) : 0;
+    return { activeDays: 0, windowDays: safeWindow, scorePct: 0, label: 'Fresh slate' };
+  }
+  const safeWindowDays = Math.floor(windowDays);
+  if (safeWindowDays <= 0) {
+    return { activeDays: 0, windowDays: 0, scorePct: 0, label: 'Fresh slate' };
   }
 
   const now = new Date(nowMs);
@@ -34,7 +39,7 @@ export function computeConsistencyScore(
   const day = now.getDate();
 
   const windowKeys = new Set<string>();
-  for (let i = 0; i < windowDays; i++) {
+  for (let i = 0; i < safeWindowDays; i++) {
     windowKeys.add(toLocalDateKey(new Date(year, month, day - i)));
   }
 
@@ -48,10 +53,10 @@ export function computeConsistencyScore(
   }
 
   const activeDays = activeDayKeys.size;
-  const scorePct = Math.round((activeDays / windowDays) * 100);
+  const scorePct = Math.round((activeDays / safeWindowDays) * 100);
   return {
     activeDays,
-    windowDays,
+    windowDays: safeWindowDays,
     scorePct,
     label: getEncouragingLabel(scorePct),
   };

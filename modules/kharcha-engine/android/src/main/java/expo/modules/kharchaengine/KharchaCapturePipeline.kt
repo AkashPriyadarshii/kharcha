@@ -1,6 +1,7 @@
 package expo.modules.kharchaengine
 
 import android.content.Context
+import android.os.SystemClock
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
@@ -8,7 +9,113 @@ import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.parseCapture
 
+data class UnrecognizedCapture(
+    val body: String,
+    val sender: String,
+    val timestampMs: Long,
+    val recordedAtMs: Long,
+    val reason: String
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "body" to body,
+        "sender" to sender,
+        "timestampMs" to timestampMs,
+        "recordedAtMs" to recordedAtMs,
+        "reason" to reason
+    )
+}
+
 object KharchaCapturePipeline {
+
+    internal class CapturedSmsEntry(
+        val body: String,
+        val atElapsedMs: Long
+    )
+
+    private const val CAPTURED_SMS_TTL_MS = 10 * 60_000L
+    private const val MAX_CAPTURED_SMS_ENTRIES = 50
+    private const val MAX_UNRECOGNIZED_ENTRIES = 50
+
+    private val capturedSmsEntries = ArrayDeque<CapturedSmsEntry>()
+    private val unrecognizedBuffer = ArrayDeque<UnrecognizedCapture>()
+
+    @Volatile
+    private var onCapturedListener: (() -> Unit)? = null
+
+    internal fun setOnCapturedListener(listener: (() -> Unit)?) {
+        onCapturedListener = listener
+    }
+
+    internal fun isCapturedSmsEmpty(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
+        synchronized(capturedSmsEntries) {
+            pruneCapturedSms(nowElapsedMs)
+            capturedSmsEntries.isEmpty()
+        }
+
+    internal fun matchCapturedSms(
+        messages: List<CharSequence?>,
+        nowElapsedMs: Long = SystemClock.elapsedRealtime()
+    ): List<CapturedSmsEntry>? = synchronized(capturedSmsEntries) {
+        pruneCapturedSms(nowElapsedMs)
+        if (messages.isEmpty()) return null
+        val available = capturedSmsEntries.toMutableList()
+        messages.map { text ->
+            val normalized = text?.toString()?.let(::normalizeBody) ?: return null
+            if (normalized.isEmpty()) return null
+            available.firstOrNull { it.body == normalized }?.also { available.remove(it) } ?: return null
+        }
+    }
+
+    internal fun consumeCapturedSms(used: List<CapturedSmsEntry>) = synchronized(capturedSmsEntries) {
+        used.forEach { entry -> capturedSmsEntries.removeAll { it === entry } }
+    }
+
+    private fun recordCapturedSms(body: String, nowElapsedMs: Long = SystemClock.elapsedRealtime()) {
+        val normalized = normalizeBody(body)
+        if (normalized.isEmpty()) return
+        synchronized(capturedSmsEntries) {
+            pruneCapturedSms(nowElapsedMs)
+            capturedSmsEntries.addLast(CapturedSmsEntry(normalized, nowElapsedMs))
+            while (capturedSmsEntries.size > MAX_CAPTURED_SMS_ENTRIES) {
+                capturedSmsEntries.removeFirst()
+            }
+        }
+        onCapturedListener?.invoke()
+    }
+
+    private fun pruneCapturedSms(nowElapsedMs: Long) {
+        capturedSmsEntries.removeAll { nowElapsedMs - it.atElapsedMs > CAPTURED_SMS_TTL_MS || nowElapsedMs < it.atElapsedMs }
+    }
+
+    private fun normalizeBody(body: String): String = body.replace("\r\n", "\n").trim()
+
+    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String) {
+        if (body.isBlank()) return
+        if (sender.equals("com.whatsapp", ignoreCase = true)) return
+        if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return
+        synchronized(unrecognizedBuffer) {
+            unrecognizedBuffer.addLast(
+                UnrecognizedCapture(
+                    body = body,
+                    sender = sender,
+                    timestampMs = timestampMs,
+                    recordedAtMs = System.currentTimeMillis(),
+                    reason = reason
+                )
+            )
+            while (unrecognizedBuffer.size > MAX_UNRECOGNIZED_ENTRIES) {
+                unrecognizedBuffer.removeFirst()
+            }
+        }
+    }
+
+    fun getRecentUnrecognized(): List<UnrecognizedCapture> = synchronized(unrecognizedBuffer) {
+        unrecognizedBuffer.toList()
+    }
+
+    fun clearUnrecognized() = synchronized(unrecognizedBuffer) {
+        unrecognizedBuffer.clear()
+    }
 
     private val BUILTIN_RULES = listOf(
         SmartRule("b1", RuleCondition.Contains("swiggy instamart"), "Groceries", "Swiggy Instamart", 10),
@@ -24,8 +131,26 @@ object KharchaCapturePipeline {
     )
 
     @Synchronized
-    fun ingest(context: Context, body: String, sender: String, timestampMs: Long): StoredTransaction? {
-        val hit = parseCapture(body, sender, timestampMs) ?: return null
+    fun ingest(
+        context: Context,
+        body: String,
+        sender: String,
+        timestampMs: Long,
+        isRealtime: Boolean = true
+    ): StoredTransaction? {
+        if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) {
+            return null
+        }
+        val hit = try {
+            parseCapture(body, sender, timestampMs)
+        } catch (e: Exception) {
+            recordUnrecognized(body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
+            return null
+        }
+        if (hit == null) {
+            recordUnrecognized(body, sender, timestampMs, "unrecognized")
+            return null
+        }
         val db = KharchaDb.getInstance(context.applicationContext)
         val livePairs = db.queryLiveRowsForDedupe(hit.payment.upiRef, hit.timestampMs)
         val existingRows = livePairs.map { it.second }
@@ -41,8 +166,19 @@ object KharchaCapturePipeline {
 
         return when (decision) {
             is CaptureDecision.Skip -> {
-                if (decision.backfillRef && hit.payment.upiRef != null && livePairs.isNotEmpty()) {
-                    db.backfillUpiRef(livePairs.first().first, hit.payment.upiRef!!)
+                val ref = hit.payment.upiRef
+                if (decision.backfillRef && ref != null) {
+                    val targetId = livePairs.firstOrNull { (_, row) ->
+                        row.amountPaise == hit.payment.amountPaise &&
+                            row.isIncome == hit.payment.isIncome &&
+                            row.upiRef == null
+                    }?.first
+                    if (targetId != null) {
+                        db.backfillUpiRef(targetId, ref)
+                    }
+                }
+                if (isRealtime) {
+                    recordCapturedSms(body)
                 }
                 null
             }
@@ -69,6 +205,9 @@ object KharchaCapturePipeline {
                     isDeleted = false
                 )
                 val id = db.insertTransaction(row)
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
                 row.copy(id = id)
             }
         }

@@ -41,7 +41,7 @@
     "android": "expo run:android",
     "ios": "expo run:ios",
     "web": "expo start --web",
-    "test": "node --test src/utils/*.test.mjs",
+    "test": "node --test src/utils/*.test.mjs src/theme/*.test.mjs",
     "typecheck": "tsc --noEmit",
     "lint": "npx expo lint"
   },

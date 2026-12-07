@@ -3,9 +3,12 @@ import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Lock } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { resetBiometricWithDeviceAuth, verifyBiometricUnlock } from '../utils/biometric';
 import { PressableScale } from './PressableScale';
+
+const BACKGROUND_GRACE_MS = 5_000;
+const AUTH_COOLDOWN_MS = 2_000;
 
 export function BiometricGate() {
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -18,17 +21,33 @@ export function BiometricGate() {
   const [locked, setLocked] = useState(true);
   const [enrolledChanged, setEnrolledChanged] = useState(false);
   const [verifying, setVerifying] = useState(false);
+  const [isBackgrounded, setIsBackgrounded] = useState(
+    AppState.currentState === 'inactive' || AppState.currentState === 'background'
+  );
 
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const verifyingRef = useRef(false);
   const didInitRef = useRef(false);
+  const mountedRef = useRef(true);
+  const lastAuthFinishedAtRef = useRef(0);
+  const backgroundedAtRef = useRef<number | null>(null);
+  const lockedRef = useRef(locked);
+  lockedRef.current = locked;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const attemptUnlock = useCallback(async () => {
     if (verifyingRef.current) return;
     verifyingRef.current = true;
-    setVerifying(true);
+    if (mountedRef.current) setVerifying(true);
     try {
       const res = await verifyBiometricUnlock();
+      if (!mountedRef.current) return;
       if (res.ok) {
         setLocked(false);
         setEnrolledChanged(false);
@@ -36,8 +55,9 @@ export function BiometricGate() {
         setEnrolledChanged(true);
       }
     } finally {
+      lastAuthFinishedAtRef.current = Date.now();
       verifyingRef.current = false;
-      setVerifying(false);
+      if (mountedRef.current) setVerifying(false);
     }
   }, []);
 
@@ -56,18 +76,38 @@ export function BiometricGate() {
     const sub = AppState.addEventListener('change', (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
+      if (nextState === 'inactive' || nextState === 'background') {
+        setIsBackgrounded(true);
+      } else if (nextState === 'active') {
+        setIsBackgrounded(false);
+      }
 
-      if (!biometricEnabled) return;
+      if (!biometricEnabled) {
+        backgroundedAtRef.current = null;
+        return;
+      }
 
       if (nextState !== 'active') {
-        if (!verifyingRef.current) {
-          setLocked(true);
+        if (
+          !verifyingRef.current &&
+          Date.now() - lastAuthFinishedAtRef.current >= AUTH_COOLDOWN_MS &&
+          backgroundedAtRef.current === null
+        ) {
+          backgroundedAtRef.current = Date.now();
         }
         return;
       }
 
       if (prevState === 'background' || prevState === 'inactive') {
-        if (!verifyingRef.current) {
+        const backgroundedAt = backgroundedAtRef.current;
+        backgroundedAtRef.current = null;
+        if (verifyingRef.current) return;
+        if (Date.now() - lastAuthFinishedAtRef.current < AUTH_COOLDOWN_MS) return;
+
+        const graceExpired =
+          backgroundedAt === null || Date.now() - backgroundedAt >= BACKGROUND_GRACE_MS;
+
+        if (lockedRef.current || graceExpired) {
           setLocked(true);
           attemptUnlock();
         }
@@ -82,21 +122,43 @@ export function BiometricGate() {
   const handleResetLock = async () => {
     if (verifyingRef.current) return;
     verifyingRef.current = true;
-    setVerifying(true);
+    if (mountedRef.current) setVerifying(true);
     try {
       const ok = await resetBiometricWithDeviceAuth();
+      if (!mountedRef.current) return;
       if (ok) {
         setBiometricEnabled(false);
         setEnrolledChanged(false);
         setLocked(false);
       }
     } finally {
+      lastAuthFinishedAtRef.current = Date.now();
       verifyingRef.current = false;
-      setVerifying(false);
+      if (mountedRef.current) setVerifying(false);
     }
   };
 
   if (!locked && settingsHydrated) {
+    if (isBackgrounded) {
+      return (
+        <View
+          style={[
+            StyleSheet.absoluteFill,
+            {
+              backgroundColor: theme.bg,
+              zIndex: 9998,
+              alignItems: 'center',
+              justifyContent: 'center',
+            },
+          ]}
+          pointerEvents="none"
+        >
+          <View style={[styles.iconWrap, { backgroundColor: theme.accentTint }]}>
+            <Lock size={28} color={theme.accent} weight="bold" />
+          </View>
+        </View>
+      );
+    }
     return null;
   }
 
@@ -150,7 +212,7 @@ export function BiometricGate() {
               disabled={verifying}
               accessibilityRole="button"
               accessibilityLabel="Unlock"
-              accessibilityState={{ disabled: verifying }}
+              accessibilityState={{ disabled: verifying, busy: verifying }}
               style={[styles.primaryBtn, { backgroundColor: theme.accent, opacity: verifying ? 0.7 : 1 }]}
             >
               <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
@@ -164,7 +226,7 @@ export function BiometricGate() {
                 disabled={verifying}
                 accessibilityRole="button"
                 accessibilityLabel="Reset Lock"
-                accessibilityState={{ disabled: verifying }}
+                accessibilityState={{ disabled: verifying, busy: verifying }}
                 style={[
                   styles.secondaryBtn,
                   { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: verifying ? 0.7 : 1 },
@@ -204,7 +266,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
     letterSpacing: -0.4,
     marginBottom: Space[2],
     textAlign: 'center',
@@ -224,7 +286,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
   },
   secondaryBtn: {
     width: '100%',
@@ -237,6 +299,6 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
 });

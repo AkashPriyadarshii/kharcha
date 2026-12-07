@@ -4,7 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import Animated, { FadeInDown, FadeOutDown, useReducedMotion } from 'react-native-reanimated';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 
 export function UndoToast() {
   const insets = useSafeAreaInsets();
@@ -12,6 +12,7 @@ export function UndoToast() {
   const undoDelete = useKharchaStore((s) => s.undoDelete);
   const clearLastDeleted = useKharchaStore((s) => s.clearLastDeleted);
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
 
@@ -23,43 +24,43 @@ export function UndoToast() {
     return () => clearTimeout(timer);
   }, [lastDeleted, clearLastDeleted]);
 
-  if (!lastDeleted) return null;
-
   return (
     <View
       pointerEvents="box-none"
       accessibilityLiveRegion="polite"
-      style={[styles.wrap, { bottom: Math.max(insets.bottom, 10) + 80 }]}
+      style={[styles.wrap, { bottom: Math.max(insets.bottom, 10) + 144 }]}
     >
-      <Animated.View
-        entering={reduced ? undefined : FadeInDown.duration(180)}
-        exiting={reduced ? undefined : FadeOutDown.duration(150)}
-        style={[
-          styles.pill,
-          {
-            backgroundColor: theme.surface2,
-            borderColor: theme.hairlineStrong,
-          },
-        ]}
-      >
-        <Text
-          style={[Type.rowTitle, styles.message, { color: theme.ink }]}
-          numberOfLines={1}
+      {lastDeleted ? (
+        <Animated.View
+          entering={reduced ? undefined : FadeInDown.duration(180)}
+          exiting={reduced ? undefined : FadeOutDown.duration(150)}
+          style={[
+            styles.pill,
+            {
+              backgroundColor: theme.surface2,
+              borderColor: theme.hairlineStrong,
+            },
+          ]}
         >
-          {`Deleted ${lastDeleted.merchant}`}
-        </Text>
-        <Pressable
-          onPress={() => {
-            Haptics.selectionAsync();
-            undoDelete();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Undo delete"
-          hitSlop={14}
-        >
-          <Text style={[styles.undoText, { color: theme.accent }]}>Undo</Text>
-        </Pressable>
-      </Animated.View>
+          <Text
+            style={[Type.rowTitle, styles.message, { color: theme.ink }]}
+            numberOfLines={1}
+          >
+            {`Deleted ${lastDeleted.merchant}`}
+          </Text>
+          <Pressable
+            onPress={() => {
+              if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+              undoDelete();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Undo delete"
+            hitSlop={14}
+          >
+            <Text style={[styles.undoText, { color: theme.accent }]}>Undo</Text>
+          </Pressable>
+        </Animated.View>
+      ) : null}
     </View>
   );
 }
@@ -83,10 +84,10 @@ const styles = StyleSheet.create({
   },
   message: {
     flex: 1,
-    fontWeight: '500',
+    fontFamily: AlloFont.medium,
   },
   undoText: {
     fontSize: 14,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
   },
 });

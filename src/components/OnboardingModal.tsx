@@ -1,7 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  AppState,
   KeyboardAvoidingView,
   Modal,
+  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -14,17 +16,18 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
-  runOnJS,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { Bell, ChatText, ShieldCheck, X } from 'phosphor-react-native';
+import { scheduleOnRN } from 'react-native-worklets';
+import { Bell, ChatText, ShieldCheck, Wallet, X } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { SPRING, TIMING } from '../theme/motion';
+import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { PressableScale } from './PressableScale';
 
 interface Props {
@@ -32,78 +35,141 @@ interface Props {
   onClose: () => void;
 }
 
+const BUDGET_PRESETS = [
+  { label: '₹10,000', paise: 1_000_000 },
+  { label: '₹20,000', paise: 2_000_000 },
+  { label: '₹30,000', paise: 3_000_000 },
+  { label: '₹50,000', paise: 5_000_000 },
+] as const;
+
 export function OnboardingModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const drainSms = useKharchaStore((s) => s.drainSms);
+  const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
+  const setMonthlyLimit = useKharchaStore((s) => s.setMonthlyLimit);
   const setOnboardingDismissed = useKharchaStore((s) => s.setOnboardingDismissed);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [scanning, setScanning] = useState(false);
   const [smsCount, setSmsCount] = useState<number | null>(null);
   const [smsError, setSmsError] = useState<string | null>(null);
+  const [listenerActive, setListenerActive] = useState(false);
   const translateY = useSharedValue(0);
+  const sheetHeight = useSharedValue(400);
 
   useEffect(() => {
-    if (visible) {
-      translateY.value = 0;
-      setStep(1);
-      setScanning(false);
-      setSmsCount(null);
-      setSmsError(null);
+    if (!visible) {
+      cancelAnimation(translateY);
+      return;
     }
-  }, [visible, translateY]);
+    if (reduced) {
+      translateY.set(0);
+    } else {
+      translateY.set(sheetHeight.get());
+      translateY.set(withSpring(0, SPRING.snap));
+    }
+    setStep(1);
+    setScanning(false);
+    setSmsCount(null);
+    setSmsError(null);
+    setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+    const sub = AppState.addEventListener('change', (nextState) => {
+      if (nextState === 'active') {
+        setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+      }
+    });
+    return () => sub.remove();
+  }, [visible, reduced, translateY, sheetHeight]);
 
   const handleDismiss = useCallback(() => {
     setOnboardingDismissed(true);
     onClose();
   }, [setOnboardingDismissed, onClose]);
 
+  const handleClose = useCallback(() => {
+    if (reduced) {
+      handleDismiss();
+      return;
+    }
+    translateY.set(
+      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+        if (done) scheduleOnRN(handleDismiss);
+      })
+    );
+  }, [reduced, handleDismiss, translateY, sheetHeight]);
+
   const panGesture = Gesture.Pan()
     .onStart(() => {
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
-      translateY.value = Math.max(0, e.translationY);
+      translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
-          translateY.value = 400;
-          runOnJS(handleDismiss)();
+          translateY.set(sheetHeight.get());
+          scheduleOnRN(handleDismiss);
         } else {
-          translateY.value = withTiming(400, { duration: 160 }, (done) => {
-            if (done) runOnJS(handleDismiss)();
-          });
+          translateY.set(
+            withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+              if (done) scheduleOnRN(handleDismiss);
+            })
+          );
         }
       } else if (reduced) {
-        translateY.value = 0;
+        translateY.set(0);
       } else {
-        translateY.value = withSpring(0, { damping: 20, stiffness: 260 });
+        translateY.set(withSpring(0, SPRING.snap));
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
-    transform: [{ translateY: translateY.value }],
+    transform: [{ translateY: translateY.get() }],
   }));
 
+  const triggerSelectionHaptic = () => {
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.selectionAsync().catch(() => {});
+    }
+  };
+
   const handleEnableNotifications = () => {
-    Haptics.selectionAsync();
+    triggerSelectionHaptic();
     KharchaEngine.openNotificationListenerSettings();
   };
 
   const handleScanSms = async () => {
     if (scanning) return;
-    Haptics.selectionAsync();
+    triggerSelectionHaptic();
     setScanning(true);
+    setSmsCount(null);
     setSmsError(null);
     try {
       const count = await drainSms();
+      if (count === 0 && Platform.OS === 'android') {
+        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        if (!granted) {
+          setSmsError(
+            "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
+          );
+          return;
+        }
+      }
       setSmsCount(count);
-    } catch {
-      setSmsError('Could not read SMS inbox. You can retry or skip.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '';
+      if (/permission|denied|read_sms/i.test(msg)) {
+        setSmsError(
+          "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
+        );
+      } else {
+        setSmsError('Could not read SMS inbox. You can retry or continue without SMS.');
+      }
     } finally {
       setScanning(false);
     }
@@ -114,19 +180,25 @@ export function OnboardingModal({ visible, onClose }: Props) {
       visible={visible}
       transparent
       statusBarTranslucent={true}
-      animationType={reduced ? 'none' : 'slide'}
-      onRequestClose={handleDismiss}
+      animationType="none"
+      onRequestClose={handleClose}
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.backdropWrap}
         >
           <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss"
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-            onPress={handleDismiss}
+            onPress={handleClose}
           />
           <Animated.View
+            accessibilityViewIsModal
+            onLayout={(e) => {
+              sheetHeight.set(e.nativeEvent.layout.height);
+            }}
             style={[
               styles.sheet,
               {
@@ -142,9 +214,27 @@ export function OnboardingModal({ visible, onClose }: Props) {
               <View>
                 <View style={[styles.grabber, { backgroundColor: theme.hairlineStrong }]} />
                 <View style={styles.header}>
-                  <Text style={[styles.stepPill, { color: theme.ink3 }]}>Step {step} of 2</Text>
+                  <View style={styles.stepMeta}>
+                    <Text style={[styles.stepPill, { color: theme.ink3 }]}>Step {step} of 4</Text>
+                    <View style={styles.dotsRow} accessibilityElementsHidden>
+                      {([1, 2, 3, 4] as const).map((dot) => (
+                        <View
+                          key={dot}
+                          style={[
+                            styles.dot,
+                            {
+                              backgroundColor:
+                                dot === step ? theme.accent : theme.hairlineStrong,
+                              width: dot === step ? 16 : 6,
+                            },
+                          ]}
+                        />
+                      ))}
+                    </View>
+                  </View>
                   <PressableScale
-                    onPress={handleDismiss}
+                    onPress={handleClose}
+                    hitSlop={8}
                     accessibilityLabel="Close onboarding"
                     accessibilityRole="button"
                     style={[styles.closeBtn, { backgroundColor: theme.surface3 }]}
@@ -163,13 +253,16 @@ export function OnboardingModal({ visible, onClose }: Props) {
               {step === 1 ? (
                 <View style={styles.body}>
                   <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
-                    <Bell size={24} color={theme.accent} weight="duotone" />
+                    <ShieldCheck size={24} color={theme.accent} weight="duotone" />
                   </View>
-                  <Text accessibilityRole="header" style={[Type.sectionTitle, styles.title, { color: theme.ink }]}>
-                    Auto-Capture UPI Notifications
+                  <Text
+                    accessibilityRole="header"
+                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
+                  >
+                    Welcome to Kharcha
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Kharcha reads payment alerts from UPI and bank apps to log expenses automatically.
+                    Track UPI, card, and bank spends automatically without manual spreadsheets.
                   </Text>
                   <View
                     style={[
@@ -179,57 +272,49 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   >
                     <ShieldCheck size={18} color={theme.accent} />
                     <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      100% on-device processing. Your notifications are never uploaded, and Kharcha
-                      never sees bank passwords or UPI PINs.
+                      100% on-device · never uploaded · OTPs &amp; personal chats ignored
                     </Text>
                   </View>
 
                   <PressableScale
-                    onPress={handleEnableNotifications}
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      setStep(2);
+                    }}
                     accessibilityRole="button"
-                    accessibilityLabel="Enable Notification Access"
+                    accessibilityLabel="Continue"
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                   >
-                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                      Enable Notification Access
-                    </Text>
+                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Continue</Text>
                   </PressableScale>
 
-                  <View style={styles.footerRow}>
-                    <PressableScale
-                      onPress={handleDismiss}
-                      accessibilityRole="button"
-                      accessibilityLabel="Skip onboarding"
-                      containerStyle={styles.flex}
-                      style={[styles.ghostBtn, { borderColor: theme.hairline }]}
-                    >
-                      <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip</Text>
-                    </PressableScale>
-                    <PressableScale
-                      onPress={() => {
-                        Haptics.selectionAsync();
-                        setStep(2);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel="Next step"
-                      containerStyle={styles.flex}
-                      style={[styles.secondaryBtn, { backgroundColor: theme.surface3 }]}
-                    >
-                      <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>Next</Text>
-                    </PressableScale>
-                  </View>
+                  <PressableScale
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      handleClose();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Skip onboarding"
+                    style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                  >
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip</Text>
+                  </PressableScale>
                 </View>
-              ) : (
+              ) : step === 2 ? (
                 <View style={styles.body}>
                   <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
                     <ChatText size={24} color={theme.accent} weight="duotone" />
                   </View>
-                  <Text accessibilityRole="header" style={[Type.sectionTitle, styles.title, { color: theme.ink }]}>
+                  <Text
+                    accessibilityRole="header"
+                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
+                  >
                     Backfill Past 30 Days (SMS)
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Prominent Disclosure: Kharcha requests READ_SMS permission solely to scan your
-                    last 30 days of bank &amp; UPI transaction alerts locally on your device.
+                    Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to
+                    scan your last 30 days of bank &amp; UPI transaction alerts locally on your
+                    device.
                   </Text>
                   <View
                     style={[
@@ -239,7 +324,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   >
                     <ShieldCheck size={18} color={theme.accent} />
                     <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      Personal messages are ignored and no SMS data ever leaves your phone.
+                      Personal messages and OTPs are ignored, and no SMS data is ever uploaded or
+                      shared.
                     </Text>
                   </View>
 
@@ -254,7 +340,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         accessibilityLiveRegion="polite"
                         style={[styles.resultText, { color: theme.accent }]}
                       >
-                        Imported {smsCount} transaction{smsCount === 1 ? '' : 's'} from the last 30 days.
+                        Imported {smsCount} transaction{smsCount === 1 ? '' : 's'} from the last 30
+                        days.
                       </Text>
                     </View>
                   ) : null}
@@ -262,7 +349,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   {smsError ? (
                     <Text
                       accessibilityLiveRegion="polite"
-                      style={[styles.errorText, { color: theme.spendOver }]}
+                      style={[styles.errorText, { color: theme.ink2 }]}
                     >
                       {smsError}
                     </Text>
@@ -273,7 +360,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     disabled={scanning}
                     accessibilityRole="button"
                     accessibilityLabel="Allow and Scan 30d SMS"
-                    accessibilityState={{ disabled: scanning }}
+                    accessibilityState={{ disabled: scanning, busy: scanning }}
                     style={[
                       styles.primaryBtn,
                       { backgroundColor: theme.accent, opacity: scanning ? 0.6 : 1 },
@@ -286,14 +373,166 @@ export function OnboardingModal({ visible, onClose }: Props) {
 
                   <PressableScale
                     onPress={() => {
-                      Haptics.selectionAsync();
-                      handleDismiss();
+                      triggerSelectionHaptic();
+                      setStep(3);
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="Done"
+                    accessibilityLabel={
+                      smsError
+                        ? 'Continue without SMS'
+                        : smsCount !== null
+                          ? 'Continue'
+                          : 'Skip for now'
+                    }
                     style={[styles.secondaryBtn, styles.doneBtn, { backgroundColor: theme.surface3 }]}
                   >
-                    <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>Done</Text>
+                    <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>
+                      {smsError
+                        ? 'Continue without SMS'
+                        : smsCount !== null
+                          ? 'Continue'
+                          : 'Skip for now'}
+                    </Text>
+                  </PressableScale>
+                </View>
+              ) : step === 3 ? (
+                <View style={styles.body}>
+                  <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
+                    <Bell size={24} color={theme.accent} weight="duotone" />
+                  </View>
+                  <Text
+                    accessibilityRole="header"
+                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
+                  >
+                    Live UPI Notifications
+                  </Text>
+                  <Text style={[styles.desc, { color: theme.ink2 }]}>
+                    Kharcha listens to payment alerts from UPI and bank apps to log expenses in real
+                    time.
+                  </Text>
+
+                  <View
+                    style={[
+                      styles.statusPill,
+                      {
+                        backgroundColor: listenerActive ? theme.accentTint : theme.surface1,
+                        borderColor: listenerActive ? theme.accent : theme.hairline,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.statusText,
+                        { color: listenerActive ? theme.accent : theme.ink2 },
+                      ]}
+                    >
+                      Notification Listener: {listenerActive ? 'Active' : 'Not enabled yet'}
+                    </Text>
+                  </View>
+
+                  <PressableScale
+                    onPress={handleEnableNotifications}
+                    accessibilityRole="button"
+                    accessibilityLabel={
+                      listenerActive
+                        ? 'Notification Access Active'
+                        : 'Enable Notification Access'
+                    }
+                    style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                      {listenerActive ? 'Notification Access Active' : 'Enable Notification Access'}
+                    </Text>
+                  </PressableScale>
+
+                  <View
+                    style={[
+                      styles.disclosureBox,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    ]}
+                  >
+                    <ShieldCheck size={18} color={theme.ink3} />
+                    <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
+                      OEM tip (MIUI, Vivo, Oppo, Samsung): allow Autostart / Unrestricted battery so
+                      live alerts aren&apos;t paused in the background.
+                    </Text>
+                  </View>
+
+                  <PressableScale
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      setStep(4);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Continue"
+                    style={[styles.secondaryBtn, styles.doneBtn, { backgroundColor: theme.surface3 }]}
+                  >
+                    <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>Continue</Text>
+                  </PressableScale>
+                </View>
+              ) : (
+                <View style={styles.body}>
+                  <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
+                    <Wallet size={24} color={theme.accent} weight="duotone" />
+                  </View>
+                  <Text
+                    accessibilityRole="header"
+                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
+                  >
+                    Quick Monthly Budget
+                  </Text>
+                  <Text style={[styles.desc, { color: theme.ink2 }]}>
+                    Pick a monthly spend target to track your pace. You can change this anytime in
+                    Settings.
+                  </Text>
+
+                  <View style={styles.chipGrid}>
+                    {BUDGET_PRESETS.map((preset) => {
+                      const active = monthlyLimitPaise === preset.paise;
+                      return (
+                        <PressableScale
+                          key={preset.paise}
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            setMonthlyLimit(preset.paise);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Set monthly budget ${preset.label}`}
+                          accessibilityState={{ selected: active }}
+                          containerStyle={styles.chipWrap}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: active ? theme.accentTint : theme.surface1,
+                              borderColor: active ? theme.accent : theme.hairline,
+                            },
+                          ]}
+                        >
+                          <Text
+                            style={[
+                              styles.chipText,
+                              { color: active ? theme.accent : theme.ink },
+                            ]}
+                          >
+                            {preset.label}
+                          </Text>
+                        </PressableScale>
+                      );
+                    })}
+                  </View>
+
+                  <PressableScale
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      handleClose();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Start Tracking"
+                    style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                      Start Tracking
+                    </Text>
                   </PressableScale>
                 </View>
               )}
@@ -336,9 +575,23 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     marginBottom: Space[3],
   },
+  stepMeta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[2],
+  },
+  dotsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  dot: {
+    height: 6,
+    borderRadius: 3,
+  },
   stepPill: {
     fontSize: 12,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
     letterSpacing: 0.4,
     textTransform: 'uppercase',
   },
@@ -361,7 +614,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontSize: 20,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
   },
   desc: {
     fontSize: 14,
@@ -387,11 +640,11 @@ const styles = StyleSheet.create({
   },
   resultText: {
     fontSize: 13,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
   errorText: {
     fontSize: 13,
-    fontWeight: '500',
+    fontFamily: AlloFont.medium,
   },
   primaryBtn: {
     height: 48,
@@ -401,7 +654,7 @@ const styles = StyleSheet.create({
   },
   primaryBtnText: {
     fontSize: 15,
-    fontWeight: '700',
+    fontFamily: AlloFont.bold,
   },
   footerRow: {
     flexDirection: 'row',
@@ -416,7 +669,7 @@ const styles = StyleSheet.create({
   },
   ghostBtnText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
   secondaryBtn: {
     height: 44,
@@ -426,9 +679,39 @@ const styles = StyleSheet.create({
   },
   secondaryBtnText: {
     fontSize: 14,
-    fontWeight: '600',
+    fontFamily: AlloFont.semiBold,
   },
   doneBtn: {
     width: '100%',
+  },
+  statusPill: {
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[2],
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    alignSelf: 'flex-start',
+  },
+  statusText: {
+    fontSize: 13,
+    fontFamily: AlloFont.semiBold,
+  },
+  chipGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Space[2],
+  },
+  chipWrap: {
+    width: '48%',
+  },
+  chip: {
+    height: 46,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipText: {
+    fontSize: 15,
+    fontFamily: AlloFont.bold,
   },
 });

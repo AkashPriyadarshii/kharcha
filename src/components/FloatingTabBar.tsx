@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -11,7 +11,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { ChartBar, GitFork, ListBullets, Pulse } from 'phosphor-react-native';
 import { SPRING } from '../theme/motion';
-import { Palette, Radius } from '../theme/tokens';
+import { AlloFont, Palette, Radius } from '../theme/tokens';
 import { useKharchaStore } from '../store/useKharchaStore';
 
 export type FloatingTabBarProps = Parameters<
@@ -56,6 +56,7 @@ export function FloatingTabBar({
   const safeInsets = useSafeAreaInsets();
   const bottomInset = tabBarInsets?.bottom ?? safeInsets.bottom;
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const reviewCount = useKharchaStore((s) =>
     s.transactions.reduce((n, t) => n + (t.needsReview && !t.isDeleted ? 1 : 0), 0)
   );
@@ -63,15 +64,29 @@ export function FloatingTabBar({
   const reduced = useReducedMotion();
 
   const [barWidth, setBarWidth] = useState(0);
+  const [keyboardVisible, setKeyboardVisible] = useState(false);
+
+  useEffect(() => {
+    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
+    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
+    const showSub = Keyboard.addListener(showEvent, () => setKeyboardVisible(true));
+    const hideSub = Keyboard.addListener(hideEvent, () => setKeyboardVisible(false));
+    return () => {
+      showSub.remove();
+      hideSub.remove();
+    };
+  }, []);
   const innerWidth = Math.max(0, barWidth - CAPSULE_PADDING * 2);
   const slotWidth = state.routes.length > 0 ? innerWidth / state.routes.length : 0;
 
   const translateX = useSharedValue(0);
+  const hasMeasuredRef = useRef(false);
 
   useEffect(() => {
     if (slotWidth <= 0) return;
     const target = state.index * slotWidth;
-    if (reduced) {
+    if (reduced || !hasMeasuredRef.current) {
+      hasMeasuredRef.current = true;
       translateX.set(target);
     } else {
       translateX.set(withSpring(target, SPRING.snap));
@@ -82,10 +97,13 @@ export function FloatingTabBar({
     transform: [{ translateX: translateX.get() }],
   }));
 
-  const isDark = themeMode === 'dark';
-  const capsuleBg = theme.tabBarBg;
-  const activePillBg = isDark ? theme.surface3 : theme.accentTint;
-  const activePillBorder = isDark ? theme.hairlineStrong : theme.accentBorder;
+  const capsuleBg = theme.glassSurfaceElevated;
+  const activePillBg = theme.glassPillBg;
+  const activePillBorder = theme.glassPillRim;
+
+  if (keyboardVisible) {
+    return null;
+  }
 
   return (
     <View
@@ -98,19 +116,27 @@ export function FloatingTabBar({
       ]}
     >
       <View
-        onLayout={(e) => setBarWidth(e.nativeEvent.layout.width)}
+        accessibilityRole="tablist"
+        onLayout={(e) => {
+          const nextWidth = e.nativeEvent.layout.width;
+          setBarWidth((prev) => (prev === nextWidth ? prev : nextWidth));
+        }}
         style={[
           styles.capsule,
           {
             backgroundColor: capsuleBg,
-            borderColor: isDark ? theme.hairlineStrong : theme.hairline,
+            borderColor: theme.glassRim,
             shadowColor: '#000000',
           },
         ]}
       >
         <View
           pointerEvents="none"
-          style={[styles.specularLine, { backgroundColor: theme.specularTop }]}
+          style={[styles.specularLine, { backgroundColor: theme.glassSpecular }]}
+        />
+        <View
+          pointerEvents="none"
+          style={[styles.innerBottomRim, { backgroundColor: theme.glassInnerShadow }]}
         />
 
         {slotWidth > 0 ? (
@@ -122,6 +148,7 @@ export function FloatingTabBar({
                 width: slotWidth,
                 backgroundColor: activePillBg,
                 borderColor: activePillBorder,
+                borderTopColor: theme.glassSpecular,
               },
               pillAnimStyle,
             ]}
@@ -144,7 +171,7 @@ export function FloatingTabBar({
               canPreventDefault: true,
             });
             if (!focused && !event.defaultPrevented) {
-              Haptics.selectionAsync();
+              if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
               navigateToTab(route.key);
             }
           };
@@ -162,7 +189,7 @@ export function FloatingTabBar({
               onPress={onPress}
               onLongPress={onLongPress}
               accessibilityRole="tab"
-              accessibilityState={focused ? { selected: true } : {}}
+              accessibilityState={{ selected: focused }}
               accessibilityLabel={
                 showBadge
                   ? `${label}, ${reviewCount} needs review`
@@ -198,7 +225,7 @@ export function FloatingTabBar({
                   styles.label,
                   {
                     color: focused ? theme.ink : theme.ink3,
-                    fontWeight: focused ? '700' : '600',
+                    fontFamily: focused ? AlloFont.bold : AlloFont.semiBold,
                   },
                 ]}
               >
@@ -222,7 +249,7 @@ const styles = StyleSheet.create({
   capsule: {
     width: '100%',
     maxWidth: 420,
-    height: 62,
+    minHeight: 62,
     borderRadius: Radius.pill,
     borderWidth: 1,
     padding: CAPSULE_PADDING,
@@ -246,6 +273,13 @@ const styles = StyleSheet.create({
     top: 0,
     left: 28,
     right: 28,
+    height: StyleSheet.hairlineWidth,
+  },
+  innerBottomRim: {
+    position: 'absolute',
+    bottom: 0,
+    left: 24,
+    right: 24,
     height: StyleSheet.hairlineWidth,
   },
   activePill: {
@@ -273,7 +307,7 @@ const styles = StyleSheet.create({
     top: -2,
     right: -8,
     minWidth: 15,
-    height: 15,
+    minHeight: 15,
     paddingHorizontal: 3,
     borderRadius: 8,
     borderWidth: 1.5,
@@ -282,7 +316,7 @@ const styles = StyleSheet.create({
   },
   badgeText: {
     fontSize: 9,
-    fontWeight: '800',
+    fontFamily: AlloFont.extraBold,
     fontVariant: ['tabular-nums'],
     lineHeight: 11,
   },
