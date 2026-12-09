@@ -36,9 +36,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      # Runner image ships the SDK + sdkmanager; android-actions/setup-android@v3
+      # currently fails inside sdkmanager on current images, so call it directly.
       - name: Install SDK packages (compileSdk 37, NDK 27.1.12297006)
         run: |
+          yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
       - uses: actions/cache@v4
         with:
@@ -49,6 +51,9 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
       - run: npm ci
+      # android/ is gitignored (generated): clean checkouts must prebuild first.
+      - name: Generate Android project (CNG)
+        run: npx expo prebuild --platform android --no-install
       - name: Compile native module + process manifest (PR gate)
         working-directory: android
         run: ./gradlew :kharcha-engine:compileDebugKotlin :app:processDebugMainManifest -PreactNativeArchitectures=arm64-v8a --no-daemon

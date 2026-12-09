@@ -28,7 +28,6 @@ jobs:
         run: npm run typecheck
       - name: Unit tests
         run: npm test
-      - name: OSS notices up to date
-        run: npm run notices -- --check
+      # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
       - name: Lint (blocking)
         run: npx expo lint

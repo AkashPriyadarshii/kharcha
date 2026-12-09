@@ -41,9 +41,11 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
-      - uses: android-actions/setup-android@v3
+      # Runner image ships the SDK + sdkmanager; android-actions/setup-android@v3
+      # currently fails inside sdkmanager on current images, so call it directly.
       - name: Install SDK packages (compileSdk 37, NDK 27.1.12297006)
         run: |
+          yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;27.1.12297006"
       - uses: actions/cache@v4
         with:
@@ -60,6 +62,17 @@ jobs:
           echo "$KHARCHA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/kharcha-release.keystore"
           echo "KHARCHA_KEYSTORE_PATH=$RUNNER_TEMP/kharcha-release.keystore" >> "$GITHUB_ENV"
       - run: npm ci
+      # android/ is gitignored (generated): clean checkouts must prebuild first.
+      - name: Generate Android project (CNG)
+        run: npx expo prebuild --platform android --no-install
+      # The generated template has no env-based signing config yet (that arrives
+      # via config plugin with v1.0.1). Fail loudly instead of publishing unsigned.
+      - name: Require env-based signing config in generated project
+        run: |
+          if ! grep -q "KHARCHA_KEYSTORE_PATH" android/app/build.gradle; then
+            echo "::error::Generated android/app/build.gradle has no KHARCHA_KEYSTORE_PATH signing config. Add the release-signing config plugin (lands with v1.0.1) before tagging a release."
+            exit 1
+          fi
       - name: Build signed release APK (arm64-v8a)
         working-directory: android
         env:
