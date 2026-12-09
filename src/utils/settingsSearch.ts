@@ -264,6 +264,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     section: 'Planning',
     action: { type: 'route', route: '/(tabs)/insights' },
   },
+  {
+    id: 'achievements',
+    title: 'Achievements',
+    keywords: ['achievements', 'badges', 'milestones'],
+    section: 'Planning',
+    action: { type: 'route', route: '/achievements' },
+  },
 ];
 
 function rankOf(entry: SettingsEntry, query: string): number {
