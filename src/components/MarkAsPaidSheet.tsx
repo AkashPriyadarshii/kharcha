@@ -12,6 +12,7 @@ import {
   type MinimalTx,
   type PaidDateKind,
 } from '../utils/markPaidSummary';
+import { formatDateDefault } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -25,7 +26,6 @@ interface Props {
   onSkip: () => void;
 }
 
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DATE_LABELS: Record<PaidDateKind, string> = {
   today: 'Today',
   yesterday: 'Yesterday',
@@ -41,6 +41,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
 
@@ -87,7 +88,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
 
   if (!bill || !summary) return null;
 
-  const dueDateText = SHORT_DATE_FMT.format(new Date(summary.dueMs));
+  const dueDateText = formatDateDefault(summary.dueMs, dateFormat);
   const dueLine =
     summary.dueLabelKind === 'overdue'
       ? `Overdue · due ${dueDateText}`

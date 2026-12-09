@@ -15,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { Check, X } from 'phosphor-react-native';
 import { useKharchaStore, type Goal, type StoreTransaction } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -27,7 +28,6 @@ interface Props {
 }
 
 const MAX_RENDERED = 50;
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
 /**
  * Counted-expense predicate: the same rules the plan goal adapter applies
@@ -51,8 +51,8 @@ function timestampOf(tx: StoreTransaction): number {
   return Number.isFinite(tx.timestampMs) ? tx.timestampMs : 0;
 }
 
-function dateTextOf(tx: StoreTransaction): string {
-  return Number.isFinite(tx.timestampMs) ? SHORT_DATE_FMT.format(new Date(tx.timestampMs)) : '—';
+function dateTextOf(tx: StoreTransaction, dateFormat: DateFormatPref): string {
+  return Number.isFinite(tx.timestampMs) ? formatDateDefault(tx.timestampMs, dateFormat) : '—';
 }
 
 /**
@@ -67,6 +67,7 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const linkTxToGoal = useKharchaStore((s) => s.linkTxToGoal);
   const unlinkTxFromGoal = useKharchaStore((s) => s.unlinkTxFromGoal);
   const theme = Palette[themeMode];
@@ -240,7 +241,7 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
                 const txId = String(tx.id);
                 const checked = draft.has(txId);
                 const otherGoalName = otherGoalByTxId.get(txId);
-                const dateText = dateTextOf(tx);
+                const dateText = dateTextOf(tx, dateFormat);
                 return (
                   <PressableScale
                     key={txId}

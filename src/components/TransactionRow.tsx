@@ -48,6 +48,7 @@ import {
   resolveCornerBadgeKind,
   resolveMerchantLabel,
 } from '../utils/merchantDisplay';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 
 type CategoryVisual = {
@@ -88,9 +89,7 @@ const CATEGORY_VISUALS: Record<CategoryIconKey, CategoryVisual> = {
   other: { Icon: Tag, tone: (t) => ({ fg: t.ink2, bg: t.surface2 }) },
 };
 
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
-
-function relativeTime(ts: number): string {
+function relativeTime(ts: number, dateFormat: DateFormatPref): string {
   const diffMs = Date.now() - ts;
   if (diffMs < 60_000) return 'Just now';
   const mins = Math.floor(diffMs / 60_000);
@@ -99,7 +98,7 @@ function relativeTime(ts: number): string {
   if (hrs < 24) return `${hrs}h ago`;
   const days = Math.floor(diffMs / 86_400_000);
   if (days === 1) return 'Yesterday';
-  return SHORT_DATE_FMT.format(new Date(ts));
+  return formatDateDefault(ts, dateFormat);
 }
 
 // Custom swipe row (replaces RNGH Swipeable): Swipeable's pan has
@@ -142,6 +141,7 @@ export const TransactionRow = React.memo(function TransactionRow({
   onSplit,
 }: Props) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
@@ -355,7 +355,7 @@ export const TransactionRow = React.memo(function TransactionRow({
   const rowBg = selected ? theme.surface2 : theme.surface1;
 
   const method = formatPaymentMethodLabel(tx.paymentMethod, tx.sender);
-  const sub = [tx.category, relativeTime(tx.timestampMs), tx.bankName || method]
+  const sub = [tx.category, relativeTime(tx.timestampMs, dateFormat), tx.bankName || method]
     .filter(Boolean)
     .join(' · ');
   const priceText = stealth

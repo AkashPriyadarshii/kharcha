@@ -30,6 +30,7 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { visibleCategories } from '../utils/categoryRegistry';
+import { formatDateDefault } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 import {
   resolveCategoryIconKey,
@@ -52,12 +53,6 @@ const CATEGORY_ICONS: Partial<Record<CategoryIconKey, React.ComponentType<IconPr
   other: Tag,
 };
 
-const DATE_FMT = new Intl.DateTimeFormat('en-IN', {
-  day: 'numeric',
-  month: 'short',
-  year: 'numeric',
-});
-
 interface Props {
   visible: boolean;
   onClose: () => void;
@@ -66,6 +61,7 @@ interface Props {
 export function UnsortedWalk({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const transactions = useKharchaStore((s) => s.transactions);
   const categories = useKharchaStore((s) => s.categories);
   const updateTx = useKharchaStore((s) => s.updateTx);
@@ -324,7 +320,7 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                       {resolveMerchantLabel(current)}
                     </Text>
                     <Text style={[styles.meta, { color: theme.ink3 }]} numberOfLines={1}>
-                      {DATE_FMT.format(new Date(current.timestampMs))} · {current.category}
+                      {formatDateDefault(current.timestampMs, dateFormat)} · {current.category}
                     </Text>
                   </View>
                   <Text

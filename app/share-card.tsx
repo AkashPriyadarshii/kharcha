@@ -17,6 +17,20 @@ const PERIODS: { key: ShareCardPeriod; label: string }[] = [
   { key: 'year', label: 'Year' },
 ];
 
+const HIDDEN_AMOUNTS_COPY = 'Hidden amounts stay hidden in shared card.';
+
+const REAL_AMOUNTS_FOOTNOTE =
+  'Shares a PNG image when possible, otherwise shares a plain-text summary. Amounts are real; stealth mode does not mask shared amounts. No merchant, note, payment, or account details are included.';
+
+const HIDDEN_AMOUNTS_FOOTNOTE =
+  `${HIDDEN_AMOUNTS_COPY} Every money figure in the PNG and the plain-text summary is masked; only counts and period totals by category are shared. No merchant, note, payment, or account details are included.`;
+
+const REAL_AMOUNTS_EMPTY_COPY =
+  'Add a few real purchases in this period. Empty or thin periods stay hidden. Shared amounts are real even in stealth mode; no personal transaction details are included.';
+
+const HIDDEN_AMOUNTS_EMPTY_COPY =
+  `Add a few real purchases in this period. Empty or thin periods stay hidden. ${HIDDEN_AMOUNTS_COPY} No personal transaction details are included.`;
+
 function parsePeriod(value: string | string[] | undefined): ShareCardPeriod {
   const raw = Array.isArray(value) ? value[0] : value;
   return raw === 'week' || raw === 'year' ? raw : 'month';
@@ -38,6 +52,7 @@ export default function ShareCardScreen() {
   const params = useLocalSearchParams<{ period?: string | string[] }>();
   const transactions = useKharchaStore((s) => s.transactions);
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
   const theme = Palette[themeMode];
 
   const [period, setPeriod] = useState<ShareCardPeriod>(() => parsePeriod(params.period));
@@ -49,8 +64,8 @@ export default function ShareCardScreen() {
   const cardRef = useRef<React.ComponentRef<typeof View>>(null);
 
   const model = useMemo(
-    () => shareCard(transactions, period, anchorMs),
-    [transactions, period, anchorMs],
+    () => shareCard(transactions, period, anchorMs, stealth),
+    [transactions, period, anchorMs, stealth],
   );
 
   const handleShare = async () => {
@@ -175,7 +190,7 @@ export default function ShareCardScreen() {
             </PressableScale>
 
             <Text style={[styles.footnote, { color: theme.ink3 }]}>
-              Shares a PNG image when possible, otherwise shares a plain-text summary. Amounts are real; stealth mode does not mask shared amounts. No merchant, note, payment, or account details are included.
+              {stealth ? HIDDEN_AMOUNTS_FOOTNOTE : REAL_AMOUNTS_FOOTNOTE}
             </Text>
 
             {shareError ? (
@@ -188,7 +203,7 @@ export default function ShareCardScreen() {
           <View style={[styles.empty, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
             <Text style={[styles.emptyTitle, { color: theme.ink }]}>Not enough for a share card yet</Text>
             <Text style={[styles.emptySubtitle, { color: theme.ink2 }]}>
-              Add a few real purchases in this period. Empty or thin periods stay hidden. Shared amounts are real even in stealth mode; no personal transaction details are included.
+              {stealth ? HIDDEN_AMOUNTS_EMPTY_COPY : REAL_AMOUNTS_EMPTY_COPY}
             </Text>
           </View>
         )}

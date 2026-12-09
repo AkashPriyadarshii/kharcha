@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { formatDateDefault } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
@@ -29,7 +30,6 @@ export interface CategoryDetailSheetProps {
   onOpenTransaction: (txId: number) => void;
 }
 
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const STEALTH_MASK = '••••';
 
 function displayCategory(category: string): string {
@@ -53,6 +53,7 @@ export function CategoryDetailSheet({
 }: CategoryDetailSheetProps) {
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
   const masked = (paise: number) => (stealth ? STEALTH_MASK : formatPaise(paise));
@@ -125,7 +126,7 @@ export function CategoryDetailSheet({
               {sorted.map((tx, idx) => {
                 const merchant = typeof tx.merchant === 'string' ? tx.merchant.trim() : '';
                 const primary = merchant !== '' ? merchant : displayCategory(tx.category);
-                const date = Number.isFinite(tx.timestampMs) ? SHORT_DATE_FMT.format(new Date(tx.timestampMs)) : '';
+                const date = Number.isFinite(tx.timestampMs) ? formatDateDefault(tx.timestampMs, dateFormat) : '';
                 return (
                   <PressableScale
                     key={tx.id}

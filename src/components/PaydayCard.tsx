@@ -2,6 +2,7 @@ import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Type } from '../theme/tokens';
+import { formatDateDefault } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
 import { projectMonthEndBalance, type PaydayCommitmentLike } from '../utils/paydayProjection';
 import type { PaydayTimelineEvent } from '../utils/paydayTimeline';
@@ -14,7 +15,6 @@ export interface PaydayCardProps {
 }
 
 const STEALTH_MASK = '••••';
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const TIMELINE_PREVIEW_COUNT = 6;
 
 /**
@@ -32,6 +32,7 @@ const TIMELINE_PREVIEW_COUNT = 6;
 export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [] }: PaydayCardProps) {
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const theme = Palette[themeMode];
 
   const projection = useMemo(
@@ -88,7 +89,7 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
               style={styles.timelineRow}
             >
               <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-                {SHORT_DATE_FMT.format(new Date(event.dateMs))}
+                {formatDateDefault(event.dateMs, dateFormat)}
               </Text>
               <Text
                 numberOfLines={1}

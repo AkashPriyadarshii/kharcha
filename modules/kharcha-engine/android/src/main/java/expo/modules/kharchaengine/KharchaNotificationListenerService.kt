@@ -248,7 +248,9 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         }
         if (OTP_REGEX.containsMatchIn(combined)) return
 
-        KharchaCapturePipeline.ingestLive(applicationContext, combined, pkg, sbn.postTime)
+        // pkg is an Android package name from DEFAULT_UPI_PACKAGES, not a DLT
+        // sender ID: skip the sender-trust gate applied to SMS/provider drains.
+        KharchaCapturePipeline.ingestLive(applicationContext, combined, pkg, sbn.postTime, isPackageSender = true)
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {

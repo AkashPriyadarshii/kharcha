@@ -39,6 +39,11 @@ export const SHARE_CARD_MAX_CATEGORIES = 4;
 export const SHARE_CARD_AMOUNTS_NOTE =
   'Amounts on shared cards are real. Stealth mode only masks in-app display; it does not hide shared amounts.';
 
+export const SHARE_CARD_HIDDEN_AMOUNTS_NOTE =
+  'Amounts on shared cards are hidden. Stealth mode masks every figure in the shared card and text.';
+
+export const SHARE_CARD_STEALTH_MASK = '••••';
+
 export const SHARE_CARD_PRIVACY_NOTE =
   'Only period totals and category totals are shared. No merchant names, notes, payment IDs, account details, or transaction history.';
 
@@ -47,6 +52,14 @@ const MONTH_FMT = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numer
 const RANGE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
 
 const rupees = (paise: number): string => formatPaiseWithGrouping(paise, 'in');
+
+/**
+ * Single display boundary for every money figure on the share card. Under
+ * stealth no rupee string — and no amount digits — leave this function.
+ */
+export function formatShareMoney(paise: number, stealth: boolean): string {
+  return stealth ? SHARE_CARD_STEALTH_MASK : rupees(paise);
+}
 
 function windowFor(period: ShareCardPeriod, anchorMs: number): { startMs: number; endMs: number } {
   const d = new Date(anchorMs);
@@ -90,18 +103,19 @@ function countedCategory(raw: string): string | null {
   return cleanCategory(trimmed);
 }
 
-function shareTextFor(card: Omit<ShareCardModel, 'shareText'>): string {
+function shareTextFor(card: Omit<ShareCardModel, 'shareText'>, stealth: boolean): string {
   const payments = card.spentTxCount === 1 ? 'payment' : 'payments';
   const lines = [
     `${card.appName} · ${card.periodLabel}`,
     card.rangeLabel,
-    `Spent: ${rupees(card.spentPaise)} across ${card.spentTxCount} ${payments}`,
-    `Income recorded: ${rupees(card.incomePaise)}`,
+    `Spent: ${formatShareMoney(card.spentPaise, stealth)} across ${card.spentTxCount} ${payments}`,
+    `Income recorded: ${formatShareMoney(card.incomePaise, stealth)}`,
     `Transactions: ${card.txCount}`,
     '',
     'Top categories:',
     ...card.topCategories.map(
-      (row, idx) => `${idx + 1}. ${row.category} — ${rupees(row.spentPaise)} (${row.sharePctFloored}%)`,
+      (row, idx) =>
+        `${idx + 1}. ${row.category} — ${formatShareMoney(row.spentPaise, stealth)} (${row.sharePctFloored}%)`,
     ),
     '',
     card.amountsNote,
@@ -118,11 +132,14 @@ function shareTextFor(card: Omit<ShareCardModel, 'shareText'>): string {
  * fields; none are read for output. Returns null when the period is empty or
  * too thin to share. Invalid, deleted, Transfer, income-only and out-of-period
  * rows do not count. Half-open windows [startMs, endMs). No printf templates.
+ * When stealth is true every rendered money figure and the text fallback are
+ * masked; counts and period metadata still share.
  */
 export function shareCard(
   txs: readonly ShareCardTx[],
   period: ShareCardPeriod,
   anchorMs: number,
+  stealth = false,
 ): ShareCardModel | null {
   if (!Number.isFinite(anchorMs)) return null;
   if (!Array.isArray(txs)) return null;
@@ -185,9 +202,9 @@ export function shareCard(
     incomeTxCount,
     txCount: spentTxCount + incomeTxCount,
     topCategories,
-    amountsNote: SHARE_CARD_AMOUNTS_NOTE,
+    amountsNote: stealth ? SHARE_CARD_HIDDEN_AMOUNTS_NOTE : SHARE_CARD_AMOUNTS_NOTE,
     privacyNote: SHARE_CARD_PRIVACY_NOTE,
   };
 
-  return { ...cardWithoutText, shareText: shareTextFor(cardWithoutText) };
+  return { ...cardWithoutText, shareText: shareTextFor(cardWithoutText, stealth) };
 }

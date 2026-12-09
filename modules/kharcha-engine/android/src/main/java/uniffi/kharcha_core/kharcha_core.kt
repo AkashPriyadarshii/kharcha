@@ -762,6 +762,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_captures(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_sender_trust_class(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_simplify_debts(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_split_bill(
@@ -811,6 +813,8 @@ internal object UniffiLib {
     external fun uniffi_kharcha_core_fn_func_parse_capture(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_parse_captures(`items`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_sender_trust_class(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_simplify_debts(`balances`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -978,6 +982,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_parse_captures() and 0xFFFF) != 47514) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_sender_trust_class() and 0xFFFF) != 23919) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_simplify_debts() and 0xFFFF) != 39074) {
@@ -2963,6 +2970,22 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     
         
         FfiConverterSequenceTypeCaptureInput.lower(`items`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Booking-authority class for a sender: `"bank"`, `"commercial"` or
+         * `"untrusted"`. Kotlin applies the gate before insert; an absent/blank
+         * sender is returned as `"untrusted"` by core and treated as skip there.
+         */ fun `senderTrustClass`(`sender`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_sender_trust_class(
+    
+        
+        FfiConverterString.lower(`sender`),_status)
 }
     )
     }

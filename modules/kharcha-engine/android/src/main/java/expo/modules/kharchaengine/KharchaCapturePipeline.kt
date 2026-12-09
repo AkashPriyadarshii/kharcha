@@ -11,6 +11,7 @@ import uniffi.kharcha_core.SmartRule
 import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.parseCapture
+import uniffi.kharcha_core.senderTrustClass
 
 data class IngestOutcome(
     val transaction: StoredTransaction?,
@@ -183,14 +184,21 @@ object KharchaCapturePipeline {
         prefs(appContext).getString(RULES_PREF_KEY, "[]")?.takeIf { it.isNotBlank() } ?: "[]"
 
     /** Live receiver/listener seam: local rules + native per-rule usage. */
-    fun ingestLive(appContext: Context, body: String, sender: String, timestampMs: Long): IngestOutcome {
+    fun ingestLive(
+        appContext: Context,
+        body: String,
+        sender: String,
+        timestampMs: Long,
+        isPackageSender: Boolean = false
+    ): IngestOutcome {
         val outcome = ingest(
             context = appContext,
             body = body,
             sender = sender,
             timestampMs = timestampMs,
             isRealtime = true,
-            rulesJson = storedRulesJson(appContext)
+            rulesJson = storedRulesJson(appContext),
+            isPackageSender = isPackageSender
         )
         outcome.matchedRuleId?.takeIf { it.isNotBlank() }?.let { incrementRuleUsage(appContext, it) }
         return outcome
@@ -251,13 +259,44 @@ object KharchaCapturePipeline {
         sender: String,
         timestampMs: Long,
         isRealtime: Boolean = true,
-        rulesJson: String = "[]"
+        rulesJson: String = "[]",
+        isPackageSender: Boolean = false
     ): IngestOutcome {
         val none = IngestOutcome(null, null, false)
         if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body) || isAndroidRedactedContent(body)) {
             return none
         }
         val safeTimestampMs = clampIngestTimestampMs(timestampMs)
+        // Booking-authority gate (K2-trust). SMS/DLT senders (live receiver and
+        // provider drain) must be bank/commercial before parse or insert.
+        // Notification senders are Android package names from the allowlisted
+        // listener (KharchaNotificationListenerService.ingestNotification);
+        // they are not DLT sender IDs and pass isPackageSender = true to skip
+        // this gate. Core exposes bank/commercial/untrusted only: a blank
+        // sender is "untrusted" there, treated here as absent noise (no parse,
+        // no queue). Non-blank untrusted senders stay visible in the pending
+        // inbox queue with a trust reason, never in the ledger.
+        if (!isPackageSender) {
+            if (sender.isBlank()) return none
+            val trust = try {
+                senderTrustClass(sender)
+            } catch (e: Exception) {
+                // Fail closed, but keep the miss reviewable.
+                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}")
+                return none
+            }
+            when (trust) {
+                "bank", "commercial" -> Unit
+                "untrusted" -> {
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted")
+                    return none
+                }
+                else -> {
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust")
+                    return none
+                }
+            }
+        }
         val hit = try {
             parseCapture(body, sender, safeTimestampMs)
         } catch (e: Exception) {

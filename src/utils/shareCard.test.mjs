@@ -2,10 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   shareCard,
+  formatShareMoney,
   SHARE_CARD_AMOUNTS_NOTE,
+  SHARE_CARD_HIDDEN_AMOUNTS_NOTE,
   SHARE_CARD_MAX_CATEGORIES,
   SHARE_CARD_MIN_SPENT_TX,
   SHARE_CARD_PRIVACY_NOTE,
+  SHARE_CARD_STEALTH_MASK,
 } from './shareCard.ts';
 
 const at = (y, m, d, h = 12, min = 0) => new Date(y, m - 1, d, h, min).getTime();
@@ -257,6 +260,86 @@ test('top categories are capped and sorted by spend desc then category asc', () 
     result.topCategories.map((c) => c.category),
     ['Travel', 'Bills', 'Health', 'Food'],
   );
+});
+
+test('formatShareMoney: masks every paise under stealth, real grouped rupees otherwise', () => {
+  assert.equal(formatShareMoney(37500, false), '₹375');
+  assert.equal(formatShareMoney(100, false), '₹1');
+  assert.equal(formatShareMoney(0, false), '₹0');
+  assert.equal(formatShareMoney(37500, true), SHARE_CARD_STEALTH_MASK);
+  assert.equal(formatShareMoney(0, true), SHARE_CARD_STEALTH_MASK);
+  assert.equal(formatShareMoney(Number.NaN, true), SHARE_CARD_STEALTH_MASK);
+  assert.equal(SHARE_CARD_STEALTH_MASK, '••••');
+  assert.doesNotMatch(SHARE_CARD_STEALTH_MASK, /\d/);
+});
+
+test('stealth share card: spent, income and every category masked in text fallback', () => {
+  const anchor = at(2026, 12, 9);
+  const transactions = [
+    tx(12000, false, 'Food', at(2026, 12, 5)),
+    tx(8000, false, 'Food', at(2026, 12, 6)),
+    tx(10000, false, 'Groceries', at(2026, 12, 7)),
+    tx(5000, false, 'Transport', at(2026, 12, 8)),
+    tx(50000, true, 'Salary', at(2026, 12, 1)),
+  ];
+  const real = shareCard(transactions, 'month', anchor);
+  const hidden = shareCard(transactions, 'month', anchor, true);
+  assert.ok(real);
+  assert.ok(hidden);
+
+  assert.equal(hidden.amountsNote, SHARE_CARD_HIDDEN_AMOUNTS_NOTE);
+  assert.match(hidden.amountsNote, /hidden/i);
+  assert.doesNotMatch(hidden.amountsNote, /real amounts|does not hide/i);
+  assert.ok(hidden.shareText.includes(SHARE_CARD_HIDDEN_AMOUNTS_NOTE));
+  assert.ok(!hidden.shareText.includes(SHARE_CARD_AMOUNTS_NOTE));
+  assert.ok(hidden.shareText.includes(SHARE_CARD_PRIVACY_NOTE));
+
+  // Counts and period metadata stay; every money figure is masked.
+  assert.match(hidden.shareText, /Kharcha · December 2026/);
+  assert.match(hidden.shareText, /Spent: •••• across 4 payments/);
+  assert.match(hidden.shareText, /Income recorded: ••••/);
+  assert.match(hidden.shareText, /Transactions: 5/);
+  assert.match(hidden.shareText, /Food — •••• \(57%\)/);
+  assert.match(hidden.shareText, /Groceries — •••• \(28%\)/);
+  assert.match(hidden.shareText, /Transport — •••• \(14%\)/);
+
+  assert.doesNotMatch(hidden.shareText, /₹/);
+  for (const amount of ['350', '500', '200', '100', '50']) {
+    assert.ok(!new RegExp(`₹${amount}(?![\\d.])`).test(hidden.shareText), `leaked amount ${amount}`);
+  }
+  for (const line of hidden.shareText.split('\n')) {
+    if (/Spent:|Income recorded:|—/.test(line)) {
+      assert.ok(line.includes(SHARE_CARD_STEALTH_MASK), `unmasked line: ${line}`);
+    }
+  }
+
+  // Model stays structurally identical; only display text changes.
+  assert.deepEqual(hidden.topCategories, real.topCategories);
+  assert.equal(hidden.spentPaise, real.spentPaise);
+  assert.equal(formatShareMoney(hidden.spentPaise, true), SHARE_CARD_STEALTH_MASK);
+  assert.equal(formatShareMoney(hidden.incomePaise, true), SHARE_CARD_STEALTH_MASK);
+  for (const row of hidden.topCategories) {
+    assert.equal(formatShareMoney(row.spentPaise, true), SHARE_CARD_STEALTH_MASK);
+  }
+});
+
+test('stealth false: default and explicit share keep real amounts and existing copy', () => {
+  const anchor = at(2026, 12, 9);
+  const transactions = [
+    tx(12000, false, 'Food', at(2026, 12, 5)),
+    tx(8000, false, 'Food', at(2026, 12, 6)),
+    tx(10000, false, 'Groceries', at(2026, 12, 7)),
+    tx(5000, false, 'Transport', at(2026, 12, 8)),
+    tx(50000, true, 'Salary', at(2026, 12, 1)),
+  ];
+  const implicit = shareCard(transactions, 'month', anchor);
+  const explicit = shareCard(transactions, 'month', anchor, false);
+  assert.deepEqual(explicit, implicit);
+  assert.equal(implicit.amountsNote, SHARE_CARD_AMOUNTS_NOTE);
+  assert.match(implicit.shareText, /Spent: ₹350 across 4 payments/);
+  assert.match(implicit.shareText, /Income recorded: ₹500/);
+  assert.match(implicit.shareText, /Food — ₹200 \(57%\)/);
+  assert.ok(!implicit.shareText.includes(SHARE_CARD_STEALTH_MASK));
 });
 
 test('pure: invalid anchor returns null; frozen input unchanged; no mutation', () => {

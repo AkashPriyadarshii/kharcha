@@ -2,8 +2,7 @@ import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { formatPaise } from '../utils/money';
-import type { ShareCardModel } from '../utils/shareCard';
+import { formatShareMoney, type ShareCardModel } from '../utils/shareCard';
 
 export interface ShareCardProps {
   model: ShareCardModel;
@@ -11,12 +10,14 @@ export interface ShareCardProps {
 
 /**
  * Pure rendered period-summary card. It reads only the shareCard model; no
- * stealth masking is applied to amounts, and no transaction-level PII exists
- * in the model. Stealth mode never changes what this shared artifact reveals.
+ * transaction-level PII exists in the model. Every money figure goes through
+ * formatShareMoney, so stealth masks the captured card as well as the screen.
  */
 export function ShareCard({ model }: ShareCardProps) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
   const theme = Palette[themeMode];
+  const money = (paise: number): string => formatShareMoney(paise, stealth);
 
   return (
     <View
@@ -31,10 +32,10 @@ export function ShareCard({ model }: ShareCardProps) {
 
       <View style={[styles.hero, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}>
         <Text style={[styles.heroLabel, { color: theme.ink2 }]}>Spent</Text>
-        <Text style={[styles.heroAmount, { color: theme.ink }]}>{formatPaise(model.spentPaise)}</Text>
+        <Text style={[styles.heroAmount, { color: theme.ink }]}>{money(model.spentPaise)}</Text>
         <View style={styles.statsRow}>
           <View style={styles.stat}>
-            <Text style={[styles.statValue, { color: theme.ink }]}>{formatPaise(model.incomePaise)}</Text>
+            <Text style={[styles.statValue, { color: theme.ink }]}>{money(model.incomePaise)}</Text>
             <Text style={[styles.statLabel, { color: theme.ink3 }]}>Income recorded</Text>
           </View>
           <View style={[styles.statDivider, { backgroundColor: theme.hairline }]} />
@@ -55,7 +56,7 @@ export function ShareCard({ model }: ShareCardProps) {
               </Text>
             </View>
             <Text style={[styles.categoryShare, { color: theme.ink3 }]}>{row.sharePctFloored}%</Text>
-            <Text style={[styles.categoryAmount, { color: theme.ink }]}>{formatPaise(row.spentPaise)}</Text>
+            <Text style={[styles.categoryAmount, { color: theme.ink }]}>{money(row.spentPaise)}</Text>
           </View>
         ))}
       </View>
