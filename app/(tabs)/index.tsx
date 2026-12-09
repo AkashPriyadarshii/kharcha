@@ -67,31 +67,19 @@ export default function PulseScreen() {
       setListenerBound(boundNow);
       if (KharchaEngine.isNativeAvailable() && enabled && !boundNow) {
         KharchaEngine.rebindNotificationListener();
-        // Binding completes asynchronously; re-read after the native retry window.
-        boundTimers.push(
-          setTimeout(
-            () =>
-              setListenerBound(
-                !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
-              ),
-            600
-          ),
-          setTimeout(
-            () =>
-              setListenerBound(
-                !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
-              ),
-            1600
-          ),
-          // Native toggle fallback fires at ~1500ms and binding can land after it.
-          setTimeout(
-            () =>
-              setListenerBound(
-                !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
-              ),
-            2600
-          )
-        );
+        // Binding completes asynchronously and the native toggle fallback
+        // fires at ~1500ms: keep polling until bound (cleanup clears timers).
+        boundTimers.forEach(clearTimeout);
+        boundTimers.length = 0;
+        const pollBound = () => {
+          const boundNow2 =
+            !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound();
+          setListenerBound(boundNow2);
+          if (!boundNow2) {
+            boundTimers.push(setTimeout(pollBound, 2500));
+          }
+        };
+        boundTimers.push(setTimeout(pollBound, 600));
       }
     };
     refreshBoundAndRetry(KharchaEngine.isNotificationListenerEnabled());
