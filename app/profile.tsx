@@ -152,8 +152,18 @@ export default function ProfileScreen() {
     if (hapticsEnabled) Haptics.selectionAsync();
     if (entry.action.type === 'route') {
       router.push(entry.action.route as Parameters<typeof router.push>[0]);
-    } else {
-      setSettingsVisible(true);
+    } else if (entry.action.type === 'open-settings-section') {
+      // Clear the search first: the deep-link scroll forfeits while a
+      // search is active, so the landing must render with no query.
+      // Re-arm the once-per-sectionId guard so a repeat tap on the same
+      // section scrolls again instead of being treated as attempted.
+      setQuery('');
+      setSettingsVisible(false);
+      attemptedSectionRef.current = '';
+      router.push({
+        pathname: '/profile',
+        params: { sectionId: entry.action.sectionId },
+      } as Parameters<typeof router.push>[0]);
     }
   };
 
