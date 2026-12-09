@@ -59,6 +59,7 @@ import {
 import { summarizeBackupJson } from '../utils/backupPreview';
 import { OSS_NOTICES } from '../generated/notices';
 import { ExportDialog } from './ExportDialog';
+import { EncryptedBackupSheet } from './EncryptedBackupSheet';
 import { parseTransactionsCsv } from '../utils/csvImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
@@ -111,6 +112,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
   const [showExport, setShowExport] = useState(false);
+  const [encryptedMode, setEncryptedMode] = useState<'export' | 'import' | null>(null);
 
   const csvPreview = React.useMemo(
     () => (showCsvImport && csvText.trim().length > 0 ? parseTransactionsCsv(csvText) : { rows: [], errors: [] }),
@@ -887,6 +889,42 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
+                    setEncryptedMode('export');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Export encrypted backup"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Lock size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setEncryptedMode('import');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Restore encrypted backup"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Lock size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Restore encrypted backup</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowRestore((v) => !v);
                     setRestoreStatus(null);
                     setRestoreError(null);
@@ -1181,6 +1219,12 @@ const [listenerBound, setListenerBound] = useState(false);
             visible={showExport}
             transactions={transactions}
             onClose={() => setShowExport(false)}
+          />
+
+          <EncryptedBackupSheet
+            visible={encryptedMode !== null}
+            mode={encryptedMode ?? 'export'}
+            onClose={() => setEncryptedMode(null)}
           />
 
           {showPrivacyPolicy && (
