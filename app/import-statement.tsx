@@ -1,0 +1,509 @@
+import React, { useCallback, useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
+import * as Haptics from 'expo-haptics';
+import { ArrowLeft, CheckCircle, Warning } from 'phosphor-react-native';
+import { PressableScale } from '../src/components/PressableScale';
+import { useKharchaStore } from '../src/store/useKharchaStore';
+import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
+import { formatPaise } from '../src/utils/money';
+import { parseStatementCsv, type ParseStatementResult, type StatementRow } from '../src/utils/statementTable';
+import {
+  buildStatementPreview,
+  type DraftTx,
+  type StatementPreviewEntry,
+} from '../src/utils/statementPreview';
+import type { ManualTransactionInput } from '../modules/kharcha-engine';
+
+const STEALTH_MASK = '••••';
+const MAX_RENDERED_ROWS = 200;
+const DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric' });
+
+const DUPLICATE_LABELS: Record<string, string> = {
+  'duplicate-hash': 'Duplicate',
+  'duplicate-reference': 'Duplicate',
+  'duplicate-amount-date': 'Duplicate',
+};
+
+const REJECTED_LABELS: Record<string, string> = {
+  'bad-date': 'Bad date',
+  'bad-date-format': 'Bad date',
+  'no-description': 'No description',
+  'bad-amount': 'Bad amount',
+  'no-amount': 'No amount',
+  'zero-amount': 'Zero amount',
+};
+
+function verdictLabel(entry: StatementPreviewEntry): string {
+  if (entry.verdict === 'new') return 'New';
+  if (entry.verdict === 'rejected') return REJECTED_LABELS[entry.reason ?? ''] ?? 'Rejected';
+  return DUPLICATE_LABELS[entry.verdict] ?? 'Duplicate';
+}
+
+interface DisplayRow {
+  entry: StatementPreviewEntry;
+  sourceRow: StatementRow | null;
+}
+
+export default function ImportStatementScreen() {
+  const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const addManualBatch = useKharchaStore((s) => s.addManualBatch);
+  const theme = Palette[themeMode];
+
+  const [parsed, setParsed] = useState<ParseStatementResult | null>(null);
+  const [fileName, setFileName] = useState('');
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState<string | null>(null);
+  const [bankNameInput, setBankNameInput] = useState('');
+  const [accountMaskInput, setAccountMaskInput] = useState('');
+  const [unticked, setUnticked] = useState<number[]>([]);
+  const [committing, setCommitting] = useState(false);
+  const [commitError, setCommitError] = useState<string | null>(null);
+  const [commitNotice, setCommitNotice] = useState<string | null>(null);
+  const [done, setDone] = useState<{ imported: number; skippedDuplicates: number } | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  const bankName = bankNameInput.trim() || null;
+  const accountMask = accountMaskInput.replace(/\D/g, '').slice(0, 4) || null;
+
+  const onPick = useCallback(async () => {
+    if (picking) return;
+    setPicking(true);
+    setPickError(null);
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ['text/csv', 'text/comma-separated-values', 'text/plain'],
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset) return;
+      const text = await new File(asset.uri).text();
+      const next = parseStatementCsv(text);
+      setParsed(next);
+      setNowMs(Date.now());
+      setFileName(asset.name);
+      setUnticked([]);
+      setDone(null);
+      setCommitError(null);
+      setCommitNotice(null);
+    } catch (e) {
+      setPickError(e instanceof Error ? e.message : 'Could not read that file.');
+    } finally {
+      setPicking(false);
+    }
+  }, [picking]);
+
+  const preview = useMemo(() => {
+    if (!parsed || parsed.header === null) return null;
+    return buildStatementPreview(parsed, transactions, {
+      bankName,
+      accountMask,
+      nowMs,
+    });
+  }, [parsed, transactions, bankName, accountMask, nowMs]);
+
+  const displayRows = useMemo<DisplayRow[]>(() => {
+    if (!parsed || !preview) return [];
+    const sourceByIndex = new Map(parsed.rows.map((r) => [r.rowIndex, r]));
+    const merged: DisplayRow[] = preview.entries.map((entry) => ({
+      entry,
+      sourceRow: sourceByIndex.get(entry.rowIndex) ?? null,
+    }));
+    for (const rejected of parsed.rejected) {
+      merged.push({
+        entry: {
+          rowIndex: rejected.rowIndex,
+          dateMs: null,
+          draft: null,
+          verdict: 'rejected',
+          reason: rejected.reason,
+        },
+        sourceRow: null,
+      });
+    }
+    merged.sort((a, b) => a.entry.rowIndex - b.entry.rowIndex);
+    return merged;
+  }, [parsed, preview]);
+
+  const rejectedSummary = useMemo(() => {
+    if (!preview || !parsed) return '';
+    const counts = new Map<string, number>();
+    for (const entry of preview.entries) {
+      if (entry.verdict === 'rejected') {
+        const label = REJECTED_LABELS[entry.reason ?? ''] ?? 'Rejected';
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+    }
+    for (const rejected of parsed.rejected) {
+      const label = REJECTED_LABELS[rejected.reason] ?? 'Rejected';
+      counts.set(label, (counts.get(label) ?? 0) + 1);
+    }
+    return [...counts.entries()].map(([label, n]) => `${label} ×${n}`).join(' · ');
+  }, [parsed, preview]);
+
+  const tickedNewCount = useMemo(() => {
+    if (!preview) return 0;
+    const untickedSet = new Set(unticked);
+    return preview.entries.filter(
+      (e) => e.verdict === 'new' && e.draft !== null && !untickedSet.has(e.rowIndex),
+    ).length;
+  }, [preview, unticked]);
+
+  const toggleRow = useCallback((rowIndex: number) => {
+    setUnticked((prev) => (prev.includes(rowIndex) ? prev.filter((i) => i !== rowIndex) : [...prev, rowIndex]));
+  }, []);
+
+  const onCommit = useCallback(async () => {
+    if (!parsed || committing) return;
+    if (hapticsEnabled) void Haptics.selectionAsync();
+    setCommitting(true);
+    setCommitError(null);
+    setCommitNotice(null);
+    try {
+      // Recompute dedupe against live transactions at tap-time: rows booked
+      // (e.g. by an SMS) while the preview sat open become duplicates here
+      // and drop out of the ticked set instead of double-booking.
+      const freshTxs = useKharchaStore.getState().transactions;
+      const recomputed = buildStatementPreview(parsed, freshTxs, {
+        bankName,
+        accountMask,
+        nowMs: Date.now(),
+      });
+      const untickedSet = new Set(unticked);
+      const items: ManualTransactionInput[] = [];
+      for (const entry of recomputed.entries) {
+        if (entry.verdict !== 'new' || entry.draft === null) continue;
+        if (untickedSet.has(entry.rowIndex)) continue;
+        const draft: DraftTx = entry.draft;
+        items.push({
+          amountPaise: draft.amountPaise,
+          merchant: draft.merchant,
+          category: draft.category,
+          isIncome: draft.isIncome,
+          timestampMs: draft.timestampMs,
+          note: draft.note,
+          sender: 'STATEMENT_IMPORT',
+        });
+      }
+      if (items.length === 0) {
+        setCommitNotice('All ticked rows are already in your ledger — nothing to import.');
+        return;
+      }
+      await addManualBatch(items);
+      if (hapticsEnabled) void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setDone({ imported: items.length, skippedDuplicates: recomputed.duplicateCount });
+    } catch (e) {
+      setCommitError(e instanceof Error ? e.message : 'Import failed. Nothing was added.');
+    } finally {
+      setCommitting(false);
+    }
+  }, [parsed, committing, bankName, accountMask, unticked, addManualBatch, hapticsEnabled]);
+
+  const amountText = (row: DisplayRow): string => {
+    const draft = row.entry.draft;
+    if (draft) {
+      if (stealth) return STEALTH_MASK;
+      return formatPaise(draft.isIncome ? draft.amountPaise : -draft.amountPaise, true);
+    }
+    const signed = row.sourceRow?.signedPaise ?? null;
+    if (signed === null || signed === 0) return '—';
+    if (stealth) return STEALTH_MASK;
+    return formatPaise(signed, true);
+  };
+
+  const merchantText = (row: DisplayRow): string => {
+    if (row.entry.draft) return row.entry.draft.merchant;
+    if (row.sourceRow) return row.sourceRow.description;
+    return `Row ${row.entry.rowIndex + 1}`;
+  };
+
+  const dateText = (row: DisplayRow): string => {
+    if (row.entry.dateMs !== null) return DATE_FMT.format(new Date(row.entry.dateMs));
+    if (row.sourceRow) return row.sourceRow.dateRaw;
+    return '—';
+  };
+
+  const unrecognized = parsed !== null && parsed.header === null;
+  const rejectedTotal = preview && parsed ? preview.rejectedCount + parsed.rejected.length : 0;
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <View style={styles.header}>
+        <PressableScale
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={12}
+          style={[styles.backBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+        >
+          <ArrowLeft size={18} color={theme.ink} />
+        </PressableScale>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
+          Import statement
+        </Text>
+      </View>
+
+      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        {done ? (
+          <View
+            accessible
+            accessibilityLabel={`Imported ${done.imported}. Skipped ${done.skippedDuplicates} duplicates.`}
+            style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+          >
+            <CheckCircle size={28} color={theme.accent} weight="fill" />
+            <Text style={[Type.rowTitle, { color: theme.ink }]}>
+              Imported {done.imported} · skipped {done.skippedDuplicates} duplicates
+            </Text>
+            <PressableScale
+              onPress={() => router.back()}
+              accessibilityRole="button"
+              accessibilityLabel="Done"
+              hitSlop={8}
+              style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+            >
+              <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Done</Text>
+            </PressableScale>
+          </View>
+        ) : (
+          <>
+            <PressableScale
+              onPress={() => void onPick()}
+              disabled={picking}
+              accessibilityRole="button"
+              accessibilityLabel={parsed ? 'Choose a different CSV file' : 'Choose CSV file'}
+              accessibilityState={{ disabled: picking }}
+              hitSlop={8}
+              style={[styles.primaryBtn, { backgroundColor: theme.accent, opacity: picking ? 0.5 : 1 }]}
+            >
+              <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                {picking ? 'Reading file…' : parsed ? 'Choose a different file' : 'Choose CSV file'}
+              </Text>
+            </PressableScale>
+            {fileName ? <Text style={[Type.rowSub, { color: theme.ink2 }]}>{fileName}</Text> : null}
+
+            {pickError ? (
+              <View
+                accessible
+                accessibilityLabel={`Could not read that file. ${pickError}`}
+                style={[styles.errorCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+              >
+                <View style={styles.errorHeader}>
+                  <Warning size={18} color={theme.warn} weight="bold" />
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Couldn&apos;t read that file</Text>
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>{pickError}</Text>
+              </View>
+            ) : null}
+
+            {unrecognized ? (
+              <View
+                accessible
+                accessibilityLabel="Couldn't recognise this file's columns"
+                style={[styles.errorCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+              >
+                <View style={styles.errorHeader}>
+                  <Warning size={18} color={theme.warn} weight="bold" />
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>
+                    Couldn&apos;t recognise this file&apos;s columns
+                  </Text>
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  Expected a header row with Date, Description and Debit/Credit or Amount columns. Try
+                  exporting the statement as CSV from your bank again.
+                </Text>
+              </View>
+            ) : null}
+
+            {preview ? (
+              <>
+                <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                  <Text style={[Type.sectionTitle, { color: theme.ink2 }]}>ACCOUNT (OPTIONAL)</Text>
+                  <TextInput
+                    value={bankNameInput}
+                    onChangeText={setBankNameInput}
+                    placeholder="Optional — e.g. HDFC"
+                    placeholderTextColor={theme.ink3}
+                    autoCapitalize="words"
+                    autoCorrect={false}
+                    accessibilityLabel="Bank name"
+                    style={[styles.input, { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink }]}
+                  />
+                  <TextInput
+                    value={accountMaskInput}
+                    onChangeText={(v) => setAccountMaskInput(v.replace(/\D/g, '').slice(0, 4))}
+                    placeholder="1234"
+                    placeholderTextColor={theme.ink3}
+                    keyboardType="number-pad"
+                    maxLength={4}
+                    accessibilityLabel="Last digits of account"
+                    style={[styles.input, { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink }]}
+                  />
+                </View>
+
+                <View
+                  accessible
+                  accessibilityLabel={`${preview.newCount} new, ${preview.duplicateCount} duplicates, ${rejectedTotal} rejected`}
+                  style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>
+                    {preview.newCount} new · {preview.duplicateCount} duplicates · {rejectedTotal} rejected
+                  </Text>
+                  {rejectedSummary ? (
+                    <Text style={[Type.rowSub, { color: theme.ink2 }]}>{rejectedSummary}</Text>
+                  ) : null}
+                  <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                    Duplicates and rejected rows are locked off. Dedupe re-runs when you tap Import.
+                  </Text>
+                </View>
+
+                <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                  {displayRows.slice(0, MAX_RENDERED_ROWS).map((row, idx) => {
+                    const entry = row.entry;
+                    const isNew = entry.verdict === 'new' && entry.draft !== null;
+                    const ticked = isNew && !unticked.includes(entry.rowIndex);
+                    const locked = !isNew;
+                    const label = verdictLabel(entry);
+                    const rowLabel = `${merchantText(row)}, ${dateText(row)}, ${amountText(row)}, ${label}${
+                      isNew ? (ticked ? ', included' : ', excluded') : ''
+                    }`;
+                    return (
+                      <PressableScale
+                        key={entry.rowIndex}
+                        onPress={isNew ? () => toggleRow(entry.rowIndex) : undefined}
+                        disabled={!isNew}
+                        accessibilityRole="button"
+                        accessibilityLabel={rowLabel}
+                        accessibilityState={{ disabled: locked, selected: ticked }}
+                        style={[styles.row, idx > 0 ? styles.rowSpaced : null, locked ? styles.rowLocked : null]}
+                      >
+                        {isNew ? (
+                          ticked ? (
+                            <CheckCircle size={20} color={theme.accent} weight="fill" />
+                          ) : (
+                            <View
+                              style={[
+                                styles.checkboxEmpty,
+                                { borderColor: theme.ink3, backgroundColor: theme.surface2 },
+                              ]}
+                            />
+                          )
+                        ) : (
+                          <View style={styles.rowSpacer} />
+                        )}
+                        <View style={styles.flex}>
+                          <Text
+                            numberOfLines={1}
+                            style={[Type.rowTitle, { color: locked ? theme.ink3 : theme.ink }]}
+                          >
+                            {merchantText(row)}
+                          </Text>
+                          <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                            {dateText(row)} · {label}
+                          </Text>
+                        </View>
+                        <Text style={[Type.amount, { color: locked ? theme.ink3 : theme.ink }]}>
+                          {amountText(row)}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                  {displayRows.length > MAX_RENDERED_ROWS ? (
+                    <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                      Showing first {MAX_RENDERED_ROWS} of {displayRows.length} rows. Counts and import include
+                      every row.
+                    </Text>
+                  ) : null}
+                  {displayRows.length === 0 ? (
+                    <Text style={[Type.rowSub, { color: theme.ink2 }]}>No rows found in this file.</Text>
+                  ) : null}
+                </View>
+
+                <PressableScale
+                  onPress={() => void onCommit()}
+                  disabled={tickedNewCount === 0 || committing}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Import ${tickedNewCount} transactions`}
+                  accessibilityState={{ disabled: tickedNewCount === 0 || committing }}
+                  hitSlop={8}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: theme.accent, opacity: tickedNewCount === 0 || committing ? 0.5 : 1 },
+                  ]}
+                >
+                  <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                    {committing
+                      ? 'Importing…'
+                      : `Import ${tickedNewCount} transaction${tickedNewCount === 1 ? '' : 's'}`}
+                  </Text>
+                </PressableScale>
+                {commitNotice ? (
+                  <Text accessible accessibilityLabel={commitNotice} style={[Type.rowSub, { color: theme.warn }]}>
+                    {commitNotice}
+                  </Text>
+                ) : null}
+                {commitError ? (
+                  <Text accessible accessibilityLabel={`Import failed. ${commitError}`} style={[Type.rowSub, { color: theme.spendOver }]}>
+                    {commitError}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+          </>
+        )}
+      </ScrollView>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[4],
+    paddingHorizontal: Space[5],
+    paddingTop: Space[3],
+    paddingBottom: Space[4],
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
+  card: { borderWidth: 1, borderRadius: Radius.lg, padding: Space[4], gap: Space[2] },
+  errorCard: { borderWidth: 1, borderRadius: Radius.lg, padding: Space[4], gap: Space[2] },
+  errorHeader: { flexDirection: 'row', alignItems: 'center', gap: Space[2] },
+  primaryBtn: {
+    borderRadius: Radius.pill,
+    paddingVertical: Space[3],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  primaryBtnText: { fontSize: 15, fontFamily: AlloFont.bold, letterSpacing: -0.2 },
+  input: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[2],
+    fontSize: 16,
+  },
+  row: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: Space[1] },
+  rowSpaced: { marginTop: Space[3] },
+  rowLocked: { opacity: 0.55 },
+  rowSpacer: { width: 20 },
+  checkboxEmpty: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5 },
+  flex: { flex: 1 },
+});

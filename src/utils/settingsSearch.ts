@@ -137,6 +137,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: settingsSection('data'),
   },
   {
+    id: 'import-statement',
+    title: 'Import statement',
+    keywords: ['import', 'csv', 'statement'],
+    section: 'Data',
+    action: { type: 'route', route: '/import-statement' },
+  },
+  {
     id: 'privacy-data-policy',
     title: 'Privacy & Data Policy',
     keywords: ['privacy', 'policy', 'data', 'on-device', 'personal data'],
