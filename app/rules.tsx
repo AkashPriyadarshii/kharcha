@@ -3,7 +3,7 @@ import { Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, Copy, FunnelSimple, Trash } from 'phosphor-react-native';
+import { ArrowLeft, Copy, FunnelSimple, Plus, Trash } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore, type StoredRule } from '../src/store/useKharchaStore';
@@ -151,6 +151,17 @@ export default function RulesScreen() {
 
   const switchThumbColor = resolvedThemeMode === 'dark' ? theme.ink : theme.surface1;
 
+  // Row tap opens the editor for that rule; the header '+' opens it blank.
+  // '/rule-edit' is not in the generated typed routes yet (registration is
+  // owned elsewhere), so both pushes use the cast pattern from accounts.tsx.
+  const openRuleEditor = (id?: string) => {
+    if (id) {
+      router.push({ pathname: '/rule-edit', params: { id } } as Parameters<typeof router.push>[0]);
+      return;
+    }
+    router.push('/rule-edit' as Parameters<typeof router.push>[0]);
+  };
+
   const handleToggle = (rule: StoredRule, enabled: boolean) => {
     if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmDeleteId((armed) => (armed === rule.id ? null : armed));
@@ -190,6 +201,15 @@ export default function RulesScreen() {
         <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
           Smart rules
         </Text>
+        <PressableScale
+          onPress={() => openRuleEditor()}
+          accessibilityRole="button"
+          accessibilityLabel="New rule"
+          hitSlop={12}
+          style={[styles.backBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
+        >
+          <Plus size={18} color={theme.accentInk} />
+        </PressableScale>
       </View>
 
       {sortedRules.length === 0 ? (
@@ -207,8 +227,12 @@ export default function RulesScreen() {
             const isSystem = rule.system === true;
             const armed = confirmDeleteId === rule.id;
             return (
-              <View
+              <PressableScale
                 key={rule.id}
+                onPress={() => openRuleEditor(rule.id)}
+                accessibilityRole="button"
+                accessibilityLabel={`Edit ${rule.name} rule`}
+                hitSlop={0}
                 style={[
                   styles.ruleCard,
                   { backgroundColor: theme.surface1, borderColor: theme.hairline },
@@ -303,7 +327,7 @@ export default function RulesScreen() {
                     </PressableScale>
                   )}
                 </View>
-              </View>
+              </PressableScale>
             );
           })}
         </ScrollView>
