@@ -439,7 +439,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               </Text>
             </Pressable>
 
-            <ScrollView
+            <ScrollView overScrollMode="never"
               keyboardShouldPersistTaps="handled"
               bounces={false}
               showsVerticalScrollIndicator={false}
@@ -537,7 +537,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               {mode !== 'transfer' ? (
                 <>
                   <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
-                  <ScrollView
+                  <ScrollView overScrollMode="never"
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.chips}
@@ -575,7 +575,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
 
               <Text style={[styles.label, { color: theme.ink2 }]}>Note</Text>
               {recentNotes.length > 0 ? (
-                <ScrollView
+                <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={[styles.chips, { marginBottom: 8 }]}
@@ -795,6 +795,7 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
   loggedPill: {
     width: '100%',
@@ -809,6 +810,7 @@ const styles = StyleSheet.create({
   loggedPillText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
     fontVariant: ['tabular-nums'],
   },
   errorText: {

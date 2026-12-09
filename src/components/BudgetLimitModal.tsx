@@ -197,7 +197,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
                 </View>
               </View>
             </GestureDetector>
-            <ScrollView
+            <ScrollView overScrollMode="never"
               keyboardShouldPersistTaps="handled"
               bounces={false}
               showsVerticalScrollIndicator={false}
@@ -364,5 +364,6 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
 });

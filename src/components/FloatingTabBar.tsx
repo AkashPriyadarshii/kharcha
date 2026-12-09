@@ -239,7 +239,7 @@ export function FloatingTabBar({
                   styles.label,
                   {
                     color: focused ? theme.ink : theme.ink3,
-                    fontFamily: focused ? AlloFont.bold : AlloFont.semiBold,
+                    fontFamily: AlloFont.semiBold,
                   },
                 ]}
               >
@@ -343,6 +343,8 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 10,
+    lineHeight: 13,
+    fontFamily: AlloFont.semiBold,
     letterSpacing: -0.1,
   },
 });

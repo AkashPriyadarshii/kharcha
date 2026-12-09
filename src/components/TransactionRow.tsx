@@ -399,7 +399,7 @@ export const TransactionRow = React.memo(function TransactionRow({
         <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1} ellipsizeMode="middle">
           {merchantLabel}
         </Text>
-        <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={1}>
+        <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={1} ellipsizeMode="middle">
           {sub}
         </Text>
       </View>
@@ -492,6 +492,7 @@ const styles = StyleSheet.create({
   reviewLabel: {
     fontSize: 11,
     fontFamily: AlloFont.bold,
+    lineHeight: 15,
     marginTop: 2,
   },
   swipeContainer: {

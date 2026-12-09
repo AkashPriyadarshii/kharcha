@@ -364,6 +364,7 @@ export default function PulseScreen() {
         {wallets.length > 0 ? (
           <FlatList
             horizontal
+            overScrollMode="never"
             data={wallets}
             keyExtractor={(item) => `${item.bank}-${item.mask}`}
             showsHorizontalScrollIndicator={false}
@@ -456,6 +457,13 @@ export default function PulseScreen() {
     setSheet({ kind: 'edit', tx });
   }, []);
 
+  const handleSplit = useCallback((tx: KharchaTransaction) => {
+    router.push({
+      pathname: '/(tabs)/split',
+      params: { amount: String(tx.amountPaise / 100), merchant: tx.merchant },
+    });
+  }, []);
+
   const closeSheet = useCallback(() => {
     setSheet(null);
   }, []);
@@ -498,12 +506,7 @@ export default function PulseScreen() {
                 isLast={idx === recent.length - 1}
                 onPress={handleEditTx}
                 onDelete={softDeleteTx}
-                onSplit={(t) =>
-                  router.push({
-                    pathname: '/(tabs)/split',
-                    params: { amount: String(t.amountPaise / 100), merchant: t.merchant },
-                  })
-                }
+                onSplit={handleSplit}
               />
             ))}
           </GroupedList>
@@ -550,10 +553,10 @@ const styles = StyleSheet.create({
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   brandTitle: { fontSize: 20, fontFamily: AlloFont.bold, letterSpacing: -0.5 },
-  setupPill: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: Radius.pill, borderWidth: 1 },
-  setupPillText: { fontSize: 11, fontFamily: AlloFont.bold },
+  setupPill: { minHeight: 36, paddingHorizontal: 10, paddingVertical: 5, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  setupPillText: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   topActions: { flexDirection: 'row', gap: 8 },
-  iconBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  iconBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   heroBlock: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 22 },
   heroKickerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   heroKicker: { fontSize: 12, fontFamily: AlloFont.semiBold },
@@ -575,9 +578,9 @@ const styles = StyleSheet.create({
   metalBal: { fontSize: 16, fontFamily: AlloFont.bold, marginTop: 10, fontVariant: ['tabular-nums'] },
   reviewBanner: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
   reviewCopy: { flex: 1, marginRight: 12 },
-  reviewTag: { fontSize: 11, fontFamily: AlloFont.bold },
+  reviewTag: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   reviewSub: { fontSize: 12, fontFamily: AlloFont.semiBold, marginTop: 2 },
-  reviewAction: { fontSize: 12, fontFamily: AlloFont.bold },
+  reviewAction: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   listHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   seeAll: { fontSize: 12, fontFamily: AlloFont.semiBold },
   fabWrap: { position: 'absolute', right: 18 },
