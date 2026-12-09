@@ -8,16 +8,18 @@ import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { dateKeyLocal, dueDateKeysForMonth } from '../src/utils/billDueDots';
 import { formatPaise } from '../src/utils/money';
+import { formatDateDefault } from '../src/utils/dateFormat';
 import { computeDailyTotals, spendIntensity } from '../src/utils/spendingCalendar';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 const MONTH_FMT = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' });
-const DAY_FMT = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+const WEEKDAY_FMT = new Intl.DateTimeFormat('en-IN', { weekday: 'short' });
 
 export default function SpendingCalendarScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const transactions = useKharchaStore((s) => s.transactions);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const theme = Palette[themeMode];
@@ -139,7 +141,7 @@ export default function SpendingCalendarScreen() {
                       setSelectedDay((prev) => (prev === cell.day ? null : cell.day));
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`${DAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}${isDue ? ', bill due' : ''}`}
+                    accessibilityLabel={`${WEEKDAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${formatDateDefault(new Date(cursor.year, cursor.month, cell.day).getTime(), dateFormat)}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}${isDue ? ', bill due' : ''}`}
                     accessibilityState={{ selected: isSelected }}
                     style={[
                       styles.cell,
@@ -176,7 +178,9 @@ export default function SpendingCalendarScreen() {
           {selected && selectedDate ? (
             <>
               <Text style={[Type.body, { color: theme.ink }]}>
-                {DAY_FMT.format(selectedDate)}
+                {WEEKDAY_FMT.format(selectedDate)}
+                {' · '}
+                {formatDateDefault(selectedDate.getTime(), dateFormat)}
                 {' · '}
                 {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
                 {selectedIsDue ? ' · Bill due' : ''}

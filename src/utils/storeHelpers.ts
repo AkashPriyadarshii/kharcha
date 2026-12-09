@@ -18,6 +18,8 @@ import type {
 } from '../store/useKharchaStore';
 import { accountKeyFor, parseAccountKey } from './accountKey.ts';
 import { validateRule } from './ruleEngine.ts';
+import type { NumberGrouping } from './money.ts';
+import type { DateFormatPref } from './dateFormat.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -49,6 +51,25 @@ export function sanitizeLockTimeoutMs(raw: unknown): number | null {
 
 export function sanitizeThemeMode(raw: unknown): ThemeMode | null {
   return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : null;
+}
+
+/**
+ * Format-preference defaults. 'in' grouping is the pre-preference en-IN
+ * behaviour byte for byte; 'DMY' matches the day-first ordering of the
+ * app's existing en-IN date renders. Old settings/backups lacking these
+ * fields hydrate to exactly these values, untouched.
+ */
+export const DEFAULT_NUMBER_FORMAT: NumberGrouping = 'in';
+export const DEFAULT_DATE_FORMAT: DateFormatPref = 'DMY';
+
+/** Boundary sanitizer (themeMode pattern): exact enum or null; callers fall back. */
+export function sanitizeNumberFormat(raw: unknown): NumberGrouping | null {
+  return raw === 'in' || raw === 'intl' ? raw : null;
+}
+
+/** Boundary sanitizer (themeMode pattern): exact enum or null; callers fall back. */
+export function sanitizeDateFormat(raw: unknown): DateFormatPref | null {
+  return raw === 'DMY' || raw === 'MDY' || raw === 'ISO' ? raw : null;
 }
 
 export function sanitizeHomeBannerDismissedForPeriod(raw: unknown): string | null {
@@ -277,6 +298,8 @@ export interface BackupSettingsSnapshot {
   themeMode: ThemeMode;
   stealth: boolean;
   hapticsEnabled: boolean;
+  numberFormat?: NumberGrouping;
+  dateFormat?: DateFormatPref;
   merchantCategories?: MerchantCategoryMap;
   customCategories?: CategoryEntry[];
   hiddenCategoryIds?: string[];
@@ -718,6 +741,8 @@ export function buildBackupPayload(
   const cleanInsightDismissals = sanitizeInsightDismissals(snapshot.insightDismissals);
   const cleanRules = sanitizeRules(snapshot.rules);
   const cleanHomeLayout = sanitizeHomeLayout(snapshot.homeSectionOrder, snapshot.homeHiddenSections);
+  const cleanNumberFormat = sanitizeNumberFormat(snapshot.numberFormat);
+  const cleanDateFormat = sanitizeDateFormat(snapshot.dateFormat);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -756,6 +781,15 @@ export function buildBackupPayload(
     ...(isDefaultHomeLayout(cleanHomeLayout.order, cleanHomeLayout.hidden)
       ? {}
       : { homeSectionOrder: cleanHomeLayout.order, homeHiddenSections: cleanHomeLayout.hidden }),
+    // Format prefs ride along only when non-default (the lockTimeoutMs
+    // pattern): a defaults backup must not stomp another device's explicit
+    // formats on restore — and omitting them keeps older backups stable.
+    ...(cleanNumberFormat !== null && cleanNumberFormat !== DEFAULT_NUMBER_FORMAT
+      ? { numberFormat: cleanNumberFormat }
+      : {}),
+    ...(cleanDateFormat !== null && cleanDateFormat !== DEFAULT_DATE_FORMAT
+      ? { dateFormat: cleanDateFormat }
+      : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -859,6 +893,8 @@ export function extractBackupSettingsPatch(
     themeMode?: unknown;
     stealth?: unknown;
     hapticsEnabled?: unknown;
+    numberFormat?: unknown;
+    dateFormat?: unknown;
     merchantCategories?: unknown;
     customCategories?: unknown;
     hiddenCategoryIds?: unknown;
@@ -886,6 +922,9 @@ export function extractBackupSettingsPatch(
   const cleanCategoryLimits = sanitizeCategoryLimits(parsed.categoryLimitsPaise);
   const categoryLimitsPaise = cleanCategoryLimits ?? current.categoryLimitsPaise;
 
+  const cleanNumberFormat = sanitizeNumberFormat(parsed.numberFormat);
+  const cleanDateFormat = sanitizeDateFormat(parsed.dateFormat);
+
   const themeMode: ThemeMode = sanitizeThemeMode(parsed.themeMode) ?? current.themeMode;
 
   const stealth = typeof parsed.stealth === 'boolean' ? parsed.stealth : current.stealth;
@@ -900,6 +939,11 @@ export function extractBackupSettingsPatch(
     stealth,
     hapticsEnabled,
   };
+  // Format prefs surface only when present and valid, so older backups
+  // (no such fields) leave this device's formats untouched (the
+  // profileName/lockTimeoutMs pattern).
+  if (cleanNumberFormat !== null) patch.numberFormat = cleanNumberFormat;
+  if (cleanDateFormat !== null) patch.dateFormat = cleanDateFormat;
   const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
   if (cleanMap) patch.merchantCategories = cleanMap;
   // Only surface sanitized category data when a non-empty result survives, so

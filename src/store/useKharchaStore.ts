@@ -25,6 +25,8 @@ import {
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
   sanitizeThemeMode,
+  sanitizeNumberFormat,
+  sanitizeDateFormat,
   sanitizeTrackedBills,
   sanitizeGoals,
   sanitizeChallenges,
@@ -67,6 +69,8 @@ import {
   type SmartRule,
 } from '../utils/ruleEngine';
 import { applyRulesToPast } from '../utils/ruleApplyPast';
+import { setNumberGroupingConfig, type NumberGrouping } from '../utils/money';
+import type { DateFormatPref } from '../utils/dateFormat';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
@@ -319,6 +323,10 @@ interface PersistedSettings {
   // and hydrate to the canonical order / nothing hidden untouched.
   homeSectionOrder?: HomeSectionId[];
   homeHiddenSections?: HomeSectionId[];
+  // Optional on read: settings written before format prefs existed lack
+  // these and hydrate to the defaults ('in' / 'DMY') untouched.
+  numberFormat?: NumberGrouping;
+  dateFormat?: DateFormatPref;
 }
 
 /** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
@@ -531,6 +539,8 @@ function persistSettings(
     // the differ-from-defaults trimming applies only to backup payloads.
     homeSectionOrder: state.homeSectionOrder,
     homeHiddenSections: state.homeHiddenSections,
+    numberFormat: state.numberFormat,
+    dateFormat: state.dateFormat,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -620,6 +630,10 @@ interface KharchaState {
   homeSectionOrder: HomeSectionId[];
   /** Edit-home layout: sanitized hidden ids (locked hero/recent never present). */
   homeHiddenSections: HomeSectionId[];
+  /** Rupee grouping for every formatPaise call ('in' lakh/crore default). */
+  numberFormat: NumberGrouping;
+  /** Numeric date order for formatDateDefault sites ('DMY' default). */
+  dateFormat: DateFormatPref;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -641,6 +655,8 @@ interface KharchaState {
   setProfileName: (name: string) => void;
   dismissHomeBanner: (periodKey: string) => void;
   setLockTimeoutMs: (ms: number) => void;
+  setNumberFormat: (grouping: NumberGrouping) => void;
+  setDateFormat: (pref: DateFormatPref) => void;
   setConsciencePref: (key: keyof ConsciencePrefs, value: boolean) => void;
   dismissInsight: (key: string) => void;
   setHomeSectionOrder: (ids: string[]) => void;
@@ -780,6 +796,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // Fresh copies of the canonical defaults, never the shared constants.
   homeSectionOrder: [...HOME_SECTION_IDS],
   homeHiddenSections: [],
+  numberFormat: 'in',
+  dateFormat: 'DMY',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -892,6 +910,25 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   setLockTimeoutMs: (ms) => {
     markSettingDirty('lockTimeoutMs', get().settingsHydrated);
     set({ lockTimeoutMs: sanitizeLockTimeoutMs(ms) ?? 0 });
+    persistSettings(get());
+  },
+  // Number grouping is applied GLOBALLY through the money module config:
+  // the setter flips preference, module config and persistence together, so
+  // every formatPaise call site re-renders in the new grouping next render
+  // with zero call-site churn. Unknown runtime values keep the current pref.
+  setNumberFormat: (grouping) => {
+    const clean = sanitizeNumberFormat(grouping) ?? get().numberFormat;
+    if (clean === get().numberFormat) return;
+    markSettingDirty('numberFormat', get().settingsHydrated);
+    set({ numberFormat: clean });
+    setNumberGroupingConfig(clean);
+    persistSettings(get());
+  },
+  setDateFormat: (pref) => {
+    const clean = sanitizeDateFormat(pref) ?? get().dateFormat;
+    if (clean === get().dateFormat) return;
+    markSettingDirty('dateFormat', get().settingsHydrated);
+    set({ dateFormat: clean });
     persistSettings(get());
   },
   setConsciencePref: (key, value) => {
@@ -1963,6 +2000,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         if (!dirtySettingKeys.has('lockTimeoutMs') && storedLockTimeoutMs !== null) {
           patch.lockTimeoutMs = storedLockTimeoutMs;
         }
+        // Optional-tolerant: settings written before format prefs existed
+        // lack these keys and hydrate to the defaults ('in' / 'DMY')
+        // untouched. Applied to the money module config below, after set.
+        const storedNumberFormat = sanitizeNumberFormat(parsed.numberFormat);
+        if (!dirtySettingKeys.has('numberFormat') && storedNumberFormat !== null) {
+          patch.numberFormat = storedNumberFormat;
+        }
+        const storedDateFormat = sanitizeDateFormat(parsed.dateFormat);
+        if (!dirtySettingKeys.has('dateFormat') && storedDateFormat !== null) {
+          patch.dateFormat = storedDateFormat;
+        }
         // Optional-tolerant: settings written before the banner field existed
         // lack this key and hydrate to the default '' untouched.
         const storedHomeBannerDismissedForPeriod = sanitizeHomeBannerDismissedForPeriod(
@@ -2080,6 +2128,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
+        // Every formatPaise call now reads the hydrated grouping.
+        setNumberGroupingConfig(get().numberFormat);
         if (hadDirty) {
           persistSettings(get());
         }
@@ -2094,6 +2144,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const hadDirty = dirtySettingKeys.size > 0;
     dirtySettingKeys.clear();
     set({ settingsHydrated: true });
+    // No/corrupt stored settings: keep the in-memory pref (a pre-hydrate
+    // tap already set the module config) and re-assert it either way.
+    setNumberGroupingConfig(get().numberFormat);
     if (hadDirty) {
       persistSettings(get());
     }
@@ -2443,6 +2496,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         rules: s.rules,
         homeSectionOrder: s.homeSectionOrder,
         homeHiddenSections: s.homeHiddenSections,
+        numberFormat: s.numberFormat,
+        dateFormat: s.dateFormat,
         transactions: s.transactions,
       })
     );
@@ -2480,6 +2535,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       rules?: unknown;
       homeSectionOrder?: unknown;
       homeHiddenSections?: unknown;
+      numberFormat?: unknown;
+      dateFormat?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -2514,6 +2571,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       rules: s.rules,
       homeSectionOrder: s.homeSectionOrder,
       homeHiddenSections: s.homeHiddenSections,
+      numberFormat: s.numberFormat,
+      dateFormat: s.dateFormat,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -2563,6 +2622,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       // the restored txs here (native path gets this via hydrate above).
       get().ensureAccountsBackfilled();
     }
+    // A restored numberFormat (when the backup carries one) drives every
+    // formatPaise call from here on; absent fields keep the current pref.
+    setNumberGroupingConfig(get().numberFormat);
     persistSettings(get());
     return validTxs.length;
   },
@@ -2606,6 +2668,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       rules: [],
       homeSectionOrder: [...HOME_SECTION_IDS],
       homeHiddenSections: [],
+      numberFormat: 'in',
+      dateFormat: 'DMY',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},
@@ -2613,6 +2677,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       onboardingDismissed: false,
       hapticsEnabled: true,
     });
+    setNumberGroupingConfig('in');
   },
 }));
 

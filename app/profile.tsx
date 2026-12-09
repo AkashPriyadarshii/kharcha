@@ -11,6 +11,8 @@ import { useKharchaStore, type ConsciencePrefs } from '../src/store/useKharchaSt
 import { useResolvedThemeMode } from '../src/theme/resolution';
 import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/theme/tokens';
 import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/utils/settingsSearch';
+import { formatPaiseWithGrouping, type NumberGrouping } from '../src/utils/money';
+import { formatDateDefault, type DateFormatPref } from '../src/utils/dateFormat';
 
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
 
@@ -36,6 +38,21 @@ const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] 
   { value: 'light', label: 'Light', description: 'Always light' },
   { value: 'dark', label: 'Dark', description: 'Always dark' },
   { value: 'system', label: 'System', description: 'Match your device' },
+];
+
+// Formats pickers (Appearance-row pattern): each option's description is a
+// live sample rendered through the same util the surface will use after
+// the tap — ₹1,00,000 vs ₹100,000 for number grouping, today in each order
+// for dates.
+const NUMBER_FORMAT_OPTIONS: { value: NumberGrouping; label: string }[] = [
+  { value: 'in', label: 'Indian' },
+  { value: 'intl', label: 'International' },
+];
+
+const DATE_FORMAT_OPTIONS: { value: DateFormatPref; label: string }[] = [
+  { value: 'DMY', label: 'Day/Month/Year' },
+  { value: 'MDY', label: 'Month/Day/Year' },
+  { value: 'ISO', label: 'ISO' },
 ];
 
 const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
@@ -76,12 +93,18 @@ export default function ProfileScreen() {
   const setLockTimeoutMs = useKharchaStore((s) => s.setLockTimeoutMs);
   const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
   const setConsciencePref = useKharchaStore((s) => s.setConsciencePref);
+  const numberFormat = useKharchaStore((s) => s.numberFormat);
+  const setNumberFormat = useKharchaStore((s) => s.setNumberFormat);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
+  const setDateFormat = useKharchaStore((s) => s.setDateFormat);
   const theme = Palette[resolvedThemeMode];
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [budgetVisible, setBudgetVisible] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
+  // Captured once per mount for the date-format samples (render-pure).
+  const [todayMs] = useState(() => Date.now());
 
   const params = useLocalSearchParams<{ sectionId?: string }>();
   // Route params are untrusted boundary input: only a real string
@@ -438,6 +461,93 @@ export default function ProfileScreen() {
                   </View>
                 );
               })}
+            </View>
+
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('formats', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
+              Formats
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              <View style={styles.themeWrap}>
+                <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                  Number format
+                </Text>
+                <View accessibilityRole="radiogroup" accessibilityLabel="Number format" style={styles.themeOptions}>
+                  {NUMBER_FORMAT_OPTIONS.map((option) => {
+                    const selected = numberFormat === option.value;
+                    const sample = formatPaiseWithGrouping(10_000_000, option.value);
+                    return (
+                      <PressableScale
+                        key={option.value}
+                        onPress={() => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setNumberFormat(option.value);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected }}
+                        accessibilityLabel={`${option.label}. ${sample}`}
+                        accessibilityHint={selected ? 'Selected' : undefined}
+                        hitSlop={0}
+                        containerStyle={styles.themeOptionWrap}
+                        style={[
+                          styles.themeOption,
+                          {
+                            borderColor: selected ? theme.accent : theme.hairline,
+                            backgroundColor: selected ? theme.accentTint : theme.surface2,
+                          },
+                        ]}
+                      >
+                        <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                        <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                          {sample}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+              <View style={styles.themeWrap}>
+                <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                  Date format
+                </Text>
+                <View accessibilityRole="radiogroup" accessibilityLabel="Date format" style={styles.themeOptions}>
+                  {DATE_FORMAT_OPTIONS.map((option) => {
+                    const selected = dateFormat === option.value;
+                    const sample = formatDateDefault(todayMs, option.value);
+                    return (
+                      <PressableScale
+                        key={option.value}
+                        onPress={() => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setDateFormat(option.value);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected }}
+                        accessibilityLabel={`${option.label}. ${sample}`}
+                        accessibilityHint={selected ? 'Selected' : undefined}
+                        hitSlop={0}
+                        containerStyle={styles.themeOptionWrap}
+                        style={[
+                          styles.themeOption,
+                          {
+                            borderColor: selected ? theme.accent : theme.hairline,
+                            backgroundColor: selected ? theme.accentTint : theme.surface2,
+                          },
+                        ]}
+                      >
+                        <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                        <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                          {sample}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              </View>
             </View>
 
             <Text

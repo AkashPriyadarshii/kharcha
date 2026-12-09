@@ -23,6 +23,8 @@ import {
   HOME_LOCKED_SECTION_IDS,
   HOME_SECTION_LABELS,
   sanitizeHomeLayout,
+  sanitizeNumberFormat,
+  sanitizeDateFormat,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -1615,4 +1617,109 @@ test('backup round-trip: customised home layout survives payload -> patch; defau
   const preserved = extractBackupSettingsPatch(defaultsPayload, current);
   assert.equal(preserved.homeSectionOrder, undefined);
   assert.equal(preserved.homeHiddenSections, undefined);
+});
+
+test('sanitizeNumberFormat/sanitizeDateFormat: exact enums pass, everything else -> null', () => {
+  assert.equal(sanitizeNumberFormat('in'), 'in');
+  assert.equal(sanitizeNumberFormat('intl'), 'intl');
+  assert.equal(sanitizeNumberFormat('IN'), null);
+  assert.equal(sanitizeNumberFormat('en-IN'), null);
+  assert.equal(sanitizeNumberFormat(''), null);
+  assert.equal(sanitizeNumberFormat(undefined), null);
+  assert.equal(sanitizeNumberFormat(null), null);
+  assert.equal(sanitizeNumberFormat(42), null);
+  assert.equal(sanitizeDateFormat('DMY'), 'DMY');
+  assert.equal(sanitizeDateFormat('MDY'), 'MDY');
+  assert.equal(sanitizeDateFormat('ISO'), 'ISO');
+  assert.equal(sanitizeDateFormat('dmy'), null);
+  assert.equal(sanitizeDateFormat('YMD'), null);
+  assert.equal(sanitizeDateFormat(undefined), null);
+  assert.equal(sanitizeDateFormat(null), null);
+  assert.equal(sanitizeDateFormat(0), null);
+});
+
+test('buildBackupPayload: numberFormat/dateFormat included only when non-default', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('numberFormat' in buildBackupPayload(base), false);
+  assert.equal('dateFormat' in buildBackupPayload(base), false);
+  assert.equal('numberFormat' in buildBackupPayload({ ...base, numberFormat: 'in' }), false);
+  assert.equal('dateFormat' in buildBackupPayload({ ...base, dateFormat: 'DMY' }), false);
+  // Unknown values sanitise away entirely, never into the payload.
+  assert.equal('numberFormat' in buildBackupPayload({ ...base, numberFormat: 'bogus' }), false);
+  assert.equal('dateFormat' in buildBackupPayload({ ...base, dateFormat: 'bogus' }), false);
+  const payload = buildBackupPayload({ ...base, numberFormat: 'intl', dateFormat: 'ISO' });
+  assert.equal(payload.numberFormat, 'intl');
+  assert.equal(payload.dateFormat, 'ISO');
+  const mdy = buildBackupPayload({ ...base, dateFormat: 'MDY' });
+  assert.equal(mdy.dateFormat, 'MDY');
+  assert.equal('numberFormat' in mdy, false);
+});
+
+test('extractBackupSettingsPatch: formats surface only when present and valid', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    numberFormat: 'intl',
+    dateFormat: 'MDY',
+  };
+  // Older backups (no such fields) leave this device's formats untouched.
+  assert.equal(extractBackupSettingsPatch({}, current).numberFormat, undefined);
+  assert.equal(extractBackupSettingsPatch({}, current).dateFormat, undefined);
+  assert.equal(extractBackupSettingsPatch({ numberFormat: 'bogus' }, current).numberFormat, undefined);
+  assert.equal(extractBackupSettingsPatch({ dateFormat: 'bogus' }, current).dateFormat, undefined);
+  assert.equal(extractBackupSettingsPatch({ numberFormat: 42 }, current).numberFormat, undefined);
+  assert.equal(extractBackupSettingsPatch({ dateFormat: null }, current).dateFormat, undefined);
+  // Valid values (incl. the defaults, when a backup spells them) surface.
+  const restored = extractBackupSettingsPatch(
+    { numberFormat: 'in', dateFormat: 'ISO' },
+    current,
+  );
+  assert.equal(restored.numberFormat, 'in');
+  assert.equal(restored.dateFormat, 'ISO');
+});
+
+test('formats backup round-trip: non-defaults survive payload -> patch; defaults leave current untouched', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    numberFormat: 'in',
+    dateFormat: 'DMY',
+  };
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    numberFormat: 'intl',
+    dateFormat: 'MDY',
+    transactions: [],
+  });
+  const restored = extractBackupSettingsPatch(payload, current);
+  assert.equal(restored.numberFormat, 'intl');
+  assert.equal(restored.dateFormat, 'MDY');
+  const defaultsPayload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  });
+  const preserved = extractBackupSettingsPatch(defaultsPayload, current);
+  assert.equal(preserved.numberFormat, undefined);
+  assert.equal(preserved.dateFormat, undefined);
 });
