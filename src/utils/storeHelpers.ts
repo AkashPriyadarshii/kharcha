@@ -57,6 +57,112 @@ export function sanitizeHomeBannerDismissedForPeriod(raw: unknown): string | nul
 }
 
 /**
+ * Canonical home (Pulse) section ids in default top-to-bottom order, mapped
+ * to the real blocks in app/(tabs)/index.tsx:
+ * - hero: the budget hero card (remaining figure, meter, footprint; the
+ *   same-point delta pill lives inside it). LOCKED + PINNED (see below).
+ * - safeToSpend: the "Safe to spend" pill directly under the hero. Kept as
+ *   its OWN section (not folded into hero) so it can be hidden/moved alone.
+ * - reviewBanner: the conditional "Needs Review" banner.
+ * - shortcuts: HomeShortcutTiles.
+ * - budgets: HomeBudgetsPreview.
+ * - bankAccounts: the wallet strip (renders nothing when there are no wallets).
+ * - recent: the "Recent Activity" header + list (or empty state). LOCKED.
+ * - activity: the Activity heatmap (renders nothing with zero transactions).
+ * The top bar (brand + stealth/theme/profile/more actions) is chrome, not a
+ * section: it always renders above this order and is not reorderable.
+ */
+export const HOME_SECTION_IDS = [
+  'hero',
+  'safeToSpend',
+  'reviewBanner',
+  'shortcuts',
+  'budgets',
+  'bankAccounts',
+  'recent',
+  'activity',
+] as const;
+
+export type HomeSectionId = (typeof HOME_SECTION_IDS)[number];
+
+/** Sections that can never be hidden: hero + recent (sanitizer-enforced). */
+export const HOME_LOCKED_SECTION_IDS: readonly HomeSectionId[] = ['hero', 'recent'];
+
+export const HOME_SECTION_LABELS: Record<HomeSectionId, string> = {
+  hero: 'Budget summary',
+  safeToSpend: 'Safe to spend',
+  reviewBanner: 'Needs review',
+  shortcuts: 'Shortcuts',
+  budgets: 'Budgets',
+  bankAccounts: 'Bank accounts',
+  recent: 'Recent activity',
+  activity: 'Activity',
+};
+
+const HOME_SECTION_ID_SET: ReadonlySet<string> = new Set(HOME_SECTION_IDS);
+const HOME_LOCKED_SET: ReadonlySet<string> = new Set(HOME_LOCKED_SECTION_IDS);
+
+/**
+ * Boundary sanitizer for the edit-home layout (persisted settings + backup
+ * payloads). Tolerant by construction:
+ * - unknown ids dropped (ids are trimmed first; matching is exact/case-sensitive)
+ * - duplicate ids dropped (first occurrence wins)
+ * - known ids missing from the stored order append in canonical order
+ * - hero is PINNED to index 0 regardless of stored position (move attempts
+ *   on hero are no-ops in the store; other sections move within 1..n-1)
+ * - locked ids (hero, recent) are removed from hidden: hero + recent ALWAYS
+ *   render, even from a corrupt backup that tries to hide them
+ * - non-array inputs yield the defaults (canonical order, nothing hidden)
+ * Caps fall out of the known-id set: order <= known count, hidden <=
+ * hideable count. Always returns fresh arrays.
+ */
+export function sanitizeHomeLayout(
+  orderRaw: unknown,
+  hiddenRaw: unknown,
+): { order: HomeSectionId[]; hidden: HomeSectionId[] } {
+  const order: HomeSectionId[] = [];
+  const seenOrder = new Set<string>();
+  if (Array.isArray(orderRaw)) {
+    for (const value of orderRaw) {
+      if (typeof value !== 'string') continue;
+      const id = value.trim();
+      if (!HOME_SECTION_ID_SET.has(id) || seenOrder.has(id)) continue;
+      seenOrder.add(id);
+      order.push(id as HomeSectionId);
+    }
+  }
+  for (const id of HOME_SECTION_IDS) {
+    if (!seenOrder.has(id)) order.push(id);
+  }
+  // Pin: hero (canonical index 0) always first, wherever it was stored.
+  const heroIndex = order.indexOf(HOME_SECTION_IDS[0]);
+  if (heroIndex > 0) {
+    order.splice(heroIndex, 1);
+    order.unshift(HOME_SECTION_IDS[0]);
+  }
+  const hidden: HomeSectionId[] = [];
+  const seenHidden = new Set<string>();
+  if (Array.isArray(hiddenRaw)) {
+    for (const value of hiddenRaw) {
+      if (typeof value !== 'string') continue;
+      const id = value.trim();
+      if (!HOME_SECTION_ID_SET.has(id) || HOME_LOCKED_SET.has(id) || seenHidden.has(id)) continue;
+      seenHidden.add(id);
+      hidden.push(id as HomeSectionId);
+    }
+  }
+  return { order, hidden };
+}
+
+function isDefaultHomeLayout(order: readonly string[], hidden: readonly string[]): boolean {
+  return (
+    order.length === HOME_SECTION_IDS.length &&
+    HOME_SECTION_IDS.every((id, i) => order[i] === id) &&
+    hidden.length === 0
+  );
+}
+
+/**
  * Conscience-prefs defaults: burst (detectSpendingBurst) and late-night
  * (detectLateNightSpend) ship ON (first-slice conscience), while
  * weekly-spike (detectWeeklySpike) is OFF — it ships LAST, behind an
@@ -185,6 +291,8 @@ export interface BackupSettingsSnapshot {
   consciencePrefs?: ConsciencePrefs;
   insightDismissals?: Record<string, number>;
   rules?: StoredRule[];
+  homeSectionOrder?: HomeSectionId[];
+  homeHiddenSections?: HomeSectionId[];
 }
 
 /**
@@ -609,6 +717,7 @@ export function buildBackupPayload(
   const cleanConsciencePrefs = sanitizeConsciencePrefs(snapshot.consciencePrefs);
   const cleanInsightDismissals = sanitizeInsightDismissals(snapshot.insightDismissals);
   const cleanRules = sanitizeRules(snapshot.rules);
+  const cleanHomeLayout = sanitizeHomeLayout(snapshot.homeSectionOrder, snapshot.homeHiddenSections);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -640,6 +749,13 @@ export function buildBackupPayload(
     // Rules ride along only when non-empty (the goals pattern): older
     // backups carry no rules field and restore leaves this device's alone.
     ...(cleanRules.length ? { rules: cleanRules } : {}),
+    // Home layout rides along as a PAIR only when it differs from the
+    // defaults (the lockTimeoutMs pattern): a defaults backup must not stomp
+    // another device's customised home, and omitting it keeps older backups
+    // byte-stable. Corrupt values sanitise back to defaults -> omitted.
+    ...(isDefaultHomeLayout(cleanHomeLayout.order, cleanHomeLayout.hidden)
+      ? {}
+      : { homeSectionOrder: cleanHomeLayout.order, homeHiddenSections: cleanHomeLayout.hidden }),
     transactions: snapshot.transactions,
   };
 }
@@ -726,6 +842,8 @@ export function extractBackupSettingsPatch(
     consciencePrefs?: unknown;
     insightDismissals?: unknown;
     rules?: unknown;
+    homeSectionOrder?: unknown;
+    homeHiddenSections?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -835,6 +953,16 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.rules)) {
     const cleanRules = sanitizeRules(parsed.rules);
     if (cleanRules.length > 0) patch.rules = cleanRules;
+  }
+  // Home layout surfaces as a PAIR only when the backup carries at least one
+  // of the two fields, so older backups (neither field) leave this device's
+  // layout untouched. A present field sanitises against the DEFAULTS (not
+  // current, like consciencePrefs): the absent sibling defaults, unknown ids
+  // drop, hero re-pins to the top, and locked ids leave the hidden set.
+  if (Array.isArray(parsed.homeSectionOrder) || Array.isArray(parsed.homeHiddenSections)) {
+    const cleanHomeLayout = sanitizeHomeLayout(parsed.homeSectionOrder, parsed.homeHiddenSections);
+    patch.homeSectionOrder = cleanHomeLayout.order;
+    patch.homeHiddenSections = cleanHomeLayout.hidden;
   }
   return patch;
 }

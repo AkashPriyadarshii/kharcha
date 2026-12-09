@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ChartLine, ChatText, Receipt, Trophy, X } from 'phosphor-react-native';
+import { ChartLine, ChatText, PencilSimple, Receipt, Trophy, X } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
@@ -12,6 +12,8 @@ import { PressableScale } from './PressableScale';
 interface Props {
   visible: boolean;
   onClose: () => void;
+  /** Opens the edit-home sheet; the row renders only when wired by the caller. */
+  onEditHome?: () => void;
 }
 
 // Mirrors the SMS check-up screen's runningFresh gate: a scan record in
@@ -25,14 +27,14 @@ type RescanGate = 'checking' | 'running' | 'ready';
  *
  * Rows: "Read messages again" (drains the SMS inbox via the store's
  * drainSms action, gated while a recent scan is still running or while
- * the latest scan record is being fetched), "Money insights" (Insights
- * tab), "Reviews" (the home review banner's target: Ledger filtered to
- * needs-review rows), "Achievements".
+ * the latest scan record is being fetched), "Edit home screen" (caller
+ * callback opening EditHomeSheet; rendered only when wired), "Money
+ * insights" (Insights tab), "Reviews" (the home review banner's target:
+ * Ledger filtered to needs-review rows), "Achievements".
  *
- * Omitted on purpose: "Edit home" needs a persisted home-section store
- * slice (queued separately), and "Share card" is not built yet.
+ * Omitted on purpose: "Share card" is not built yet.
  */
-export function HomeMoreSheet({ visible, onClose }: Props) {
+export function HomeMoreSheet({ visible, onClose, onEditHome }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -125,6 +127,17 @@ export function HomeMoreSheet({ visible, onClose }: Props) {
       icon: <ChatText size={18} color={theme.ink2} />,
       onPress: () => void onRescan(),
     },
+    ...(onEditHome
+      ? [
+          {
+            key: 'editHome',
+            label: 'Edit home screen',
+            hint: 'Edit home screen layout',
+            icon: <PencilSimple size={18} color={theme.ink2} />,
+            onPress: () => go(onEditHome),
+          },
+        ]
+      : []),
     {
       key: 'insights',
       label: 'Money insights',

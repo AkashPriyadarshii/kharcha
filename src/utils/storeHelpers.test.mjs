@@ -19,6 +19,10 @@ import {
   insightDismissalKey,
   isInsightDismissed,
   sanitizeRules,
+  HOME_SECTION_IDS,
+  HOME_LOCKED_SECTION_IDS,
+  HOME_SECTION_LABELS,
+  sanitizeHomeLayout,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -1378,4 +1382,237 @@ test('backup round-trip: rules survive payload -> patch; rule-less payload leave
     transactions: [],
   });
   assert.equal(extractBackupSettingsPatch(ruleLess, current).rules, undefined);
+});
+
+// --- Edit-home layout (Batch 2 leftover §1.5) -------------------------------
+
+const HOME_CANONICAL = [
+  'hero',
+  'safeToSpend',
+  'reviewBanner',
+  'shortcuts',
+  'budgets',
+  'bankAccounts',
+  'recent',
+  'activity',
+];
+
+test('HOME_SECTION_IDS: canonical map of the real Pulse blocks, locked hero+recent, labels cover every id', () => {
+  assert.deepEqual([...HOME_SECTION_IDS], HOME_CANONICAL);
+  assert.deepEqual([...HOME_LOCKED_SECTION_IDS], ['hero', 'recent']);
+  for (const id of HOME_CANONICAL) {
+    assert.equal(typeof HOME_SECTION_LABELS[id], 'string', `${id} needs a label`);
+    assert.ok(HOME_SECTION_LABELS[id].length > 0, `${id} label must be non-empty`);
+  }
+});
+
+test('sanitizeHomeLayout: non-array inputs fall back to canonical order and no hidden sections', () => {
+  for (const [orderRaw, hiddenRaw] of [
+    [undefined, undefined],
+    [null, 'hidden'],
+    ['hero', 42],
+    [{}, {}],
+  ]) {
+    assert.deepEqual(sanitizeHomeLayout(orderRaw, hiddenRaw), {
+      order: HOME_CANONICAL,
+      hidden: [],
+    });
+  }
+  assert.deepEqual(sanitizeHomeLayout([], []), { order: HOME_CANONICAL, hidden: [] });
+});
+
+test('sanitizeHomeLayout: unknown, duplicate and non-string ids drop (first occurrence kept, ids trimmed)', () => {
+  const out = sanitizeHomeLayout(
+    ['shortcuts', 'bogus', 'shortcuts', 42, null, 'budgets', ' hero ', 'HERO'],
+    ['budgets', 'bogus', 'budgets', 42, ' bankAccounts '],
+  );
+  // Kept order is shortcuts, budgets, hero; missing ids then append in
+  // canonical order and the hero pin moves hero to the front.
+  assert.deepEqual(out.order, [
+    'hero',
+    'shortcuts',
+    'budgets',
+    'safeToSpend',
+    'reviewBanner',
+    'bankAccounts',
+    'recent',
+    'activity',
+  ]);
+  assert.deepEqual(out.hidden, ['budgets', 'bankAccounts']);
+});
+
+test('sanitizeHomeLayout: missing known ids append in canonical order', () => {
+  assert.deepEqual(sanitizeHomeLayout(['activity', 'budgets'], []).order, [
+    'hero',
+    'activity',
+    'budgets',
+    'safeToSpend',
+    'reviewBanner',
+    'shortcuts',
+    'bankAccounts',
+    'recent',
+  ]);
+});
+
+test('sanitizeHomeLayout: hero is pinned first even when stored last (reversed input)', () => {
+  assert.deepEqual(sanitizeHomeLayout([...HOME_CANONICAL].reverse(), []).order, [
+    'hero',
+    'activity',
+    'recent',
+    'bankAccounts',
+    'budgets',
+    'shortcuts',
+    'reviewBanner',
+    'safeToSpend',
+  ]);
+});
+
+test('sanitizeHomeLayout: locked ids are removed from hidden even from corrupt input (hero+recent always visible)', () => {
+  const out = sanitizeHomeLayout(HOME_CANONICAL, ['hero', 'recent', 'budgets', 'hero']);
+  assert.deepEqual(out.hidden, ['budgets']);
+  // Caps: order can never exceed the known-id count, hidden never exceeds
+  // the hideable count.
+  assert.equal(sanitizeHomeLayout([...HOME_CANONICAL, ...HOME_CANONICAL], []).order.length, HOME_CANONICAL.length);
+  assert.ok(sanitizeHomeLayout([], [...HOME_CANONICAL]).hidden.length <= HOME_CANONICAL.length - 2);
+});
+
+test('sanitizeHomeLayout: results are fresh copies (mutating one corrupts neither the constants nor later calls)', () => {
+  const first = sanitizeHomeLayout(undefined, undefined);
+  first.order.push('bogus');
+  first.order[0] = 'bogus';
+  first.hidden.push('budgets');
+  assert.deepEqual([...HOME_SECTION_IDS], HOME_CANONICAL);
+  assert.deepEqual(sanitizeHomeLayout(undefined, undefined), { order: HOME_CANONICAL, hidden: [] });
+});
+
+test('buildBackupPayload: home layout rides along only when it differs from defaults (both fields together)', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  // Absent and explicit-default layouts stay omitted, so a defaults backup
+  // never stomps another device's customised home.
+  assert.equal('homeSectionOrder' in buildBackupPayload(base), false);
+  assert.equal('homeHiddenSections' in buildBackupPayload(base), false);
+  const defaults = buildBackupPayload({
+    ...base,
+    homeSectionOrder: HOME_CANONICAL,
+    homeHiddenSections: [],
+  });
+  assert.equal('homeSectionOrder' in defaults, false);
+  assert.equal('homeHiddenSections' in defaults, false);
+  // Corrupt values sanitise back TO defaults, so they also stay omitted.
+  const corrupt = buildBackupPayload({
+    ...base,
+    homeSectionOrder: ['bogus'],
+    homeHiddenSections: ['hero', 'recent'],
+  });
+  assert.equal('homeSectionOrder' in corrupt, false);
+  assert.equal('homeHiddenSections' in corrupt, false);
+
+  // Non-default order only: BOTH fields ride along (sanitised).
+  const reordered = buildBackupPayload({
+    ...base,
+    homeSectionOrder: ['budgets', 'hero', 'bogus'],
+    homeHiddenSections: [],
+  });
+  assert.deepEqual(reordered.homeSectionOrder, [
+    'hero',
+    'budgets',
+    'safeToSpend',
+    'reviewBanner',
+    'shortcuts',
+    'bankAccounts',
+    'recent',
+    'activity',
+  ]);
+  assert.deepEqual(reordered.homeHiddenSections, []);
+
+  // Non-default hidden only: BOTH fields ride along (sanitised, locked dropped).
+  const hiddenOnly = buildBackupPayload({
+    ...base,
+    homeSectionOrder: HOME_CANONICAL,
+    homeHiddenSections: ['activity', 'hero', 'bogus'],
+  });
+  assert.deepEqual(hiddenOnly.homeSectionOrder, HOME_CANONICAL);
+  assert.deepEqual(hiddenOnly.homeHiddenSections, ['activity']);
+});
+
+test('extractBackupSettingsPatch: home layout surfaces only when a backup field is present (older backups untouched)', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    homeSectionOrder: ['hero', 'budgets', 'safeToSpend', 'reviewBanner', 'shortcuts', 'bankAccounts', 'recent', 'activity'],
+    homeHiddenSections: ['budgets'],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).homeSectionOrder, undefined);
+  assert.equal(extractBackupSettingsPatch({}, current).homeHiddenSections, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ homeSectionOrder: 'nope', homeHiddenSections: 42 }, current)
+      .homeSectionOrder,
+    undefined,
+  );
+  // Order-only backup: hidden sanitises to the default [].
+  const orderOnly = extractBackupSettingsPatch({ homeSectionOrder: ['recent', 'hero'] }, current);
+  assert.deepEqual(orderOnly.homeSectionOrder, [
+    'hero',
+    'recent',
+    'safeToSpend',
+    'reviewBanner',
+    'shortcuts',
+    'budgets',
+    'bankAccounts',
+    'activity',
+  ]);
+  assert.deepEqual(orderOnly.homeHiddenSections, []);
+  // Hidden-only backup: order sanitises to canonical; locked ids dropped.
+  const hiddenOnly = extractBackupSettingsPatch({ homeHiddenSections: ['hero', 'activity'] }, current);
+  assert.deepEqual(hiddenOnly.homeSectionOrder, HOME_CANONICAL);
+  assert.deepEqual(hiddenOnly.homeHiddenSections, ['activity']);
+});
+
+test('backup round-trip: customised home layout survives payload -> patch; defaults leave current untouched', () => {
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    homeSectionOrder: ['activity', 'hero', 'shortcuts'],
+    homeHiddenSections: ['budgets', 'recent'],
+    transactions: [],
+  });
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    homeSectionOrder: HOME_CANONICAL,
+    homeHiddenSections: [],
+  };
+  const restored = extractBackupSettingsPatch(payload, current);
+  assert.deepEqual(restored.homeSectionOrder, payload.homeSectionOrder);
+  assert.deepEqual(restored.homeHiddenSections, payload.homeHiddenSections);
+
+  const defaultsPayload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    homeSectionOrder: HOME_CANONICAL,
+    homeHiddenSections: [],
+    transactions: [],
+  });
+  const preserved = extractBackupSettingsPatch(defaultsPayload, current);
+  assert.equal(preserved.homeSectionOrder, undefined);
+  assert.equal(preserved.homeHiddenSections, undefined);
 });

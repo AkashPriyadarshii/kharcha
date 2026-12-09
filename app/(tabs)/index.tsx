@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
@@ -8,6 +8,7 @@ import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-en
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
 import { QuickAddSheet } from '../../src/components/QuickAddSheet';
 import { BudgetLimitModal } from '../../src/components/BudgetLimitModal';
+import { EditHomeSheet } from '../../src/components/EditHomeSheet';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { GroupedList } from '../../src/components/GroupedList';
 import { HomeBudgetsPreview } from '../../src/components/HomeBudgetsPreview';
@@ -82,6 +83,8 @@ export default function PulseScreen() {
   const onboardingDismissed = useKharchaStore((s) => s.onboardingDismissed);
   const homeBannerDismissedForPeriod = useKharchaStore((s) => s.homeBannerDismissedForPeriod);
   const dismissHomeBanner = useKharchaStore((s) => s.dismissHomeBanner);
+  const homeSectionOrder = useKharchaStore((s) => s.homeSectionOrder);
+  const homeHiddenSections = useKharchaStore((s) => s.homeHiddenSections);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const toggleTheme = useKharchaStore((s) => s.toggleTheme);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
@@ -100,6 +103,7 @@ export default function PulseScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [showMore, setShowMore] = useState(false);
+  const [showEditHome, setShowEditHome] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -297,9 +301,379 @@ export default function PulseScreen() {
       : 'Monthly budget summary hidden in stealth mode'
     : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
 
-  const listHeader = useMemo(
-    () => (
-    <>
+  const handleEditTx = useCallback((tx: KharchaTransaction) => {
+    setSheet({ kind: 'edit', tx });
+  }, []);
+
+  const handleSplit = useCallback((tx: KharchaTransaction) => {
+    router.push({
+      pathname: '/(tabs)/split',
+      params: { amount: String(tx.amountPaise / 100), merchant: tx.merchant },
+    });
+  }, []);
+
+  const closeSheet = useCallback(() => {
+    setSheet(null);
+  }, []);
+
+  const closeOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+    setSheet(null);
+  }, [setOnboardingDismissed]);
+
+  const openEditHome = useCallback(() => {
+    Haptics.selectionAsync();
+    setShowEditHome(true);
+  }, []);
+
+  // Edit-home: sections render generically from the persisted order
+  // (visible ids only; the store sanitizer guarantees hero stays first
+  // and hero+recent stay visible). Each case below is one pre-existing
+  // Pulse block moved verbatim; ids/labels live in storeHelpers
+  // (HOME_SECTION_IDS). The safe-to-spend pill is its own section, not
+  // folded into hero. Shortcuts carry no onLongPress prop, so the
+  // long-press that opens the edit-home sheet is a wrapper Pressable
+  // handled here in index instead of editing HomeShortcutTiles; inner
+  // tile taps are unchanged.
+  const visibleHomeSections = homeSectionOrder.filter(
+    (id) => !homeHiddenSections.includes(id),
+  );
+
+  const renderHomeSection = (sectionId: string): React.ReactNode => {
+    switch (sectionId) {
+      case 'hero':
+        return (
+          <>
+            <PressableScale
+              onPress={() => {
+                Haptics.selectionAsync();
+                setSheet({ kind: 'budget' });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={heroAccessibilityLabel}
+              accessibilityHint="Edit monthly budget"
+              style={[styles.heroBlock, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+            >
+              <View style={styles.heroKickerRow}>
+                <Text style={[styles.heroKicker, { color: theme.ink2 }]}>
+                  {remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
+                </Text>
+                <Text style={[styles.budgetEditHint, { color: theme.ink3 }]}>
+                  {stealth ? '••••' : `${formatPaise(monthlyLimitPaise)} limit`}
+                </Text>
+              </View>
+              <View style={styles.heroFigureRow}>
+                <RollingCurrencyText
+                  value={stealth ? '₹•••••' : parts.main}
+                  direction={remaining < 0 ? 'down' : 'up'}
+                  style={[
+                    Type.heroRupees,
+                    { color: remaining < 0 ? theme.spendOver : theme.ink },
+                  ]}
+                />
+                {!stealth ? (
+                  <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}>
+                    {parts.paise}
+                  </Text>
+                ) : null}
+              </View>
+              {stealth ? (
+                <Text style={[styles.pacingHint, { color: theme.ink2 }]} numberOfLines={1}>
+                  ••••
+                </Text>
+              ) : remaining >= 0 ? (
+                <View style={styles.pacingRow}>
+                  <Text
+                    style={[
+                      styles.pacingHint,
+                      { color: todayRemainingPaise < 0 ? theme.spendOver : theme.ink2 },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {todayRemainingPaise >= 0
+                      ? `${formatPaise(todayRemainingPaise)} left today`
+                      : `${formatPaise(Math.abs(todayRemainingPaise))} over today`}
+                  </Text>
+                  <Text style={[styles.pacingDot, { color: theme.ink3 }]}>·</Text>
+                  <Text style={[styles.pacingHint, { color: theme.ink3 }]} numberOfLines={1}>
+                    {daysLeft > 1
+                      ? `Tomorrow ${formatPaise(tomorrowDailySafePaise)}/day (${daysLeft}d left)`
+                      : 'Last day of month'}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={[styles.pacingHint, { color: theme.spendOver }]} numberOfLines={1}>
+                  {`${formatPaise(Math.abs(remaining))} above target · tap to adjust`}
+                </Text>
+              )}
+              <View style={styles.meterWrap}>
+                <WavyMeter
+                  progress={pct / 100}
+                  theme={theme}
+                  color={barColor}
+                  trackColor={theme.surface2}
+                  accessibilityLabel={`Monthly budget used ${pct}%`}
+                />
+                <View
+                  accessibilityLabel="Today pace"
+                  style={[
+                    styles.paceTick,
+                    {
+                      left: `${pacePct}%`,
+                      backgroundColor: theme.ink,
+                    },
+                  ]}
+                />
+              </View>
+              <View style={styles.heroFoot}>
+                <Text style={[styles.footLabel, { color: theme.ink2 }]}>
+                  Spent{' '}
+                  <Text style={[styles.footVal, { color: theme.ink }]}>
+                    {stealth ? '••••' : formatPaise(spend)}
+                  </Text>
+                </Text>
+                <Text style={[styles.footLabel, { color: theme.ink2 }]}>
+                  Inflow{' '}
+                  <Text style={[styles.footVal, { color: theme.income }]}>
+                    {stealth ? '••••' : formatPaise(income, true)}
+                  </Text>
+                </Text>
+              </View>
+              {deltaText ? (
+                <View style={[styles.deltaPill, { backgroundColor: theme.surface2 }]}>
+                  <Text style={[styles.deltaPillText, { color: theme.ink2 }]}>{deltaText}</Text>
+                </View>
+              ) : null}
+            </PressableScale>
+          </>
+        );
+      case 'safeToSpend':
+        return (
+          <>
+            {safeToSpend ? (
+              <PressableScale
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  router.push('/plan');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  stealth
+                    ? 'Safe to spend hidden in stealth mode'
+                    : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
+                }
+                accessibilityHint="Open plan"
+                style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              >
+                <Text style={[styles.safePillText, { color: theme.ink2 }]}>
+                  Safe to spend{' '}
+                  <Text style={[styles.safePillAmount, { color: theme.ink }]}>
+                    {stealth ? '••••' : formatPaise(safeToSpend.amountPaise)}
+                  </Text>
+                  {safeToSpend.partial ? (
+                    <Text style={[styles.safePillText, { color: theme.ink3 }]}> est.</Text>
+                  ) : null}
+                </Text>
+              </PressableScale>
+            ) : null}
+          </>
+        );
+      case 'reviewBanner':
+        return (
+          <>
+            {reviewCount > 0 && homeBannerDismissedForPeriod !== bannerPeriodKey ? (
+              <View
+                style={[
+                  styles.reviewBanner,
+                  { backgroundColor: theme.warnTint, borderColor: theme.warn },
+                ]}
+              >
+                <PressableScale
+                  onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${reviewCount} transactions need review`}
+                  containerStyle={styles.reviewMainWrap}
+                  style={styles.reviewMain}
+                >
+                  <View style={styles.reviewCopy}>
+                    <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
+                    <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
+                      {reviewCount} transaction{reviewCount > 1 ? 's' : ''} need review
+                    </Text>
+                  </View>
+                  <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    dismissHomeBanner(bannerPeriodKey);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss review banner"
+                  hitSlop={8}
+                  style={styles.reviewDismiss}
+                >
+                  <X size={16} color={theme.warn} />
+                </PressableScale>
+              </View>
+            ) : null}
+          </>
+        );
+      case 'shortcuts':
+        return (
+          <>
+            <Pressable
+              onLongPress={openEditHome}
+              delayLongPress={400}
+              accessibilityHint="Long press to edit home screen"
+            >
+              <HomeShortcutTiles
+                theme={theme}
+                unsortedCount={unsortedCount}
+                onUnsorted={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
+                onSearch={() => router.push('/(tabs)/ledger')}
+                onReviews={() => router.push('/reviews')}
+                onCalendar={() => router.push('/calendar')}
+              />
+            </Pressable>
+          </>
+        );
+      case 'budgets':
+        return (
+          <>
+            <HomeBudgetsPreview nowMs={nowMs} />
+          </>
+        );
+      case 'bankAccounts':
+        return (
+          <>
+            {wallets.length > 0 ? (
+              <>
+                <View style={styles.listHead}>
+                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Bank Accounts</Text>
+                  <PressableScale
+                    onPress={() => router.push('/accounts')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Manage bank accounts"
+                    hitSlop={14}
+                  >
+                    <Text style={[styles.seeAll, { color: theme.accent }]}>Manage ›</Text>
+                  </PressableScale>
+                </View>
+              <FlatList
+                horizontal
+                overScrollMode="never"
+                data={wallets}
+                keyExtractor={(item) => item.key}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.walletStrip}
+                renderItem={({ item }) => (
+                  <View
+                    accessible
+                    accessibilityLabel={
+                      stealth
+                        ? `${item.bank} ${item.mask} balance hidden`
+                        : `${item.bank} ${item.mask} balance ${formatPaise(item.bal)}`
+                    }
+                    style={[
+                      styles.metalCard,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    ]}
+                  >
+                    <View style={styles.metalTop}>
+                      <Text style={[styles.metalBank, { color: theme.ink2 }]} numberOfLines={1}>{item.bank}</Text>
+                      <Text style={[styles.metalMask, { color: theme.ink3 }]}>{item.mask}</Text>
+                    </View>
+                    <Text style={[styles.metalBal, { color: theme.ink }]}>
+                      {stealth ? '••••' : formatPaise(item.bal)}
+                    </Text>
+                  </View>
+                )}
+              />
+              </>
+            ) : null}
+          </>
+        );
+      case 'recent':
+        return (
+          <>
+            <View style={styles.listHead}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recent Activity</Text>
+              <PressableScale
+                onPress={() => router.push('/(tabs)/ledger')}
+                accessibilityRole="button"
+                accessibilityLabel="See all transactions"
+                hitSlop={14}
+              >
+                <Text style={[styles.seeAll, { color: theme.accent }]}>See all</Text>
+              </PressableScale>
+            </View>
+
+            {recent.length === 0 ? (
+              <ExpressiveEmptyState
+                theme={theme}
+                icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
+                title="No transactions yet"
+                subtitle="Tap + to add an expense or enable notification capture."
+                actionLabel="Add expense"
+                onAction={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setSheet({ kind: 'add' });
+                }}
+              />
+            ) : (
+              <GroupedList theme={theme}>
+                {recent.map((item, idx) => (
+                  <TransactionRow
+                    key={item.id}
+                    tx={item}
+                    theme={theme}
+                    stealth={stealth}
+                    isLast={idx === recent.length - 1}
+                    onPress={handleEditTx}
+                    onDelete={softDeleteTx}
+                    onSplit={handleSplit}
+                  />
+                ))}
+              </GroupedList>
+            )}
+          </>
+        );
+      case 'activity':
+        return (
+          <>
+            {transactions.length > 0 ? (
+              <>
+                <View style={[styles.listHead, styles.activityHead]}>
+                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Activity</Text>
+                  <PressableScale
+                    onPress={() => router.push('/calendar')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open calendar"
+                    hitSlop={14}
+                  >
+                    <Text style={[styles.seeAll, { color: theme.accent }]}>Calendar ›</Text>
+                  </PressableScale>
+                </View>
+                <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
+              </>
+            ) : null}
+          </>
+        );
+      default:
+        return null;
+    }
+  };
+
+  const scrollBottomPad = Math.max(insets.bottom, 10) + 148;
+  const fabBottom = Math.max(insets.bottom, 10) + 80;
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPad }]}
+      >
         <View style={styles.topBar}>
           <View style={styles.brandRow}>
             <Text accessibilityRole="header" style={[styles.brandTitle, { color: theme.ink }]}>Kharcha</Text>
@@ -394,350 +768,9 @@ export default function PulseScreen() {
             </PressableScale>
           </View>
         </View>
-
-        <PressableScale
-          onPress={() => {
-            Haptics.selectionAsync();
-            setSheet({ kind: 'budget' });
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={heroAccessibilityLabel}
-          accessibilityHint="Edit monthly budget"
-          style={[styles.heroBlock, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-        >
-          <View style={styles.heroKickerRow}>
-            <Text style={[styles.heroKicker, { color: theme.ink2 }]}>
-              {remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
-            </Text>
-            <Text style={[styles.budgetEditHint, { color: theme.ink3 }]}>
-              {stealth ? '••••' : `${formatPaise(monthlyLimitPaise)} limit`}
-            </Text>
-          </View>
-          <View style={styles.heroFigureRow}>
-            <RollingCurrencyText
-              value={stealth ? '₹•••••' : parts.main}
-              direction={remaining < 0 ? 'down' : 'up'}
-              style={[
-                Type.heroRupees,
-                { color: remaining < 0 ? theme.spendOver : theme.ink },
-              ]}
-            />
-            {!stealth ? (
-              <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}>
-                {parts.paise}
-              </Text>
-            ) : null}
-          </View>
-          {stealth ? (
-            <Text style={[styles.pacingHint, { color: theme.ink2 }]} numberOfLines={1}>
-              ••••
-            </Text>
-          ) : remaining >= 0 ? (
-            <View style={styles.pacingRow}>
-              <Text
-                style={[
-                  styles.pacingHint,
-                  { color: todayRemainingPaise < 0 ? theme.spendOver : theme.ink2 },
-                ]}
-                numberOfLines={1}
-              >
-                {todayRemainingPaise >= 0
-                  ? `${formatPaise(todayRemainingPaise)} left today`
-                  : `${formatPaise(Math.abs(todayRemainingPaise))} over today`}
-              </Text>
-              <Text style={[styles.pacingDot, { color: theme.ink3 }]}>·</Text>
-              <Text style={[styles.pacingHint, { color: theme.ink3 }]} numberOfLines={1}>
-                {daysLeft > 1
-                  ? `Tomorrow ${formatPaise(tomorrowDailySafePaise)}/day (${daysLeft}d left)`
-                  : 'Last day of month'}
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.pacingHint, { color: theme.spendOver }]} numberOfLines={1}>
-              {`${formatPaise(Math.abs(remaining))} above target · tap to adjust`}
-            </Text>
-          )}
-          <View style={styles.meterWrap}>
-            <WavyMeter
-              progress={pct / 100}
-              theme={theme}
-              color={barColor}
-              trackColor={theme.surface2}
-              accessibilityLabel={`Monthly budget used ${pct}%`}
-            />
-            <View
-              accessibilityLabel="Today pace"
-              style={[
-                styles.paceTick,
-                {
-                  left: `${pacePct}%`,
-                  backgroundColor: theme.ink,
-                },
-              ]}
-            />
-          </View>
-          <View style={styles.heroFoot}>
-            <Text style={[styles.footLabel, { color: theme.ink2 }]}>
-              Spent{' '}
-              <Text style={[styles.footVal, { color: theme.ink }]}>
-                {stealth ? '••••' : formatPaise(spend)}
-              </Text>
-            </Text>
-            <Text style={[styles.footLabel, { color: theme.ink2 }]}>
-              Inflow{' '}
-              <Text style={[styles.footVal, { color: theme.income }]}>
-                {stealth ? '••••' : formatPaise(income, true)}
-              </Text>
-            </Text>
-          </View>
-          {deltaText ? (
-            <View style={[styles.deltaPill, { backgroundColor: theme.surface2 }]}>
-              <Text style={[styles.deltaPillText, { color: theme.ink2 }]}>{deltaText}</Text>
-            </View>
-          ) : null}
-        </PressableScale>
-
-        {safeToSpend ? (
-          <PressableScale
-            onPress={() => {
-              Haptics.selectionAsync();
-              router.push('/plan');
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={
-              stealth
-                ? 'Safe to spend hidden in stealth mode'
-                : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
-            }
-            accessibilityHint="Open plan"
-            style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-          >
-            <Text style={[styles.safePillText, { color: theme.ink2 }]}>
-              Safe to spend{' '}
-              <Text style={[styles.safePillAmount, { color: theme.ink }]}>
-                {stealth ? '••••' : formatPaise(safeToSpend.amountPaise)}
-              </Text>
-              {safeToSpend.partial ? (
-                <Text style={[styles.safePillText, { color: theme.ink3 }]}> est.</Text>
-              ) : null}
-            </Text>
-          </PressableScale>
-        ) : null}
-
-        {reviewCount > 0 && homeBannerDismissedForPeriod !== bannerPeriodKey ? (
-          <View
-            style={[
-              styles.reviewBanner,
-              { backgroundColor: theme.warnTint, borderColor: theme.warn },
-            ]}
-          >
-            <PressableScale
-              onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
-              accessibilityRole="button"
-              accessibilityLabel={`${reviewCount} transactions need review`}
-              containerStyle={styles.reviewMainWrap}
-              style={styles.reviewMain}
-            >
-              <View style={styles.reviewCopy}>
-                <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
-                <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
-                  {reviewCount} transaction{reviewCount > 1 ? 's' : ''} need review
-                </Text>
-              </View>
-              <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
-            </PressableScale>
-            <PressableScale
-              onPress={() => {
-                Haptics.selectionAsync();
-                dismissHomeBanner(bannerPeriodKey);
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Dismiss review banner"
-              hitSlop={8}
-              style={styles.reviewDismiss}
-            >
-              <X size={16} color={theme.warn} />
-            </PressableScale>
-          </View>
-        ) : null}
-
-        <HomeShortcutTiles
-          theme={theme}
-          unsortedCount={unsortedCount}
-          onUnsorted={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
-          onSearch={() => router.push('/(tabs)/ledger')}
-          onReviews={() => router.push('/reviews')}
-          onCalendar={() => router.push('/calendar')}
-        />
-
-        <HomeBudgetsPreview nowMs={nowMs} />
-
-        {wallets.length > 0 ? (
-          <>
-            <View style={styles.listHead}>
-              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Bank Accounts</Text>
-              <PressableScale
-                onPress={() => router.push('/accounts')}
-                accessibilityRole="button"
-                accessibilityLabel="Manage bank accounts"
-                hitSlop={14}
-              >
-                <Text style={[styles.seeAll, { color: theme.accent }]}>Manage ›</Text>
-              </PressableScale>
-            </View>
-          <FlatList
-            horizontal
-            overScrollMode="never"
-            data={wallets}
-            keyExtractor={(item) => item.key}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.walletStrip}
-            renderItem={({ item }) => (
-              <View
-                accessible
-                accessibilityLabel={
-                  stealth
-                    ? `${item.bank} ${item.mask} balance hidden`
-                    : `${item.bank} ${item.mask} balance ${formatPaise(item.bal)}`
-                }
-                style={[
-                  styles.metalCard,
-                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                ]}
-              >
-                <View style={styles.metalTop}>
-                  <Text style={[styles.metalBank, { color: theme.ink2 }]} numberOfLines={1}>{item.bank}</Text>
-                  <Text style={[styles.metalMask, { color: theme.ink3 }]}>{item.mask}</Text>
-                </View>
-                <Text style={[styles.metalBal, { color: theme.ink }]}>
-                  {stealth ? '••••' : formatPaise(item.bal)}
-                </Text>
-              </View>
-            )}
-          />
-          </>
-        ) : null}
-
-        <View style={styles.listHead}>
-          <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recent Activity</Text>
-          <PressableScale
-            onPress={() => router.push('/(tabs)/ledger')}
-            accessibilityRole="button"
-            accessibilityLabel="See all transactions"
-            hitSlop={14}
-          >
-            <Text style={[styles.seeAll, { color: theme.accent }]}>See all</Text>
-          </PressableScale>
-        </View>
-    </>
-    ),
-    [
-      theme,
-      themeMode,
-      listenerOn,
-      listenerBound,
-      stealth,
-      heroAccessibilityLabel,
-      deltaText,
-      nowMs,
-      remaining,
-      monthlyLimitPaise,
-      parts.main,
-      parts.paise,
-      todayRemainingPaise,
-      tomorrowDailySafePaise,
-      daysLeft,
-      pct,
-      pacePct,
-      barColor,
-      spend,
-      income,
-      safeToSpend,
-      wallets,
-      reviewCount,
-      unsortedCount,
-      homeBannerDismissedForPeriod,
-      bannerPeriodKey,
-      dismissHomeBanner,
-      toggleStealth,
-      toggleTheme,
-    ]
-  );
-
-  const handleEditTx = useCallback((tx: KharchaTransaction) => {
-    setSheet({ kind: 'edit', tx });
-  }, []);
-
-  const handleSplit = useCallback((tx: KharchaTransaction) => {
-    router.push({
-      pathname: '/(tabs)/split',
-      params: { amount: String(tx.amountPaise / 100), merchant: tx.merchant },
-    });
-  }, []);
-
-  const closeSheet = useCallback(() => {
-    setSheet(null);
-  }, []);
-
-  const closeOnboarding = useCallback(() => {
-    setOnboardingDismissed(true);
-    setSheet(null);
-  }, [setOnboardingDismissed]);
-
-  const scrollBottomPad = Math.max(insets.bottom, 10) + 148;
-  const fabBottom = Math.max(insets.bottom, 10) + 80;
-
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPad }]}
-      >
-        {listHeader}
-        {recent.length === 0 ? (
-          <ExpressiveEmptyState
-            theme={theme}
-            icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
-            title="No transactions yet"
-            subtitle="Tap + to add an expense or enable notification capture."
-            actionLabel="Add expense"
-            onAction={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setSheet({ kind: 'add' });
-            }}
-          />
-        ) : (
-          <GroupedList theme={theme}>
-            {recent.map((item, idx) => (
-              <TransactionRow
-                key={item.id}
-                tx={item}
-                theme={theme}
-                stealth={stealth}
-                isLast={idx === recent.length - 1}
-                onPress={handleEditTx}
-                onDelete={softDeleteTx}
-                onSplit={handleSplit}
-              />
-            ))}
-          </GroupedList>
-        )}
-        {transactions.length > 0 ? (
-          <>
-            <View style={[styles.listHead, styles.activityHead]}>
-              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Activity</Text>
-              <PressableScale
-                onPress={() => router.push('/calendar')}
-                accessibilityRole="button"
-                accessibilityLabel="Open calendar"
-                hitSlop={14}
-              >
-                <Text style={[styles.seeAll, { color: theme.accent }]}>Calendar ›</Text>
-              </PressableScale>
-            </View>
-            <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
-          </>
-        ) : null}
+        {visibleHomeSections.map((sectionId) => (
+          <React.Fragment key={sectionId}>{renderHomeSection(sectionId)}</React.Fragment>
+        ))}
       </ScrollView>
       <PressableScale
         onPress={() => {
@@ -771,7 +804,12 @@ export default function PulseScreen() {
       {sheet?.kind === 'onboarding' ? (
         <OnboardingModal visible onClose={closeOnboarding} />
       ) : null}
-      <HomeMoreSheet visible={showMore} onClose={() => setShowMore(false)} />
+      <HomeMoreSheet
+        visible={showMore}
+        onClose={() => setShowMore(false)}
+        onEditHome={openEditHome}
+      />
+      <EditHomeSheet visible={showEditHome} onClose={() => setShowEditHome(false)} />
     </SafeAreaView>
   );
 }

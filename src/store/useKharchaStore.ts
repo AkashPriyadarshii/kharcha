@@ -31,6 +31,10 @@ import {
   sanitizeAccounts,
   sanitizeRules,
   backfillAccountsFromHints,
+  HOME_LOCKED_SECTION_IDS,
+  HOME_SECTION_IDS,
+  sanitizeHomeLayout,
+  type HomeSectionId,
 } from '../utils/storeHelpers';
 import { accountHintsFromTxs, accountKeyFor, parseAccountKey } from '../utils/accountKey';
 import {
@@ -294,6 +298,10 @@ interface PersistedSettings {
   // Optional on read: settings written before smart rules existed lack
   // this and hydrate to the default empty list untouched.
   rules?: StoredRule[];
+  // Optional on read: settings written before edit-home existed lack these
+  // and hydrate to the canonical order / nothing hidden untouched.
+  homeSectionOrder?: HomeSectionId[];
+  homeHiddenSections?: HomeSectionId[];
 }
 
 /** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
@@ -379,6 +387,10 @@ function sanitizeHiddenCategoryIds(raw: unknown): string[] {
   return out;
 }
 
+function homeSectionIdsEqual(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
 function computeDiscrepancies(txs: StoreTransaction[]): BalanceDiscrepancy[] {
   return findBalanceDiscrepancies(txs);
 }
@@ -438,6 +450,10 @@ function persistSettings(
     consciencePrefs: state.consciencePrefs,
     insightDismissals: state.insightDismissals,
     rules: state.rules,
+    // Persisted payload always carries both fields (like goals/accounts);
+    // the differ-from-defaults trimming applies only to backup payloads.
+    homeSectionOrder: state.homeSectionOrder,
+    homeHiddenSections: state.homeHiddenSections,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -523,6 +539,10 @@ interface KharchaState {
   /** Severity-versioned dismissal keys -> dismissedAtMs (see insightDismissalKey). */
   insightDismissals: Record<string, number>;
   rules: StoredRule[];
+  /** Edit-home layout: sanitized ordered section ids (hero pinned first). */
+  homeSectionOrder: HomeSectionId[];
+  /** Edit-home layout: sanitized hidden ids (locked hero/recent never present). */
+  homeHiddenSections: HomeSectionId[];
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -544,6 +564,9 @@ interface KharchaState {
   setLockTimeoutMs: (ms: number) => void;
   setConsciencePref: (key: keyof ConsciencePrefs, value: boolean) => void;
   dismissInsight: (key: string) => void;
+  setHomeSectionOrder: (ids: string[]) => void;
+  moveHomeSection: (id: string, dir: -1 | 1) => void;
+  toggleHomeSectionHidden: (id: string) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
   addCustomCategory: (name: string) => string | null;
@@ -670,6 +693,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
   insightDismissals: {},
   rules: [],
+  // Fresh copies of the canonical defaults, never the shared constants.
+  homeSectionOrder: [...HOME_SECTION_IDS],
+  homeHiddenSections: [],
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -731,6 +757,51 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!clean) return;
     markSettingDirty('homeBannerDismissedForPeriod', get().settingsHydrated);
     set({ homeBannerDismissedForPeriod: clean });
+    persistSettings(get());
+  },
+  // Edit-home actions: every write re-sanitises through sanitizeHomeLayout
+  // (the persist/backup boundary), so unknown ids drop, missing ids append
+  // canonically, hero stays pinned first, and locked sections (hero +
+  // recent) can never enter the hidden set — even if a caller bypasses the
+  // sheet UI. No-ops (unknown/locked hero move/already-equal) persist nothing.
+  setHomeSectionOrder: (ids) => {
+    const clean = sanitizeHomeLayout(ids, get().homeHiddenSections);
+    if (homeSectionIdsEqual(clean.order, get().homeSectionOrder)) return;
+    markSettingDirty('homeSectionOrder', get().settingsHydrated);
+    set({ homeSectionOrder: clean.order });
+    persistSettings(get());
+  },
+  moveHomeSection: (id, dir) => {
+    if (dir !== -1 && dir !== 1) return;
+    // Hero is pinned at index 0: moving it is a no-op in either direction,
+    // and no other section may cross it (target index 0 is unreachable).
+    if (id === HOME_SECTION_IDS[0]) return;
+    const current = sanitizeHomeLayout(get().homeSectionOrder, get().homeHiddenSections).order;
+    const idx = (current as string[]).indexOf(id);
+    if (idx < 0) return;
+    const target = idx + dir;
+    if (target < 1 || target >= current.length) return;
+    const next = [...current];
+    [next[idx], next[target]] = [next[target], next[idx]];
+    const clean = sanitizeHomeLayout(next, get().homeHiddenSections);
+    if (homeSectionIdsEqual(clean.order, get().homeSectionOrder)) return;
+    markSettingDirty('homeSectionOrder', get().settingsHydrated);
+    set({ homeSectionOrder: clean.order });
+    persistSettings(get());
+  },
+  toggleHomeSectionHidden: (id) => {
+    if (!(HOME_SECTION_IDS as readonly string[]).includes(id)) return;
+    // Locked sections fail closed at the ACTION layer too (not just the
+    // sanitizer): hero + recent always stay shown.
+    if ((HOME_LOCKED_SECTION_IDS as readonly string[]).includes(id)) return;
+    const currentHidden = get().homeHiddenSections;
+    const nextHidden = (currentHidden as string[]).includes(id)
+      ? currentHidden.filter((s) => s !== id)
+      : [...currentHidden, id as HomeSectionId];
+    const clean = sanitizeHomeLayout(get().homeSectionOrder, nextHidden);
+    if (homeSectionIdsEqual(clean.hidden, get().homeHiddenSections)) return;
+    markSettingDirty('homeHiddenSections', get().settingsHydrated);
+    set({ homeHiddenSections: clean.hidden });
     persistSettings(get());
   },
   setLockTimeoutMs: (ms) => {
@@ -1648,6 +1719,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         if (!dirtySettingKeys.has('rules') && Array.isArray(parsed.rules)) {
           patch.rules = sanitizeRules(parsed.rules);
         }
+        // Optional-tolerant: settings written before edit-home existed lack
+        // these keys and hydrate to the canonical defaults untouched. Either
+        // field present sanitises the pair (absent sibling defaults).
+        if (
+          !dirtySettingKeys.has('homeSectionOrder') &&
+          !dirtySettingKeys.has('homeHiddenSections') &&
+          (Array.isArray(parsed.homeSectionOrder) || Array.isArray(parsed.homeHiddenSections))
+        ) {
+          const cleanHomeLayout = sanitizeHomeLayout(parsed.homeSectionOrder, parsed.homeHiddenSections);
+          patch.homeSectionOrder = cleanHomeLayout.order;
+          patch.homeHiddenSections = cleanHomeLayout.hidden;
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
@@ -2006,6 +2089,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         consciencePrefs: s.consciencePrefs,
         insightDismissals: s.insightDismissals,
         rules: s.rules,
+        homeSectionOrder: s.homeSectionOrder,
+        homeHiddenSections: s.homeHiddenSections,
         transactions: s.transactions,
       })
     );
@@ -2041,6 +2126,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       consciencePrefs?: unknown;
       insightDismissals?: unknown;
       rules?: unknown;
+      homeSectionOrder?: unknown;
+      homeHiddenSections?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -2073,6 +2160,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       consciencePrefs: s.consciencePrefs,
       insightDismissals: s.insightDismissals,
       rules: s.rules,
+      homeSectionOrder: s.homeSectionOrder,
+      homeHiddenSections: s.homeHiddenSections,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -2160,6 +2249,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
       insightDismissals: {},
       rules: [],
+      homeSectionOrder: [...HOME_SECTION_IDS],
+      homeHiddenSections: [],
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},
