@@ -6,6 +6,7 @@ import { ArrowLeft, CaretLeft, CaretRight } from 'phosphor-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
+import { dateKeyLocal, dueDateKeysForMonth } from '../src/utils/billDueDots';
 import { formatPaise } from '../src/utils/money';
 import { computeDailyTotals, spendIntensity } from '../src/utils/spendingCalendar';
 
@@ -18,6 +19,7 @@ export default function SpendingCalendarScreen() {
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const transactions = useKharchaStore((s) => s.transactions);
+  const trackedBills = useKharchaStore((s) => s.trackedBills);
   const theme = Palette[themeMode];
 
   const today = useMemo(() => new Date(), []);
@@ -27,6 +29,11 @@ export default function SpendingCalendarScreen() {
   const totals = useMemo(
     () => computeDailyTotals(transactions, cursor.year, cursor.month),
     [transactions, cursor.year, cursor.month],
+  );
+
+  const dueKeys = useMemo(
+    () => dueDateKeysForMonth(trackedBills, cursor.year, cursor.month),
+    [trackedBills, cursor.year, cursor.month],
   );
 
   const isCurrentMonth = cursor.year === today.getFullYear() && cursor.month === today.getMonth();
@@ -49,6 +56,7 @@ export default function SpendingCalendarScreen() {
 
   const selected = selectedDay !== null ? totals.days[selectedDay - 1] : undefined;
   const selectedDate = selectedDay !== null ? new Date(cursor.year, cursor.month, selectedDay) : null;
+  const selectedIsDue = selectedDate !== null && dueKeys.has(dateKeyLocal(selectedDate.getTime()));
 
   const selectedTransactions = useMemo(() => {
     if (selectedDay === null) return [];
@@ -121,6 +129,8 @@ export default function SpendingCalendarScreen() {
                 const level = spendIntensity(cell.spentPaise, totals.maxSpentPaise);
                 const isToday = isCurrentMonth && cell.day === today.getDate();
                 const isSelected = selectedDay === cell.day;
+                const cellDateKey = dateKeyLocal(new Date(cursor.year, cursor.month, cell.day).getTime());
+                const isDue = dueKeys.has(cellDateKey);
                 return (
                   <Pressable
                     key={`day-${cell.day}`}
@@ -129,7 +139,7 @@ export default function SpendingCalendarScreen() {
                       setSelectedDay((prev) => (prev === cell.day ? null : cell.day));
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`${DAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}`}
+                    accessibilityLabel={`${DAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}${isDue ? ', bill due' : ''}`}
                     accessibilityState={{ selected: isSelected }}
                     style={[
                       styles.cell,
@@ -148,6 +158,13 @@ export default function SpendingCalendarScreen() {
                     >
                       {cell.day}
                     </Text>
+                    {isDue ? (
+                      <View
+                        style={[styles.dueDot, { backgroundColor: theme.accent }]}
+                        accessibilityElementsHidden
+                        importantForAccessibility="no-hide-descendants"
+                      />
+                    ) : null}
                   </Pressable>
                 );
               })}
@@ -162,6 +179,7 @@ export default function SpendingCalendarScreen() {
                 {DAY_FMT.format(selectedDate)}
                 {' · '}
                 {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
+                {selectedIsDue ? ' · Bill due' : ''}
               </Text>
               {selectedTransactions.length > 0 ? (
                 <ScrollView showsVerticalScrollIndicator={false} style={styles.dayList}>
@@ -243,6 +261,7 @@ const styles = StyleSheet.create({
   },
   cellSpacer: { flex: 1, aspectRatio: 1 },
   dayText: { fontSize: 16, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  dueDot: { position: 'absolute', bottom: 5, width: 5, height: 5, borderRadius: Radius.pill },
   detail: { minHeight: 24, marginTop: Space[4], justifyContent: 'center' },
   dayList: { marginTop: Space[2], maxHeight: 248 },
   dayRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: 2 },
