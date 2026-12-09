@@ -279,6 +279,8 @@ class KharchaEngineModule : Module() {
                 val paymentMethod = (raw["paymentMethod"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "CASH"
                 val upiRef = (raw["upiRef"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 val sender = (raw["sender"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "MANUAL"
+                val bankName = (raw["bankName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val accountMask = (raw["accountMask"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 StoredTransaction(
                     id = 0L,
                     amountPaise = amountPaise,
@@ -287,8 +289,8 @@ class KharchaEngineModule : Module() {
                     isIncome = isIncome,
                     upiRef = upiRef,
                     balancePaise = null,
-                    accountMask = null,
-                    bankName = null,
+                    accountMask = accountMask,
+                    bankName = bankName,
                     needsReview = false,
                     paymentMethod = paymentMethod,
                     note = trimmedNote,

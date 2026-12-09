@@ -2003,7 +2003,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (items.length === 0) return;
     try {
       const created = KharchaEngine.isNativeAvailable()
-        ? await KharchaEngine.addManualBatch(items)
+        ? await KharchaEngine.addManualBatch(
+            items.map((item) => ({
+              ...item,
+              bankName: item.bankName?.trim() || null,
+              accountMask: item.accountMask?.trim() || null,
+            })),
+          )
         : null;
       set((s) => {
         const baseId = nextFallbackIdBase(s.transactions);
@@ -2016,8 +2022,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           isIncome: Boolean(item.isIncome),
           upiRef: item.upiRef?.trim() || null,
           balancePaise: null,
-          accountMask: null,
-          bankName: null,
+          accountMask: item.accountMask?.trim() || null,
+          bankName: item.bankName?.trim() || null,
           needsReview: false,
           paymentMethod: item.paymentMethod?.trim() || 'CASH',
           note: item.note?.trim() || null,

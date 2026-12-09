@@ -191,6 +191,8 @@ export default function ImportStatementScreen() {
           timestampMs: draft.timestampMs,
           note: draft.note,
           sender: 'STATEMENT_IMPORT',
+          bankName: draft.bankName,
+          accountMask: draft.accountMask,
         });
       }
       if (items.length === 0) {

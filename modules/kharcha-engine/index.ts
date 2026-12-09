@@ -78,6 +78,8 @@ export interface ManualTransactionInput {
   paymentMethod?: string | null;
   upiRef?: string | null;
   sender?: string;
+  bankName?: string | null;
+  accountMask?: string | null;
 }
 
 interface NativeKharchaEngine {
