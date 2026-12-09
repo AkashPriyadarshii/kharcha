@@ -6,11 +6,14 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Repeat, X } from 'phosphor-react-native';
-import type { RecurringSubscription } from '../../modules/kharcha-engine';
+import type { KharchaTransaction, RecurringSubscription } from '../../modules/kharcha-engine';
+import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { MonthBars } from '../../src/components/MonthBars';
+import { TransactionEditModal } from '../../src/components/TransactionEditModal';
+import { WhereItWentList } from '../../src/components/WhereItWentList';
 import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
@@ -21,6 +24,7 @@ import { computeMonthForecast } from '../../src/utils/forecast';
 import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils/recurringCommitments';
 import { computeSavingsRate } from '../../src/utils/savingsRate';
 import { buildMonthlySeries } from '../../src/utils/periodSeries';
+import { buildCategoryBreakdown } from '../../src/utils/breakdown';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -76,6 +80,8 @@ export default function InsightsScreen() {
   const [limitError, setLimitError] = useState<string | null>(null);
   const [dismissedRecurringKeys, setDismissedRecurringKeys] = useState<Set<string>>(() => new Set());
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [detailSelection, setDetailSelection] = useState<{ title: string; categories: string[] } | null>(null);
+  const [editingTx, setEditingTx] = useState<KharchaTransaction | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -133,6 +139,62 @@ export default function InsightsScreen() {
   const monthlySeries = useMemo(
     () => buildMonthlySeries(transactions, nowMs, 6),
     [transactions, nowMs],
+  );
+
+  // Where-it-went, this month so far: half-open [monthStartMs, nowMs + 1).
+  // buildCategoryBreakdown has no nowMs param, so toMs = nowMs + 1 is what
+  // cuts future-dated rows (timestampMs >= toMs excluded). The per-category
+  // tx map below mirrors breakdown's counting rules exactly, so the sheet
+  // always reconciles with the row totals it was opened from.
+  const whereItWent = useMemo(() => {
+    const nowDate = new Date(nowMs);
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+    const toMs = nowMs + 1;
+    const breakdown = buildCategoryBreakdown(transactions, monthStartMs, toMs);
+    const txsByCategory = new Map<string, KharchaTransaction[]>();
+    for (const t of transactions) {
+      if (!t || t.isIncome || t.isDeleted) continue;
+      const trimmed = typeof t.category === 'string' ? t.category.trim() : '';
+      if (trimmed === 'Transfer' || t.paymentMethod === 'TRANSFER') continue;
+      if (!Number.isSafeInteger(t.amountPaise) || t.amountPaise <= 0) continue;
+      if (!Number.isFinite(t.timestampMs) || t.timestampMs < monthStartMs || t.timestampMs >= toMs) continue;
+      const key = trimmed === '' || trimmed === 'Other' ? 'Other' : trimmed;
+      const list = txsByCategory.get(key);
+      if (list) list.push(t);
+      else txsByCategory.set(key, [t]);
+    }
+    return { rows: breakdown.rows, totalPaise: breakdown.totalPaise, txsByCategory };
+  }, [transactions, nowMs]);
+
+  const detailTransactions = useMemo(
+    () =>
+      detailSelection
+        ? detailSelection.categories.flatMap((cat) => whereItWent.txsByCategory.get(cat) ?? [])
+        : [],
+    [detailSelection, whereItWent.txsByCategory],
+  );
+
+  const handleSelectCategory = useCallback((category: string) => {
+    setDetailSelection({
+      title: category === 'Other' ? 'Uncategorised' : category,
+      categories: [category],
+    });
+  }, []);
+
+  const handleSelectOthers = useCallback((categories: string[]) => {
+    setDetailSelection({ title: 'Everything else', categories });
+  }, []);
+
+  const closeDetailSheet = useCallback(() => {
+    setDetailSelection(null);
+  }, []);
+
+  // Same edit seam as Ledger/Pulse: look up the tx, mount TransactionEditModal.
+  const handleOpenTransaction = useCallback(
+    (txId: number) => {
+      setEditingTx(transactions.find((t) => t.id === txId) ?? null);
+    },
+    [transactions],
   );
 
   const commitments = useMemo(
@@ -562,6 +624,13 @@ export default function InsightsScreen() {
 
         <MonthBars series={monthlySeries} />
 
+        <WhereItWentList
+          rows={whereItWent.rows}
+          totalPaise={whereItWent.totalPaise}
+          onSelectCategory={handleSelectCategory}
+          onSelectOthers={handleSelectOthers}
+        />
+
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -608,7 +677,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -807,6 +876,14 @@ export default function InsightsScreen() {
           </View>
         </KeyboardAvoidingView>
       </Modal>
+      <CategoryDetailSheet
+        visible={detailSelection !== null}
+        title={detailSelection?.title ?? ''}
+        transactions={detailTransactions}
+        onClose={closeDetailSheet}
+        onOpenTransaction={handleOpenTransaction}
+      />
+      <TransactionEditModal tx={editingTx} onClose={() => setEditingTx(null)} />
     </SafeAreaView>
   );
 }
