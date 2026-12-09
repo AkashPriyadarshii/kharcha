@@ -1680,7 +1680,7 @@ const styles = StyleSheet.create({
     borderRadius: Radius.pill,
     paddingVertical: Space[3],
     paddingHorizontal: Space[4],
-    minHeight: 44,
+    minHeight: 48,
   },
   wipeActionText: {
     fontSize: 14,

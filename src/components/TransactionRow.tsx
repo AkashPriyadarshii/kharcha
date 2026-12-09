@@ -8,7 +8,13 @@ import {
   View,
 } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import Swipeable, { type SwipeableMethods } from 'react-native-gesture-handler/ReanimatedSwipeable';
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
+import { scheduleOnRN } from 'react-native-worklets';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import {
   AirplaneTilt,
   ArrowsLeftRight,
@@ -96,7 +102,19 @@ function relativeTime(ts: number): string {
   return SHORT_DATE_FMT.format(new Date(ts));
 }
 
-let activeSwipeRef: SwipeableMethods | null = null;
+// Custom swipe row (replaces RNGH Swipeable): Swipeable's pan has
+// activeOffsetX but no failOffsetY, so a slow vertical/diagonal drag stays in
+// CANDIDATE for the whole gesture and starves the parent scroll. Our pan
+// declares failOffsetY: vertical intent wins instantly, horizontal intent
+// (>14dp before any vertical drift) wins the swipe. Partial swipe only
+// REVEALS the action panel (Apple pattern); execution is button tap, except
+// a deliberate full-flick past ~75% row width, which deletes (Undo toast is
+// the safety net).
+const OPEN_WIDTH = 88;
+const OPEN_THRESHOLD = 48;
+const FULL_FLICK_DELETE_OFFSET = -260;
+
+let activeCloseSwipe: (() => void) | null = null;
 
 interface Props {
   tx: KharchaTransaction;
@@ -123,61 +141,42 @@ export const TransactionRow = React.memo(function TransactionRow({
   onApprove,
   onSplit,
 }: Props) {
-  const swipeRef = useRef<SwipeableMethods>(null);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const translateX = useSharedValue(0);
+  const startX = useSharedValue(0);
+  const isOpenRef = useRef(false);
+  const closeRef = useRef<() => void>(() => {});
+
+  const closeSwipe = useCallback(() => {
+    isOpenRef.current = false;
+    translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+    if (activeCloseSwipe === closeRef.current) {
+      activeCloseSwipe = null;
+    }
+  }, [translateX]);
+  closeRef.current = closeSwipe;
 
   useEffect(() => {
-    const current = swipeRef.current;
-    if (activeSwipeRef === current) {
-      activeSwipeRef = null;
-    }
-    current?.close();
+    translateX.set(0);
+    isOpenRef.current = false;
     return () => {
-      if (activeSwipeRef === current) {
-        activeSwipeRef = null;
+      if (activeCloseSwipe === closeRef.current) {
+        activeCloseSwipe = null;
       }
     };
-  }, [tx.id]);
-
-  const handleSwipeWillOpen = useCallback(() => {
-    if (activeSwipeRef && activeSwipeRef !== swipeRef.current) {
-      activeSwipeRef.close();
-    }
-    activeSwipeRef = swipeRef.current;
-    if (hapticsEnabled && Platform.OS !== 'web') {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-    }
-  }, [hapticsEnabled]);
-
-  const handleSwipeClose = useCallback(() => {
-    if (activeSwipeRef === swipeRef.current) {
-      activeSwipeRef = null;
-    }
-  }, []);
+  }, [tx.id, translateX]);
 
   const handlePress = useCallback(() => {
+    if (isOpenRef.current) {
+      closeSwipe();
+      return;
+    }
     onPress?.(tx);
-  }, [onPress, tx]);
+  }, [closeSwipe, onPress, tx]);
 
   const handleLongPress = useCallback(() => {
     onLongPress?.(tx);
   }, [onLongPress, tx]);
-
-  const handleSwipeOpen = useCallback(
-    (direction: 'left' | 'right') => {
-      if (direction === 'left') {
-        onDelete?.(tx.id);
-      } else if (direction === 'right') {
-        swipeRef.current?.close();
-        if (tx.needsReview && onApprove) {
-          onApprove(tx.id);
-        } else if (onSplit) {
-          onSplit(tx);
-        }
-      }
-    },
-    [onApprove, onDelete, onSplit, tx]
-  );
 
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
@@ -189,19 +188,19 @@ export const TransactionRow = React.memo(function TransactionRow({
   );
 
   const handleDeletePress = useCallback(() => {
-    swipeRef.current?.close();
+    closeSwipe();
     onDelete?.(tx.id);
-  }, [onDelete, tx.id]);
+  }, [closeSwipe, onDelete, tx.id]);
 
   const handleApprovePress = useCallback(() => {
-    swipeRef.current?.close();
+    closeSwipe();
     onApprove?.(tx.id);
-  }, [onApprove, tx.id]);
+  }, [closeSwipe, onApprove, tx.id]);
 
   const handleSplitPress = useCallback(() => {
-    swipeRef.current?.close();
+    closeSwipe();
     onSplit?.(tx);
-  }, [onSplit, tx]);
+  }, [closeSwipe, onSplit, tx]);
 
   const hasLeftAction = Boolean((tx.needsReview && onApprove) || onSplit);
 
@@ -212,7 +211,7 @@ export const TransactionRow = React.memo(function TransactionRow({
           onPress={handleApprovePress}
           accessibilityRole="button"
           accessibilityLabel="Approve transaction"
-          style={[styles.deleteAction, { backgroundColor: theme.income }]}
+          style={[styles.deleteAction, styles.panelFill, { backgroundColor: theme.income }]}
         >
           <Text style={[styles.deleteActionText, { color: theme.accentInk }]}>Approve</Text>
         </Pressable>
@@ -224,7 +223,7 @@ export const TransactionRow = React.memo(function TransactionRow({
           onPress={handleSplitPress}
           accessibilityRole="button"
           accessibilityLabel="Split transaction"
-          style={[styles.deleteAction, { backgroundColor: theme.accent }]}
+          style={[styles.deleteAction, styles.panelFill, { backgroundColor: theme.accent }]}
         >
           <Text style={[styles.deleteActionText, { color: theme.accentInk }]}>Split</Text>
         </Pressable>
@@ -242,18 +241,84 @@ export const TransactionRow = React.memo(function TransactionRow({
     tx.needsReview,
   ]);
 
-  const renderRightActions = useCallback(
-    () => (
-      <Pressable
-        onPress={handleDeletePress}
-        accessibilityRole="button"
-        accessibilityLabel="Delete transaction"
-        style={[styles.deleteAction, { backgroundColor: theme.spendOver }]}
-      >
-        <Text style={[styles.deleteActionText, { color: theme.spendOverInk }]}>Delete</Text>
-      </Pressable>
-    ),
-    [handleDeletePress, theme.spendOver, theme.spendOverInk]
+  const rowAnimStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: translateX.get() }],
+  }));
+  const leftPanelStyle = useAnimatedStyle(() => ({
+    opacity: translateX.get() > 0 ? 1 : 0,
+  }));
+  const rightPanelStyle = useAnimatedStyle(() => ({
+    opacity: translateX.get() < 0 ? 1 : 0,
+  }));
+
+  const handleSwipeOpened = useCallback(() => {
+    if (activeCloseSwipe && activeCloseSwipe !== closeRef.current) {
+      activeCloseSwipe();
+    }
+    activeCloseSwipe = closeRef.current;
+    isOpenRef.current = true;
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
+    }
+  }, [hapticsEnabled]);
+
+  const handleFullFlickDelete = useCallback(() => {
+    onDelete?.(tx.id);
+  }, [onDelete, tx.id]);
+
+  const swipeGesture = React.useMemo(
+    () =>
+      Gesture.Pan()
+        .activeOffsetX([-14, 14])
+        .failOffsetY([-12, 12])
+        .onBegin(() => {
+          startX.set(translateX.get());
+        })
+        .onUpdate((e) => {
+          const raw = startX.get() + e.translationX;
+          let tx = raw;
+          if (raw > 0) {
+            tx = !hasLeftAction
+              ? 0
+              : raw <= OPEN_WIDTH
+                ? raw
+                : Math.min(OPEN_WIDTH + (raw - OPEN_WIDTH) / 8, 150);
+          } else if (raw < 0) {
+            tx = !onDelete
+              ? 0
+              : raw >= FULL_FLICK_DELETE_OFFSET
+                ? raw
+                : Math.max(FULL_FLICK_DELETE_OFFSET + (raw - FULL_FLICK_DELETE_OFFSET) / 8, -290);
+          }
+          translateX.set(tx);
+        })
+        .onEnd((e) => {
+          const tx = translateX.get();
+          const projected = tx + e.velocityX * 0.12;
+          if (onDelete && (tx <= FULL_FLICK_DELETE_OFFSET || projected <= FULL_FLICK_DELETE_OFFSET)) {
+            scheduleOnRN(handleFullFlickDelete);
+            return;
+          }
+          if (tx < -OPEN_THRESHOLD && onDelete) {
+            translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(handleSwipeOpened);
+          } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
+            translateX.set(withSpring(OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(handleSwipeOpened);
+          } else {
+            translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(closeSwipe);
+          }
+        }),
+    [
+      closeSwipe,
+      handleFullFlickDelete,
+      handleSwipeOpened,
+      hasLeftAction,
+      onDelete,
+      startX,
+      translateX,
+    ]
   );
 
   const merchantLabel = resolveMerchantLabel(tx);
@@ -331,7 +396,7 @@ export const TransactionRow = React.memo(function TransactionRow({
       </View>
 
       <View style={styles.mid}>
-        <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1}>
+        <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1} ellipsizeMode="middle">
           {merchantLabel}
         </Text>
         <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={1}>
@@ -344,7 +409,10 @@ export const TransactionRow = React.memo(function TransactionRow({
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.8}
-          style={[Type.amount, { color: tx.isIncome ? theme.income : theme.ink }]}
+          style={[
+            Type.amount,
+            { color: tx.isIncome ? theme.income : theme.ink, fontVariant: ['tabular-nums'] },
+          ]}
         >
           {priceText}
         </Text>
@@ -358,25 +426,26 @@ export const TransactionRow = React.memo(function TransactionRow({
   if ((!onDelete && !hasLeftAction) || selected) return rowContent;
 
   return (
-    <Swipeable
-      ref={swipeRef}
-      friction={1}
-      overshootFriction={8}
-      leftThreshold={48}
-      rightThreshold={48}
-      // Require deliberate horizontal intent before the swipe activates, so
-      // slow vertical scroll drags starting on a row go to the list instead
-      // of being captured (and snapped back) by the swipe gesture.
-      dragOffsetFromLeft={35}
-      dragOffsetFromRight={-35}
-      renderLeftActions={hasLeftAction ? renderLeftActions : undefined}
-      renderRightActions={onDelete ? renderRightActions : undefined}
-      onSwipeableWillOpen={handleSwipeWillOpen}
-      onSwipeableClose={handleSwipeClose}
-      onSwipeableOpen={handleSwipeOpen}
-    >
-      {rowContent}
-    </Swipeable>
+    <View style={styles.swipeContainer}>
+      {hasLeftAction ? (
+        <Animated.View style={[styles.leftPanelWrap, leftPanelStyle]}>{renderLeftActions()}</Animated.View>
+      ) : null}
+      {onDelete ? (
+        <Animated.View style={[styles.rightPanelWrap, rightPanelStyle]}>
+          <Pressable
+            onPress={handleDeletePress}
+            accessibilityRole="button"
+            accessibilityLabel="Delete transaction"
+            style={[styles.deleteAction, styles.panelFill, { backgroundColor: theme.spendOver }]}
+          >
+            <Text style={[styles.deleteActionText, { color: theme.spendOverInk }]}>Delete</Text>
+          </Pressable>
+        </Animated.View>
+      ) : null}
+      <GestureDetector gesture={swipeGesture}>
+        <Animated.View style={rowAnimStyle}>{rowContent}</Animated.View>
+      </GestureDetector>
+    </View>
   );
 });
 
@@ -425,6 +494,26 @@ const styles = StyleSheet.create({
     fontFamily: AlloFont.bold,
     marginTop: 2,
   },
+  swipeContainer: {
+    position: 'relative',
+  },
+  panelFill: {
+    flex: 1,
+  },
+  leftPanelWrap: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: OPEN_WIDTH,
+  },
+  rightPanelWrap: {
+    position: 'absolute',
+    right: 0,
+    top: 0,
+    bottom: 0,
+    width: OPEN_WIDTH,
+  },
   deleteAction: {
     justifyContent: 'center',
     alignItems: 'center',
@@ -432,6 +521,7 @@ const styles = StyleSheet.create({
   },
   deleteActionText: {
     fontSize: 13,
+    lineHeight: 18,
     fontFamily: AlloFont.bold,
   },
 });
