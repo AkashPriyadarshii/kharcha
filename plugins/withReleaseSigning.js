@@ -13,6 +13,10 @@ const SIGNING_BLOCK = `
 const RELEASE_SIGNING_LINE = `
             if (System.getenv("KHARCHA_KEYSTORE_PATH")) {
                 signingConfig signingConfigs.release
+            } else {
+                // Preserve the template's local behaviour: debug-signed release
+                // APKs for local builds without the CI signing environment.
+                signingConfig signingConfigs.debug
             }`;
 
 // Idempotent string transform, exported for testing.
@@ -51,7 +55,7 @@ function applyReleaseSigning(contents) {
  * Env-based release signing for the generated Android project.
  * Local builds can still use android/keystore.properties via the committed
  * project; CI (fresh prebuild) uses KHARCHA_KEYSTORE_* env vars. Without the
- * env vars the release buildType stays unsigned, matching the template.
+ * env vars the release buildType falls back to debug signing (template behaviour).
  */
 function withReleaseSigning(config) {
   return withAppBuildGradle(config, (config) => {
