@@ -4,11 +4,12 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { CaretRight, Export, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
+import { CaretRight, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
+import { TransactionFiltersSheet } from '../../src/components/TransactionFiltersSheet';
 import { TransactionRow } from '../../src/components/TransactionRow';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
@@ -20,6 +21,7 @@ import {
   type LedgerSortKey,
   reconcileSelectedIds,
 } from '../../src/utils/ledgerFilter';
+import { computeFilteredTotals } from '../../src/utils/ledgerTotals';
 import { formatPaise } from '../../src/utils/money';
 
 const FILTERS = [
@@ -57,6 +59,7 @@ export default function LedgerScreen() {
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
+  const [filtersVisible, setFiltersVisible] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [showChipScrollHint, setShowChipScrollHint] = useState(false);
@@ -137,15 +140,7 @@ export default function LedgerScreen() {
     [transactions, deferredQuery, activeFilter, activeCategory]
   );
   const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
-  const filteredTotals = useMemo(() => {
-    let spent = 0;
-    let income = 0;
-    for (const t of filtered) {
-      if (t.isIncome) income += t.amountPaise;
-      else if (t.category !== 'Transfer') spent += t.amountPaise;
-    }
-    return { spent, income };
-  }, [filtered]);
+  const filteredTotals = useMemo(() => computeFilteredTotals(filtered), [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
   if (filtered !== prevFiltered) {
     setPrevFiltered(filtered);
@@ -339,6 +334,31 @@ export default function LedgerScreen() {
                 hitSlop={6}
                 onPress={() => {
                   if (hapticsEnabled) Haptics.selectionAsync();
+                  setFiltersVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open filters"
+                style={[
+                  styles.filtersBtn,
+                  {
+                    backgroundColor:
+                      activeFilter !== 'all' || activeCategory !== null
+                        ? theme.accentTint
+                        : theme.surface1,
+                    borderColor:
+                      activeFilter !== 'all' || activeCategory !== null
+                        ? theme.accentBorder
+                        : theme.hairline,
+                  },
+                ]}
+              >
+                <FunnelSimple size={14} color={theme.ink2} weight="bold" />
+                <Text style={[styles.chipText, { color: theme.ink2 }]}>Filters</Text>
+              </PressableScale>
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
                   setSortKey((prev) => SORT_ORDER[(SORT_ORDER.indexOf(prev) + 1) % SORT_ORDER.length]);
                 }}
                 accessibilityRole="button"
@@ -383,7 +403,7 @@ export default function LedgerScreen() {
           </View>
           {hasActiveFilters && filtered.length > 0 ? (
             <Text style={[styles.totalsText, { color: theme.ink2 }]}>
-              Spent {stealth ? '••••' : formatPaise(filteredTotals.spent)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.income)}
+              Spent {stealth ? '••••' : formatPaise(filteredTotals.spentPaise)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.incomePaise)}
             </Text>
           ) : null}
         </View>
@@ -475,6 +495,21 @@ export default function LedgerScreen() {
         </View>
       ) : null}
       <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+      <TransactionFiltersSheet
+        visible={filtersVisible}
+        onClose={() => setFiltersVisible(false)}
+        activeFilter={activeFilter}
+        activeCategory={activeCategory}
+        onApply={(filterId, category) => {
+          setActiveFilter(filterId);
+          setActiveCategory(category);
+          router.setParams({
+            filter: filterId === 'all' ? undefined : filterId,
+            category: category ?? undefined,
+          });
+        }}
+        transactions={transactions}
+      />
       <Modal
         visible={confirmBatchDelete && selectedIds.size > 0}
         transparent
@@ -572,6 +607,7 @@ const styles = StyleSheet.create({
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   sortBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  filtersBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
