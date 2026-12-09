@@ -19,7 +19,7 @@ export interface GroupedListProps {
 }
 
 /**
- * PennyWise / Material 3 Expressive shape-based grouped list.
+ * Material 3 Expressive shape-based grouped list.
  * Groups items with outer `Radius.lg` corners, `8` inner corners,
  * a `2dp` gutter, and no hairline dividers.
  */

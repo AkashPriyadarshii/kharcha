@@ -2,7 +2,7 @@ import { roundHalfUpDiv } from './stats.ts';
 
 /**
  * Month-end spend forecast vs the user's own usual month.
- * Behaviour (clean-room, from PennyWise scout memo #5):
+ * Behaviour (clean-room scout reference):
  * - projected = spent × daysInMonth ÷ elapsedDays(incl today), suppressed
  *   before day 7 (too noisy to show).
  * - usual = mean of the previous 3 complete calendar months, only when all

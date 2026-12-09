@@ -1,6 +1,6 @@
 /**
  * Monthly savings rate: (income − spent) ÷ income.
- * Policy (clean-room, PennyWise scout memo #5): silent until ≥7 days of the
+ * Policy (clean-room scout reference): silent until ≥7 days of the
  * month have elapsed or income is zero — null, never a wild percentage.
  * band 'good' ≥ 20%, 'negative' < 0%, otherwise null (no nagging middle).
  * Note: kharcha has no refund concept — refunds arrive as income and thus

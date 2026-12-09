@@ -1,7 +1,7 @@
 import { roundHalfUpDiv } from './stats.ts';
 
 /**
- * Recurring commitments maths (clean-room, pennywise scout memos #2/#5):
+ * Recurring commitments maths (clean-room scout reference):
  * - monthlyEquivalent: Weekly ×52/12, Monthly ×1, Yearly ÷12 — summed as an
  *   exact rational over 12 and rounded ONCE at the total (per-item rounding drifts).
  * - dueThisMonth: cadence occurrences in [startOfToday, monthEnd], expanded

@@ -1,5 +1,5 @@
 /**
- * Learned merchant -> category map (clean-room behaviour, pennywise scout #3).
+ * Learned merchant -> category map (clean-room behaviour).
  * When the user recategorizes a real merchant, we remember it and apply it
  * to later captures that land in "Other". Keys are direction-scoped
  * (`e:` expense / `i:` income) so an income lesson never leaks into spends.
