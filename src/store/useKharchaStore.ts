@@ -29,6 +29,7 @@ import {
   sanitizeGoals,
   sanitizeChallenges,
   sanitizeAccounts,
+  sanitizeRules,
   backfillAccountsFromHints,
 } from '../utils/storeHelpers';
 import { accountHintsFromTxs, accountKeyFor, parseAccountKey } from '../utils/accountKey';
@@ -55,6 +56,12 @@ import {
   findBalanceDiscrepancies,
   type BalanceDiscrepancy,
 } from '../utils/balanceDiscrepancy';
+import {
+  applyRules,
+  canDeleteRule,
+  validateRule,
+  type SmartRule,
+} from '../utils/ruleEngine';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
@@ -155,6 +162,16 @@ export interface ConsciencePrefs {
 }
 
 /**
+ * A SmartRule plus its store-managed match count. usageCount is NOT part of
+ * the SmartRule/validateRule contract (validateRule rejects it as an unknown
+ * field), so every boundary strips it before validating and re-attaches it
+ * after (see sanitizeRules); engine calls strip it before applyRules too.
+ * System rows (system:true) are switch-off only: toggleRule may disable
+ * them, deleteRule refuses them at the action layer.
+ */
+export type StoredRule = SmartRule & { usageCount: number };
+
+/**
  * Session-only undo payload for the most recent account merge (Batch 5,
  * F4). Single-level: a new merge replaces this payload wholesale, and an
  * app kill loses it (accepted lite — later UI copy must not promise
@@ -182,6 +199,7 @@ let trackedBillIdCounter = 0;
 let goalIdCounter = 0;
 let challengeIdCounter = 0;
 let budgetIdCounter = 0;
+let ruleIdCounter = 0;
 
 function nextBudgetId(existingRows: readonly BudgetRow[], nowMs: number): string {
   budgetIdCounter += 1;
@@ -194,6 +212,26 @@ function nextBudgetId(existingRows: readonly BudgetRow[], nowMs: number): string
     id = `budget-${nowMs}-${seqPart}${randPart}-${guard}`;
   }
   return id;
+}
+
+function nextRuleId(existingRows: readonly StoredRule[], nowMs: number): string {
+  ruleIdCounter += 1;
+  const seqPart = ruleIdCounter.toString(36).padStart(2, '0');
+  const randPart = Math.floor(Math.random() * 36 ** 6).toString(36).padStart(6, '0');
+  let id = `rule-${nowMs}-${seqPart}${randPart}`;
+  let guard = 0;
+  while (existingRows.some((r) => r.id === id) && guard < 10) {
+    guard += 1;
+    id = `rule-${nowMs}-${seqPart}${randPart}-${guard}`;
+  }
+  return id;
+}
+
+/** Strips the store-managed usageCount so validateRule/applyRules accept the row. */
+function withoutUsageCount(row: StoredRule): SmartRule {
+  const { usageCount, ...rule } = row;
+  void usageCount;
+  return rule;
 }
 
 /** Canonicalizes an account key input (legacy spellings accepted on read); null when unkeyable. */
@@ -253,6 +291,9 @@ interface PersistedSettings {
   // Optional on read: settings written before insight dismissals existed
   // lack this and hydrate to {} untouched.
   insightDismissals?: Record<string, number>;
+  // Optional on read: settings written before smart rules existed lack
+  // this and hydrate to the default empty list untouched.
+  rules?: StoredRule[];
 }
 
 /** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
@@ -396,6 +437,7 @@ function persistSettings(
     // the !=defaults / non-empty trimming applies only to backup payloads.
     consciencePrefs: state.consciencePrefs,
     insightDismissals: state.insightDismissals,
+    rules: state.rules,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -480,6 +522,7 @@ interface KharchaState {
   consciencePrefs: ConsciencePrefs;
   /** Severity-versioned dismissal keys -> dismissedAtMs (see insightDismissalKey). */
   insightDismissals: Record<string, number>;
+  rules: StoredRule[];
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -549,6 +592,12 @@ interface KharchaState {
     },
   ) => void;
   deleteChallenge: (id: string) => void;
+  addRule: (input: Omit<SmartRule, 'id' | 'createdAtMs'> & { id?: string }) => string;
+  updateRule: (id: string, patch: Partial<SmartRule>) => boolean;
+  deleteRule: (id: string) => boolean;
+  toggleRule: (id: string, enabled: boolean) => boolean;
+  duplicateRule: (id: string) => string;
+  bumpRuleUsage: (id: string) => void;
   upsertBudget: (input: {
     category: string;
     kind: BudgetKind;
@@ -620,6 +669,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // Fresh copies, never the shared DEFAULT_CONSCIENCE_PREFS reference.
   consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
   insightDismissals: {},
+  rules: [],
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -1045,6 +1095,106 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!current.some((c) => c.id === id)) return;
     markSettingDirty('challenges', get().settingsHydrated);
     set({ challenges: current.filter((c) => c.id !== id) });
+    persistSettings(get());
+  },
+
+  // Every rule mutation revalidates through validateRule (the single source
+  // shared with sanitizeRules and the editor): nothing enters the slice
+  // unvalidated, so the engine can trust state blindly.
+  addRule: (input) => {
+    const current = get().rules;
+    if (current.length >= 100) return '';
+    const nowMs = Date.now();
+    const candidate: SmartRule = {
+      ...input,
+      id: input.id === undefined ? nextRuleId(current, nowMs) : input.id,
+      createdAtMs: nowMs,
+    };
+    const res = validateRule(candidate);
+    if (!res.ok) return '';
+    if (current.some((r) => r.id === res.rule.id)) return '';
+    markSettingDirty('rules', get().settingsHydrated);
+    set({ rules: [...current, { ...res.rule, usageCount: 0 }] });
+    persistSettings(get());
+    return res.rule.id;
+  },
+
+  updateRule: (id, patch) => {
+    const current = get().rules;
+    const existing = current.find((r) => r.id === id);
+    if (!existing) return false;
+    // id/createdAtMs/system are immutable via update (patch values for them
+    // are overridden by the existing row) and usageCount is store-managed:
+    // stripped before validation so it can never be patched.
+    const merged = {
+      ...withoutUsageCount(existing),
+      ...(patch ?? {}),
+      id: existing.id,
+      createdAtMs: existing.createdAtMs,
+      system: existing.system,
+    } as SmartRule & { usageCount?: number };
+    const { usageCount, ...candidate } = merged;
+    void usageCount;
+    const res = validateRule(candidate);
+    if (!res.ok) return false;
+    markSettingDirty('rules', get().settingsHydrated);
+    set({
+      rules: current.map((r) => (r.id === id ? { ...res.rule, usageCount: existing.usageCount } : r)),
+    });
+    persistSettings(get());
+    return true;
+  },
+
+  deleteRule: (id) => {
+    const current = get().rules;
+    const existing = current.find((r) => r.id === id);
+    if (!existing) return false;
+    // System templates are structurally undeletable at the ACTION layer
+    // (canDeleteRule), not merely hidden in UI: switch-off only.
+    if (!canDeleteRule(existing)) return false;
+    markSettingDirty('rules', get().settingsHydrated);
+    set({ rules: current.filter((r) => r.id !== id) });
+    persistSettings(get());
+    return true;
+  },
+
+  toggleRule: (id, enabled) => {
+    if (typeof enabled !== 'boolean') return false;
+    return get().updateRule(id, { enabled });
+  },
+
+  duplicateRule: (id) => {
+    const current = get().rules;
+    const existing = current.find((r) => r.id === id);
+    if (!existing || current.length >= 100) return '';
+    const nowMs = Date.now();
+    // Base truncated to 55 so the ' copy' suffix fits the 60-char name cap.
+    const baseName = existing.name.length > 55 ? existing.name.slice(0, 55) : existing.name;
+    // Copies are never system (deletable user rules), and validateRule
+    // rebuilds conditions/actions fresh, so no nested arrays are shared.
+    const candidate: SmartRule = {
+      ...withoutUsageCount(existing),
+      id: nextRuleId(current, nowMs),
+      name: `${baseName} copy`,
+      system: false,
+      createdAtMs: nowMs,
+    };
+    const res = validateRule(candidate);
+    if (!res.ok) return '';
+    markSettingDirty('rules', get().settingsHydrated);
+    set({ rules: [...current, { ...res.rule, usageCount: 0 }] });
+    persistSettings(get());
+    return res.rule.id;
+  },
+
+  bumpRuleUsage: (id) => {
+    const current = get().rules;
+    const existing = current.find((r) => r.id === id);
+    if (!existing) return;
+    const nextCount = Math.min(Number.MAX_SAFE_INTEGER, existing.usageCount + 1);
+    if (nextCount === existing.usageCount) return;
+    markSettingDirty('rules', get().settingsHydrated);
+    set({ rules: current.map((r) => (r.id === id ? { ...r, usageCount: nextCount } : r)) });
     persistSettings(get());
   },
 
@@ -1492,6 +1642,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ) {
           patch.insightDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
         }
+        // Optional-tolerant: settings written before smart rules existed
+        // lack this key and hydrate to the default empty list untouched.
+        // Invalid rows drop silently in sanitizeRules.
+        if (!dirtySettingKeys.has('rules') && Array.isArray(parsed.rules)) {
+          patch.rules = sanitizeRules(parsed.rules);
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
@@ -1563,16 +1719,41 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   addManual: async (amountPaise, merchant, category, note, opts) => {
     const isIncome = Boolean(opts?.isIncome);
     const trimmedNote = note?.trim() || null;
+    // Smart rules fire pre-save on the manual draft (manual entries carry no
+    // bank/mask). usageCount is stripped first: applyRules re-validates via
+    // validateRule, which rejects it as unknown and would skip every rule.
+    // Rules run before the deduper so a blocked attempt always surfaces the
+    // error channel below instead of silently returning as a duplicate; a
+    // deduped double-tap therefore still counts as a match (documented).
+    // A match bumps usage — blocked matches count as fired. blockSave saves
+    // nothing and rejects via errorMsg + throw (the existing failure path
+    // callers already surface); setCategory/renameMerchant rewrite the draft.
+    const ruleResult = applyRules(get().rules.map(withoutUsageCount), {
+      amountPaise,
+      isIncome,
+      merchant,
+      category,
+    });
+    if (ruleResult.matchedRuleId) get().bumpRuleUsage(ruleResult.matchedRuleId);
+    if (ruleResult.blocked) {
+      const message = 'Blocked by a smart rule';
+      set({ errorMsg: message });
+      throw new Error(message);
+    }
+    const finalMerchant = ruleResult.merchant ?? merchant;
+    const finalCategory = ruleResult.category ?? category;
+    // Dedupe key stays on the pre-rule draft, so a double-tap dedupes
+    // regardless of any renaming the rule applied.
     const dedupeKey = `${amountPaise}:${merchant.trim().toLowerCase()}:${category}:${isIncome ? '1' : '0'}`;
     if (!manualTxDeduper.shouldAllow(dedupeKey)) return;
     try {
-      const created = await KharchaEngine.addManualTransaction(amountPaise, merchant, category, isIncome, trimmedNote);
+      const created = await KharchaEngine.addManualTransaction(amountPaise, finalMerchant, finalCategory, isIncome, trimmedNote);
       set((s) => {
         const tx: StoreTransaction = created ?? {
           id: nextFallbackIdBase(s.transactions),
           amountPaise,
-          merchant,
-          category,
+          merchant: finalMerchant,
+          category: finalCategory,
           isIncome,
           upiRef: null,
           balancePaise: null,
@@ -1596,6 +1777,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     }
   },
 
+  // Rules are deliberately not applied to batch import in this slice; the
+  // wired manual path is addManual above. Prescribed follow-up: applyRules
+  // per item here (blocked -> reject the batch via errorMsg + throw).
   addManualBatch: async (items) => {
     if (items.length === 0) return;
     try {
@@ -1759,6 +1943,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   clearLastDeleted: () => set({ deletedStack: [], lastDeleted: null }),
   clearError: () => set({ errorMsg: null }),
 
+  // Smart rules are NOT applied here: drain parses, rule-matches (native
+  // built-ins only) and inserts inside KharchaCapturePipeline.ingest before
+  // JS ever sees a transaction, so there is no clean pre-save JS seam.
+  // Prescribed hookup: pass user rules into the native ingest (or a new
+  // native bridge returning drafts pre-insert) in a follow-up slice.
   drainSms: async () => {
     if (Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
       // READ_SMS powers the inbox drain; RECEIVE_SMS powers the realtime
@@ -1804,6 +1993,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         accounts: s.accounts,
         consciencePrefs: s.consciencePrefs,
         insightDismissals: s.insightDismissals,
+        rules: s.rules,
         transactions: s.transactions,
       })
     );
@@ -1838,6 +2028,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       accounts?: unknown;
       consciencePrefs?: unknown;
       insightDismissals?: unknown;
+      rules?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -1869,6 +2060,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       accounts: s.accounts,
       consciencePrefs: s.consciencePrefs,
       insightDismissals: s.insightDismissals,
+      rules: s.rules,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1955,6 +2147,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       homeBannerDismissedForPeriod: '',
       consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
       insightDismissals: {},
+      rules: [],
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},

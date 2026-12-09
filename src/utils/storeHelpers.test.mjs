@@ -18,6 +18,7 @@ import {
   sanitizeInsightDismissals,
   insightDismissalKey,
   isInsightDismissed,
+  sanitizeRules,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -1182,4 +1183,199 @@ test('backup round-trip: non-default prefs + dismissals survive payload -> patch
   const preserved = extractBackupSettingsPatch(defaultsPayload, current);
   assert.equal(preserved.consciencePrefs, undefined);
   assert.equal(preserved.insightDismissals, undefined);
+});
+
+function makeRule(id, overrides = {}) {
+  return {
+    id,
+    name: `Rule ${id}`,
+    enabled: true,
+    priority: 0,
+    createdAtMs: 1_700_000_000_000,
+    conditions: [{ field: 'merchant', op: 'contains', value: 'zomato' }],
+    actions: [{ type: 'setCategory', value: 'Dining' }],
+    usageCount: 0,
+    ...overrides,
+  };
+}
+
+test('sanitizeRules: valid rows round-trip through validateRule normalization; system preserved as-is', () => {
+  assert.deepEqual(
+    sanitizeRules([
+      makeRule(' r1 ', {
+        name: '  Zomato food  ',
+        system: true,
+        usageCount: 7,
+        conditions: [{ field: 'merchant', op: 'contains', value: ' zom ', connector: 'OR' }],
+        actions: [{ type: 'setCategory', value: ' Dining ' }],
+      }),
+      makeRule('r2', { system: false, usageCount: 0 }),
+      makeRule('r3', {}),
+    ]),
+    [
+      {
+        id: 'r1',
+        name: 'Zomato food',
+        enabled: true,
+        priority: 0,
+        system: true,
+        createdAtMs: 1_700_000_000_000,
+        conditions: [{ field: 'merchant', op: 'contains', value: 'zom' }],
+        actions: [{ type: 'setCategory', value: 'Dining' }],
+        usageCount: 7,
+      },
+      makeRule('r2', { system: false }),
+      makeRule('r3', {}),
+    ],
+  );
+  // Absent system stays absent — never synthesised to false.
+  assert.equal('system' in sanitizeRules([makeRule('r3', {})])[0], false);
+});
+
+test('sanitizeRules: non-arrays yield []; invalid rows drop silently (never partially repaired)', () => {
+  assert.deepEqual(sanitizeRules(null), []);
+  assert.deepEqual(sanitizeRules(undefined), []);
+  assert.deepEqual(sanitizeRules('rules'), []);
+  assert.deepEqual(sanitizeRules({}), []);
+  const out = sanitizeRules([
+    null,
+    'x',
+    [],
+    makeRule('', {}),
+    makeRule('bad-op', { conditions: [{ field: 'merchant', op: 'between', value: 1 }] }),
+    makeRule('empty-conds', { conditions: [] }),
+    makeRule('empty-actions', { actions: [] }),
+    makeRule('long-name', { name: 'a'.repeat(61) }),
+    makeRule('bad-system', { system: 'yes' }),
+    makeRule('no-enabled', { enabled: undefined }),
+    makeRule('unknown-key', { bogus: 1 }),
+    makeRule('ok', {}),
+  ]);
+  assert.deepEqual(out.map((r) => r.id), ['ok']);
+  // usageCount is the one store-managed extra key: stripped pre-validation,
+  // so a row carrying only it still validates and keeps its count.
+  assert.equal(sanitizeRules([makeRule('u', { usageCount: 3 })])[0].usageCount, 3);
+  // An invalid row does not reserve its id: a later valid row with the same id is kept.
+  assert.deepEqual(
+    sanitizeRules([makeRule('dup', { conditions: [] }), makeRule('dup', {})]).map((r) => r.id),
+    ['dup'],
+  );
+});
+
+test('sanitizeRules: duplicate ids dropped, first valid wins (ids compared after trim)', () => {
+  const out = sanitizeRules([
+    makeRule('dup', { name: 'First' }),
+    makeRule(' dup ', { name: 'Second' }),
+    makeRule('other', {}),
+  ]);
+  assert.deepEqual(out.map((r) => r.id), ['dup', 'other']);
+  assert.equal(out[0].name, 'First');
+});
+
+test('sanitizeRules: caps at first 100 valid rows in input order; invalid rows consume no slots', () => {
+  const many = Array.from({ length: 105 }, (_, i) => makeRule(`r${i}`, {}));
+  const capped = sanitizeRules(many);
+  assert.equal(capped.length, 100);
+  assert.equal(capped[99].id, 'r99');
+
+  const withInvalidFirst = [
+    ...Array.from({ length: 5 }, (_, i) => makeRule(`bad${i}`, { conditions: [] })),
+    ...Array.from({ length: 100 }, (_, i) => makeRule(`v${i}`, {})),
+  ];
+  const kept = sanitizeRules(withInvalidFirst);
+  assert.equal(kept.length, 100);
+  assert.equal(kept[0].id, 'v0');
+  assert.equal(kept[99].id, 'v99');
+});
+
+test('sanitizeRules: usageCount kept only as a safe integer >= 0, else 0 (row itself kept)', () => {
+  assert.equal(sanitizeRules([makeRule('r', { usageCount: 42 })])[0].usageCount, 42);
+  assert.equal(sanitizeRules([makeRule('r', { usageCount: 0 })])[0].usageCount, 0);
+  for (const bad of [-1, 1.5, '3', Number.NaN, Number.POSITIVE_INFINITY, null, undefined, {}, Number.MAX_SAFE_INTEGER + 1]) {
+    const out = sanitizeRules([makeRule('r', { usageCount: bad })]);
+    assert.equal(out.length, 1);
+    assert.equal(out[0].usageCount, 0);
+  }
+});
+
+test('buildBackupPayload: rules included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('rules' in buildBackupPayload(base), false);
+  assert.equal('rules' in buildBackupPayload({ ...base, rules: [] }), false);
+  assert.equal(
+    'rules' in buildBackupPayload({ ...base, rules: [makeRule('bad', { conditions: [] })] }),
+    false,
+  );
+  const payload = buildBackupPayload({
+    ...base,
+    rules: [makeRule(' r1 ', { name: ' Zomato food ', system: true, usageCount: 2 })],
+  });
+  assert.deepEqual(payload.rules, [makeRule('r1', { name: 'Zomato food', system: true, usageCount: 2 })]);
+});
+
+test('extractBackupSettingsPatch: rules surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    rules: [makeRule('cur', {})],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).rules, undefined);
+  assert.equal(extractBackupSettingsPatch({ rules: 'nope' }, current).rules, undefined);
+  assert.equal(extractBackupSettingsPatch({ rules: [] }, current).rules, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ rules: [makeRule('bad', { conditions: [] })] }, current).rules,
+    undefined,
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ rules: [makeRule(' r1 ', { name: ' Zomato food ', usageCount: 5 })] }, current)
+      .rules,
+    [makeRule('r1', { name: 'Zomato food', usageCount: 5 })],
+  );
+});
+
+test('backup round-trip: rules survive payload -> patch; rule-less payload leaves current untouched', () => {
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    rules: [
+      makeRule('r1', { system: true, usageCount: 9 }),
+      makeRule('r2', {
+        enabled: false,
+        actions: [{ type: 'blockSave' }],
+      }),
+    ],
+    transactions: [],
+  });
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    rules: [makeRule('cur', {})],
+  };
+  assert.deepEqual(extractBackupSettingsPatch(payload, current).rules, payload.rules);
+
+  const ruleLess = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  });
+  assert.equal(extractBackupSettingsPatch(ruleLess, current).rules, undefined);
 });

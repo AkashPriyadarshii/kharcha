@@ -14,8 +14,10 @@ import type {
   Challenge,
   ConsciencePrefs,
   Goal,
+  StoredRule,
 } from '../store/useKharchaStore';
 import { accountKeyFor, parseAccountKey } from './accountKey.ts';
+import { validateRule } from './ruleEngine.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -182,6 +184,7 @@ export interface BackupSettingsSnapshot {
   accounts?: AccountRow[];
   consciencePrefs?: ConsciencePrefs;
   insightDismissals?: Record<string, number>;
+  rules?: StoredRule[];
 }
 
 /**
@@ -509,6 +512,41 @@ export function sanitizeAccounts(raw: unknown): AccountRow[] {
   return out;
 }
 
+/**
+ * Boundary sanitizer for persisted settings and backup payloads. The store
+ * boundary IS the rule validation table: every row must pass validateRule
+ * (the single source shared with the editor/engine) or it drops silently —
+ * never partially repaired into a different rule. Non-arrays yield [].
+ * `usageCount` is a store-managed extra key validateRule would reject as
+ * unknown, so it is stripped before validation and re-attached after:
+ * kept only as a safe integer >= 0, else 0. `system` needs no workaround:
+ * validateRule round-trips a boolean system flag, preserved exactly
+ * (true/false kept, absent stays absent). Unique ids, first VALID wins;
+ * capped at the first 100 valid rows in input order.
+ */
+export function sanitizeRules(raw: unknown): StoredRule[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const out: StoredRule[] = [];
+  for (const item of raw) {
+    if (out.length >= 100) break;
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const { usageCount, ...candidate } = item as Record<string, unknown>;
+    const res = validateRule(candidate);
+    if (!res.ok) continue;
+    if (seenIds.has(res.rule.id)) continue;
+    seenIds.add(res.rule.id);
+    out.push({
+      ...res.rule,
+      usageCount:
+        typeof usageCount === 'number' && Number.isSafeInteger(usageCount) && usageCount >= 0
+          ? usageCount
+          : 0,
+    });
+  }
+  return out;
+}
+
 /** Minimal hint shape backfill needs (accountHintsFromTxs output minus counts). */
 export interface AccountBackfillHint {
   key: string;
@@ -570,6 +608,7 @@ export function buildBackupPayload(
   const cleanAccounts = sanitizeAccounts(snapshot.accounts);
   const cleanConsciencePrefs = sanitizeConsciencePrefs(snapshot.consciencePrefs);
   const cleanInsightDismissals = sanitizeInsightDismissals(snapshot.insightDismissals);
+  const cleanRules = sanitizeRules(snapshot.rules);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -598,6 +637,9 @@ export function buildBackupPayload(
       : { consciencePrefs: cleanConsciencePrefs }),
     // Dismissals ride along only when non-empty (the goals pattern).
     ...(Object.keys(cleanInsightDismissals).length ? { insightDismissals: cleanInsightDismissals } : {}),
+    // Rules ride along only when non-empty (the goals pattern): older
+    // backups carry no rules field and restore leaves this device's alone.
+    ...(cleanRules.length ? { rules: cleanRules } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -683,6 +725,7 @@ export function extractBackupSettingsPatch(
     accounts?: unknown;
     consciencePrefs?: unknown;
     insightDismissals?: unknown;
+    rules?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -786,6 +829,12 @@ export function extractBackupSettingsPatch(
   ) {
     const cleanDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
     if (Object.keys(cleanDismissals).length > 0) patch.insightDismissals = cleanDismissals;
+  }
+  // Rules surface only when a non-empty sanitized result survives, so older
+  // backups (no such field) leave this device's rules untouched (mirror goals).
+  if (Array.isArray(parsed.rules)) {
+    const cleanRules = sanitizeRules(parsed.rules);
+    if (cleanRules.length > 0) patch.rules = cleanRules;
   }
   return patch;
 }
