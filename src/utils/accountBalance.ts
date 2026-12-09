@@ -2,6 +2,13 @@
 // then signed effects of later transactions walk the balance forward.
 // Clean-room behaviour: a stated balance always re-anchors the walk, so
 // drift never accumulates past the newest snapshot for an account.
+//
+// Batch 5 F1: grouping keys are the canonical accountKeyFor keys from
+// accountKey.ts (the ONE keying every account surface reads), superseding
+// the legacy `${trim(bank)}|${trim(mask)}` form. Rows whose bank and mask
+// both normalize empty stay unkeyed (null) and are skipped as before;
+// mask-only rows are now keyable ('|1234') instead of skipped.
+import { accountKeyFor, parseAccountKey } from './accountKey.ts';
 
 export interface BalanceTxLike {
   id?: string | number;
@@ -16,12 +23,22 @@ export interface BalanceTxLike {
   paymentMethod?: string | null;
 }
 
-/** `${trimmedBank}|${trimmedMask ?? ''}`, or null when bank is missing/blank. */
+/**
+ * Canonical account key for a row (see accountKey.ts), or null when bank
+ * and mask both normalize empty. paymentMethod is never consulted.
+ */
 export function accountKeyOf(tx: BalanceTxLike): string | null {
-  const bankName = tx.bankName?.trim() ?? '';
-  if (!bankName) return null;
-  const mask = tx.accountMask?.trim() ?? '';
-  return `${bankName}|${mask}`;
+  return accountKeyFor({ bank: tx.bankName, mask: tx.accountMask });
+}
+
+/**
+ * Canonicalizes a caller-supplied key on read so legacy keys (e.g.
+ * 'Bank A|1234') still resolve; malformed keys pass through unchanged
+ * and simply match no row.
+ */
+function canonicalKeyOf(key: string): string {
+  const parsed = parseAccountKey(key);
+  return parsed ? (accountKeyFor(parsed) ?? key) : key;
 }
 
 /**
@@ -64,7 +81,8 @@ export function deriveBalanceAsOf(
   asOfMs: number,
 ): number | null {
   if (!key) return null;
-  const rows = indexed(txs).filter((r) => accountKeyOf(r.tx) === key);
+  const canonicalKey = canonicalKeyOf(key);
+  const rows = indexed(txs).filter((r) => accountKeyOf(r.tx) === canonicalKey);
   let anchor: IndexedTx | null = null;
   for (const row of rows) {
     if (!isAnchor(row) || row.tx.timestampMs > asOfMs) continue;
@@ -88,10 +106,11 @@ export function deriveBalanceAsOf(
 }
 
 /**
- * Derived balance per account group. Groups follow computeAccountBalances
- * semantics: live rows with a bank name and a stated balance. Each group is
- * derived as of nowMs; when no anchor exists at or before nowMs the latest
- * snapshot value is used.
+ * Derived balance per canonical account group. Groups follow
+ * computeAccountBalances semantics: live, keyable rows with a stated
+ * balance (null-key rows — both bank and mask empty — are skipped). Each
+ * group is derived as of nowMs; when no anchor exists at or before nowMs
+ * the latest snapshot value is used.
  */
 export function derivedBalancesByAccount(
   txs: readonly BalanceTxLike[],

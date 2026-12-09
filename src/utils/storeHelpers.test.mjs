@@ -12,7 +12,10 @@ import {
   effectiveBudgets,
   applyBudgetWriteThrough,
   nextFallbackIdBase,
+  sanitizeAccounts,
+  backfillAccountsFromHints,
 } from './storeHelpers.ts';
+import { accountKeyFor } from './accountKey.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -679,6 +682,209 @@ test('extractBackupSettingsPatch: budgets surface only when a non-empty sanitize
   assert.deepEqual(
     extractBackupSettingsPatch({ budgets: [makeBudget(' b1 ', { category: ' Food ' })] }, current).budgets,
     [makeBudget('b1', {})],
+  );
+});
+
+function makeAccount(key, overrides = {}) {
+  const sep = key.indexOf('|');
+  return {
+    key,
+    bankName: sep >= 0 ? key.slice(0, sep) : key,
+    accountMask: sep >= 0 ? key.slice(sep + 1) : '',
+    type: 'unknown',
+    inferred: true,
+    creditLimitPaise: null,
+    statementDay: null,
+    createdAtMs: 0,
+    active: true,
+    ...overrides,
+  };
+}
+
+test('sanitizeAccounts: key wins over segment fields; enum/defaults applied; inferred=true round-trips', () => {
+  assert.deepEqual(
+    sanitizeAccounts([
+      {
+        key: 'hdfc|1234',
+        bankName: 'WRONG NAME',
+        accountMask: '9999',
+        type: 'savings-plus',
+        // inferred missing -> false (backfill writes true explicitly)
+        creditLimitPaise: 0,
+        statementDay: 29,
+        createdAtMs: 1_700_000_000_123.4,
+      },
+      makeAccount('icici|5678', { type: 'card', creditLimitPaise: 250_000, statementDay: 28, active: false }),
+    ]),
+    [
+      {
+        key: 'hdfc|1234',
+        bankName: 'hdfc',
+        accountMask: '1234',
+        type: 'unknown',
+        inferred: false,
+        creditLimitPaise: null,
+        statementDay: null,
+        createdAtMs: 1_700_000_000_123,
+        active: true,
+      },
+      makeAccount('icici|5678', { type: 'card', creditLimitPaise: 250_000, statementDay: 28, active: false }),
+    ],
+  );
+  // Invalid creditLimit/statementDay/createdAt keep the row with null/0 defaults.
+  for (const bad of [-5, 1.5, '100', Number.NaN, null, undefined]) {
+    assert.equal(sanitizeAccounts([makeAccount('axis|42', { creditLimitPaise: bad })])[0].creditLimitPaise, null);
+  }
+  for (const bad of [0, 29, 1.5, '5', null, undefined]) {
+    assert.equal(sanitizeAccounts([makeAccount('axis|42', { statementDay: bad })])[0].statementDay, null);
+  }
+  assert.equal(sanitizeAccounts([makeAccount('axis|42', { statementDay: 1 })])[0].statementDay, 1);
+  for (const bad of ['x', Number.NaN, -100, null, undefined]) {
+    assert.equal(sanitizeAccounts([makeAccount('axis|42', { createdAtMs: bad })])[0].createdAtMs, 0);
+  }
+  assert.equal(sanitizeAccounts([makeAccount('axis|42', { active: 'yes' })])[0].active, true);
+  assert.equal(sanitizeAccounts([makeAccount('axis|42', { inferred: 'yes' })])[0].inferred, false);
+});
+
+test('sanitizeAccounts: drops non-canonical/malformed keys, non-arrays; dup keys first wins; cap 100', () => {
+  assert.deepEqual(sanitizeAccounts(null), []);
+  assert.deepEqual(sanitizeAccounts('accounts'), []);
+  assert.deepEqual(sanitizeAccounts({}), []);
+  const out = sanitizeAccounts([
+    null,
+    'x',
+    makeAccount(''),
+    makeAccount('|'),
+    makeAccount('no-separator'),
+    makeAccount('HDFC|1234'), // uppercase bank: parses but not canonical -> dropped
+    makeAccount('hdfc bank|12345'), // over-4-digit mask -> dropped
+    makeAccount('hdfc|12a4'), // non-digit mask -> dropped
+    makeAccount('hdfc|1234', { type: 'bank', inferred: false }),
+    makeAccount('hdfc|1234', { type: 'card' }), // dup key: first wins
+    makeAccount('|9876'), // mask-only canonical key kept
+    makeAccount('kotak|'), // bank-only canonical key kept
+  ]);
+  assert.deepEqual(
+    out.map((a) => a.key),
+    ['hdfc|1234', '|9876', 'kotak|'],
+  );
+  assert.equal(out[0].type, 'bank');
+
+  const many = Array.from({ length: 105 }, (_, i) => makeAccount(`bank${i}|${String(i).padStart(4, '0')}`));
+  const capped = sanitizeAccounts(many);
+  assert.equal(capped.length, 100);
+  assert.equal(capped[99].key, 'bank99|0099');
+});
+
+test('sanitizeAccounts: escaped-bank canonical keys round-trip with decoded segments', () => {
+  const key = accountKeyFor({ bank: 'a|b % bank', mask: 'acct 0042' });
+  const out = sanitizeAccounts([makeAccount(key, { bankName: 'ignored', accountMask: '0000' })]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].key, key);
+  assert.equal(out[0].bankName, 'a|b % bank');
+  assert.equal(out[0].accountMask, '0042');
+});
+
+test('backfillAccountsFromHints: adds missing keys as inferred unknown rows; existing rows untouched', () => {
+  const existing = [
+    makeAccount('hdfc|1234', { type: 'card', inferred: false, creditLimitPaise: 500_000, createdAtMs: 42 }),
+  ];
+  const out = backfillAccountsFromHints(existing, [
+    { key: 'hdfc|1234', bank: 'hdfc', mask: '1234' },
+    { key: 'icici|5678', bank: 'icici', mask: '5678' },
+    { key: 'icici|5678', bank: 'icici', mask: '5678' },
+  ]);
+  assert.deepEqual(out, [
+    makeAccount('hdfc|1234', { type: 'card', inferred: false, creditLimitPaise: 500_000, createdAtMs: 42 }),
+    {
+      key: 'icici|5678',
+      bankName: 'icici',
+      accountMask: '5678',
+      type: 'unknown',
+      inferred: true,
+      creditLimitPaise: null,
+      statementDay: null,
+      createdAtMs: 0,
+      active: true,
+    },
+  ]);
+  // Input array/rows not mutated.
+  assert.equal(existing.length, 1);
+});
+
+test('backfillAccountsFromHints: inactive rows block re-add (never resurrect); idempotent; bad hints skipped', () => {
+  const existing = [makeAccount('axis|42', { active: false, type: 'wallet', inferred: false })];
+  const hints = [
+    { key: 'axis|42', bank: 'axis', mask: '42' },
+    { key: 'HDFC|1234', bank: 'HDFC', mask: '1234' },
+    { key: 'bogus', bank: 'x', mask: '1' },
+    { key: '|', bank: '', mask: '' },
+    { key: 'sbi|7777', bank: 'WRONG', mask: '0000' },
+  ];
+  const once = backfillAccountsFromHints(existing, hints);
+  assert.deepEqual(
+    once.map((a) => [a.key, a.active]),
+    [
+      ['axis|42', false],
+      ['sbi|7777', true],
+    ],
+  );
+  // Key wins over hint segments.
+  assert.equal(once[1].bankName, 'sbi');
+  assert.equal(once[1].accountMask, '7777');
+  // Idempotent: re-running with the same hints changes nothing.
+  assert.deepEqual(backfillAccountsFromHints(once, hints), once);
+  assert.deepEqual(backfillAccountsFromHints([], []), []);
+});
+
+test('backfillAccountsFromHints: total capped at 100 rows', () => {
+  const existing = Array.from({ length: 99 }, (_, i) =>
+    makeAccount(`bank${i}|${String(i).padStart(4, '0')}`),
+  );
+  const out = backfillAccountsFromHints(existing, [
+    { key: 'newa|1111', bank: 'newa', mask: '1111' },
+    { key: 'newb|2222', bank: 'newb', mask: '2222' },
+  ]);
+  assert.equal(out.length, 100);
+  assert.equal(out[99].key, 'newa|1111');
+});
+
+test('buildBackupPayload: accounts included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('accounts' in buildBackupPayload(base), false);
+  assert.equal('accounts' in buildBackupPayload({ ...base, accounts: [] }), false);
+  assert.equal('accounts' in buildBackupPayload({ ...base, accounts: [makeAccount('HDFC|1234')] }), false);
+  const payload = buildBackupPayload({
+    ...base,
+    accounts: [makeAccount('hdfc|1234', { type: 'bogus', bankName: 'WRONG' })],
+  });
+  assert.deepEqual(payload.accounts, [makeAccount('hdfc|1234', { bankName: 'hdfc' })]);
+});
+
+test('extractBackupSettingsPatch: accounts surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    accounts: [makeAccount('cur|1111')],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).accounts, undefined);
+  assert.equal(extractBackupSettingsPatch({ accounts: 'nope' }, current).accounts, undefined);
+  assert.equal(extractBackupSettingsPatch({ accounts: [] }, current).accounts, undefined);
+  assert.equal(extractBackupSettingsPatch({ accounts: [makeAccount('HDFC|1234')] }, current).accounts, undefined);
+  assert.deepEqual(
+    extractBackupSettingsPatch({ accounts: [makeAccount('hdfc|1234', { type: 'loan', inferred: false })] }, current)
+      .accounts,
+    [makeAccount('hdfc|1234', { type: 'loan', inferred: false })],
   );
 });
 

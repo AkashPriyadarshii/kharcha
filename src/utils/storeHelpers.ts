@@ -7,7 +7,8 @@ import {
   type CategoryEntry,
 } from './categoryRegistry.ts';
 import type { TrackedBill } from './billSchedule.ts';
-import type { BudgetRow, Challenge, Goal } from '../store/useKharchaStore';
+import type { AccountRow, AccountType, BudgetRow, Challenge, Goal } from '../store/useKharchaStore';
+import { accountKeyFor, parseAccountKey } from './accountKey.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -58,6 +59,7 @@ export interface BackupSettingsSnapshot {
   goals?: Goal[];
   challenges?: Challenge[];
   budgets?: BudgetRow[];
+  accounts?: AccountRow[];
 }
 
 /**
@@ -326,6 +328,111 @@ export function applyBudgetWriteThrough(
   return next;
 }
 
+const ACCOUNT_TYPES: readonly AccountType[] = ['bank', 'card', 'loan', 'wallet', 'unknown'];
+
+/**
+ * Boundary sanitizer for persisted settings and backup payloads: drops
+ * invalid rows, caps at 100 accounts, unique canonical keys (first wins).
+ * The key is truth: it must parse via parseAccountKey AND equal its own
+ * canonical accountKeyFor form (non-canonical keys are dropped, never
+ * silently rewritten), and bankName/accountMask are overwritten from the
+ * parsed key segments so a row can never disagree with its key. Type
+ * falls back to 'unknown' (renders partial, never guessed); inferred
+ * defaults false when missing/non-boolean (backfill writes true
+ * explicitly); creditLimitPaise is safe-int > 0 else null; statementDay
+ * is int 1..28 else null; createdAtMs finite >= 0 rounded else 0; active
+ * defaults true.
+ */
+export function sanitizeAccounts(raw: unknown): AccountRow[] {
+  if (!Array.isArray(raw)) return [];
+  const seenKeys = new Set<string>();
+  const out: AccountRow[] = [];
+  for (const item of raw) {
+    if (out.length >= 100) break;
+    if (!item || typeof item !== 'object') continue;
+    const a = item as Record<string, unknown>;
+    const key = typeof a.key === 'string' ? a.key.trim() : '';
+    const parsed = parseAccountKey(key);
+    if (!parsed || accountKeyFor(parsed) !== key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    out.push({
+      key,
+      bankName: parsed.bank,
+      accountMask: parsed.mask,
+      type:
+        typeof a.type === 'string' && (ACCOUNT_TYPES as readonly string[]).includes(a.type)
+          ? (a.type as AccountType)
+          : 'unknown',
+      inferred: typeof a.inferred === 'boolean' ? a.inferred : false,
+      creditLimitPaise:
+        typeof a.creditLimitPaise === 'number' &&
+        Number.isSafeInteger(a.creditLimitPaise) &&
+        a.creditLimitPaise > 0
+          ? a.creditLimitPaise
+          : null,
+      statementDay:
+        typeof a.statementDay === 'number' &&
+        Number.isSafeInteger(a.statementDay) &&
+        a.statementDay >= 1 &&
+        a.statementDay <= 28
+          ? a.statementDay
+          : null,
+      createdAtMs:
+        typeof a.createdAtMs === 'number' && Number.isFinite(a.createdAtMs) && a.createdAtMs >= 0
+          ? Math.round(a.createdAtMs)
+          : 0,
+      active: typeof a.active === 'boolean' ? a.active : true,
+    });
+  }
+  return out;
+}
+
+/** Minimal hint shape backfill needs (accountHintsFromTxs output minus counts). */
+export interface AccountBackfillHint {
+  key: string;
+  bank: string;
+  mask: string;
+}
+
+/**
+ * Adds one inferred row per hint key not already present. Existing rows
+ * (active or inactive) block re-add, so a deactivated account is never
+ * resurrected and a manually typed row is never downgraded; re-running
+ * with the same hints is a no-op (idempotent). Hint keys must be
+ * canonical; their parsed segments win over hint bank/mask. New rows are
+ * type 'unknown' + inferred:true so surfaces render them partial
+ * ('Add type'), never a guessed bank/card. Total capped at 100.
+ * Inputs are not mutated.
+ */
+export function backfillAccountsFromHints(
+  existing: readonly AccountRow[],
+  hints: readonly AccountBackfillHint[],
+): AccountRow[] {
+  const out = sanitizeAccounts(Array.isArray(existing) ? existing : []);
+  const present = new Set(out.map((a) => a.key));
+  if (!Array.isArray(hints)) return out;
+  for (const hint of hints) {
+    if (out.length >= 100) break;
+    if (!hint || typeof hint !== 'object' || typeof hint.key !== 'string') continue;
+    const key = hint.key.trim();
+    const parsed = parseAccountKey(key);
+    if (!parsed || accountKeyFor(parsed) !== key || present.has(key)) continue;
+    present.add(key);
+    out.push({
+      key,
+      bankName: parsed.bank,
+      accountMask: parsed.mask,
+      type: 'unknown',
+      inferred: true,
+      creditLimitPaise: null,
+      statementDay: null,
+      createdAtMs: 0,
+      active: true,
+    });
+  }
+  return out;
+}
+
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
@@ -338,6 +445,7 @@ export function buildBackupPayload(
   const cleanGoals = sanitizeGoals(snapshot.goals);
   const cleanChallenges = sanitizeChallenges(snapshot.challenges);
   const cleanBudgets = sanitizeBudgets(snapshot.budgets);
+  const cleanAccounts = sanitizeAccounts(snapshot.accounts);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -356,6 +464,7 @@ export function buildBackupPayload(
     ...(cleanGoals.length ? { goals: cleanGoals } : {}),
     ...(cleanChallenges.length ? { challenges: cleanChallenges } : {}),
     ...(cleanBudgets.length ? { budgets: cleanBudgets } : {}),
+    ...(cleanAccounts.length ? { accounts: cleanAccounts } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -438,6 +547,7 @@ export function extractBackupSettingsPatch(
     goals?: unknown;
     challenges?: unknown;
     budgets?: unknown;
+    accounts?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -512,6 +622,13 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.budgets)) {
     const cleanBudgets = sanitizeBudgets(parsed.budgets);
     if (cleanBudgets.length > 0) patch.budgets = cleanBudgets;
+  }
+  // Accounts surface only when a non-empty sanitized result survives, so
+  // older backups (no such field) leave this device's accounts untouched;
+  // backfill-on-hydrate re-derives inferred rows from restored txs anyway.
+  if (Array.isArray(parsed.accounts)) {
+    const cleanAccounts = sanitizeAccounts(parsed.accounts);
+    if (cleanAccounts.length > 0) patch.accounts = cleanAccounts;
   }
   return patch;
 }

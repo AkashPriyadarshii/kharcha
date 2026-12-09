@@ -24,7 +24,10 @@ import {
   sanitizeTrackedBills,
   sanitizeGoals,
   sanitizeChallenges,
+  sanitizeAccounts,
+  backfillAccountsFromHints,
 } from '../utils/storeHelpers';
+import { accountHintsFromTxs, accountKeyFor, parseAccountKey } from '../utils/accountKey';
 import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
@@ -103,6 +106,29 @@ export interface BudgetRow {
   active: boolean;
 }
 
+export type AccountType = 'bank' | 'card' | 'loan' | 'wallet' | 'unknown';
+
+/**
+ * One typed account row keyed by the canonical accountKeyFor key.
+ * Identity is only (bank, mask) — paymentMethod is NEVER a type source.
+ * Rows backfilled from transaction history are inferred:true with type
+ * 'unknown' (surfaces render partial, never a guessed bank/card) until a
+ * manual edit types them. Manual balance truth stays the stated-balance
+ * anchor rows on transactions; this row carries no balance. Inactive
+ * rows are kept so backfill never resurrects a deactivated account.
+ */
+export interface AccountRow {
+  key: string;
+  bankName: string;
+  accountMask: string;
+  type: AccountType;
+  inferred: boolean;
+  creditLimitPaise: number | null;
+  statementDay: number | null;
+  createdAtMs: number;
+  active: boolean;
+}
+
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
@@ -124,6 +150,13 @@ function nextBudgetId(existingRows: readonly BudgetRow[], nowMs: number): string
     id = `budget-${nowMs}-${seqPart}${randPart}-${guard}`;
   }
   return id;
+}
+
+/** Canonicalizes an account key input (legacy spellings accepted on read); null when unkeyable. */
+function canonicalAccountKey(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const parsed = parseAccountKey(raw.trim());
+  return parsed ? accountKeyFor(parsed) : null;
 }
 
 /** Linked transaction ids are stored as strings; numeric tx ids normalize here. */
@@ -165,6 +198,9 @@ interface PersistedSettings {
   challenges?: Challenge[];
   // Optional on read: settings written before budgets existed lack this.
   budgets?: BudgetRow[];
+  // Optional on read: settings written before accounts existed lack this;
+  // backfill-on-hydrate re-derives inferred rows from transactions.
+  accounts?: AccountRow[];
   // Optional on read: settings written before the banner field existed lack this.
   homeBannerDismissedForPeriod?: string;
 }
@@ -300,6 +336,7 @@ function persistSettings(
     goals: state.goals,
     challenges: state.challenges,
     budgets: state.budgets,
+    accounts: state.accounts,
     homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
   };
   persistQueue = persistQueue
@@ -377,6 +414,7 @@ interface KharchaState {
   goals: Goal[];
   challenges: Challenge[];
   budgets: BudgetRow[];
+  accounts: AccountRow[];
   homeBannerDismissedForPeriod: string;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
@@ -454,6 +492,15 @@ interface KharchaState {
     patch: Partial<Pick<BudgetRow, 'category' | 'kind' | 'basePaise' | 'rolloverEnabled' | 'cycleStartDay' | 'active'>>,
   ) => void;
   deleteBudgetRow: (id: string) => void;
+  upsertAccountRow: (input: {
+    key: string;
+    type?: AccountType;
+    creditLimitPaise?: number | null;
+    statementDay?: number | null;
+    active?: boolean;
+  }) => void;
+  removeAccountRow: (key: string) => void;
+  ensureAccountsBackfilled: () => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -489,6 +536,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   goals: [],
   challenges: [],
   budgets: [],
+  accounts: [],
   homeBannerDismissedForPeriod: '',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
@@ -969,6 +1017,82 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  upsertAccountRow: (input) => {
+    const key = canonicalAccountKey(input?.key);
+    if (!key) return;
+    const parsed = parseAccountKey(key);
+    if (!parsed) return;
+    const current = get().accounts;
+    const existing = current.find((a) => a.key === key);
+    if (!existing && current.length >= 100) return;
+    // Manual edits of type/limit flip inferred to false: the row is no
+    // longer purely system-derived. Statement-day/active-only touches
+    // leave inferred as-was. Rows created here are manual by definition.
+    const manualContent = input.type !== undefined || input.creditLimitPaise !== undefined;
+    const candidate: AccountRow = existing
+      ? {
+          ...existing,
+          ...(input.type !== undefined ? { type: input.type } : {}),
+          ...(input.creditLimitPaise !== undefined ? { creditLimitPaise: input.creditLimitPaise } : {}),
+          ...(input.statementDay !== undefined ? { statementDay: input.statementDay } : {}),
+          ...(input.active !== undefined ? { active: input.active } : {}),
+          ...(manualContent ? { inferred: false } : {}),
+        }
+      : {
+          key,
+          bankName: parsed.bank,
+          accountMask: parsed.mask,
+          type: input.type ?? 'unknown',
+          inferred: false,
+          creditLimitPaise: input.creditLimitPaise ?? null,
+          statementDay: input.statementDay ?? null,
+          createdAtMs: Date.now(),
+          active: input.active ?? true,
+        };
+    const [clean] = sanitizeAccounts([candidate]);
+    if (!clean) return;
+    markSettingDirty('accounts', get().settingsHydrated);
+    set({
+      accounts: existing
+        ? current.map((a) => (a.key === key ? clean : a))
+        : [...current, clean],
+    });
+    persistSettings(get());
+  },
+
+  removeAccountRow: (key) => {
+    const canonical = canonicalAccountKey(key);
+    if (!canonical) return;
+    const current = get().accounts;
+    if (!current.some((a) => a.key === canonical)) return;
+    markSettingDirty('accounts', get().settingsHydrated);
+    // Hard delete, undo-less in v1. If transactions still reference this
+    // key, backfill re-adds it later as an inferred 'unknown' row (typed
+    // fields lost); set active:false via upsertAccountRow to suppress that.
+    set({ accounts: current.filter((a) => a.key !== canonical) });
+    persistSettings(get());
+  },
+
+  ensureAccountsBackfilled: () => {
+    const state = get();
+    const hints = accountHintsFromTxs(
+      state.transactions.map((tx) => ({
+        bank: tx.bankName,
+        mask: tx.accountMask,
+        timestampMs: tx.timestampMs,
+        isDeleted: tx.isDeleted,
+      })),
+    );
+    const next = backfillAccountsFromHints(state.accounts, hints);
+    if (next.length <= state.accounts.length) return;
+    // System-derived, not a user edit: deliberately no markSettingDirty,
+    // so a pre-hydration backfill never blocks persisted rows from
+    // winning in hydrateSettings. persistSettings itself no-ops until
+    // settings are hydrated and persists the whole payload after.
+    set({ accounts: next });
+    persistSettings(get());
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -1089,12 +1213,21 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         if (!dirtySettingKeys.has('budgets') && Array.isArray(parsed.budgets)) {
           patch.budgets = sanitizeBudgets(parsed.budgets);
         }
+        // Optional-tolerant: settings written before accounts existed lack
+        // this key and hydrate to the default empty list untouched;
+        // backfill-on-hydrate then derives inferred rows from transactions.
+        if (!dirtySettingKeys.has('accounts') && Array.isArray(parsed.accounts)) {
+          patch.accounts = sanitizeAccounts(parsed.accounts);
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
         if (hadDirty) {
           persistSettings(get());
         }
+        // Tx load may have beaten settings hydration; backfill against the
+        // persisted rows now that they are truth (no-op until txs exist).
+        get().ensureAccountsBackfilled();
         return;
       }
     } catch {
@@ -1106,6 +1239,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (hadDirty) {
       persistSettings(get());
     }
+    get().ensureAccountsBackfilled();
   },
 
   hydrate: async () => {
@@ -1113,6 +1247,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     hydratePromise = (async () => {
       if (!KharchaEngine.isNativeAvailable()) {
         set({ hydrated: true, balanceDiscrepancies: computeDiscrepancies(get().transactions) });
+        get().ensureAccountsBackfilled();
         return;
       }
       try {
@@ -1133,6 +1268,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           errorMsg: null,
           balanceDiscrepancies: computeDiscrepancies(withLearned),
         });
+        // Tx-load completion seam: backfill inferred account rows from the
+        // just-loaded (bank, mask) pairs. Idempotent; also re-run at the
+        // end of hydrateSettings in case settings landed after this.
+        get().ensureAccountsBackfilled();
       } catch (err) {
         set({
           transactions: [],
@@ -1389,6 +1528,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         goals: s.goals,
         challenges: s.challenges,
         budgets: s.budgets,
+        accounts: s.accounts,
         transactions: s.transactions,
       })
     );
@@ -1420,6 +1560,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       goals?: unknown;
       challenges?: unknown;
       budgets?: unknown;
+      accounts?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -1448,6 +1589,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       goals: s.goals,
       challenges: s.challenges,
       budgets: s.budgets,
+      accounts: s.accounts,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1477,6 +1619,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         errorMsg: null,
         balanceDiscrepancies: computeDiscrepancies(nextTxs),
       });
+      // Non-native restore bypasses hydrate(); backfill inferred rows from
+      // the restored txs here (native path gets this via hydrate above).
+      get().ensureAccountsBackfilled();
     }
     persistSettings(get());
     return validTxs.length;
@@ -1512,6 +1657,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       goals: [],
       challenges: [],
       budgets: [],
+      accounts: [],
       homeBannerDismissedForPeriod: '',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,

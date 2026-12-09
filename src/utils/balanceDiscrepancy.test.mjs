@@ -21,7 +21,7 @@ test('flags mismatch: expected = previous anchor + window effects, delta = repor
   assert.equal(out.length, 1);
   assert.deepEqual(out[0], {
     txId: 'a3',
-    key: 'Bank A|1234',
+    key: 'bank a|1234',
     expectedPaise: 7000,
     reportedPaise: 4000,
     deltaPaise: -3000,
@@ -199,7 +199,7 @@ test('same-ms snapshots: earlier-input snapshot anchors later reporter (â‚¹500â†
   assert.equal(out.length, 1);
   assert.deepEqual(out[0], {
     txId: 's2',
-    key: 'Bank A|1234',
+    key: 'bank a|1234',
     expectedPaise: 50000,
     reportedPaise: 30000,
     deltaPaise: -20000,
