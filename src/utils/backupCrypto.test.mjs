@@ -53,9 +53,9 @@ const PLAINTEXT = JSON.stringify({
 const PASSPHRASE = 'correct horse battery staple';
 
 function flipFirstByte(b64) {
-  const bytes = Buffer.from(b64, 'base64');
+  const bytes = base64Decode(b64);
   bytes[0] ^= 0xff;
-  return bytes.toString('base64');
+  return base64Encode(bytes);
 }
 
 test('base64 helpers match known vectors', () => {
@@ -94,10 +94,10 @@ test('envelope records algorithm, kdf, iterations, salt and iv sizes', () => {
   assert.equal(env.kdf, 'pbkdf2-sha256');
   assert.equal(env.iterations, PBKDF2_ITERATIONS);
   assert.equal(env.iterations, 210000);
-  assert.equal(Buffer.from(env.salt, 'base64').length, 16);
-  assert.equal(Buffer.from(env.iv, 'base64').length, 12);
-  assert.equal(Buffer.from(env.tag, 'base64').length, 16);
-  assert.ok(Buffer.from(env.data, 'base64').length > 0);
+  assert.equal(base64Decode(env.salt).length, 16);
+  assert.equal(base64Decode(env.iv).length, 12);
+  assert.equal(base64Decode(env.tag).length, 16);
+  assert.ok(base64Decode(env.data).length > 0);
   // Random salt/iv per export: same input never encrypts identically twice.
   const again = JSON.parse(encryptBackup(PLAINTEXT, PASSPHRASE, nodePrims));
   assert.notEqual(again.salt, env.salt);
@@ -169,10 +169,10 @@ test('corrupt JSON and malformed envelopes report corrupt', () => {
       env.salt = '!!!not-base64!!!';
     },
     (env) => {
-      env.iv = Buffer.from('short').toString('base64');
+      env.iv = base64Encode(new TextEncoder().encode('short'));
     },
     (env) => {
-      env.tag = Buffer.alloc(8).toString('base64');
+      env.tag = base64Encode(new Uint8Array(8));
     },
     (env) => {
       env.data = 42;
