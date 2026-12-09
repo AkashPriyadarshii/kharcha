@@ -314,8 +314,14 @@ const [listenerBound, setListenerBound] = useState(false);
   const handleScanSms = async () => {
     if (scanning) return;
     if (Platform.OS === 'android') {
-      const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-      if (!granted) {
+      // Gate on BOTH permissions: the scan also requests RECEIVE_SMS for
+      // ongoing realtime capture, which needs its own disclosure (below)
+      // even for users who previously granted inbox read access.
+      const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+      const receiveGranted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+      );
+      if (!readGranted || !receiveGranted) {
         if (hapticsEnabled) Haptics.selectionAsync();
         setConfirmSmsDisclosure(true);
         return;
@@ -328,15 +334,12 @@ const [listenerBound, setListenerBound] = useState(false);
     if (hapticsEnabled) Haptics.selectionAsync();
     try {
       const csv = buildTransactionsCsv(transactions);
-      const csvResult = await Share.share({
+      await Share.share({
         message: csv,
         title: 'kharcha-export.csv',
       });
-      // Note: Android resolves sharedAction when the chooser launches, so this
-      // timestamp means "export initiated" there; iOS reports completion.
-      if (csvResult.action === Share.sharedAction) {
-        markBackupExported();
-      }
+      // Intentionally does not advance "Last backup": CSV cannot be restored
+      // via Restore JSON, so only the JSON backup handler records that time.
     } catch (err) {
       Alert.alert('Export Failed', err instanceof Error ? err.message : 'Could not export CSV.');
     }
@@ -1064,9 +1067,11 @@ const [listenerBound, setListenerBound] = useState(false);
                   SMS Access Disclosure
                 </Text>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
-                  Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to scan
-                  your last 30 days of bank &amp; UPI transaction alerts locally on your device.
-                  Personal messages and OTPs are ignored, and no SMS data is ever uploaded or shared.
+                  Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your last
+                  30 days of bank &amp; UPI transaction alerts locally on your device, and
+                  RECEIVE_SMS so new alerts can be captured automatically as they arrive.
+                  Personal messages and OTPs are ignored, and no SMS data is ever uploaded or
+                  shared.
                 </Text>
                 <View style={styles.wipeActions}>
                   <PressableScale

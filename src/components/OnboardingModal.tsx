@@ -188,8 +188,11 @@ export function OnboardingModal({ visible, onClose }: Props) {
     try {
       const count = await drainSms();
       if (count === 0 && Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!granted) {
+        const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        const receiveGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+        );
+        if (!readGranted || !receiveGranted) {
           setSmsError(
             "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
           );
@@ -348,9 +351,9 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     Backfill Past 30 Days (SMS)
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to
-                    scan your last 30 days of bank &amp; UPI transaction alerts locally on your
-                    device.
+                    Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your
+                    last 30 days of bank &amp; UPI transaction alerts locally on your device,
+                    and RECEIVE_SMS so new alerts can be captured automatically as they arrive.
                   </Text>
                   <View
                     style={[
