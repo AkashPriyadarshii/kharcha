@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, CaretLeft, CaretRight } from 'phosphor-react-native';
@@ -49,6 +49,17 @@ export default function SpendingCalendarScreen() {
 
   const selected = selectedDay !== null ? totals.days[selectedDay - 1] : undefined;
   const selectedDate = selectedDay !== null ? new Date(cursor.year, cursor.month, selectedDay) : null;
+
+  const selectedTransactions = useMemo(() => {
+    if (selectedDay === null) return [];
+    return transactions
+      .filter((tx) => {
+        if (tx.isDeleted) return false;
+        const d = new Date(tx.timestampMs);
+        return d.getFullYear() === cursor.year && d.getMonth() === cursor.month && d.getDate() === selectedDay;
+      })
+      .sort((a, b) => b.timestampMs - a.timestampMs);
+  }, [transactions, cursor.year, cursor.month, selectedDay]);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
@@ -145,11 +156,39 @@ export default function SpendingCalendarScreen() {
 
         <View style={styles.detail} accessibilityLiveRegion="polite">
           {selected && selectedDate ? (
-            <Text style={[Type.body, { color: theme.ink }]}>
-              {DAY_FMT.format(selectedDate)}
-              {' · '}
-              {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
-            </Text>
+            <>
+              <Text style={[Type.body, { color: theme.ink }]}>
+                {DAY_FMT.format(selectedDate)}
+                {' · '}
+                {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
+              </Text>
+              {selectedTransactions.length > 0 ? (
+                <ScrollView showsVerticalScrollIndicator={false} style={styles.dayList}>
+                  {selectedTransactions.slice(0, 8).map((tx, idx) => (
+                    <View
+                      key={`tx-${tx.id}-${idx}`}
+                      accessible
+                      accessibilityLabel={`${tx.merchant || tx.category}, ${
+                        stealth ? 'hidden amount' : formatPaise(tx.amountPaise)
+                      }`}
+                      style={styles.dayRow}
+                    >
+                      <Text numberOfLines={1} style={[Type.rowSub, styles.dayMerchant, { color: theme.ink2 }]}>
+                        {tx.merchant || tx.category}
+                      </Text>
+                      <Text style={[Type.amount, { color: theme.ink }]}>
+                        {stealth ? '••••' : formatPaise(tx.amountPaise)}
+                      </Text>
+                    </View>
+                  ))}
+                  {selectedTransactions.length > 8 ? (
+                    <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                      +{selectedTransactions.length - 8} more
+                    </Text>
+                  ) : null}
+                </ScrollView>
+              ) : null}
+            </>
           ) : (
             <Text style={[Type.body, { color: theme.ink3 }]}>Tap a day to see its spend</Text>
           )}
@@ -204,6 +243,9 @@ const styles = StyleSheet.create({
   cellSpacer: { flex: 1, aspectRatio: 1 },
   dayText: { fontSize: 16, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   detail: { minHeight: 24, marginTop: Space[4], justifyContent: 'center' },
+  dayList: { marginTop: Space[2], maxHeight: 248 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: 2 },
+  dayMerchant: { flex: 1 },
   legend: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Space[3] },
   legendText: { fontSize: 13, fontFamily: AlloFont.medium },
   legendDot: { width: 12, height: 12, borderRadius: Radius.pill },

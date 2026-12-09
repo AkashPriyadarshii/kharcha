@@ -2,7 +2,7 @@ import React, { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Bank, TrendUp } from 'phosphor-react-native';
+import { ArrowLeft, Bank, TrendUp, Warning } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
@@ -28,10 +28,19 @@ function initialOf(bankName: string): string {
   return bankName.trim().charAt(0).toUpperCase() || '?';
 }
 
+function discrepancyLabel(key: string): string {
+  const sep = key.indexOf('|');
+  const bank = (sep >= 0 ? key.slice(0, sep) : key).trim();
+  const mask = sep >= 0 ? key.slice(sep + 1).trim() : '';
+  if (!bank) return 'Wallet';
+  return mask ? `${bank} ••${mask}` : `${bank} Wallet`;
+}
+
 export default function AccountsScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
   const theme = Palette[themeMode];
 
   const { accounts, totalBalancePaise } = useMemo(
@@ -100,6 +109,38 @@ export default function AccountsScreen() {
               {money(netWorthPaise)}
             </Text>
           </View>
+
+          {balanceDiscrepancies.length > 0 ? (
+            <View
+              accessible
+              accessibilityLabel={`Balance mismatch, ${balanceDiscrepancies.length} ${
+                balanceDiscrepancies.length === 1 ? 'discrepancy' : 'discrepancies'
+              }`}
+              style={[styles.mismatchCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+            >
+              <View style={styles.mismatchHeader}>
+                <Warning size={18} color={theme.warn} weight="bold" />
+                <Text style={[Type.rowTitle, { color: theme.ink }]}>
+                  Balance mismatch · {balanceDiscrepancies.length}
+                </Text>
+              </View>
+              {balanceDiscrepancies.slice(0, 3).map((d, idx) => (
+                <View key={`disc-${idx}-${d.atMs}-${d.key}`} style={styles.mismatchRow}>
+                  <Text numberOfLines={1} style={[Type.rowSub, styles.flex, { color: theme.ink2 }]}>
+                    {discrepancyLabel(d.key)}
+                  </Text>
+                  <Text style={[Type.amount, { color: theme.warn }]}>
+                    {stealth ? '••••' : formatPaise(d.deltaPaise, true)}
+                  </Text>
+                </View>
+              ))}
+              {balanceDiscrepancies.length > 3 ? (
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  +{balanceDiscrepancies.length - 3} more
+                </Text>
+              ) : null}
+            </View>
+          ) : null}
 
           <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
             Bank Accounts
@@ -194,6 +235,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   flex: { flex: 1 },
+  mismatchCard: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    gap: Space[2],
+  },
+  mismatchHeader: { flexDirection: 'row', alignItems: 'center', gap: Space[2] },
+  mismatchRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
   sectionTitle: { marginTop: Space[2], textTransform: 'uppercase' },
   accountRow: {
     flexDirection: 'row',
