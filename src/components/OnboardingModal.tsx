@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   KeyboardAvoidingView,
@@ -59,6 +59,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
   const [smsError, setSmsError] = useState<string | null>(null);
   const [listenerActive, setListenerActive] = useState(false);
   const [listenerBound, setListenerBound] = useState(false);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
 
@@ -77,6 +78,10 @@ export function OnboardingModal({ visible, onClose }: Props) {
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       return;
     }
     if (reduced) {
@@ -168,6 +173,16 @@ export function OnboardingModal({ visible, onClose }: Props) {
     }
   };
 
+  // The delayed settings fallback must not outlive this onboarding session.
+  useEffect(() => {
+    return () => {
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleEnableNotifications = () => {
     triggerSelectionHaptic();
     if (listenerActive && !listenerBound) {
@@ -176,7 +191,12 @@ export function OnboardingModal({ visible, onClose }: Props) {
       setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600);
       // Recovery failing must not trap the user: after the final retry read,
       // fall back to opening system settings so access can be toggled manually.
-      setTimeout(() => {
+      // Tracked + deduped: repeated taps replace, dismissal/unmount cancels.
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+      }
+      fallbackTimerRef.current = setTimeout(() => {
+        fallbackTimerRef.current = null;
         const boundNow = KharchaEngine.isNotificationListenerBound();
         setListenerBound(boundNow);
         if (!boundNow) {
