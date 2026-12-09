@@ -21,9 +21,11 @@ import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
 import { budgetBarColor } from '../../src/utils/colorLerp';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
+import { computeSafeToSpendLite } from '../../src/utils/safeToSpend';
 import { isUnsortedTx } from '../../src/utils/unsorted';
 
 type ActiveSheet =
@@ -40,6 +42,7 @@ export default function PulseScreen() {
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
   const transactions = useKharchaStore((s) => s.transactions);
+  const trackedBills = useKharchaStore((s) => s.trackedBills);
   const onboardingDismissed = useKharchaStore((s) => s.onboardingDismissed);
   const homeBannerDismissedForPeriod = useKharchaStore((s) => s.homeBannerDismissedForPeriod);
   const dismissHomeBanner = useKharchaStore((s) => s.dismissHomeBanner);
@@ -124,7 +127,7 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
-  const { spend, spentToday, income, reviewCount, recent, wallets } = useMemo(() => {
+  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const dayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -144,7 +147,8 @@ export default function PulseScreen() {
       if (t.needsReview) rev += 1;
       if (rec.length < 6) rec.push(t);
     }
-    const wallets = [...derivedBalancesByAccount(transactions, nowMs).entries()].map(
+    const balances = derivedBalancesByAccount(transactions, nowMs);
+    const wallets = [...balances.entries()].map(
       ([key, bal]) => {
         const sep = key.lastIndexOf('|');
         const bank = sep >= 0 ? key.slice(0, sep) : key;
@@ -152,6 +156,8 @@ export default function PulseScreen() {
         return { bank, mask: maskRaw ? `••${maskRaw}` : 'Wallet', bal };
       }
     );
+    const derivedTotalPaise =
+      balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
     return {
       spend: sp,
       spentToday: spToday,
@@ -159,6 +165,7 @@ export default function PulseScreen() {
       reviewCount: rev,
       recent: rec,
       wallets,
+      derivedTotalPaise,
     };
   }, [transactions, nowMs]);
 
@@ -187,6 +194,49 @@ export default function PulseScreen() {
     () => Object.values(categoryLimitsPaise).some((v) => typeof v === 'number' && v > 0),
     [categoryLimitsPaise],
   );
+
+  const safeToSpend = useMemo(() => {
+    const nowDate = new Date(nowMs);
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+    const monthEndExclusiveMs = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).getTime();
+
+    let billsDuePaise = 0;
+    for (const bill of trackedBills) {
+      if (!bill.active || isBillEnded(bill)) continue;
+      const occurrences = occurrencesBetween(bill, nowMs + 1, monthEndExclusiveMs - 1).filter(
+        (dueMs) => dueMs > nowMs && dueMs < monthEndExclusiveMs,
+      );
+      billsDuePaise += bill.amountPaise * occurrences.length;
+    }
+
+    const limitedEntries = Object.entries(categoryLimitsPaise).filter(
+      ([, v]) => typeof v === 'number' && v > 0,
+    );
+    let monthlyLimitRemainingPaise: number | null = null;
+    if (limitedEntries.length > 0) {
+      const limitedCategories = new Set(limitedEntries.map(([category]) => category));
+      const totalLimitPaise = limitedEntries.reduce((sum, [, v]) => sum + v, 0);
+      let monthSpendOnLimitedCategories = 0;
+      for (const t of transactions) {
+        if (
+          t.isIncome ||
+          t.isDeleted ||
+          t.category === 'Transfer' ||
+          t.paymentMethod === 'TRANSFER' ||
+          t.amountPaise <= 0 ||
+          t.timestampMs < monthStartMs ||
+          t.timestampMs > nowMs ||
+          !limitedCategories.has(t.category)
+        ) {
+          continue;
+        }
+        monthSpendOnLimitedCategories += t.amountPaise;
+      }
+      monthlyLimitRemainingPaise = totalLimitPaise - monthSpendOnLimitedCategories;
+    }
+
+    return computeSafeToSpendLite({ derivedTotalPaise, billsDuePaise, monthlyLimitRemainingPaise });
+  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, nowMs]);
 
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
@@ -379,6 +429,33 @@ export default function PulseScreen() {
           </View>
         </PressableScale>
 
+        {safeToSpend ? (
+          <PressableScale
+            onPress={() => {
+              Haptics.selectionAsync();
+              router.push('/plan');
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={
+              stealth
+                ? 'Safe to spend hidden in stealth mode'
+                : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
+            }
+            accessibilityHint="Open plan"
+            style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+          >
+            <Text style={[styles.safePillText, { color: theme.ink2 }]}>
+              Safe to spend{' '}
+              <Text style={[styles.safePillAmount, { color: theme.ink }]}>
+                {stealth ? '••••' : formatPaise(safeToSpend.amountPaise)}
+              </Text>
+              {safeToSpend.partial ? (
+                <Text style={[styles.safePillText, { color: theme.ink3 }]}> est.</Text>
+              ) : null}
+            </Text>
+          </PressableScale>
+        ) : null}
+
         {reviewCount > 0 && homeBannerDismissedForPeriod !== bannerPeriodKey ? (
           <View
             style={[
@@ -523,6 +600,7 @@ export default function PulseScreen() {
       barColor,
       spend,
       income,
+      safeToSpend,
       wallets,
       reviewCount,
       unsortedCount,
@@ -654,6 +732,9 @@ const styles = StyleSheet.create({
   brandTitle: { fontSize: 20, fontFamily: AlloFont.bold, letterSpacing: -0.5 },
   setupPill: { minHeight: 36, paddingHorizontal: 10, paddingVertical: 5, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
   setupPillText: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
+  safePill: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: Radius.pill, borderWidth: 1, alignSelf: 'flex-start', justifyContent: 'center', marginBottom: 16 },
+  safePillText: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  safePillAmount: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
   topActions: { flexDirection: 'row', gap: 8 },
   iconBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   heroBlock: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 22 },
