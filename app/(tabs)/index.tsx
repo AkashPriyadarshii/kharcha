@@ -2,13 +2,14 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { CalendarBlank, ChartLine, Eye, EyeSlash, MagnifyingGlass, Moon, Plus, Receipt, Sun, Tag, UserCircle, X } from 'phosphor-react-native';
+import { Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
 import { router } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
 import { BudgetLimitModal } from '../../src/components/BudgetLimitModal';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { GroupedList } from '../../src/components/GroupedList';
+import { HomeShortcutTiles } from '../../src/components/HomeShortcutTiles';
 import { OnboardingModal } from '../../src/components/OnboardingModal';
 import { PressableScale } from '../../src/components/PressableScale';
 import { ProfileSettingsModal } from '../../src/components/ProfileSettingsModal';
@@ -121,7 +122,7 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
-  const { spend, spentToday, income, reviewCount, unsortedCount, recent, wallets } = useMemo(() => {
+  const { spend, spentToday, income, reviewCount, recent, wallets } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const dayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -129,7 +130,6 @@ export default function PulseScreen() {
     let spToday = 0;
     let inc = 0;
     let rev = 0;
-    let unsorted = 0;
     const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
       if (t.timestampMs >= monthStartMs) {
@@ -140,7 +140,6 @@ export default function PulseScreen() {
         if (t.isIncome) inc += t.amountPaise;
       }
       if (t.needsReview) rev += 1;
-      if (!t.isIncome && (t.category === 'Other' || t.needsReview)) unsorted += 1;
       if (rec.length < 6) rec.push(t);
     }
     const wallets = [...derivedBalancesByAccount(transactions, nowMs).entries()].map(
@@ -156,7 +155,6 @@ export default function PulseScreen() {
       spentToday: spToday,
       income: inc,
       reviewCount: rev,
-      unsortedCount: unsorted,
       recent: rec,
       wallets,
     };
@@ -174,10 +172,21 @@ export default function PulseScreen() {
     [spend, monthlyLimitPaise, nowMs, spentToday]
   );
 
+  const unsortedCount = useMemo(
+    () =>
+      transactions.reduce(
+        (n, t) => (!t.isIncome && (t.category === 'Other' || t.needsReview) ? n + 1 : n),
+        0,
+      ),
+    [transactions],
+  );
+  const hasBudgetLimit = useMemo(
+    () => Object.values(categoryLimitsPaise).some((v) => typeof v === 'number' && v > 0),
+    [categoryLimitsPaise],
+  );
+
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
-
-  const hasCategoryLimits = Object.values(categoryLimitsPaise).some((v) => v > 0);
 
   const heroAccessibilityLabel = stealth
     ? 'Monthly budget summary hidden in stealth mode'
@@ -367,67 +376,6 @@ export default function PulseScreen() {
           </View>
         </PressableScale>
 
-        <View style={styles.tileRow}>
-          {[
-            {
-              key: 'unsorted',
-              label: 'Unsorted',
-              Icon: Tag,
-              badge: unsortedCount,
-              onPress: () =>
-                router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } }),
-            },
-            {
-              key: 'search',
-              label: 'Search',
-              Icon: MagnifyingGlass,
-              badge: 0,
-              onPress: () => router.push('/(tabs)/ledger'),
-            },
-            {
-              key: 'reviews',
-              label: 'Reviews',
-              Icon: ChartLine,
-              badge: 0,
-              onPress: () => router.push('/reviews'),
-            },
-            {
-              key: 'calendar',
-              label: 'Calendar',
-              Icon: CalendarBlank,
-              badge: 0,
-              onPress: () => router.push('/calendar'),
-            },
-          ].map(({ key, label, Icon, badge, onPress }) => (
-            <PressableScale
-              key={key}
-              containerStyle={styles.tile}
-              style={styles.tileInner}
-              onPress={() => {
-                Haptics.selectionAsync();
-                onPress();
-              }}
-              accessibilityRole="button"
-              accessibilityLabel={badge > 0 ? `${label}, ${badge} need sorting` : label}
-              hitSlop={4}
-            >
-              <View style={[styles.tileBlob, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-                <Icon size={20} color={theme.ink2} />
-                {badge > 0 ? (
-                  <View style={[styles.tileBadge, { backgroundColor: theme.warn }]}>
-                    <Text style={[styles.tileBadgeText, { color: theme.bg }]}>
-                      {badge > 99 ? '99+' : badge}
-                    </Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={[styles.tileLabel, { color: theme.ink2 }]} numberOfLines={1}>
-                {label}
-              </Text>
-            </PressableScale>
-          ))}
-        </View>
-
         {reviewCount > 0 && !reviewBannerDismissed ? (
           <View
             style={[
@@ -436,20 +384,19 @@ export default function PulseScreen() {
             ]}
           >
             <PressableScale
-              containerStyle={styles.reviewMain}
-              onPress={() =>
-                router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })
-              }
+              onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
               accessibilityRole="button"
               accessibilityLabel={`${reviewCount} transactions need review`}
+              containerStyle={styles.reviewMainWrap}
+              style={styles.reviewMain}
             >
               <View style={styles.reviewCopy}>
                 <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
                 <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
-                  {reviewCount} transaction{reviewCount > 1 ? 's' : ''} need
-                  {reviewCount > 1 ? '' : 's'} review
+                  {reviewCount} transaction{reviewCount > 1 ? 's' : ''} need review
                 </Text>
               </View>
+              <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
             </PressableScale>
             <PressableScale
               onPress={() => {
@@ -466,29 +413,33 @@ export default function PulseScreen() {
           </View>
         ) : null}
 
-        {!hasCategoryLimits ? (
-          <View
+        <HomeShortcutTiles
+          theme={theme}
+          unsortedCount={unsortedCount}
+          onUnsorted={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
+          onSearch={() => router.push('/(tabs)/ledger')}
+          onReviews={() => router.push('/reviews')}
+          onCalendar={() => router.push('/calendar')}
+        />
+
+        {!hasBudgetLimit ? (
+          <PressableScale
+            onPress={() => {
+              Haptics.selectionAsync();
+              setSheet({ kind: 'budget' });
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Create budget"
             style={[
               styles.budgetCard,
               { backgroundColor: theme.surface1, borderColor: theme.hairline },
             ]}
           >
-            <Text style={[styles.budgetCardText, { color: theme.ink }]}>
+            <Text style={[styles.budgetCardTitle, { color: theme.ink }]}>
               Set a budget to track your spending
             </Text>
-            <PressableScale
-              onPress={() => {
-                Haptics.selectionAsync();
-                setSheet({ kind: 'budget' });
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Create budget"
-              hitSlop={12}
-              style={styles.budgetCardLink}
-            >
-              <Text style={[styles.reviewAction, { color: theme.accent }]}>Create Budget ›</Text>
-            </PressableScale>
-          </View>
+            <Text style={[styles.budgetCardAction, { color: theme.accent }]}>Create Budget ›</Text>
+          </PressableScale>
         ) : null}
 
         {wallets.length > 0 ? (
@@ -572,8 +523,8 @@ export default function PulseScreen() {
       wallets,
       reviewCount,
       unsortedCount,
+      hasBudgetLimit,
       reviewBannerDismissed,
-      hasCategoryLimits,
       toggleStealth,
       toggleTheme,
     ]
@@ -637,23 +588,22 @@ export default function PulseScreen() {
             ))}
           </GroupedList>
         )}
-        <View style={styles.listHead}>
-          <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
-            Activity
-          </Text>
-          <PressableScale
-            onPress={() => {
-              Haptics.selectionAsync();
-              router.push('/calendar');
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Open calendar"
-            hitSlop={14}
-          >
-            <Text style={[styles.seeAll, { color: theme.accent }]}>Calendar ›</Text>
-          </PressableScale>
-        </View>
-        <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
+        {transactions.length > 0 ? (
+          <>
+            <View style={[styles.listHead, styles.activityHead]}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Activity</Text>
+              <PressableScale
+                onPress={() => router.push('/calendar')}
+                accessibilityRole="button"
+                accessibilityLabel="Open calendar"
+                hitSlop={14}
+              >
+                <Text style={[styles.seeAll, { color: theme.accent }]}>Calendar ›</Text>
+              </PressableScale>
+            </View>
+            <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
+          </>
+        ) : null}
       </ScrollView>
       <PressableScale
         onPress={() => {
@@ -719,20 +669,15 @@ const styles = StyleSheet.create({
   metalBank: { fontSize: 11, fontFamily: AlloFont.semiBold, flexShrink: 1 },
   metalMask: { fontSize: 11, fontVariant: ['tabular-nums'] },
   metalBal: { fontSize: 16, fontFamily: AlloFont.bold, marginTop: 10, fontVariant: ['tabular-nums'] },
-  tileRow: { flexDirection: 'row', gap: 8, marginBottom: 18 },
-  tile: { flex: 1 },
-  tileInner: { alignItems: 'center', minHeight: 48 },
-  tileBlob: { width: 48, height: 48, borderRadius: 16, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  tileBadge: { position: 'absolute', top: -5, right: -5, minWidth: 18, height: 18, paddingHorizontal: 4, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
-  tileBadgeText: { fontSize: 10, fontFamily: AlloFont.bold, lineHeight: 13, fontVariant: ['tabular-nums'] },
-  tileLabel: { fontSize: 11, fontFamily: AlloFont.semiBold, marginTop: 6 },
-  reviewBanner: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  reviewMain: { flex: 1 },
-  reviewDismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  reviewBanner: { paddingLeft: 14, paddingRight: 6, paddingVertical: 8, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  reviewMainWrap: { flex: 1 },
+  reviewMain: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
+  reviewDismiss: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   reviewCopy: { flex: 1, marginRight: 12 },
-  budgetCard: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, gap: 12 },
-  budgetCardText: { flex: 1, fontSize: 13, fontFamily: AlloFont.semiBold },
-  budgetCardLink: { minHeight: 48, justifyContent: 'center' },
+  budgetCard: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, minHeight: 48 },
+  budgetCardTitle: { fontSize: 13, fontFamily: AlloFont.semiBold, flexShrink: 1, marginRight: 12 },
+  budgetCardAction: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
+  activityHead: { marginTop: 18 },
   reviewTag: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   reviewSub: { fontSize: 12, fontFamily: AlloFont.semiBold, marginTop: 2 },
   reviewAction: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
