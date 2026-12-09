@@ -223,13 +223,12 @@ export function OnboardingModal({ visible, onClose }: Props) {
     try {
       const count = await drainSms();
       if (count === 0 && Platform.OS === 'android') {
+        // Only inbox access gates this scan's result; realtime (RECEIVE_SMS)
+        // being off does not make a successful zero-row scan a failure.
         const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        const receiveGranted = await PermissionsAndroid.check(
-          PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
-        );
-        if (!readGranted || !receiveGranted) {
+        if (!readGranted) {
           setSmsError(
-            "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
+            "SMS inbox access wasn't granted. You can still track expenses via notifications or manual entry.",
           );
           return;
         }

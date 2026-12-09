@@ -46,6 +46,19 @@ test('formatDiagnostics reports reconnecting and disabled capture states', () =>
   );
 });
 
+test('formatDiagnostics reports inbox and realtime SMS grants separately', () => {
+  assert.ok(
+    formatDiagnostics({ ...BASE, smsRealtimeAccess: false }).includes(
+      'SMS inbox on, realtime off'
+    )
+  );
+  assert.ok(
+    formatDiagnostics({ ...BASE, smsAccess: false, smsRealtimeAccess: true }).includes(
+      'realtime SMS on, inbox off'
+    )
+  );
+});
+
 test('transactionCountBucket buckets without exact counts', () => {
   assert.equal(transactionCountBucket(0), '0 transactions');
   assert.equal(transactionCountBucket(1), '1 transaction');

@@ -72,6 +72,7 @@ export function ProfileAboutSection({
   onBackupNow,
 }: Props) {
   const [smsAccess, setSmsAccess] = useState(false);
+  const [smsReceiveAccess, setSmsReceiveAccess] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -80,6 +81,11 @@ export function ProfileAboutSection({
       PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS)
         .then((granted) => {
           if (!cancelled) setSmsAccess(granted);
+        })
+        .catch(() => {});
+      PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS)
+        .then((granted) => {
+          if (!cancelled) setSmsReceiveAccess(granted);
         })
         .catch(() => {});
     };
@@ -109,6 +115,7 @@ export function ProfileAboutSection({
       listenerEnabled,
       listenerBound,
       smsAccess,
+      smsRealtimeAccess: smsReceiveAccess,
       transactionCount,
       unrecognizedCount: KharchaEngine.getRecentUnrecognized().length,
     });

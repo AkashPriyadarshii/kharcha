@@ -300,10 +300,23 @@ const [listenerBound, setListenerBound] = useState(false);
     try {
       const count = await drainSms();
       if (count === 0 && Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!granted) {
+        // Report the two grants separately: inbox read can be on while
+        // realtime capture is off (and vice versa).
+        const readGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.READ_SMS
+        );
+        const receiveGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+        );
+        if (!readGranted) {
           if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          setScanResult('Permission denied');
+          setScanResult(
+            receiveGranted ? 'Inbox access off · realtime on' : 'Permission denied'
+          );
+          return;
+        }
+        if (!receiveGranted) {
+          setScanResult('Up to date · realtime SMS off');
           return;
         }
       }

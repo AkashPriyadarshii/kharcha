@@ -12,6 +12,8 @@ export interface DiagnosticsInput {
   listenerEnabled: boolean;
   listenerBound: boolean;
   smsAccess: boolean;
+  /** Realtime RECEIVE_SMS grant, reported separately from inbox READ_SMS. */
+  smsRealtimeAccess?: boolean;
   transactionCount: number;
   unrecognizedCount: number;
 }
@@ -30,7 +32,14 @@ function captureSummary(input: DiagnosticsInput): string {
       ? 'notification listener on'
       : 'notification listener reconnecting'
     : 'notification listener off';
-  const sms = input.smsAccess ? 'SMS access on' : 'SMS access off';
+  let sms: string;
+  if (input.smsAccess && input.smsRealtimeAccess === false) {
+    sms = 'SMS inbox on, realtime off';
+  } else if (!input.smsAccess && input.smsRealtimeAccess) {
+    sms = 'realtime SMS on, inbox off';
+  } else {
+    sms = input.smsAccess ? 'SMS access on' : 'SMS access off';
+  }
   return `${listener}, ${sms}`;
 }
 
