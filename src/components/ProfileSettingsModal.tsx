@@ -58,7 +58,7 @@ import {
 } from '../utils/biometric';
 import { summarizeBackupJson } from '../utils/backupPreview';
 import { OSS_NOTICES } from '../generated/notices';
-import { buildTransactionsCsv } from '../utils/csv';
+import { ExportDialog } from './ExportDialog';
 import { parseTransactionsCsv } from '../utils/csvImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
@@ -110,6 +110,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
+  const [showExport, setShowExport] = useState(false);
 
   const csvPreview = React.useMemo(
     () => (showCsvImport && csvText.trim().length > 0 ? parseTransactionsCsv(csvText) : { rows: [], errors: [] }),
@@ -358,19 +359,13 @@ const [listenerBound, setListenerBound] = useState(false);
     await runSmsScan();
   };
 
-  const handleExportCsv = async () => {
+  // The Export CSV entry now opens the export dialog (CSV/JSON + date range,
+  // written to a file and shared) instead of sharing raw CSV text. Exporting
+  // intentionally does not advance "Last backup": an export cannot be restored
+  // via Restore JSON, so only the JSON backup handler records that time.
+  const handleExportCsv = () => {
     if (hapticsEnabled) Haptics.selectionAsync();
-    try {
-      const csv = buildTransactionsCsv(transactions);
-      await Share.share({
-        message: csv,
-        title: 'kharcha-export.csv',
-      });
-      // Intentionally does not advance "Last backup": CSV cannot be restored
-      // via Restore JSON, so only the JSON backup handler records that time.
-    } catch (err) {
-      Alert.alert('Export Failed', err instanceof Error ? err.message : 'Could not export CSV.');
-    }
+    setShowExport(true);
   };
 
   const handleBackupJson = async () => {
@@ -852,12 +847,12 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={handleExportCsv}
                   accessibilityRole="button"
-                  accessibilityLabel={`Export CSV, ${transactions.length} rows`}
+                  accessibilityLabel={`Export transactions, ${transactions.length} rows`}
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
                     <Export size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export CSV</Text>
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                   </View>
                   <View style={styles.rowRight}>
                     <Text style={[styles.statusText, { color: theme.ink3 }]}>
@@ -1180,6 +1175,12 @@ const [listenerBound, setListenerBound] = useState(false);
             visible={showUnrecognizedSms}
             onClose={() => setShowUnrecognizedSms(false)}
             theme={theme}
+          />
+
+          <ExportDialog
+            visible={showExport}
+            transactions={transactions}
+            onClose={() => setShowExport(false)}
           />
 
           {showPrivacyPolicy && (
