@@ -209,6 +209,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: { type: 'route', route: '/accounts' },
   },
   {
+    id: 'net-worth',
+    title: 'Net worth',
+    keywords: ['net', 'worth', 'assets', 'liabilities'],
+    section: 'Accounts & categories',
+    action: { type: 'route', route: '/networth' },
+  },
+  {
     id: 'categories',
     title: 'Categories',
     keywords: ['categories', 'custom category', 'hide category', 'show category', 'add category'],

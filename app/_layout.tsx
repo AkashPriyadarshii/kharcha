@@ -67,6 +67,7 @@ function RootLayoutNav() {
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="accounts" options={{ headerShown: false }} />
+            <Stack.Screen name="networth" options={{ headerShown: false }} />
             <Stack.Screen name="account-add" options={{ headerShown: false }} />
             <Stack.Screen name="account/[key]" options={{ headerShown: false }} />
             <Stack.Screen name="calendar" options={{ headerShown: false }} />
