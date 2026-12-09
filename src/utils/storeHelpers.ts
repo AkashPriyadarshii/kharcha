@@ -7,7 +7,14 @@ import {
   type CategoryEntry,
 } from './categoryRegistry.ts';
 import type { TrackedBill } from './billSchedule.ts';
-import type { AccountRow, AccountType, BudgetRow, Challenge, Goal } from '../store/useKharchaStore';
+import type {
+  AccountRow,
+  AccountType,
+  BudgetRow,
+  Challenge,
+  ConsciencePrefs,
+  Goal,
+} from '../store/useKharchaStore';
 import { accountKeyFor, parseAccountKey } from './accountKey.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -47,6 +54,115 @@ export function sanitizeHomeBannerDismissedForPeriod(raw: unknown): string | nul
   return raw.trim().slice(0, 40);
 }
 
+/**
+ * Conscience-prefs defaults: burst (detectSpendingBurst) and late-night
+ * (detectLateNightSpend) ship ON (first-slice conscience), while
+ * weekly-spike (detectWeeklySpike) is OFF — it ships LAST, behind an
+ * explicit opt-in. See ConsciencePrefs in the store.
+ */
+export const DEFAULT_CONSCIENCE_PREFS: ConsciencePrefs = {
+  burst: true,
+  lateNight: true,
+  weeklySpike: false,
+};
+
+/**
+ * Boundary sanitizer for persisted settings and backup payloads. Tolerant
+ * field-by-field: a non-object (or array) shape yields the defaults
+ * wholesale, and inside an object each field keeps its value only when it
+ * is a real boolean — otherwise that field alone falls back to its
+ * default, so one bad stored key never nukes the surviving prefs. Always
+ * returns a fresh object with exactly the three known fields.
+ */
+export function sanitizeConsciencePrefs(raw: unknown): ConsciencePrefs {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CONSCIENCE_PREFS };
+  }
+  const p = raw as Record<string, unknown>;
+  return {
+    burst: typeof p.burst === 'boolean' ? p.burst : DEFAULT_CONSCIENCE_PREFS.burst,
+    lateNight: typeof p.lateNight === 'boolean' ? p.lateNight : DEFAULT_CONSCIENCE_PREFS.lateNight,
+    weeklySpike:
+      typeof p.weeklySpike === 'boolean' ? p.weeklySpike : DEFAULT_CONSCIENCE_PREFS.weeklySpike,
+  };
+}
+
+function isDefaultConsciencePrefs(prefs: ConsciencePrefs): boolean {
+  return (
+    prefs.burst === DEFAULT_CONSCIENCE_PREFS.burst &&
+    prefs.lateNight === DEFAULT_CONSCIENCE_PREFS.lateNight &&
+    prefs.weeklySpike === DEFAULT_CONSCIENCE_PREFS.weeklySpike
+  );
+}
+
+const INSIGHT_DISMISSAL_KEY_MAX_LENGTH = 120;
+const INSIGHT_DISMISSALS_MAX_ENTRIES = 200;
+const INSIGHT_DISMISSAL_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+/**
+ * Boundary sanitizer for insight dismissals (key -> dismissedAtMs).
+ * Loosely validated: non-object/array shapes yield {}; a key survives when
+ * it is 1..120 chars with no control characters (kept verbatim, never
+ * trimmed — the exact string is what consumers look up), and a value
+ * survives only when it is a safe integer >= 0. Capped at 200 entries,
+ * newest (largest dismissedAtMs) kept; ties at the cap keep the
+ * lexicographically smallest keys first, so pruning is deterministic.
+ */
+export function sanitizeInsightDismissals(raw: unknown): Record<string, number> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const valid: [string, number][] = [];
+  for (const [key, value] of Object.entries(raw as Record<string, unknown>)) {
+    if (key.length < 1 || key.length > INSIGHT_DISMISSAL_KEY_MAX_LENGTH) continue;
+    if (INSIGHT_DISMISSAL_CONTROL_CHARS.test(key)) continue;
+    if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) continue;
+    valid.push([key, value]);
+  }
+  valid.sort(
+    (a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0),
+  );
+  const out: Record<string, number> = {};
+  for (const [key, value] of valid.slice(0, INSIGHT_DISMISSALS_MAX_ENTRIES)) {
+    out[key] = value;
+  }
+  return out;
+}
+
+/**
+ * Severity-versioned dismissal key: `${kind}:${id}:${severity}`. Callers
+ * pass a severity BUCKET (e.g. a spike's pctOver bucket or a card's
+ * utilization bucket), never a raw float: dismissing today's warning at
+ * one severity must not hide tomorrow's bigger alert, so a higher
+ * severity bucket produces a different key and the alert reappears.
+ * Severity is clamped to an integer >= 0 (floats truncate; non-finite
+ * becomes 0). kind/id are used verbatim when strings, else ''. A result
+ * over 120 chars is dropped by sanitizeInsightDismissals at the persist
+ * boundary, so callers pass compact ids (category, billId, card key,
+ * txId or merchant).
+ */
+export function insightDismissalKey(kind: string, id: string, severity: number): string {
+  const cleanKind = typeof kind === 'string' ? kind : '';
+  const cleanId = typeof id === 'string' ? id : '';
+  const cleanSeverity = Number.isFinite(severity) ? Math.max(0, Math.trunc(severity)) : 0;
+  return `${cleanKind}:${cleanId}:${cleanSeverity}`;
+}
+
+/**
+ * Pure lookup for consumers/tests: true only when `key` is present in
+ * `dismissals` with a valid dismissedAtMs (safe integer >= 0). Build the
+ * lookup key with insightDismissalKey so the severity bucket matches the
+ * one stamped at dismissal time.
+ */
+export function isInsightDismissed(
+  dismissals: Record<string, number> | null | undefined,
+  key: string,
+): boolean {
+  if (!dismissals || typeof dismissals !== 'object' || Array.isArray(dismissals)) return false;
+  if (typeof key !== 'string' || !key) return false;
+  if (!Object.prototype.hasOwnProperty.call(dismissals, key)) return false;
+  const value = (dismissals as Record<string, unknown>)[key];
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+}
+
 export interface BackupSettingsSnapshot {
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
@@ -64,6 +180,8 @@ export interface BackupSettingsSnapshot {
   challenges?: Challenge[];
   budgets?: BudgetRow[];
   accounts?: AccountRow[];
+  consciencePrefs?: ConsciencePrefs;
+  insightDismissals?: Record<string, number>;
 }
 
 /**
@@ -450,6 +568,8 @@ export function buildBackupPayload(
   const cleanChallenges = sanitizeChallenges(snapshot.challenges);
   const cleanBudgets = sanitizeBudgets(snapshot.budgets);
   const cleanAccounts = sanitizeAccounts(snapshot.accounts);
+  const cleanConsciencePrefs = sanitizeConsciencePrefs(snapshot.consciencePrefs);
+  const cleanInsightDismissals = sanitizeInsightDismissals(snapshot.insightDismissals);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -469,6 +589,15 @@ export function buildBackupPayload(
     ...(cleanChallenges.length ? { challenges: cleanChallenges } : {}),
     ...(cleanBudgets.length ? { budgets: cleanBudgets } : {}),
     ...(cleanAccounts.length ? { accounts: cleanAccounts } : {}),
+    // Prefs ride along only when they differ from the defaults (the
+    // lockTimeoutMs pattern): a defaults backup must not stomp another
+    // device's explicit toggles on restore — and omitting them keeps
+    // older backups byte-stable.
+    ...(isDefaultConsciencePrefs(cleanConsciencePrefs)
+      ? {}
+      : { consciencePrefs: cleanConsciencePrefs }),
+    // Dismissals ride along only when non-empty (the goals pattern).
+    ...(Object.keys(cleanInsightDismissals).length ? { insightDismissals: cleanInsightDismissals } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -552,6 +681,8 @@ export function extractBackupSettingsPatch(
     challenges?: unknown;
     budgets?: unknown;
     accounts?: unknown;
+    consciencePrefs?: unknown;
+    insightDismissals?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -632,6 +763,29 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.accounts)) {
     const cleanAccounts = sanitizeAccounts(parsed.accounts);
     if (cleanAccounts.length > 0) patch.accounts = cleanAccounts;
+  }
+  // Conscience prefs surface only when the backup carries a prefs object,
+  // so older backups (no such field) leave this device's toggles untouched.
+  // A present object sanitises field-by-field against the DEFAULTS (not
+  // current), matching sanitizeConsciencePrefs on the persisted-settings
+  // read path.
+  if (
+    parsed.consciencePrefs &&
+    typeof parsed.consciencePrefs === 'object' &&
+    !Array.isArray(parsed.consciencePrefs)
+  ) {
+    patch.consciencePrefs = sanitizeConsciencePrefs(parsed.consciencePrefs);
+  }
+  // Insight dismissals surface only when a non-empty sanitized result
+  // survives, so older backups (no such field) leave this device's
+  // dismissals untouched (mirror goals).
+  if (
+    parsed.insightDismissals &&
+    typeof parsed.insightDismissals === 'object' &&
+    !Array.isArray(parsed.insightDismissals)
+  ) {
+    const cleanDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
+    if (Object.keys(cleanDismissals).length > 0) patch.insightDismissals = cleanDismissals;
   }
   return patch;
 }

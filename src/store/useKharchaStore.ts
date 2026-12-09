@@ -11,6 +11,7 @@ import { resolveThemeMode, type ResolvedThemeMode, type ThemeMode } from '../the
 import { disableBiometricLock } from '../utils/biometric';
 import { createSubmissionDeduper } from '../utils/dedupe';
 import {
+  DEFAULT_CONSCIENCE_PREFS,
   applyBudgetWriteThrough,
   buildBackupPayload,
   computeSmsDrainSinceMs,
@@ -18,7 +19,9 @@ import {
   extractBackupSettingsPatch,
   nextFallbackIdBase,
   sanitizeBudgets,
+  sanitizeConsciencePrefs,
   sanitizeHomeBannerDismissedForPeriod,
+  sanitizeInsightDismissals,
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
   sanitizeThemeMode,
@@ -136,6 +139,22 @@ export interface AccountRow {
 }
 
 /**
+ * Per-detector conscience toggles (Batch 6, G4), gating the detectors in
+ * conscience.ts: burst -> detectSpendingBurst, lateNight ->
+ * detectLateNightSpend, weeklySpike -> detectWeeklySpike. Defaults (see
+ * DEFAULT_CONSCIENCE_PREFS in storeHelpers): burst/lateNight ON (the
+ * first-slice detectors), weeklySpike OFF — it ships LAST, behind this
+ * explicit opt-in, so no device gets weekly nagging it never asked for.
+ * Sanitised field-by-field on every read boundary (sanitizeConsciencePrefs):
+ * a malformed stored shape falls back per-field, never wholesale.
+ */
+export interface ConsciencePrefs {
+  burst: boolean;
+  lateNight: boolean;
+  weeklySpike: boolean;
+}
+
+/**
  * Session-only undo payload for the most recent account merge (Batch 5,
  * F4). Single-level: a new merge replaces this payload wholesale, and an
  * app kill loses it (accepted lite — later UI copy must not promise
@@ -228,6 +247,12 @@ interface PersistedSettings {
   accounts?: AccountRow[];
   // Optional on read: settings written before the banner field existed lack this.
   homeBannerDismissedForPeriod?: string;
+  // Optional on read: settings written before conscience prefs existed lack
+  // this and hydrate to the defaults untouched.
+  consciencePrefs?: ConsciencePrefs;
+  // Optional on read: settings written before insight dismissals existed
+  // lack this and hydrate to {} untouched.
+  insightDismissals?: Record<string, number>;
 }
 
 /** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
@@ -367,6 +392,10 @@ function persistSettings(
     budgets: state.budgets,
     accounts: state.accounts,
     homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
+    // Persisted payload always carries both fields (like goals/accounts);
+    // the !=defaults / non-empty trimming applies only to backup payloads.
+    consciencePrefs: state.consciencePrefs,
+    insightDismissals: state.insightDismissals,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -448,6 +477,9 @@ interface KharchaState {
   budgets: BudgetRow[];
   accounts: AccountRow[];
   homeBannerDismissedForPeriod: string;
+  consciencePrefs: ConsciencePrefs;
+  /** Severity-versioned dismissal keys -> dismissedAtMs (see insightDismissalKey). */
+  insightDismissals: Record<string, number>;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -467,6 +499,8 @@ interface KharchaState {
   setProfileName: (name: string) => void;
   dismissHomeBanner: (periodKey: string) => void;
   setLockTimeoutMs: (ms: number) => void;
+  setConsciencePref: (key: keyof ConsciencePrefs, value: boolean) => void;
+  dismissInsight: (key: string) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
   addCustomCategory: (name: string) => string | null;
@@ -583,6 +617,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   budgets: [],
   accounts: [],
   homeBannerDismissedForPeriod: '',
+  // Fresh copies, never the shared DEFAULT_CONSCIENCE_PREFS reference.
+  consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
+  insightDismissals: {},
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -649,6 +686,30 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   setLockTimeoutMs: (ms) => {
     markSettingDirty('lockTimeoutMs', get().settingsHydrated);
     set({ lockTimeoutMs: sanitizeLockTimeoutMs(ms) ?? 0 });
+    persistSettings(get());
+  },
+  setConsciencePref: (key, value) => {
+    if (key !== 'burst' && key !== 'lateNight' && key !== 'weeklySpike') return;
+    if (typeof value !== 'boolean') return;
+    if (get().consciencePrefs[key] === value) return;
+    markSettingDirty('consciencePrefs', get().settingsHydrated);
+    set({
+      consciencePrefs: sanitizeConsciencePrefs({ ...get().consciencePrefs, [key]: value }),
+    });
+    persistSettings(get());
+  },
+  // Stamps `key` (build it with insightDismissalKey in storeHelpers so the
+  // severity bucket is part of the key) at Date.now(), re-sanitised through
+  // the boundary sanitizer so the 200-entry newest-kept cap always holds.
+  // Invalid keys are a no-op (nothing marked, nothing persisted). There is
+  // deliberately no clearInsightDismissals action in this slice: the
+  // settings-reset path is wipeAllData, which resets the map to {}.
+  dismissInsight: (key) => {
+    if (typeof key !== 'string') return;
+    const clean = sanitizeInsightDismissals({ ...get().insightDismissals, [key]: Date.now() });
+    if (!Object.prototype.hasOwnProperty.call(clean, key)) return;
+    markSettingDirty('insightDismissals', get().settingsHydrated);
+    set({ insightDismissals: clean });
     persistSettings(get());
   },
   setMonthlyLimit: (paise) => {
@@ -1409,6 +1470,28 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         if (!dirtySettingKeys.has('accounts') && Array.isArray(parsed.accounts)) {
           patch.accounts = sanitizeAccounts(parsed.accounts);
         }
+        // Optional-tolerant: settings written before conscience prefs
+        // existed lack this key and hydrate to the defaults untouched. A
+        // present object sanitises field-by-field (one bad key never
+        // nukes the surviving prefs).
+        if (
+          !dirtySettingKeys.has('consciencePrefs') &&
+          parsed.consciencePrefs &&
+          typeof parsed.consciencePrefs === 'object' &&
+          !Array.isArray(parsed.consciencePrefs)
+        ) {
+          patch.consciencePrefs = sanitizeConsciencePrefs(parsed.consciencePrefs);
+        }
+        // Optional-tolerant: settings written before insight dismissals
+        // existed lack this key and hydrate to {} untouched.
+        if (
+          !dirtySettingKeys.has('insightDismissals') &&
+          parsed.insightDismissals &&
+          typeof parsed.insightDismissals === 'object' &&
+          !Array.isArray(parsed.insightDismissals)
+        ) {
+          patch.insightDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
@@ -1719,6 +1802,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         challenges: s.challenges,
         budgets: s.budgets,
         accounts: s.accounts,
+        consciencePrefs: s.consciencePrefs,
+        insightDismissals: s.insightDismissals,
         transactions: s.transactions,
       })
     );
@@ -1751,6 +1836,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       challenges?: unknown;
       budgets?: unknown;
       accounts?: unknown;
+      consciencePrefs?: unknown;
+      insightDismissals?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -1780,6 +1867,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       challenges: s.challenges,
       budgets: s.budgets,
       accounts: s.accounts,
+      consciencePrefs: s.consciencePrefs,
+      insightDismissals: s.insightDismissals,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1864,6 +1953,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       budgets: [],
       accounts: [],
       homeBannerDismissedForPeriod: '',
+      consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
+      insightDismissals: {},
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},

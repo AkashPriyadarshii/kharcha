@@ -14,6 +14,10 @@ import {
   nextFallbackIdBase,
   sanitizeAccounts,
   backfillAccountsFromHints,
+  sanitizeConsciencePrefs,
+  sanitizeInsightDismissals,
+  insightDismissalKey,
+  isInsightDismissed,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -893,4 +897,289 @@ test('nextFallbackIdBase: allocates monotonically above maxExistingId and nowMs'
   assert.equal(nextFallbackIdBase([], nowMs), nowMs);
   assert.equal(nextFallbackIdBase([{ id: 10 }, { id: 500 }], nowMs), nowMs);
   assert.equal(nextFallbackIdBase([{ id: nowMs }, { id: nowMs + 5 }], nowMs), nowMs + 6);
+});
+
+// Defaults per Batch 6 plan: burst + late-night on (first-slice conscience
+// detectors), weekly-spike OFF — it ships last, behind an explicit opt-in.
+const CONSCIENCE_DEFAULTS = { burst: true, lateNight: true, weeklySpike: false };
+
+test('sanitizeConsciencePrefs: non-object shapes fall back wholesale to defaults', () => {
+  for (const bad of [undefined, null, 42, 'prefs', true, [], ['burst']]) {
+    assert.deepEqual(sanitizeConsciencePrefs(bad), CONSCIENCE_DEFAULTS);
+  }
+  // Each call returns a fresh object; mutating one result corrupts nothing.
+  const first = sanitizeConsciencePrefs(undefined);
+  first.burst = false;
+  first.weeklySpike = true;
+  assert.deepEqual(sanitizeConsciencePrefs(undefined), CONSCIENCE_DEFAULTS);
+});
+
+test('sanitizeConsciencePrefs: per-field boolean-or-default; one bad key never nukes good fields', () => {
+  assert.deepEqual(sanitizeConsciencePrefs({ burst: false }), {
+    burst: false,
+    lateNight: true,
+    weeklySpike: false,
+  });
+  assert.deepEqual(sanitizeConsciencePrefs({ weeklySpike: true }), {
+    burst: true,
+    lateNight: true,
+    weeklySpike: true,
+  });
+  assert.deepEqual(
+    sanitizeConsciencePrefs({ burst: 'yes', lateNight: false, weeklySpike: 1, extra: true }),
+    { burst: true, lateNight: false, weeklySpike: false },
+  );
+  assert.deepEqual(
+    sanitizeConsciencePrefs({ burst: null, lateNight: undefined, weeklySpike: {} }),
+    CONSCIENCE_DEFAULTS,
+  );
+});
+
+test('sanitizeInsightDismissals: keeps valid keys/values, drops the rest entry-by-entry', () => {
+  assert.deepEqual(sanitizeInsightDismissals(null), {});
+  assert.deepEqual(sanitizeInsightDismissals(undefined), {});
+  assert.deepEqual(sanitizeInsightDismissals('dismissals'), {});
+  assert.deepEqual(sanitizeInsightDismissals([]), {});
+  assert.deepEqual(sanitizeInsightDismissals(42), {});
+
+  const atMaxKey = 'k'.repeat(120);
+  assert.deepEqual(
+    sanitizeInsightDismissals({
+      'spike:Food:50': 1_700_000_000_000,
+      'bills-due:bill-1:0': 0, // zero is a valid dismissedAtMs boundary
+      'a b:1': 5, // spaces are loose-ok; only control chars are rejected
+      [atMaxKey]: 7,
+      '': 100,
+      ['k'.repeat(121)]: 100,
+      'bad\nkey:1': 100,
+      'bad\tkey:1': 100,
+      'bad\x7fkey:1': 100,
+      'neg:1': -1,
+      'nan:1': Number.NaN,
+      'inf:1': Number.POSITIVE_INFINITY,
+      'float:1': 1.5,
+      'str:1': '100',
+      'null:1': null,
+      'unsafe:1': Number.MAX_SAFE_INTEGER + 1,
+    }),
+    {
+      'spike:Food:50': 1_700_000_000_000,
+      'bills-due:bill-1:0': 0,
+      'a b:1': 5,
+      [atMaxKey]: 7,
+    },
+  );
+});
+
+test('sanitizeInsightDismissals: caps at 200 entries, newest kept (ties: key ascending kept first)', () => {
+  const many = {};
+  for (let i = 0; i <= 204; i += 1) many[`k${i}`] = i * 1000;
+  const capped = sanitizeInsightDismissals(many);
+  assert.equal(Object.keys(capped).length, 200);
+  assert.equal(capped.k0, undefined);
+  assert.equal(capped.k4, undefined);
+  assert.equal(capped.k5, 5000);
+  assert.equal(capped.k204, 204_000);
+
+  const tied = {};
+  for (let i = 0; i <= 200; i += 1) tied[`k${String(i).padStart(3, '0')}`] = 100;
+  const tiedOut = sanitizeInsightDismissals(tied);
+  assert.equal(Object.keys(tiedOut).length, 200);
+  assert.equal(tiedOut.k000, 100);
+  assert.equal(tiedOut.k199, 100);
+  assert.equal(tiedOut.k200, undefined);
+});
+
+test('insightDismissalKey: `${kind}:${id}:${severity}` with severity clamped int>=0', () => {
+  assert.equal(insightDismissalKey('spike', 'Food', 50), 'spike:Food:50');
+  assert.equal(insightDismissalKey('bills-due', 'bill-1', 0), 'bills-due:bill-1:0');
+  assert.equal(insightDismissalKey('card-use', 'hdfc|1234', 85), 'card-use:hdfc|1234:85');
+  assert.equal(insightDismissalKey('large-tx', 'merchant', 3), 'large-tx:merchant:3');
+  assert.equal(insightDismissalKey('weekly-spike', 'week', 120), 'weekly-spike:week:120');
+  // Clamping: negatives floor at 0, floats truncate, non-finite becomes 0.
+  assert.equal(insightDismissalKey('spike', 'Food', -5), 'spike:Food:0');
+  assert.equal(insightDismissalKey('spike', 'Food', 49.9), 'spike:Food:49');
+  assert.equal(insightDismissalKey('spike', 'Food', Number.NaN), 'spike:Food:0');
+  assert.equal(insightDismissalKey('spike', 'Food', Number.POSITIVE_INFINITY), 'spike:Food:0');
+});
+
+test('insightDismissalKey: higher severity is a different key — dismissing a warning never hides the later alert', () => {
+  const warned = insightDismissalKey('spike', 'Food', 50);
+  assert.notEqual(warned, insightDismissalKey('spike', 'Food', 80));
+  assert.notEqual(warned, insightDismissalKey('card-use', 'Food', 50));
+  assert.notEqual(warned, insightDismissalKey('spike', 'Travel', 50));
+
+  const dismissals = { [warned]: 1_700_000_000_000 };
+  assert.equal(isInsightDismissed(dismissals, warned), true);
+  assert.equal(isInsightDismissed(dismissals, insightDismissalKey('spike', 'Food', 80)), false);
+});
+
+test('isInsightDismissed: true only for a present, valid entry; tolerant of bad inputs', () => {
+  assert.equal(isInsightDismissed({ 'spike:Food:50': 100 }, 'spike:Food:50'), true);
+  assert.equal(isInsightDismissed({ 'spike:Food:50': 0 }, 'spike:Food:50'), true);
+  assert.equal(isInsightDismissed({}, 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed({ 'spike:Food:50': -1 }, 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed({ 'spike:Food:50': '100' }, 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed(null, 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed(undefined, 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed('nope', 'spike:Food:50'), false);
+  assert.equal(isInsightDismissed({ 'spike:Food:50': 100 }, ''), false);
+  assert.equal(isInsightDismissed({ 'spike:Food:50': 100 }, 42), false);
+});
+
+test('buildBackupPayload: consciencePrefs included only when sanitized prefs differ from defaults', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('consciencePrefs' in buildBackupPayload(base), false);
+  assert.equal(
+    'consciencePrefs' in buildBackupPayload({ ...base, consciencePrefs: { ...CONSCIENCE_DEFAULTS } }),
+    false,
+  );
+  // Bad fields sanitise back TO defaults, so this also stays omitted.
+  assert.equal(
+    'consciencePrefs' in buildBackupPayload({ ...base, consciencePrefs: { burst: 'yes' } }),
+    false,
+  );
+  assert.deepEqual(
+    buildBackupPayload({ ...base, consciencePrefs: { burst: false } }).consciencePrefs,
+    { burst: false, lateNight: true, weeklySpike: false },
+  );
+  assert.deepEqual(
+    buildBackupPayload({
+      ...base,
+      consciencePrefs: { burst: false, lateNight: 'x', weeklySpike: true, extra: 1 },
+    }).consciencePrefs,
+    { burst: false, lateNight: true, weeklySpike: true },
+  );
+});
+
+test('buildBackupPayload: insightDismissals included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('insightDismissals' in buildBackupPayload(base), false);
+  assert.equal('insightDismissals' in buildBackupPayload({ ...base, insightDismissals: {} }), false);
+  assert.equal(
+    'insightDismissals' in
+      buildBackupPayload({ ...base, insightDismissals: { 'bad\nkey:1': 100, 'neg:1': -1 } }),
+    false,
+  );
+  assert.deepEqual(
+    buildBackupPayload({
+      ...base,
+      insightDismissals: { 'spike:Food:50': 123, 'bad\nkey:1': 100, 'float:1': 1.5 },
+    }).insightDismissals,
+    { 'spike:Food:50': 123 },
+  );
+});
+
+test('extractBackupSettingsPatch: consciencePrefs surface only when a prefs object is present', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    consciencePrefs: { burst: false, lateNight: false, weeklySpike: true },
+  };
+  // Absent or non-object backups (every older backup) leave this device alone.
+  assert.equal(extractBackupSettingsPatch({}, current).consciencePrefs, undefined);
+  assert.equal(extractBackupSettingsPatch({ consciencePrefs: 'nope' }, current).consciencePrefs, undefined);
+  assert.equal(extractBackupSettingsPatch({ consciencePrefs: 42 }, current).consciencePrefs, undefined);
+  assert.equal(extractBackupSettingsPatch({ consciencePrefs: null }, current).consciencePrefs, undefined);
+  assert.equal(extractBackupSettingsPatch({ consciencePrefs: [] }, current).consciencePrefs, undefined);
+  // A present object sanitises field-by-field against DEFAULTS, not current.
+  assert.deepEqual(
+    extractBackupSettingsPatch({ consciencePrefs: { weeklySpike: false } }, current).consciencePrefs,
+    { burst: true, lateNight: true, weeklySpike: false },
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ consciencePrefs: { burst: false, lateNight: 1 } }, current).consciencePrefs,
+    { burst: false, lateNight: true, weeklySpike: false },
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ consciencePrefs: {} }, current).consciencePrefs,
+    CONSCIENCE_DEFAULTS,
+  );
+});
+
+test('extractBackupSettingsPatch: insightDismissals surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    insightDismissals: { 'old:1': 1 },
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).insightDismissals, undefined);
+  assert.equal(extractBackupSettingsPatch({ insightDismissals: 'nope' }, current).insightDismissals, undefined);
+  assert.equal(extractBackupSettingsPatch({ insightDismissals: [] }, current).insightDismissals, undefined);
+  assert.equal(extractBackupSettingsPatch({ insightDismissals: {} }, current).insightDismissals, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ insightDismissals: { 'bad\nkey:1': 100, 'neg:1': -1 } }, current)
+      .insightDismissals,
+    undefined,
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch(
+      { insightDismissals: { 'spike:Food:50': 123, 'float:1': 1.5, 'card:hdfc|1234:85': 0 } },
+      current,
+    ).insightDismissals,
+    { 'spike:Food:50': 123, 'card:hdfc|1234:85': 0 },
+  );
+});
+
+test('backup round-trip: non-default prefs + dismissals survive payload -> patch; defaults leave current untouched', () => {
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    consciencePrefs: { burst: false, lateNight: true, weeklySpike: true },
+    insightDismissals: { 'spike:Food:50': 1_700_000_000_000, 'card-use:hdfc|1234:85': 42 },
+    transactions: [],
+  });
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    consciencePrefs: { burst: true, lateNight: false, weeklySpike: false },
+    insightDismissals: { 'old:1': 1 },
+  };
+  const restored = extractBackupSettingsPatch(payload, current);
+  assert.deepEqual(restored.consciencePrefs, { burst: false, lateNight: true, weeklySpike: true });
+  assert.deepEqual(restored.insightDismissals, {
+    'spike:Food:50': 1_700_000_000_000,
+    'card-use:hdfc|1234:85': 42,
+  });
+
+  // A defaults payload carries neither field, so restore preserves current prefs.
+  const defaultsPayload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    consciencePrefs: { ...CONSCIENCE_DEFAULTS },
+    insightDismissals: {},
+    transactions: [],
+  });
+  const preserved = extractBackupSettingsPatch(defaultsPayload, current);
+  assert.equal(preserved.consciencePrefs, undefined);
+  assert.equal(preserved.insightDismissals, undefined);
 });
