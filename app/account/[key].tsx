@@ -12,6 +12,11 @@ import {
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { accountKeyFor, parseAccountKey } from '../../src/utils/accountKey';
+import {
+  cardAvailablePaise,
+  computeCardPaidSinceStatement,
+  type CardBillTxLike,
+} from '../../src/utils/cardBill';
 import { formatPaise, parseRupeesToPaise } from '../../src/utils/money';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
@@ -128,6 +133,56 @@ function isTransfer(tx: { category: string; paymentMethod: string | null }): boo
   return tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER';
 }
 
+/**
+ * Statement-cycle dates (lite): startMs is the most recent clamped
+ * statement day at-or-before today (local midnight) — if today's date
+ * is on/after this month's clamped day the cycle opened this month,
+ * else last month. statementDay is stored 1..28; clamp to the month's
+ * length anyway so short months never overflow into the next month.
+ * nextMs is the first clamped statement day strictly after today,
+ * shown only as an approximate due-by hint — true statement-cycle due
+ * dating is full-scope work, not this lite pass.
+ */
+function statementCycleDates(
+  statementDay: number | null,
+  nowMs: number,
+): { startMs: number; nextMs: number } | null {
+  if (
+    statementDay == null ||
+    !Number.isSafeInteger(statementDay) ||
+    statementDay < 1 ||
+    statementDay > 28
+  ) {
+    return null;
+  }
+  const clampedDay = (year: number, month: number) =>
+    Math.min(statementDay, new Date(year, month + 1, 0).getDate());
+  const today = new Date(nowMs);
+  const year = today.getFullYear();
+  const month = today.getMonth();
+  const thisMonthDay = clampedDay(year, month);
+  if (today.getDate() >= thisMonthDay) {
+    const nextMonth = new Date(year, month + 1, 1);
+    return {
+      startMs: new Date(year, month, thisMonthDay).getTime(),
+      nextMs: new Date(
+        nextMonth.getFullYear(),
+        nextMonth.getMonth(),
+        clampedDay(nextMonth.getFullYear(), nextMonth.getMonth()),
+      ).getTime(),
+    };
+  }
+  const prevMonth = new Date(year, month - 1, 1);
+  return {
+    startMs: new Date(
+      prevMonth.getFullYear(),
+      prevMonth.getMonth(),
+      clampedDay(prevMonth.getFullYear(), prevMonth.getMonth()),
+    ).getTime(),
+    nextMs: new Date(year, month, thisMonthDay).getTime(),
+  };
+}
+
 export default function AccountDetailScreen() {
   const params = useLocalSearchParams<{ key?: string | string[] }>();
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -186,6 +241,55 @@ export default function AccountDetailScreen() {
     [transactions, nowMs],
   );
   const balancePaise = canonicalKey ? derivedBalances.get(canonicalKey) : undefined;
+
+  // Card bill (rows typed 'card' only): paid-since-statement = credits
+  // ON the card key in (cycle start, now]; owed-now lite = derived
+  // balance magnitude (transfers are skipped in the derived walk, so
+  // cardAvailablePaise subtracts paid-since from this lite owed figure
+  // itself). paid null (invalid window/overflow) omits the paid and
+  // available rows; the derived-only owed/limit lines still render.
+  const cardBill = useMemo(() => {
+    if (selectedType !== 'card' || !canonicalKey) return null;
+    const owedPaise = balancePaise == null ? null : Math.max(0, -balancePaise);
+    const cycle = statementCycleDates(storedStatementDay, nowMs);
+    if (!cycle) return { cycle: null, owedPaise, paid: null, availablePaise: null };
+    const accountKeyOfFn = (
+      tx: CardBillTxLike & { bankName?: string | null; accountMask?: string | null },
+    ) => accountKeyFor({ bank: tx.bankName, mask: tx.accountMask });
+    // Store rows carry a numeric id while the oracle's TxLike id is a
+    // string, so pass id-free likes; bank/mask ride along for the key fn.
+    const cardBillTxs = transactions.map((tx) => ({
+      amountPaise: tx.amountPaise,
+      isIncome: tx.isIncome,
+      category: tx.category,
+      paymentMethod: tx.paymentMethod,
+      merchant: tx.merchant,
+      note: tx.note,
+      timestampMs: tx.timestampMs,
+      isDeleted: tx.isDeleted,
+      bankName: tx.bankName,
+      accountMask: tx.accountMask,
+    }));
+    const paid = computeCardPaidSinceStatement(cardBillTxs, accountKeyOfFn, {
+      statementStartMs: cycle.startMs,
+      nowMs,
+      cardAccountKey: canonicalKey,
+    });
+    const availablePaise = cardAvailablePaise(
+      storedCreditLimitPaise,
+      owedPaise,
+      paid?.paidPaise ?? null,
+    );
+    return { cycle, owedPaise, paid, availablePaise };
+  }, [
+    selectedType,
+    canonicalKey,
+    balancePaise,
+    storedStatementDay,
+    storedCreditLimitPaise,
+    transactions,
+    nowMs,
+  ]);
 
   // Latest stated-balance snapshot for this key, mirroring the accounts
   // list: the newest live row carrying a balancePaise for the key.
@@ -258,6 +362,27 @@ export default function AccountDetailScreen() {
     if (isTransfer(tx)) return formatPaise(tx.amountPaise);
     return tx.isIncome ? formatPaise(tx.amountPaise, true) : formatPaise(-tx.amountPaise);
   };
+
+  const cardCycle = cardBill?.cycle ?? null;
+  const cardPaid = cardBill?.paid ?? null;
+  const cardOwedPaise = cardBill?.owedPaise ?? null;
+  const cardAvailableValue = cardBill?.availablePaise ?? null;
+
+  const billRow = (
+    rowLabel: string,
+    value: string,
+    valueColor: string,
+    a11yLabel: string,
+    sub?: string,
+  ) => (
+    <View accessible accessibilityLabel={a11yLabel} style={styles.billRow}>
+      <View style={styles.flex}>
+        <Text style={[Type.rowTitle, { color: theme.ink }]}>{rowLabel}</Text>
+        {sub ? <Text style={[Type.rowSub, { color: theme.ink3 }]}>{sub}</Text> : null}
+      </View>
+      <Text style={[Type.amount, { color: valueColor }]}>{value}</Text>
+    </View>
+  );
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
@@ -442,6 +567,92 @@ export default function AccountDetailScreen() {
             </View>
           ) : null}
 
+          {row?.type === 'card' && cardBill ? (
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+                Card bill
+              </Text>
+              <View
+                style={[
+                  styles.cardSection,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                {!cardCycle ? (
+                  <Text style={[Type.body, { color: theme.ink2 }]}>
+                    Set statement day above to see paid since your last statement.
+                  </Text>
+                ) : cardPaid ? (
+                  billRow(
+                    `Paid since ${HISTORY_DATE_FMT.format(new Date(cardCycle.startMs))}`,
+                    money(cardPaid.paidPaise),
+                    theme.ink,
+                    `Paid since ${HISTORY_DATE_FMT.format(new Date(cardCycle.startMs))}${
+                      stealth ? ', amount hidden' : `, ${formatPaise(cardPaid.paidPaise)}`
+                    }`,
+                    `${cardPaid.paymentCount} payment${cardPaid.paymentCount === 1 ? '' : 's'}${
+                      cardPaid.excludedRefundCount > 0 ? ' · excludes refund-worded credits' : ''
+                    }`,
+                  )
+                ) : null}
+
+                {billRow(
+                  'Owed now',
+                  cardOwedPaise == null ? '—' : money(cardOwedPaise),
+                  theme.ink,
+                  cardOwedPaise == null
+                    ? 'Owed now not reported'
+                    : stealth
+                      ? 'Owed now, amount hidden'
+                      : `Owed now ${formatPaise(cardOwedPaise)}`,
+                )}
+
+                {cardCycle
+                  ? billRow(
+                      'Due by (approx.)',
+                      HISTORY_DATE_FMT.format(new Date(cardCycle.nextMs)),
+                      theme.ink,
+                      `Due by approximately ${HISTORY_DATE_FMT.format(new Date(cardCycle.nextMs))}`,
+                    )
+                  : null}
+
+                {cardAvailableValue != null ? (
+                  billRow(
+                    'Available credit',
+                    money(cardAvailableValue),
+                    cardAvailableValue < 0 ? theme.spendOver : theme.ink,
+                    stealth
+                      ? 'Available credit, amount hidden'
+                      : `Available credit ${formatPaise(cardAvailableValue)}${
+                          cardAvailableValue < 0 ? ', over limit' : ''
+                        }`,
+                    cardAvailableValue < 0 ? 'over limit' : undefined,
+                  )
+                ) : storedCreditLimitPaise == null ? (
+                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                    Add credit limit to see available credit
+                  </Text>
+                ) : null}
+
+                {storedCreditLimitPaise != null
+                  ? billRow(
+                      'Credit limit',
+                      money(storedCreditLimitPaise),
+                      theme.ink,
+                      stealth
+                        ? 'Credit limit, amount hidden'
+                        : `Credit limit ${formatPaise(storedCreditLimitPaise)}`,
+                    )
+                  : null}
+
+                <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                  Owed now is estimated from your derived balance.
+                  {cardCycle ? ' Due date is approximated as the next statement day.' : ''}
+                </Text>
+              </View>
+            </View>
+          ) : null}
+
           <View style={styles.section}>
             <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
               History
@@ -588,6 +799,12 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     padding: Space[4],
     gap: Space[4],
+  },
+  billRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Space[3],
   },
   field: { gap: Space[2] },
   input: {
