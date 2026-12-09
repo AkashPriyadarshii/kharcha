@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
+import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
 import { router } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
@@ -10,6 +10,8 @@ import { QuickAddSheet } from '../../src/components/QuickAddSheet';
 import { BudgetLimitModal } from '../../src/components/BudgetLimitModal';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { GroupedList } from '../../src/components/GroupedList';
+import { HomeBudgetsPreview } from '../../src/components/HomeBudgetsPreview';
+import { HomeMoreSheet } from '../../src/components/HomeMoreSheet';
 import { HomeShortcutTiles } from '../../src/components/HomeShortcutTiles';
 import { OnboardingModal } from '../../src/components/OnboardingModal';
 import { PressableScale } from '../../src/components/PressableScale';
@@ -24,6 +26,7 @@ import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { parseAccountKey } from '../../src/utils/accountKey';
 import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
 import { budgetBarColor } from '../../src/utils/colorLerp';
+import { samePointLastMonthDelta } from '../../src/utils/homeDelta';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
 import { computeSafeToSpendLite } from '../../src/utils/safeToSpend';
@@ -96,6 +99,7 @@ export default function PulseScreen() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [showMore, setShowMore] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -225,9 +229,9 @@ export default function PulseScreen() {
     () => transactions.reduce((n, t) => (isUnsortedTx(t) ? n + 1 : n), 0),
     [transactions],
   );
-  const hasBudgetLimit = useMemo(
-    () => Object.values(categoryLimitsPaise).some((v) => typeof v === 'number' && v > 0),
-    [categoryLimitsPaise],
+  const homeDelta = useMemo(
+    () => samePointLastMonthDelta(transactions, nowMs),
+    [transactions, nowMs],
   );
 
   const safeToSpend = useMemo(() => {
@@ -276,9 +280,22 @@ export default function PulseScreen() {
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
 
+  // Same-point delta wording carries the sign in words (more/less), never
+  // colour alone; stealth masks only the figure. Hidden entirely when
+  // last month has no counted rows in the comparable window.
+  const deltaText = homeDelta?.hasLastMonth
+    ? homeDelta.deltaPaise > 0
+      ? `${stealth ? '••••' : formatPaise(homeDelta.deltaPaise)} more than last month`
+      : homeDelta.deltaPaise < 0
+        ? `${stealth ? '••••' : formatPaise(Math.abs(homeDelta.deltaPaise))} less than last month`
+        : 'Same as last month'
+    : null;
+
   const heroAccessibilityLabel = stealth
-    ? 'Monthly budget summary hidden in stealth mode'
-    : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}`;
+    ? deltaText
+      ? `Monthly budget summary hidden in stealth mode, ${deltaText}`
+      : 'Monthly budget summary hidden in stealth mode'
+    : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
 
   const listHeader = useMemo(
     () => (
@@ -363,6 +380,17 @@ export default function PulseScreen() {
               style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
             >
               <UserCircle size={18} color={theme.ink2} />
+            </PressableScale>
+            <PressableScale
+              onPress={() => {
+                Haptics.selectionAsync();
+                setShowMore(true);
+              }}
+              accessibilityLabel="More options"
+              accessibilityRole="button"
+              style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+            >
+              <DotsThreeVertical size={18} color={theme.ink2} />
             </PressableScale>
           </View>
         </View>
@@ -462,6 +490,11 @@ export default function PulseScreen() {
               </Text>
             </Text>
           </View>
+          {deltaText ? (
+            <View style={[styles.deltaPill, { backgroundColor: theme.surface2 }]}>
+              <Text style={[styles.deltaPillText, { color: theme.ink2 }]}>{deltaText}</Text>
+            </View>
+          ) : null}
         </PressableScale>
 
         {safeToSpend ? (
@@ -537,25 +570,7 @@ export default function PulseScreen() {
           onCalendar={() => router.push('/calendar')}
         />
 
-        {!hasBudgetLimit ? (
-          <PressableScale
-            onPress={() => {
-              Haptics.selectionAsync();
-              setSheet({ kind: 'budget' });
-            }}
-            accessibilityRole="button"
-            accessibilityLabel="Create budget"
-            style={[
-              styles.budgetCard,
-              { backgroundColor: theme.surface1, borderColor: theme.hairline },
-            ]}
-          >
-            <Text style={[styles.budgetCardTitle, { color: theme.ink }]}>
-              Set a budget to track your spending
-            </Text>
-            <Text style={[styles.budgetCardAction, { color: theme.accent }]}>Create Budget ›</Text>
-          </PressableScale>
-        ) : null}
+        <HomeBudgetsPreview nowMs={nowMs} />
 
         {wallets.length > 0 ? (
           <>
@@ -623,6 +638,8 @@ export default function PulseScreen() {
       listenerBound,
       stealth,
       heroAccessibilityLabel,
+      deltaText,
+      nowMs,
       remaining,
       monthlyLimitPaise,
       parts.main,
@@ -639,7 +656,6 @@ export default function PulseScreen() {
       wallets,
       reviewCount,
       unsortedCount,
-      hasBudgetLimit,
       homeBannerDismissedForPeriod,
       bannerPeriodKey,
       dismissHomeBanner,
@@ -755,6 +771,7 @@ export default function PulseScreen() {
       {sheet?.kind === 'onboarding' ? (
         <OnboardingModal visible onClose={closeOnboarding} />
       ) : null}
+      <HomeMoreSheet visible={showMore} onClose={() => setShowMore(false)} />
     </SafeAreaView>
   );
 }
@@ -796,9 +813,8 @@ const styles = StyleSheet.create({
   reviewMain: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
   reviewDismiss: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   reviewCopy: { flex: 1, marginRight: 12 },
-  budgetCard: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20, minHeight: 48 },
-  budgetCardTitle: { fontSize: 13, fontFamily: AlloFont.semiBold, flexShrink: 1, marginRight: 12 },
-  budgetCardAction: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
+  deltaPill: { alignSelf: 'flex-start', borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 4, marginTop: 10 },
+  deltaPillText: { fontSize: 11, fontFamily: AlloFont.semiBold, lineHeight: 15 },
   activityHead: { marginTop: 18 },
   reviewTag: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   reviewSub: { fontSize: 12, fontFamily: AlloFont.semiBold, marginTop: 2 },
