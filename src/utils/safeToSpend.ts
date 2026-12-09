@@ -188,9 +188,14 @@ export function computeSafeToSpendBreakdown(
 
   // Cap line mirrors the oracle's limit handling: only a valid
   // safe-integer remaining limit exists (null/invalid = unset, no cap
-  // line). Amount is the limit's contribution, min(base, remaining)
-  // clamped at 0 exactly like the oracle clamps spendable; the note
-  // names whether the limit is the binding constraint.
+  // line). Amount is the ACTUAL remaining, unclamped (including a
+  // negative overspent remaining): the clamped min(base, remaining)
+  // contribution mislabelled a base < 0 state as "₹0 remaining" when
+  // the real remaining was still positive. Note precedence: the
+  // oracle's binding constraint first ('Limiting' when cappedBy is
+  // 'limit'), then an already-overdrawn base (derived negative, or
+  // bills exceeding derived) reads 'Overdrawn before limit', else
+  // 'Not limiting'.
   const limit = isSafePaise(input.monthlyLimitRemainingPaise)
     ? input.monthlyLimitRemainingPaise
     : null;
@@ -198,12 +203,16 @@ export function computeSafeToSpendBreakdown(
     const billsDue =
       isSafePaise(input.billsDuePaise) && input.billsDuePaise >= 0 ? input.billsDuePaise : 0;
     const base = (input.derivedTotalPaise as number) - billsDue;
-    const contribution = Math.min(base, limit);
     lines.push({
       kind: 'cap',
       label: 'Monthly limit remaining',
-      amountPaise: contribution > 0 ? contribution : 0,
-      note: lite.cappedBy === 'limit' ? 'Caps safe to spend' : 'Does not cap safe to spend',
+      amountPaise: positiveZero(limit),
+      note:
+        lite.cappedBy === 'limit'
+          ? 'Limiting'
+          : base < 0
+            ? 'Overdrawn before limit'
+            : 'Not limiting',
     });
   }
 

@@ -2,6 +2,9 @@
 // bucket by account TYPE, so the headline (assets - liabilities) is
 // explainable line-by-line. Money whose type/sign is ambiguous is the
 // unknown bucket — never silently counted as an asset or as debt.
+// One sign case is NOT ambiguous: a negative bank/wallet derived
+// balance is an overdraft, which is debt-like, so it lands in
+// liabilities at abs value (and marks partial) instead of unknown.
 //
 // Sign convention (verified against accountBalance.signedEffectPaise):
 // a derived balance is a stated anchor plus signed effects, income
@@ -68,11 +71,13 @@ export function computeNetWorth(rows: readonly NetWorthRow[]): NetWorthResult | 
           assetsPaise += derived;
           if (!Number.isSafeInteger(assetsPaise)) return null;
         } else if (derived < 0) {
-          // Negative bank/wallet balance: type says asset, balance says
-          // debt. Surface the ambiguity in unknown at abs value + partial
-          // rather than silently netting it against assets or debts.
-          unknownPaise += -derived;
-          if (!Number.isSafeInteger(unknownPaise)) return null;
+          // Negative bank/wallet balance is an overdraft: debt-like, so
+          // count its magnitude as a liability at abs value + partial.
+          // (Previously parked in unknown, which hid real debt from the
+          // headline.) Still partial: an overdrawn asset-type account
+          // is not a cleanly typed liability row.
+          liabilitiesPaise += -derived;
+          if (!Number.isSafeInteger(liabilitiesPaise)) return null;
           partial = true;
         }
         // derived === 0: counted row, contributes 0 to its bucket.

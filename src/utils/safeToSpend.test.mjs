@@ -357,27 +357,28 @@ test('breakdown lines: accounts in input order, bills sorted by dueMs, then cap,
     kind: 'cap',
     label: 'Monthly limit remaining',
     amountPaise: 4000,
-    note: 'Caps safe to spend',
+    note: 'Limiting',
   });
   assert.deepEqual(breakdown.lines[7], { kind: 'total', label: 'Safe to spend', amountPaise: 4000 });
 });
 
-test('breakdown cap line: not binding, equal, negative, absent and invalid limits', () => {
+test('breakdown cap line: amount is the actual remaining (unclamped); not binding, equal, negative, absent and invalid limits', () => {
   const capOf = (input) => computeSafeToSpendBreakdown(input).lines.find((l) => l.kind === 'cap');
-  // Limit above base: contribution is the base, does not cap.
+  // Limit above base: line shows the actual remaining, not the min(base, limit)
+  // contribution; the oracle total stays base-capped and the note says so.
   assert.deepEqual(
     capOf({ derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 9000 }),
-    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 7000, note: 'Does not cap safe to spend' },
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 9000, note: 'Not limiting' },
   );
   // Limit exactly base: strict < in the oracle, so does not cap.
   assert.deepEqual(
     capOf({ derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 7000 }),
-    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 7000, note: 'Does not cap safe to spend' },
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 7000, note: 'Not limiting' },
   );
-  // Negative remaining (overspent budget): contribution clamps to the oracle 0, caps.
+  // Negative remaining (overspent budget): shown unclamped, and it limits.
   assert.deepEqual(
     capOf({ derivedTotalPaise: 10000, billsDuePaise: 0, monthlyLimitRemainingPaise: -250 }),
-    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 0, note: 'Caps safe to spend' },
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: -250, note: 'Limiting' },
   );
   // No limit set: no cap line at all.
   assert.equal(
@@ -391,6 +392,67 @@ test('breakdown cap line: not binding, equal, negative, absent and invalid limit
       undefined,
     );
   }
+});
+
+test('breakdown cap line: negative derived total shows actual remaining with Overdrawn before limit note', () => {
+  const capOf = (input) => computeSafeToSpendBreakdown(input).lines.find((l) => l.kind === 'cap');
+  // Derived < 0: oracle caps by balance at 0, but the cap line now shows the
+  // actual remaining instead of a clamped 0 contribution mislabelled as remaining.
+  const bd = computeSafeToSpendBreakdown({
+    derivedTotalPaise: -500,
+    billsDuePaise: 100,
+    monthlyLimitRemainingPaise: 8000,
+  });
+  assert.equal(bd.cappedBy, 'balance');
+  assert.equal(bd.amountPaise, 0);
+  assert.deepEqual(capOf({
+    derivedTotalPaise: -500,
+    billsDuePaise: 100,
+    monthlyLimitRemainingPaise: 8000,
+  }), { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 8000, note: 'Overdrawn before limit' });
+  // Derived < 0 with a negative remaining: balance still wins the oracle
+  // tie-break, so the note is Overdrawn (not Limiting) and remaining is unclamped.
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: -500, billsDuePaise: 0, monthlyLimitRemainingPaise: -100 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: -100, note: 'Overdrawn before limit' },
+  );
+});
+
+test('breakdown cap line: bills exceeding derived shows actual remaining with Overdrawn before limit note', () => {
+  const capOf = (input) => computeSafeToSpendBreakdown(input).lines.find((l) => l.kind === 'cap');
+  // base = 1000 - 1500 < 0, positive remaining: oracle caps by bills at 0.
+  const bd = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 1000,
+    billsDuePaise: 1500,
+    monthlyLimitRemainingPaise: 8000,
+  });
+  assert.equal(bd.cappedBy, 'bills');
+  assert.equal(bd.amountPaise, 0);
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: 1000, billsDuePaise: 1500, monthlyLimitRemainingPaise: 8000 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 8000, note: 'Overdrawn before limit' },
+  );
+  // Bills exceed AND remaining is negative: the oracle names the limit
+  // (checked before bills), so the note is Limiting by the cappedBy precedence.
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: 1000, billsDuePaise: 1500, monthlyLimitRemainingPaise: -100 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: -100, note: 'Limiting' },
+  );
+});
+
+test('breakdown cap line: normal capped fixture note is Limiting', () => {
+  const bd = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 10000,
+    billsDuePaise: 3000,
+    monthlyLimitRemainingPaise: 5000,
+  });
+  assert.equal(bd.cappedBy, 'limit');
+  assert.deepEqual(bd.lines.find((l) => l.kind === 'cap'), {
+    kind: 'cap',
+    label: 'Monthly limit remaining',
+    amountPaise: 5000,
+    note: 'Limiting',
+  });
 });
 
 test('breakdown is backward compatible: lite-only input yields just the total line', () => {

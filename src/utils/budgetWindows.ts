@@ -1,7 +1,10 @@
 // Budget window + usage oracle: the local-time cycle window containing
 // "now" and the floored-% / over / warn reading every surface (Pulse,
-// Insights, pill) must agree on. LIMIT semantics only: an invalid limit
-// is null, never a fabricated 0%. All amounts are integer paise;
+// Insights, pill) must agree on. LIMIT semantics only: a negative or
+// otherwise invalid limit is null, never a fabricated 0%. A zero limit
+// is the one deliberate exception (see budgetUsage): rollover can floor
+// an effective limit to 0, and that state needs a truthful reading, not
+// a null that renders as "0% of ₹0". All amounts are integer paise;
 // percentages and pace comparisons use BigInt cross-multiplication so
 // they stay exact at MAX_SAFE_INTEGER boundaries.
 
@@ -50,8 +53,16 @@ export function budgetWindowFor(nowMs: number, cycleStartDay: number): BudgetWin
  *   (BigInt cross-multiplication, exact at both 80% edges).
  * elapsedMs must be a safe integer and is clamped to [0, windowMs]:
  * negative counts as 0 elapsed, beyond the window counts as the full
- * window. Non-safe-integer inputs, limit <= 0, spent < 0, or
+ * window. Non-safe-integer inputs, limit < 0, spent < 0, or
  * windowMs <= 0 -> null.
+ *
+ * Zero limit (rollover can floor an effective limit to 0, so this is a
+ * real state, not invalid input): spent > 0 -> { pctFloored: 100,
+ * isOver: true, warn: false } — the pct is capped at 100 for display
+ * and isOver carries the truth that any spend exceeds a zero limit;
+ * spent === 0 -> { pctFloored: 0, isOver: false, warn: false }. warn is
+ * always false at a zero limit (no pace warning against no budget;
+ * over already signals the breach).
  */
 export function budgetUsage(
   spentPaise: number,
@@ -62,7 +73,12 @@ export function budgetUsage(
   if (!isSafeInt(spentPaise) || !isSafeInt(limitPaise) || !isSafeInt(elapsedMs) || !isSafeInt(windowMs)) {
     return null;
   }
-  if (limitPaise <= 0 || spentPaise < 0 || windowMs <= 0) return null;
+  if (limitPaise < 0 || spentPaise < 0 || windowMs <= 0) return null;
+  if (limitPaise === 0) {
+    return spentPaise > 0
+      ? { pctFloored: 100, isOver: true, warn: false }
+      : { pctFloored: 0, isOver: false, warn: false };
+  }
 
   const clampedElapsed = Math.min(windowMs, Math.max(0, elapsedMs));
   const spent = BigInt(spentPaise);

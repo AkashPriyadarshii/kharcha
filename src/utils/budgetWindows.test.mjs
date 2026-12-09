@@ -107,8 +107,23 @@ test('budgetUsage: elapsedMs is clamped to [0, windowMs] (negative -> 0, beyond 
   assert.deepEqual(budgetUsage(8000, 10000, 10000, 10000), { pctFloored: 80, isOver: false, warn: false });
 });
 
+test('budgetUsage: zero limit is a real reading, not null (spent>0 -> pct capped at 100 display + isOver carries truth; spent==0 -> 0%)', () => {
+  // Rollover can floor the effective limit to 0: that must read over-limit,
+  // not the old null fallback that rendered as "of ₹0 0%".
+  assert.deepEqual(budgetUsage(500, 0, 0, 10000), { pctFloored: 100, isOver: true, warn: false });
+  assert.deepEqual(budgetUsage(1, 0, 5000, 10000), { pctFloored: 100, isOver: true, warn: false });
+  assert.deepEqual(budgetUsage(50000, 0, 10000, 10000), { pctFloored: 100, isOver: true, warn: false });
+  assert.deepEqual(budgetUsage(0, 0, 0, 10000), { pctFloored: 0, isOver: false, warn: false });
+  assert.deepEqual(budgetUsage(0, 0, 10000, 10000), { pctFloored: 0, isOver: false, warn: false });
+  // Invalid companions still null even at a zero limit.
+  assert.equal(budgetUsage(500, 0, 0, 0), null);
+  assert.equal(budgetUsage(-1, 0, 0, 10000), null);
+  assert.equal(budgetUsage(500, 0, Number.NaN, 10000), null);
+  assert.equal(budgetUsage(0, -5, 0, 10000), null);
+});
+
 test('budgetUsage: invalid limit/spent/window/elapsed returns null, never a fabricated 0%', () => {
-  for (const badLimit of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX + 1]) {
+  for (const badLimit of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX + 1]) {
     assert.equal(budgetUsage(5000, badLimit, 0, 10000), null);
   }
   for (const badSpent of [-1, 1.5, Number.NaN, Number.POSITIVE_INFINITY, MAX + 1]) {

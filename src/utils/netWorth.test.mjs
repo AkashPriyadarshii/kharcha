@@ -5,7 +5,8 @@ import { computeNetWorth } from './netWorth.ts';
 // Derived-balance sign (accountBalance.signedEffectPaise): income adds,
 // expense subtracts from a stated anchor, so a negative derived balance
 // means net spend exceeded the anchor. For bank/wallet that is an
-// overdraft-like ambiguity; for card/loan its magnitude is the amount owed.
+// overdraft (debt-like, counted as a liability + partial); for card/loan
+// its magnitude is the amount owed.
 const row = (over = {}) => ({ key: 'k', type: 'bank', derivedBalancePaise: 0, ...over });
 
 test('mixed bank+wallet assets and card+loan liabilities partition exactly', () => {
@@ -64,7 +65,7 @@ test('overpaid loan (positive derived) goes to unknown + partial, never assets',
   });
 });
 
-test('bank overdraft (negative derived) goes to unknown at abs value + partial, never netted silently', () => {
+test('bank/wallet overdraft (negative derived) is debt-like: liabilities at abs value + partial, never unknown', () => {
   const r = computeNetWorth([
     row({ key: 'bank', derivedBalancePaise: -12_000 }),
     row({ key: 'wallet', type: 'wallet', derivedBalancePaise: -3_000 }),
@@ -72,11 +73,23 @@ test('bank overdraft (negative derived) goes to unknown at abs value + partial, 
   ]);
   assert.deepEqual(r, {
     assetsPaise: 50_000,
-    liabilitiesPaise: 0,
-    netPaise: 50_000,
-    unknownPaise: 15_000,
+    liabilitiesPaise: 15_000,
+    netPaise: 35_000,
+    unknownPaise: 0,
     partial: true,
     countedRows: 3,
+  });
+});
+
+test('single -₹50 bank balance is a liability: net -5000 paise, partial, nothing unknown', () => {
+  const r = computeNetWorth([row({ key: 'bank', derivedBalancePaise: -5_000 })]);
+  assert.deepEqual(r, {
+    assetsPaise: 0,
+    liabilitiesPaise: 5_000,
+    netPaise: -5_000,
+    unknownPaise: 0,
+    partial: true,
+    countedRows: 1,
   });
 });
 
@@ -209,6 +222,11 @@ test('overflow past MAX_SAFE_INTEGER in any bucket at any accumulation returns n
   assert.equal(computeNetWorth([
     row({ key: 'a', type: 'card', derivedBalancePaise: MAX }),
     row({ key: 'b', type: 'card', derivedBalancePaise: 1 }),
+  ]), null);
+  // Bank/wallet overdrafts accumulate into liabilities, so they overflow there too.
+  assert.equal(computeNetWorth([
+    row({ key: 'a', derivedBalancePaise: -MAX }),
+    row({ key: 'b', type: 'wallet', derivedBalancePaise: -1 }),
   ]), null);
 });
 
