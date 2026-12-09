@@ -43,6 +43,20 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     section: 'Capture',
     action: settingsSection('capture'),
   },
+  {
+    id: 'sms-checkup',
+    title: 'SMS check-up',
+    keywords: ['sms', 'scan', 'checkup'],
+    section: 'Capture',
+    action: { type: 'route', route: '/settings-sms-checkup' },
+  },
+  {
+    id: 'capture-status',
+    title: 'Capture status',
+    keywords: ['tracking', 'capture', 'listener'],
+    section: 'Capture',
+    action: { type: 'route', route: '/settings-tracking' },
+  },
   // Preferences (modal group: PREFERENCES)
   {
     id: 'monthly-budget',

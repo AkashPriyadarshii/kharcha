@@ -73,6 +73,8 @@ function RootLayoutNav() {
             <Stack.Screen name="learned-categories" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ headerShown: false }} />
             <Stack.Screen name="plan" options={{ headerShown: false }} />
+            <Stack.Screen name="settings-sms-checkup" options={{ headerShown: false }} />
+            <Stack.Screen name="settings-tracking" options={{ headerShown: false }} />
           </Stack>
           <UndoToast />
           <BiometricGate />
