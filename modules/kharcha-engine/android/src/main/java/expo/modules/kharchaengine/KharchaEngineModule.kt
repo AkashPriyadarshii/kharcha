@@ -57,7 +57,7 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("ingestText") { body: String, sender: String, timestampMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs)?.toMap()
+            KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs).transaction?.toMap()
         }
 
         Function("getRecentUnrecognized") {
@@ -93,23 +93,27 @@ class KharchaEngineModule : Module() {
             InboxQueue.inboxCount(KharchaDb.getInstance(ctx).writableDatabase)
         }
 
-        AsyncFunction("drainSmsInbox") { sinceMs: Long ->
-            val ctx = appContext.reactContext ?: return@AsyncFunction 0
+        AsyncFunction("drainSmsInbox") { sinceMs: Long, rulesJson: String ->
+            fun drainResult(saved: Long, blocked: Long, matchedRuleIds: List<String>): Map<String, Any> =
+                mapOf("saved" to saved, "blocked" to blocked, "matchedRuleIds" to matchedRuleIds)
+            val ctx = appContext.reactContext ?: return@AsyncFunction drainResult(0L, 0L, emptyList())
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-                return@AsyncFunction 0
+                return@AsyncFunction drainResult(0L, 0L, emptyList())
             }
             // Native scan record: written at start, completed at end. If a
             // "running" scan started < 10 min ago owns the gate, skip here.
             val scanDb = KharchaDb.getInstance(ctx).writableDatabase
             val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
-                ?: return@AsyncFunction 0
+                ?: return@AsyncFunction drainResult(0L, 0L, emptyList())
             var inserted = 0L
+            var blocked = 0L
+            val matchedRuleIds = mutableListOf<String>()
             var examined = 0L
             var failed = 0L
-            // KharchaCapturePipeline.ingest returns only StoredTransaction?/null,
-            // so parsed vs duplicate vs unrecognized cannot be separated from
-            // this loop; those counts are recorded 0 (not tracked by the
-            // current pipeline API), never inferred here.
+            // KharchaCapturePipeline.ingest cannot separate parsed vs duplicate
+            // vs unrecognized for the scan record; those counts stay recorded 0
+            // (never inferred here). User-rule matches/blocked are tracked via
+            // IngestOutcome because the store bumps usage from them.
             try {
                 ctx.contentResolver.query(
                     Telephony.Sms.Inbox.CONTENT_URI,
@@ -124,9 +128,16 @@ class KharchaEngineModule : Module() {
                             val sender = c.getString(0) ?: ""
                             val body = c.getString(1) ?: ""
                             val dateMs = c.getLong(2)
-                            if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs, isRealtime = false) != null) {
+                            val outcome = KharchaCapturePipeline.ingest(
+                                ctx, body, sender, dateMs, isRealtime = false, rulesJson = rulesJson
+                            )
+                            if (outcome.transaction != null) {
                                 inserted += 1
                             }
+                            if (outcome.blocked) {
+                                blocked += 1
+                            }
+                            outcome.matchedRuleId?.let { matchedRuleIds.add(it) }
                         } catch (_: Exception) {
                             failed += 1
                         }
@@ -134,10 +145,10 @@ class KharchaEngineModule : Module() {
                 }
             } catch (_: SecurityException) {
                 ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
-                return@AsyncFunction 0
+                return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList())
             }
             ScanRecords.recordScanEnd(scanDb, scanId, "done", examined, 0L, inserted, 0L, failed)
-            inserted
+            drainResult(inserted, blocked, matchedRuleIds.toList())
         }
 
         AsyncFunction("getLatestScanRecord") {

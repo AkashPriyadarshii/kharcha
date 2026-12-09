@@ -10,6 +10,12 @@ import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.parseCapture
 
+data class IngestOutcome(
+    val transaction: StoredTransaction?,
+    val matchedRuleId: String?,
+    val blocked: Boolean
+)
+
 data class UnrecognizedCapture(
     val body: String,
     val sender: String,
@@ -158,26 +164,33 @@ object KharchaCapturePipeline {
         SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
     )
 
+    // rulesJson is threaded only by the SMS drain (JS passes its validated
+    // enabled rules once per drain). Live paths (KharchaSmsReceiver,
+    // KharchaNotificationListenerService, ingestText) call with the default
+    // "[]": they run outside JS and have no rules this slice. Covering them
+    // needs native rule storage (a follow-up, out of scope here).
     @Synchronized
     fun ingest(
         context: Context,
         body: String,
         sender: String,
         timestampMs: Long,
-        isRealtime: Boolean = true
-    ): StoredTransaction? {
+        isRealtime: Boolean = true,
+        rulesJson: String = "[]"
+    ): IngestOutcome {
+        val none = IngestOutcome(null, null, false)
         if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) {
-            return null
+            return none
         }
         val hit = try {
             parseCapture(body, sender, timestampMs)
         } catch (e: Exception) {
             queueUnrecognized(context, body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
-            return null
+            return none
         }
         if (hit == null) {
             queueUnrecognized(context, body, sender, timestampMs, "unrecognized")
-            return null
+            return none
         }
         val db = KharchaDb.getInstance(context.applicationContext)
         val dedupePairs = db.queryRowsForDedupe(
@@ -200,7 +213,7 @@ object KharchaCapturePipeline {
             if (isRealtime) {
                 recordCapturedSms(body)
             }
-            return null
+            return none
         }
         val existingRows = dedupePairs.map { it.second }
 
@@ -230,51 +243,83 @@ object KharchaCapturePipeline {
                 if (isRealtime) {
                     recordCapturedSms(body)
                 }
-                null
+                none
             }
             is CaptureDecision.Insert -> {
+                // Builtin order: BUILTIN_RULES run FIRST on the parsed payment
+                // (merchant contains-match -> category + normalized merchant).
+                // User rules run AFTER that enrichment, before insert, so a
+                // user setCategory/renameMerchant wins as the later write and
+                // user category conditions see the builtin-derived category.
+                // Empty rulesJson short-circuits inside the evaluator, keeping
+                // builtin-only behaviour identical to before this slice.
                 val ruleMatch = applySmartRules(hit.payment.merchant, BUILTIN_RULES)
-                val merchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
+                val builtinMerchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
                 // Own-transfer legs must store category "Transfer": JS spend /
                 // income filters key on it, so a rule category (or "Other")
-                // would count both legs as real money movement.
+                // would count both legs as real money movement. That structural
+                // guard also wins over a user setCategory below (rename and
+                // blockSave still apply to transfer legs).
                 val isTransfer = hit.payment.paymentMethod?.trim()?.equals("TRANSFER", ignoreCase = true) == true
-                val category = when {
+                val builtinCategory = when {
                     isTransfer -> "Transfer"
                     hit.payment.isIncome -> "Income"
                     else -> ruleMatch?.category ?: "Other"
                 }
-                val row = StoredTransaction(
-                    id = 0L,
-                    amountPaise = hit.payment.amountPaise,
-                    merchant = merchant,
-                    category = category,
-                    isIncome = hit.payment.isIncome,
-                    upiRef = hit.payment.upiRef,
-                    balancePaise = hit.payment.balancePaise,
-                    accountMask = hit.payment.accountMask,
-                    bankName = hit.payment.bankName,
-                    needsReview = hit.payment.needsReview,
-                    paymentMethod = hit.payment.paymentMethod,
-                    note = hit.payment.note,
-                    sender = hit.sender,
-                    timestampMs = hit.timestampMs,
-                    contentHash = hit.contentHash.toString(),
-                    isDeleted = false
+                val userOutcome = RuleEngineNative.evaluate(
+                    rulesJson,
+                    RuleEngineNative.Tx(
+                        amountPaise = hit.payment.amountPaise,
+                        isIncome = hit.payment.isIncome,
+                        merchant = builtinMerchant,
+                        category = builtinCategory,
+                        bank = hit.payment.bankName,
+                        mask = hit.payment.accountMask
+                    )
                 )
-                val id = try {
-                    db.insertTransaction(row)
-                } catch (_: SQLiteConstraintException) {
-                    // Unique content_hash already present (live or deleted).
+                if (userOutcome.blocked) {
+                    // User-intentional block, not a parser miss: skip insert
+                    // AND skip the unrecognized inbox queue.
+                    IngestOutcome(null, userOutcome.matchedRuleId, blocked = true)
+                } else {
+                    val merchant = userOutcome.merchantOverride ?: builtinMerchant
+                    val category = when {
+                        isTransfer -> "Transfer"
+                        userOutcome.categoryOverride != null -> userOutcome.categoryOverride
+                        else -> builtinCategory
+                    }
+                    val row = StoredTransaction(
+                        id = 0L,
+                        amountPaise = hit.payment.amountPaise,
+                        merchant = merchant,
+                        category = category,
+                        isIncome = hit.payment.isIncome,
+                        upiRef = hit.payment.upiRef,
+                        balancePaise = hit.payment.balancePaise,
+                        accountMask = hit.payment.accountMask,
+                        bankName = hit.payment.bankName,
+                        needsReview = hit.payment.needsReview,
+                        paymentMethod = hit.payment.paymentMethod,
+                        note = hit.payment.note,
+                        sender = hit.sender,
+                        timestampMs = hit.timestampMs,
+                        contentHash = hit.contentHash.toString(),
+                        isDeleted = false
+                    )
+                    val id = try {
+                        db.insertTransaction(row)
+                    } catch (_: SQLiteConstraintException) {
+                        // Unique content_hash already present (live or deleted).
+                        if (isRealtime) {
+                            recordCapturedSms(body)
+                        }
+                        return IngestOutcome(null, userOutcome.matchedRuleId, blocked = false)
+                    }
                     if (isRealtime) {
                         recordCapturedSms(body)
                     }
-                    return null
+                    IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false)
                 }
-                if (isRealtime) {
-                    recordCapturedSms(body)
-                }
-                row.copy(id = id)
             }
         }
     }

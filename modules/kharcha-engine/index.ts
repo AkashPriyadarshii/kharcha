@@ -57,6 +57,12 @@ export interface ScanRecord {
   windowEndMs: number | null;
 }
 
+export interface DrainSmsResult {
+  saved: number;
+  blocked: number;
+  matchedRuleIds: string[];
+}
+
 export interface CaptureHealth {
   listenerRunning: boolean;
   batteryExempt: boolean;
@@ -81,7 +87,7 @@ interface NativeKharchaEngine {
   rebindNotificationListener(): void;
   openNotificationListenerSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
-  drainSmsInbox(sinceMs: number): Promise<number>;
+  drainSmsInbox(sinceMs: number, rulesJson: string): Promise<DrainSmsResult>;
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
   getCaptureHealth(): Promise<CaptureHealth | null>;
@@ -144,9 +150,9 @@ export const KharchaEngine = {
     if (!Native) return null;
     return Native.ingestText(body, sender, timestampMs);
   },
-  async drainSmsInbox(sinceMs: number): Promise<number> {
-    if (!Native) return 0;
-    return Native.drainSmsInbox(sinceMs);
+  async drainSmsInbox(sinceMs: number, rulesJson: string = '[]'): Promise<DrainSmsResult> {
+    if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [] };
+    return Native.drainSmsInbox(sinceMs, rulesJson);
   },
   async getLatestScanRecord(): Promise<ScanRecord | null> {
     if (!Native) return null;

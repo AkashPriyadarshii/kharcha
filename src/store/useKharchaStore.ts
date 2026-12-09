@@ -1943,11 +1943,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   clearLastDeleted: () => set({ deletedStack: [], lastDeleted: null }),
   clearError: () => set({ errorMsg: null }),
 
-  // Smart rules are NOT applied here: drain parses, rule-matches (native
-  // built-ins only) and inserts inside KharchaCapturePipeline.ingest before
-  // JS ever sees a transaction, so there is no clean pre-save JS seam.
-  // Prescribed hookup: pass user rules into the native ingest (or a new
-  // native bridge returning drafts pre-insert) in a follow-up slice.
+  // User smart rules cross the bridge once per drain as JSON: they are
+  // already validateRule-gated in this slice, enabled-only here, with the
+  // store-managed usageCount stripped (payload hygiene; the native parser
+  // ignores unknown keys anyway, but only the validated SmartRule shape
+  // should cross). Native order: builtin rules enrich the parsed row first,
+  // then user rules rewrite/block pre-insert. Live realtime capture
+  // (notification listener / SMS receiver) has no JS in its loop and is NOT
+  // covered this slice; it needs native rule storage (follow-up).
   drainSms: async () => {
     if (Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
       // READ_SMS powers the inbox drain; RECEIVE_SMS powers the realtime
@@ -1964,7 +1967,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     }
     const nowMs = Date.now();
     const sinceMs = computeSmsDrainSinceMs(get().lastSmsSyncMs, nowMs);
-    const count = await KharchaEngine.drainSmsInbox(sinceMs);
+    const rulesJson = JSON.stringify(
+      get().rules.filter((r) => r.enabled).map(withoutUsageCount),
+    );
+    const result = await KharchaEngine.drainSmsInbox(sinceMs, rulesJson);
+    const count = result.saved;
+    // One bump per fired row (blocked matches count, mirroring addManual);
+    // ids repeat when one rule fires on several drained rows.
+    for (const matchedRuleId of result.matchedRuleIds) {
+      get().bumpRuleUsage(matchedRuleId);
+    }
     set({ lastSmsSyncMs: nowMs });
     persistSettings(get());
     if (count > 0) await get().hydrate();
