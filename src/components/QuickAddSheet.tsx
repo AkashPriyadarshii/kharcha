@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -27,7 +27,8 @@ import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { CATEGORIES, formatPaise } from '../utils/money';
+import { visibleCategories } from '../utils/categoryRegistry';
+import { formatPaise } from '../utils/money';
 import { parseAmountExpression } from '../utils/amountExpr';
 import { PressableScale } from './PressableScale';
 
@@ -40,6 +41,7 @@ interface Props {
 export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
+  const categories = useKharchaStore((s) => s.categories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
@@ -47,7 +49,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
 
   const [amountExpr, setAmountExpr] = useState('');
   const [merchant, setMerchant] = useState('');
-  const [category, setCategory] = useState<string>(CATEGORIES[0]);
+  const [category, setCategory] = useState<string>('Food');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
@@ -73,7 +75,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
     if (visible) {
       setAmountExpr('');
       setMerchant('');
-      setCategory(CATEGORIES[0]);
+      setCategory('Food');
       setSaving(false);
       setError(null);
     }
@@ -122,6 +124,12 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.get() }],
   }));
+
+  const pickerCategories = useMemo(() => {
+    const base = visibleCategories(categories).map((e) => e.name);
+    if (category && !base.includes(category)) base.unshift(category);
+    return base;
+  }, [categories, category]);
 
   const triggerSelectionHaptic = () => {
     if (hapticsEnabled && Platform.OS !== 'web') {
@@ -276,7 +284,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                 showsHorizontalScrollIndicator={false}
                 contentContainerStyle={styles.chips}
               >
-                {CATEGORIES.map((cat) => {
+                {pickerCategories.map((cat) => {
                   const selected = category === cat;
                   return (
                     <PressableScale

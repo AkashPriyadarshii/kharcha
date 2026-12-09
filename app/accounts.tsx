@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -7,7 +7,7 @@ import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
-import { computeAccountBalances } from '../src/utils/accountBalances';
+import { derivedBalancesByAccount } from '../src/utils/accountBalance';
 import { formatPaise } from '../src/utils/money';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
@@ -43,10 +43,35 @@ export default function AccountsScreen() {
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
   const theme = Palette[themeMode];
 
-  const { accounts, totalBalancePaise } = useMemo(
-    () => computeAccountBalances(transactions),
-    [transactions]
-  );
+  const [nowMs] = useState(() => Date.now());
+  const { accounts, totalBalancePaise } = useMemo(() => {
+    const derived = derivedBalancesByAccount(transactions, nowMs);
+    const latestMsByKey = new Map<string, number>();
+    for (const tx of transactions) {
+      if (tx.isDeleted) continue;
+      const bankName = tx.bankName?.trim() ?? '';
+      if (!bankName || tx.balancePaise == null) continue;
+      const key = `${bankName}|${tx.accountMask?.trim() ?? ''}`;
+      const prev = latestMsByKey.get(key);
+      if (prev === undefined || tx.timestampMs >= prev) latestMsByKey.set(key, tx.timestampMs);
+    }
+    const list = [...derived.entries()].map(([key, balancePaise]) => {
+      const sep = key.lastIndexOf('|');
+      const bankName = sep >= 0 ? key.slice(0, sep) : key;
+      const maskRaw = sep >= 0 ? key.slice(sep + 1) : '';
+      return {
+        bankName,
+        accountMask: maskRaw ? maskRaw : null,
+        balancePaise,
+        timestampMs: latestMsByKey.get(key) ?? nowMs,
+      };
+    });
+    list.sort((a, b) => b.balancePaise - a.balancePaise);
+    return {
+      accounts: list,
+      totalBalancePaise: list.reduce((sum, a) => sum + a.balancePaise, 0),
+    };
+  }, [transactions, nowMs]);
 
   // Liabilities (cards/loans owed) aren't modelled yet, so net worth currently
   // equals the bank-account total.

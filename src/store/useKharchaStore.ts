@@ -15,6 +15,7 @@ import {
   computeSmsDrainSinceMs,
   extractBackupSettingsPatch,
   nextFallbackIdBase,
+  sanitizeHomeBannerDismissedForPeriod,
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
   sanitizeTrackedBills,
@@ -72,6 +73,8 @@ interface PersistedSettings {
   hiddenCategoryIds?: string[];
   // Optional on read: settings written before tracked bills existed lack this.
   trackedBills?: TrackedBill[];
+  // Optional on read: settings written before the banner field existed lack this.
+  homeBannerDismissedForPeriod?: string;
 }
 
 /** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
@@ -202,6 +205,7 @@ function persistSettings(
     customCategories: state.categories.filter((e) => !e.system),
     hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
     trackedBills: state.trackedBills,
+    homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -275,6 +279,7 @@ interface KharchaState {
   merchantCategories: MerchantCategoryMap;
   categories: CategoryEntry[];
   trackedBills: TrackedBill[];
+  homeBannerDismissedForPeriod: string;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -289,6 +294,7 @@ interface KharchaState {
   toggleHaptics: () => void;
   setBiometricEnabled: (v: boolean) => void;
   setProfileName: (name: string) => void;
+  dismissHomeBanner: (periodKey: string) => void;
   setLockTimeoutMs: (ms: number) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
@@ -343,6 +349,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   merchantCategories: {},
   categories: BUILTIN_CATEGORIES,
   trackedBills: [],
+  homeBannerDismissedForPeriod: '',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -384,6 +391,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   setProfileName: (name) => {
     markSettingDirty('profileName', get().settingsHydrated);
     set({ profileName: sanitizeProfileName(name) ?? '' });
+    persistSettings(get());
+  },
+  dismissHomeBanner: (periodKey) => {
+    const clean = sanitizeHomeBannerDismissedForPeriod(periodKey);
+    if (!clean) return;
+    markSettingDirty('homeBannerDismissedForPeriod', get().settingsHydrated);
+    set({ homeBannerDismissedForPeriod: clean });
     persistSettings(get());
   },
   setLockTimeoutMs: (ms) => {
@@ -576,6 +590,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         const storedLockTimeoutMs = sanitizeLockTimeoutMs(parsed.lockTimeoutMs);
         if (!dirtySettingKeys.has('lockTimeoutMs') && storedLockTimeoutMs !== null) {
           patch.lockTimeoutMs = storedLockTimeoutMs;
+        }
+        // Optional-tolerant: settings written before the banner field existed
+        // lack this key and hydrate to the default '' untouched.
+        const storedHomeBannerDismissedForPeriod = sanitizeHomeBannerDismissedForPeriod(
+          parsed.homeBannerDismissedForPeriod,
+        );
+        if (
+          !dirtySettingKeys.has('homeBannerDismissedForPeriod') &&
+          storedHomeBannerDismissedForPeriod !== null
+        ) {
+          patch.homeBannerDismissedForPeriod = storedHomeBannerDismissedForPeriod;
         }
         if (
           !dirtySettingKeys.has('lastSmsSyncMs') &&
@@ -913,6 +938,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
         profileName: s.profileName,
         lockTimeoutMs: s.lockTimeoutMs,
+        homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
         trackedBills: s.trackedBills,
         transactions: s.transactions,
       })
@@ -940,6 +966,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hiddenCategoryIds?: unknown;
       profileName?: unknown;
       lockTimeoutMs?: unknown;
+      homeBannerDismissedForPeriod?: unknown;
       trackedBills?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
@@ -964,6 +991,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hapticsEnabled: s.hapticsEnabled,
       profileName: s.profileName,
       lockTimeoutMs: s.lockTimeoutMs,
+      homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
       trackedBills: s.trackedBills,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
@@ -1026,6 +1054,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       merchantCategories: {},
       categories: BUILTIN_CATEGORIES,
       trackedBills: [],
+      homeBannerDismissedForPeriod: '',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},

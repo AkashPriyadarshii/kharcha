@@ -5,6 +5,7 @@ import {
   buildBackupPayload,
   extractBackupSettingsPatch,
   sanitizeCategoryLimits,
+  sanitizeHomeBannerDismissedForPeriod,
   nextFallbackIdBase,
 } from './storeHelpers.ts';
 
@@ -89,6 +90,54 @@ test('sanitizeCategoryLimits: handles null, arrays, NaN, and Infinity', () => {
       BadNegInf: Number.NEGATIVE_INFINITY,
     }),
     { Food: 100_000 }
+  );
+});
+
+test('sanitizeHomeBannerDismissedForPeriod: trims strings, null for non-strings', () => {
+  assert.equal(sanitizeHomeBannerDismissedForPeriod(' 2026-12 '), '2026-12');
+  assert.equal(sanitizeHomeBannerDismissedForPeriod(''), '');
+  assert.equal(sanitizeHomeBannerDismissedForPeriod(undefined), null);
+  assert.equal(sanitizeHomeBannerDismissedForPeriod(202612), null);
+  assert.equal(sanitizeHomeBannerDismissedForPeriod(null), null);
+});
+
+test('buildBackupPayload: home banner dismissal included only when non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('homeBannerDismissedForPeriod' in buildBackupPayload(base), false);
+  assert.equal(
+    buildBackupPayload({ ...base, homeBannerDismissedForPeriod: '' }).homeBannerDismissedForPeriod,
+    undefined,
+  );
+  assert.equal(
+    buildBackupPayload({ ...base, homeBannerDismissedForPeriod: '2026-12' }).homeBannerDismissedForPeriod,
+    '2026-12',
+  );
+});
+
+test('extractBackupSettingsPatch: home banner dismissal surfaces only when present and valid', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    homeBannerDismissedForPeriod: '2026-11',
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).homeBannerDismissedForPeriod, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ homeBannerDismissedForPeriod: 42 }, current).homeBannerDismissedForPeriod,
+    undefined,
+  );
+  assert.equal(
+    extractBackupSettingsPatch({ homeBannerDismissedForPeriod: '2026-12' }, current).homeBannerDismissedForPeriod,
+    '2026-12',
   );
 });
 

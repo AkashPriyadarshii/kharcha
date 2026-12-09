@@ -29,7 +29,8 @@ import {
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { CATEGORIES, formatPaise } from '../utils/money';
+import { visibleCategories } from '../utils/categoryRegistry';
+import { formatPaise } from '../utils/money';
 import {
   resolveCategoryIconKey,
   resolveMerchantLabel,
@@ -66,6 +67,7 @@ export function UnsortedWalk({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const categories = useKharchaStore((s) => s.categories);
   const updateTx = useKharchaStore((s) => s.updateTx);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -215,6 +217,12 @@ export function UnsortedWalk({ visible, onClose }: Props) {
     markDone(current.id);
   };
 
+  const pickerCategories = useMemo(() => {
+    const visible = visibleCategories(categories).map((e) => e.name);
+    if (current && !visible.includes(current.category)) visible.push(current.category);
+    return visible;
+  }, [categories, current]);
+
   const currentIconKey = current ? resolveCategoryIconKey(current.category, current.merchant) : 'other';
   const CurrentIcon = CATEGORY_ICONS[currentIconKey] ?? Tag;
   const amountLabel = current
@@ -332,7 +340,7 @@ export function UnsortedWalk({ visible, onClose }: Props) {
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>What was this?</Text>
                 <View style={styles.grid}>
-                  {CATEGORIES.map((cat) => {
+                  {pickerCategories.map((cat) => {
                     const Icon = CATEGORY_ICONS[resolveCategoryIconKey(cat)] ?? Tag;
                     return (
                       <PressableScale

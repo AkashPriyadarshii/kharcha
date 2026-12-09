@@ -29,11 +29,12 @@ import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { CATEGORIES as BASE_CATEGORIES, formatPaise } from '../utils/money';
+import { visibleCategories } from '../utils/categoryRegistry';
+import { formatPaise } from '../utils/money';
 import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
 import { PressableScale } from './PressableScale';
 
-const CATEGORIES = Array.from(new Set([...BASE_CATEGORIES, 'Transfer', 'Income', 'Refund', 'Loan']));
+const SPECIAL_CATEGORY_NAMES = ['Transfer', 'Income', 'Refund', 'Loan'] as const;
 
 interface Props {
   tx: KharchaTransaction | null;
@@ -43,6 +44,7 @@ interface Props {
 export function TransactionEditModal({ tx, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const transactions = useKharchaStore((s) => s.transactions);
+  const categories = useKharchaStore((s) => s.categories);
   const updateTx = useKharchaStore((s) => s.updateTx);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -209,6 +211,15 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setConfirmDelete(true);
   };
 
+  const pickerCategories = useMemo(() => {
+    const out = visibleCategories(categories).map((e) => e.name);
+    if (category && !out.includes(category)) out.push(category);
+    for (const special of SPECIAL_CATEGORY_NAMES) {
+      if (!out.includes(special)) out.push(special);
+    }
+    return out;
+  }, [categories, category]);
+
   const amountLabel = tx
     ? isIncome
       ? `+${formatPaise(tx.amountPaise)}`
@@ -360,7 +371,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.chips}
                 >
-                  {CATEGORIES.map((cat) => {
+                  {pickerCategories.map((cat) => {
                     const selected = category === cat;
                     return (
                       <PressableScale

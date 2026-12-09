@@ -13,7 +13,6 @@ import { GroupedList } from '../../src/components/GroupedList';
 import { HomeShortcutTiles } from '../../src/components/HomeShortcutTiles';
 import { OnboardingModal } from '../../src/components/OnboardingModal';
 import { PressableScale } from '../../src/components/PressableScale';
-import { ProfileSettingsModal } from '../../src/components/ProfileSettingsModal';
 import { RollingCurrencyText } from '../../src/components/RollingCurrencyText';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
@@ -25,11 +24,11 @@ import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { budgetBarColor } from '../../src/utils/colorLerp';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
+import { isUnsortedTx } from '../../src/utils/unsorted';
 
 type ActiveSheet =
   | { kind: 'add' }
   | { kind: 'budget' }
-  | { kind: 'profile' }
   | { kind: 'onboarding' }
   | { kind: 'edit'; tx: KharchaTransaction }
   | null;
@@ -42,6 +41,8 @@ export default function PulseScreen() {
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
   const transactions = useKharchaStore((s) => s.transactions);
   const onboardingDismissed = useKharchaStore((s) => s.onboardingDismissed);
+  const homeBannerDismissedForPeriod = useKharchaStore((s) => s.homeBannerDismissedForPeriod);
+  const dismissHomeBanner = useKharchaStore((s) => s.dismissHomeBanner);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const toggleTheme = useKharchaStore((s) => s.toggleTheme);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
@@ -58,7 +59,6 @@ export default function PulseScreen() {
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [reviewBannerDismissed, setReviewBannerDismissed] = useState(false);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
@@ -174,12 +174,13 @@ export default function PulseScreen() {
     [spend, monthlyLimitPaise, nowMs, spentToday]
   );
 
+  const bannerPeriodKey = useMemo(() => {
+    const d = new Date(nowMs);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }, [nowMs]);
+
   const unsortedCount = useMemo(
-    () =>
-      transactions.reduce(
-        (n, t) => (!t.isIncome && (t.category === 'Other' || t.needsReview) ? n + 1 : n),
-        0,
-      ),
+    () => transactions.reduce((n, t) => (isUnsortedTx(t) ? n + 1 : n), 0),
     [transactions],
   );
   const hasBudgetLimit = useMemo(
@@ -378,7 +379,7 @@ export default function PulseScreen() {
           </View>
         </PressableScale>
 
-        {reviewCount > 0 && !reviewBannerDismissed ? (
+        {reviewCount > 0 && homeBannerDismissedForPeriod !== bannerPeriodKey ? (
           <View
             style={[
               styles.reviewBanner,
@@ -403,7 +404,7 @@ export default function PulseScreen() {
             <PressableScale
               onPress={() => {
                 Haptics.selectionAsync();
-                setReviewBannerDismissed(true);
+                dismissHomeBanner(bannerPeriodKey);
               }}
               accessibilityRole="button"
               accessibilityLabel="Dismiss review banner"
@@ -526,7 +527,9 @@ export default function PulseScreen() {
       reviewCount,
       unsortedCount,
       hasBudgetLimit,
-      reviewBannerDismissed,
+      homeBannerDismissedForPeriod,
+      bannerPeriodKey,
+      dismissHomeBanner,
       toggleStealth,
       toggleTheme,
     ]
@@ -635,13 +638,6 @@ export default function PulseScreen() {
       />
       {sheet?.kind === 'budget' ? (
         <BudgetLimitModal visible onClose={closeSheet} />
-      ) : null}
-      {sheet?.kind === 'profile' ? (
-        <ProfileSettingsModal
-          visible
-          onClose={closeSheet}
-          onOpenBudget={() => setSheet({ kind: 'budget' })}
-        />
       ) : null}
       {sheet?.kind === 'onboarding' ? (
         <OnboardingModal visible onClose={closeOnboarding} />

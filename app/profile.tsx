@@ -14,7 +14,7 @@ import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/ut
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
 
 const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
-  { label: 'Immediate', ms: 0 },
+  { label: '5 sec', ms: 0 },
   { label: '1 min', ms: 60_000 },
   { label: '5 min', ms: 300_000 },
   { label: '15 min', ms: 900_000 },

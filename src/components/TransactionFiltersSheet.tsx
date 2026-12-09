@@ -8,7 +8,8 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { filterTransactions, type LedgerFilterId } from '../utils/ledgerFilter';
 import { computeFilteredTotals } from '../utils/ledgerTotals';
-import { CATEGORIES, formatPaise } from '../utils/money';
+import { visibleCategories } from '../utils/categoryRegistry';
+import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
 // Mirrors FILTERS ids/labels in app/(tabs)/ledger.tsx exactly (not exported from ledgerFilter.ts).
@@ -33,6 +34,7 @@ interface Props {
 
 export function TransactionFiltersSheet({ visible, onClose, activeFilter, activeCategory, transactions, onApply }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const categories = useKharchaStore((s) => s.categories);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
@@ -67,8 +69,13 @@ export function TransactionFiltersSheet({ visible, onClose, activeFilter, active
     onClose();
   };
 
+  const visibleCategoryNames = useMemo(
+    () => visibleCategories(categories).map((e) => e.name),
+    [categories],
+  );
+
   const extraCategory =
-    draftCategory !== null && !(CATEGORIES as readonly string[]).includes(draftCategory) ? draftCategory : null;
+    draftCategory !== null && !visibleCategoryNames.includes(draftCategory) ? draftCategory : null;
 
   const renderChip = (label: string, selected: boolean, onPress: () => void, a11yLabel: string) => (
     <PressableScale
@@ -140,7 +147,7 @@ export function TransactionFiltersSheet({ visible, onClose, activeFilter, active
             <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
             <View style={styles.chipsRow}>
               {renderChip('All', draftCategory === null, () => setDraftCategory(null), 'Category filter All')}
-              {CATEGORIES.map((c) =>
+              {visibleCategoryNames.map((c) =>
                 renderChip(c, draftCategory === c, () => setDraftCategory(c), `Category filter ${c}`)
               )}
               {extraCategory

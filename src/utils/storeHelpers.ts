@@ -36,6 +36,11 @@ export function sanitizeLockTimeoutMs(raw: unknown): number | null {
   return Math.min(LOCK_TIMEOUT_MAX_MS, Math.max(0, raw));
 }
 
+export function sanitizeHomeBannerDismissedForPeriod(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  return raw.trim().slice(0, 40);
+}
+
 export interface BackupSettingsSnapshot {
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
@@ -47,6 +52,7 @@ export interface BackupSettingsSnapshot {
   hiddenCategoryIds?: string[];
   profileName?: string;
   lockTimeoutMs?: number;
+  homeBannerDismissedForPeriod?: string;
   trackedBills?: TrackedBill[];
 }
 
@@ -108,6 +114,9 @@ export function buildBackupPayload(
 ) {
   const profileName = sanitizeProfileName(snapshot.profileName);
   const lockTimeoutMs = sanitizeLockTimeoutMs(snapshot.lockTimeoutMs);
+  const homeBannerDismissedForPeriod = sanitizeHomeBannerDismissedForPeriod(
+    snapshot.homeBannerDismissedForPeriod,
+  );
   const cleanBills = sanitizeTrackedBills(snapshot.trackedBills);
   return {
     version: 1,
@@ -122,6 +131,7 @@ export function buildBackupPayload(
     ...(snapshot.hiddenCategoryIds?.length ? { hiddenCategoryIds: snapshot.hiddenCategoryIds } : {}),
     ...(profileName ? { profileName } : {}),
     ...(lockTimeoutMs !== null && lockTimeoutMs > 0 ? { lockTimeoutMs } : {}),
+    ...(homeBannerDismissedForPeriod ? { homeBannerDismissedForPeriod } : {}),
     ...(cleanBills.length ? { trackedBills: cleanBills } : {}),
     transactions: snapshot.transactions,
   };
@@ -200,6 +210,7 @@ export function extractBackupSettingsPatch(
     hiddenCategoryIds?: unknown;
     profileName?: unknown;
     lockTimeoutMs?: unknown;
+    homeBannerDismissedForPeriod?: unknown;
     trackedBills?: unknown;
   },
   current: BackupSettingsSnapshot
@@ -245,6 +256,12 @@ export function extractBackupSettingsPatch(
   if (profileName !== null) patch.profileName = profileName;
   const lockTimeoutMs = sanitizeLockTimeoutMs(parsed.lockTimeoutMs);
   if (lockTimeoutMs !== null) patch.lockTimeoutMs = lockTimeoutMs;
+  const homeBannerDismissedForPeriod = sanitizeHomeBannerDismissedForPeriod(
+    parsed.homeBannerDismissedForPeriod,
+  );
+  if (homeBannerDismissedForPeriod !== null) {
+    patch.homeBannerDismissedForPeriod = homeBannerDismissedForPeriod;
+  }
   // Bills surface only when a non-empty sanitized result survives, so older
   // backups (no such field) leave this device's tracked bills untouched.
   if (Array.isArray(parsed.trackedBills)) {

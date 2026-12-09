@@ -28,7 +28,8 @@ import { Backspace, CheckCircle, X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../utils/money';
+import { visibleCategories } from '../utils/categoryRegistry';
+import { formatPaise, parseRupeesToPaise } from '../utils/money';
 import {
   MANUAL_ENTRY_MODES,
   type ManualEntryMode,
@@ -102,6 +103,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
   const transactions = useKharchaStore((s) => s.transactions);
+  const categories = useKharchaStore((s) => s.categories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
@@ -226,14 +228,28 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     setCategoryTouched(nextMode !== 'expense');
   };
 
+  const visibleCategoryNames = useMemo(
+    () => visibleCategories(categories).map((e) => e.name),
+    [categories],
+  );
+
   const handleMerchantChange = (text: string) => {
     setMerchant(text);
     if (categoryTouched || mode !== 'expense') return;
     const inferred = inferCategoryFromMerchant(text);
-    if (inferred && (CATEGORIES as readonly string[]).includes(inferred)) {
+    if (inferred && visibleCategoryNames.includes(inferred)) {
       setCategory(inferred);
     }
   };
+
+  const pickerCategories = useMemo(() => {
+    const base =
+      mode === 'income'
+        ? ['Income', ...visibleCategoryNames.filter((n) => n !== 'Income')]
+        : [...visibleCategoryNames];
+    if (category && !base.includes(category)) base.unshift(category);
+    return base;
+  }, [mode, visibleCategoryNames, category]);
 
   const recentNotes = useMemo(() => {
     const seen = new Set<string>();
@@ -542,7 +558,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={styles.chips}
                   >
-                    {(mode === 'income' ? ['Income', ...CATEGORIES] : CATEGORIES).map((cat) => {
+                    {pickerCategories.map((cat) => {
                       const selected = category === cat;
                       return (
                         <PressableScale
