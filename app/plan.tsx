@@ -7,6 +7,7 @@ import { BillEditSheet } from '../src/components/BillEditSheet';
 import { BudgetEditSheet } from '../src/components/BudgetEditSheet';
 import { ChallengeEditSheet } from '../src/components/ChallengeEditSheet';
 import { GoalEditSheet } from '../src/components/GoalEditSheet';
+import { AddToGoalSheet } from '../src/components/AddToGoalSheet';
 import { MarkAsPaidSheet } from '../src/components/MarkAsPaidSheet';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
@@ -155,6 +156,7 @@ export default function PlanScreen() {
   const [editingBill, setEditingBill] = useState<TrackedBill | null>(null);
   const [goalSheetVisible, setGoalSheetVisible] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [linkGoal, setLinkGoal] = useState<Goal | null>(null);
   const [challengeSheetVisible, setChallengeSheetVisible] = useState(false);
   const [editingChallenge, setEditingChallenge] = useState<Challenge | null>(null);
   const [budgetSheetVisible, setBudgetSheetVisible] = useState(false);
@@ -323,6 +325,18 @@ export default function PlanScreen() {
           >
             {money(goal.targetPaise)}
           </Text>
+          <PressableScale
+            onPress={(e) => {
+              e.stopPropagation();
+              setLinkGoal(goal);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Add transactions to ${goal.name}`}
+            hitSlop={8}
+            style={[styles.linkBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+          >
+            <Plus size={16} color={theme.ink2} />
+          </PressableScale>
         </View>
         <View
           accessibilityElementsHidden
@@ -768,6 +782,14 @@ export default function PlanScreen() {
         onClose={() => setGoalSheetVisible(false)}
       />
 
+      <AddToGoalSheet
+        visible={linkGoal !== null}
+        goal={linkGoal}
+        transactions={transactions}
+        goals={goals}
+        onClose={() => setLinkGoal(null)}
+      />
+
       <ChallengeEditSheet
         visible={challengeSheetVisible}
         challenge={editingChallenge}
@@ -903,5 +925,13 @@ const styles = StyleSheet.create({
   smallBtnText: {
     fontSize: 13,
     fontFamily: AlloFont.bold,
+  },
+  linkBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
 });
