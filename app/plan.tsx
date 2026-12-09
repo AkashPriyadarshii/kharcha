@@ -2,13 +2,14 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Plus, Receipt, Target } from 'phosphor-react-native';
+import { ArrowLeft, Flame, Plus, Receipt, Target } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
+import { ChallengeEditSheet } from '../src/components/ChallengeEditSheet';
 import { GoalEditSheet } from '../src/components/GoalEditSheet';
 import { MarkAsPaidSheet } from '../src/components/MarkAsPaidSheet';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore, type Goal } from '../src/store/useKharchaStore';
+import { useKharchaStore, type Challenge, type Goal } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import type { TrackedBill } from '../src/utils/billSchedule';
 import {
@@ -16,6 +17,7 @@ import {
   goalMonthlyPace,
   type GoalContributionView,
 } from '../src/utils/goalProgress';
+import { challengeProgressPct, classifyChallengeDays } from '../src/utils/challenges';
 import { formatPaise } from '../src/utils/money';
 
 const TABS = ['Bills', 'Budgets', 'Goals', 'Challenges'] as const;
@@ -48,11 +50,65 @@ function initialOf(merchant: string): string {
   return merchant.trim().charAt(0).toUpperCase() || '?';
 }
 
+/** Local YYYY-MM-DD key, exactly as challenges.ts expects spend keys. */
+function dateKeyOfLocal(ms: number): string {
+  const d = new Date(ms);
+  const y = String(d.getFullYear()).padStart(4, '0');
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDateKey(dateKey: string, nowMs: number): string {
+  const parts = dateKey.split('-');
+  const year = Number(parts[0]);
+  const month = Number(parts[1]);
+  const day = Number(parts[2]);
+  if (!Number.isSafeInteger(year) || !Number.isSafeInteger(month) || !Number.isSafeInteger(day)) {
+    return dateKey;
+  }
+  const date = new Date(year, month - 1, day);
+  const base = SHORT_DATE_FMT.format(date);
+  return date.getFullYear() === new Date(nowMs).getFullYear() ? base : `${base} ${date.getFullYear()}`;
+}
+
+/**
+ * Daily counted-spend adapter for challenge classification.
+ * computeDailyTotals only covers a single local month, while a challenge
+ * window can span months, so bucket locally here mirroring its counted-
+ * spend rules (expense-only, no Transfer by category or payment method,
+ * not deleted, amount > 0) over [startMs, endMs], keyed by local date.
+ */
+function buildDailySpendPaise(
+  txs: readonly {
+    amountPaise: number;
+    isIncome: boolean;
+    category: string;
+    paymentMethod?: string | null;
+    timestampMs: number;
+    isDeleted?: boolean;
+  }[],
+  startMs: number,
+  endMs: number,
+): Record<string, number> {
+  const totals: Record<string, number> = {};
+  for (const tx of txs) {
+    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
+    if (!Number.isFinite(tx.amountPaise) || tx.amountPaise <= 0) continue;
+    if (!Number.isFinite(tx.timestampMs)) continue;
+    if (tx.timestampMs < startMs || tx.timestampMs > endMs) continue;
+    const key = dateKeyOfLocal(tx.timestampMs);
+    totals[key] = (totals[key] ?? 0) + tx.amountPaise;
+  }
+  return totals;
+}
+
 export default function PlanScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const goals = useKharchaStore((s) => s.goals);
+  const challenges = useKharchaStore((s) => s.challenges);
   const transactions = useKharchaStore((s) => s.transactions);
   const markBillPaid = useKharchaStore((s) => s.markBillPaid);
   const skipBillOccurrence = useKharchaStore((s) => s.skipBillOccurrence);
@@ -63,6 +119,8 @@ export default function PlanScreen() {
   const [editingBill, setEditingBill] = useState<TrackedBill | null>(null);
   const [goalSheetVisible, setGoalSheetVisible] = useState(false);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
+  const [challengeSheetVisible, setChallengeSheetVisible] = useState(false);
+  const [editingChallenge, setEditingChallenge] = useState<Challenge | null>(null);
   const [selectedBillForPaid, setSelectedBillForPaid] = useState<TrackedBill | null>(null);
   const [nowMs] = useState(() => Date.now());
 
@@ -88,6 +146,14 @@ export default function PlanScreen() {
     [goals],
   );
 
+  const sortedChallenges = useMemo(
+    () =>
+      [...challenges].sort(
+        (a, b) => b.startMs - a.startMs || b.createdAtMs - a.createdAtMs,
+      ),
+    [challenges],
+  );
+
   const txById = useMemo(() => {
     const map = new Map<string, (typeof transactions)[number]>();
     for (const tx of transactions) map.set(String(tx.id), tx);
@@ -97,6 +163,11 @@ export default function PlanScreen() {
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
 
   const openCreate = () => {
+    if (tab === 'Challenges') {
+      setEditingChallenge(null);
+      setChallengeSheetVisible(true);
+      return;
+    }
     if (tab === 'Goals') {
       setEditingGoal(null);
       setGoalSheetVisible(true);
@@ -114,6 +185,11 @@ export default function PlanScreen() {
   const openEditGoal = (goal: Goal) => {
     setEditingGoal(goal);
     setGoalSheetVisible(true);
+  };
+
+  const openEditChallenge = (challenge: Challenge) => {
+    setEditingChallenge(challenge);
+    setChallengeSheetVisible(true);
   };
 
   const renderGoalRow = (goal: Goal) => {
@@ -201,6 +277,94 @@ export default function PlanScreen() {
         </View>
         {paceText ? (
           <Text style={[Type.rowSub, styles.paceText, { color: theme.ink2 }]}>{paceText}</Text>
+        ) : null}
+      </PressableScale>
+    );
+  };
+
+  const renderChallengeRow = (challenge: Challenge) => {
+    // Challenge truth is derived on every render from real counted spend
+    // in the window; nothing clean/failed is ever stored. Today stays
+    // today-open inside the classifier, so it never counts as clean here.
+    const dailySpendPaise = buildDailySpendPaise(
+      transactions,
+      challenge.startMs,
+      challenge.endMs,
+    );
+    const classified = classifyChallengeDays({
+      startMs: challenge.startMs,
+      endMs: challenge.endMs,
+      dailySpendPaise,
+      dailyLimitPaise: challenge.dailyLimitPaise,
+      graceDaysAllowed: challenge.graceDaysAllowed,
+      nowMs,
+    });
+    const pct = classified
+      ? (challengeProgressPct(classified, classified.days.length) ?? 0)
+      : 0;
+    const ended = challenge.endMs < nowMs;
+    let status: string;
+    let failed = false;
+    if (!classified) {
+      status = 'Status unavailable';
+    } else if (classified.failed) {
+      failed = true;
+      const firstSpent = classified.days.find((d) => d.kind === 'spent');
+      status = `Failed on ${firstSpent ? formatDateKey(firstSpent.dateKey, nowMs) : '—'}`;
+    } else if (ended) {
+      status = `Finished · ${classified.cleanDays} clean days · ${classified.graceUsed} grace used`;
+    } else {
+      status = `${classified.cleanDays} clean days · ${classified.graceUsed} grace used`;
+    }
+    const streakText = classified
+      ? `Longest streak ${classified.longestCleanStreak} day${classified.longestCleanStreak === 1 ? '' : 's'}`
+      : null;
+    const limitLabel = stealth
+      ? 'daily limit hidden'
+      : `daily limit ${formatPaise(challenge.dailyLimitPaise)} per day`;
+    return (
+      <PressableScale
+        key={challenge.id}
+        onPress={() => openEditChallenge(challenge)}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit ${challenge.name} challenge, ${status}${streakText ? `, ${streakText}` : ''}, ${limitLabel}`}
+        style={[
+          styles.billCard,
+          styles.challengeCard,
+          { backgroundColor: theme.surface1, borderColor: theme.hairline },
+        ]}
+      >
+        <View style={styles.billTopRow}>
+          <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
+            <Text style={[styles.tileText, { color: theme.accent }]}>{initialOf(challenge.name)}</Text>
+          </View>
+          <View style={styles.flex}>
+            <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+              {challenge.name}
+            </Text>
+            <Text style={[Type.rowSub, { color: failed ? theme.warn : theme.ink2 }]}>{status}</Text>
+          </View>
+          <Text
+            accessibilityLabel={stealth ? 'Daily limit hidden' : undefined}
+            style={[Type.amount, { color: theme.ink }]}
+          >
+            {money(challenge.dailyLimitPaise)}
+          </Text>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.progressTrack, { backgroundColor: theme.surface3 }]}
+        >
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${pct}%`, backgroundColor: failed ? theme.warn : theme.accent },
+            ]}
+          />
+        </View>
+        {streakText ? (
+          <Text style={[Type.rowSub, styles.paceText, { color: theme.ink2 }]}>{streakText}</Text>
         ) : null}
       </PressableScale>
     );
@@ -300,7 +464,9 @@ export default function PlanScreen() {
         <PressableScale
           onPress={openCreate}
           accessibilityRole="button"
-          accessibilityLabel={tab === 'Goals' ? 'Add goal' : 'Add bill'}
+          accessibilityLabel={
+            tab === 'Challenges' ? 'Add challenge' : tab === 'Goals' ? 'Add goal' : 'Add bill'
+          }
           hitSlop={12}
           style={[styles.backBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
         >
@@ -366,6 +532,19 @@ export default function PlanScreen() {
             <View>{sortedGoals.map(renderGoalRow)}</View>
           </ScrollView>
         )
+      ) : tab === 'Challenges' ? (
+        sortedChallenges.length === 0 ? (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<Flame size={36} color={theme.ink3} weight="duotone" />}
+            title="No challenges yet"
+            subtitle="Tap + to set a daily spending limit. Clean days are worked out from your real spending."
+          />
+        ) : (
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+            <View>{sortedChallenges.map(renderChallengeRow)}</View>
+          </ScrollView>
+        )
       ) : (
         <View style={styles.centered}>
           <ExpressiveEmptyState theme={theme} title="Coming in a later update" />
@@ -382,6 +561,12 @@ export default function PlanScreen() {
         visible={goalSheetVisible}
         goal={editingGoal}
         onClose={() => setGoalSheetVisible(false)}
+      />
+
+      <ChallengeEditSheet
+        visible={challengeSheetVisible}
+        challenge={editingChallenge}
+        onClose={() => setChallengeSheetVisible(false)}
       />
 
       <MarkAsPaidSheet
@@ -454,6 +639,9 @@ const styles = StyleSheet.create({
     marginBottom: Space[3],
   },
   goalCard: {
+    marginBottom: Space[3],
+  },
+  challengeCard: {
     marginBottom: Space[3],
   },
   progressTrack: {

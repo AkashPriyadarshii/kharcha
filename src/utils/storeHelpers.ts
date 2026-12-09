@@ -7,7 +7,7 @@ import {
   type CategoryEntry,
 } from './categoryRegistry.ts';
 import type { TrackedBill } from './billSchedule.ts';
-import type { Goal } from '../store/useKharchaStore';
+import type { Challenge, Goal } from '../store/useKharchaStore';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -56,6 +56,7 @@ export interface BackupSettingsSnapshot {
   homeBannerDismissedForPeriod?: string;
   trackedBills?: TrackedBill[];
   goals?: Goal[];
+  challenges?: Challenge[];
 }
 
 /**
@@ -164,6 +165,52 @@ export function sanitizeGoals(raw: unknown): Goal[] {
   return out;
 }
 
+/**
+ * Boundary sanitizer for persisted settings and backup payloads: drops
+ * invalid rows, caps at 20 challenges, name 1-60 chars, dailyLimitPaise
+ * safe-int > 0, graceDaysAllowed int 0..30, finite start/end with
+ * endMs >= startMs and a window of at most 366 days (endMs - startMs),
+ * createdAtMs finite-or-0, unique ids, active defaults true. Challenge
+ * truth itself is never stored here; it is derived daily from spend.
+ */
+export function sanitizeChallenges(raw: unknown): Challenge[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const out: Challenge[] = [];
+  for (const item of raw) {
+    if (out.length >= 20) break;
+    if (!item || typeof item !== 'object') continue;
+    const c = item as Record<string, unknown>;
+    const id = typeof c.id === 'string' ? c.id.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id)) continue;
+    const name = typeof c.name === 'string' ? c.name.trim() : '';
+    if (!name || name.length > 60) continue;
+    if (typeof c.dailyLimitPaise !== 'number' || !Number.isSafeInteger(c.dailyLimitPaise) || c.dailyLimitPaise <= 0) continue;
+    if (
+      typeof c.graceDaysAllowed !== 'number' ||
+      !Number.isSafeInteger(c.graceDaysAllowed) ||
+      c.graceDaysAllowed < 0 ||
+      c.graceDaysAllowed > 30
+    ) continue;
+    if (typeof c.startMs !== 'number' || !Number.isFinite(c.startMs)) continue;
+    if (typeof c.endMs !== 'number' || !Number.isFinite(c.endMs)) continue;
+    if (c.endMs < c.startMs || c.endMs - c.startMs > 366 * DAY_MS) continue;
+    seenIds.add(id);
+    out.push({
+      id,
+      name,
+      dailyLimitPaise: c.dailyLimitPaise,
+      graceDaysAllowed: c.graceDaysAllowed,
+      startMs: Math.round(c.startMs),
+      endMs: Math.round(c.endMs),
+      createdAtMs:
+        typeof c.createdAtMs === 'number' && Number.isFinite(c.createdAtMs) ? Math.round(c.createdAtMs) : 0,
+      active: typeof c.active === 'boolean' ? c.active : true,
+    });
+  }
+  return out;
+}
+
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
@@ -174,6 +221,7 @@ export function buildBackupPayload(
   );
   const cleanBills = sanitizeTrackedBills(snapshot.trackedBills);
   const cleanGoals = sanitizeGoals(snapshot.goals);
+  const cleanChallenges = sanitizeChallenges(snapshot.challenges);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -190,6 +238,7 @@ export function buildBackupPayload(
     ...(homeBannerDismissedForPeriod ? { homeBannerDismissedForPeriod } : {}),
     ...(cleanBills.length ? { trackedBills: cleanBills } : {}),
     ...(cleanGoals.length ? { goals: cleanGoals } : {}),
+    ...(cleanChallenges.length ? { challenges: cleanChallenges } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -270,6 +319,7 @@ export function extractBackupSettingsPatch(
     homeBannerDismissedForPeriod?: unknown;
     trackedBills?: unknown;
     goals?: unknown;
+    challenges?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -331,6 +381,12 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.goals)) {
     const cleanGoals = sanitizeGoals(parsed.goals);
     if (cleanGoals.length > 0) patch.goals = cleanGoals;
+  }
+  // Challenges surface only when a non-empty sanitized result survives, so
+  // older backups (no such field) leave this device's challenges untouched.
+  if (Array.isArray(parsed.challenges)) {
+    const cleanChallenges = sanitizeChallenges(parsed.challenges);
+    if (cleanChallenges.length > 0) patch.challenges = cleanChallenges;
   }
   return patch;
 }

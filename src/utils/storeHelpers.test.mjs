@@ -7,6 +7,7 @@ import {
   sanitizeCategoryLimits,
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeGoals,
+  sanitizeChallenges,
   nextFallbackIdBase,
 } from './storeHelpers.ts';
 
@@ -300,6 +301,152 @@ test('extractBackupSettingsPatch: goals surface only when a non-empty sanitized 
   assert.deepEqual(
     extractBackupSettingsPatch({ goals: [makeGoal(' g1 ', { name: ' Bike ' })] }, current).goals,
     [makeGoal('g1', { name: 'Bike' })],
+  );
+});
+
+const CHALLENGE_START = 1_700_000_000_000;
+
+function makeChallenge(id, overrides = {}) {
+  return {
+    id,
+    name: `Challenge ${id}`,
+    dailyLimitPaise: 50_000,
+    graceDaysAllowed: 1,
+    startMs: CHALLENGE_START,
+    endMs: CHALLENGE_START + 7 * DAY_MS - 1,
+    createdAtMs: 1_700_000_000_000,
+    active: true,
+    ...overrides,
+  };
+}
+
+test('sanitizeChallenges: trims id/name, rounds timestamps, keeps active=false', () => {
+  assert.deepEqual(
+    sanitizeChallenges([
+      makeChallenge(' challenge-1 ', {
+        name: ' No-spend week ',
+        graceDaysAllowed: 0,
+        startMs: CHALLENGE_START + 0.6,
+        endMs: CHALLENGE_START + 7 * DAY_MS - 1 + 0.4,
+        createdAtMs: 1_700_000_000_123.4,
+        active: false,
+      }),
+    ]),
+    [
+      {
+        id: 'challenge-1',
+        name: 'No-spend week',
+        dailyLimitPaise: 50_000,
+        graceDaysAllowed: 0,
+        startMs: CHALLENGE_START + 1,
+        endMs: CHALLENGE_START + 7 * DAY_MS - 1,
+        createdAtMs: 1_700_000_000_123,
+        active: false,
+      },
+    ],
+  );
+});
+
+test('sanitizeChallenges: defaults createdAtMs 0 and active true; grace bounds 0 and 30 kept', () => {
+  assert.deepEqual(sanitizeChallenges([makeChallenge('c1', { graceDaysAllowed: 0 })])[0].graceDaysAllowed, 0);
+  assert.deepEqual(sanitizeChallenges([makeChallenge('c1', { graceDaysAllowed: 30 })])[0].graceDaysAllowed, 30);
+  assert.equal(sanitizeChallenges([makeChallenge('c1', { createdAtMs: 'x' })])[0].createdAtMs, 0);
+  assert.equal(sanitizeChallenges([makeChallenge('c1', { createdAtMs: Number.NaN })])[0].createdAtMs, 0);
+  assert.equal(sanitizeChallenges([makeChallenge('c1', { active: 'yes' })])[0].active, true);
+  // A same-instant window (endMs === startMs) is valid.
+  assert.equal(
+    sanitizeChallenges([makeChallenge('c1', { endMs: CHALLENGE_START })]).length,
+    1,
+  );
+});
+
+test('sanitizeChallenges: drops invalid rows and non-arrays; dup ids dropped', () => {
+  assert.deepEqual(sanitizeChallenges(null), []);
+  assert.deepEqual(sanitizeChallenges('challenges'), []);
+  assert.deepEqual(sanitizeChallenges({}), []);
+  const out = sanitizeChallenges([
+    null,
+    'x',
+    makeChallenge('', {}),
+    makeChallenge('x'.repeat(81), {}),
+    makeChallenge('c-empty-name', { name: '   ' }),
+    makeChallenge('c-long-name', { name: 'a'.repeat(61) }),
+    makeChallenge('c-zero-limit', { dailyLimitPaise: 0 }),
+    makeChallenge('c-neg-limit', { dailyLimitPaise: -100 }),
+    makeChallenge('c-float-limit', { dailyLimitPaise: 100.5 }),
+    makeChallenge('c-str-limit', { dailyLimitPaise: '100' }),
+    makeChallenge('c-neg-grace', { graceDaysAllowed: -1 }),
+    makeChallenge('c-big-grace', { graceDaysAllowed: 31 }),
+    makeChallenge('c-float-grace', { graceDaysAllowed: 1.5 }),
+    makeChallenge('c-str-grace', { graceDaysAllowed: '1' }),
+    makeChallenge('c-nan-start', { startMs: Number.NaN }),
+    makeChallenge('c-inf-end', { endMs: Number.POSITIVE_INFINITY }),
+    makeChallenge('c-str-start', { startMs: 'now' }),
+    makeChallenge('c-reversed', { endMs: CHALLENGE_START - 1 }),
+    makeChallenge('c-too-long', { endMs: CHALLENGE_START + 366 * DAY_MS + 1 }),
+    makeChallenge('dup', { name: 'First' }),
+    makeChallenge('dup', { name: 'Second' }),
+    makeChallenge('ok', {}),
+  ]);
+  assert.deepEqual(
+    out.map((c) => c.id),
+    ['dup', 'ok'],
+  );
+  assert.equal(out[0].name, 'First');
+});
+
+test('sanitizeChallenges: window of exactly 366 days kept, caps at 20 challenges', () => {
+  assert.equal(
+    sanitizeChallenges([makeChallenge('c1', { endMs: CHALLENGE_START + 366 * DAY_MS })]).length,
+    1,
+  );
+  const many = Array.from({ length: 25 }, (_, i) => makeChallenge(`c${i}`, {}));
+  const capped = sanitizeChallenges(many);
+  assert.equal(capped.length, 20);
+  assert.equal(capped[19].id, 'c19');
+});
+
+test('buildBackupPayload: challenges included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('challenges' in buildBackupPayload(base), false);
+  assert.equal('challenges' in buildBackupPayload({ ...base, challenges: [] }), false);
+  assert.equal(
+    'challenges' in buildBackupPayload({ ...base, challenges: [makeChallenge('c', { dailyLimitPaise: 0 })] }),
+    false,
+  );
+  const payload = buildBackupPayload({
+    ...base,
+    challenges: [makeChallenge(' c1 ', { name: ' Low spend ', active: 'yes' })],
+  });
+  assert.deepEqual(payload.challenges, [makeChallenge('c1', { name: 'Low spend' })]);
+});
+
+test('extractBackupSettingsPatch: challenges surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    challenges: [makeChallenge('cur', {})],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).challenges, undefined);
+  assert.equal(extractBackupSettingsPatch({ challenges: 'nope' }, current).challenges, undefined);
+  assert.equal(extractBackupSettingsPatch({ challenges: [] }, current).challenges, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ challenges: [makeChallenge('c', { graceDaysAllowed: 31 })] }, current).challenges,
+    undefined,
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ challenges: [makeChallenge(' c1 ', { name: ' Low spend ' })] }, current).challenges,
+    [makeChallenge('c1', { name: 'Low spend' })],
   );
 });
 

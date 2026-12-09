@@ -20,6 +20,7 @@ import {
   sanitizeProfileName,
   sanitizeTrackedBills,
   sanitizeGoals,
+  sanitizeChallenges,
 } from '../utils/storeHelpers';
 import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
@@ -59,6 +60,23 @@ export interface Goal {
   active: boolean;
 }
 
+/**
+ * A daily-spend challenge over a fixed window. Only the limit, grace
+ * allowance and window are stored; clean/grace/failed truth is derived
+ * daily from real counted spend (see challenges.ts), so editing or
+ * deleting a past transaction rewrites the challenge truth to match.
+ */
+export interface Challenge {
+  id: string;
+  name: string;
+  dailyLimitPaise: number;
+  graceDaysAllowed: number;
+  startMs: number;
+  endMs: number;
+  createdAtMs: number;
+  active: boolean;
+}
+
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
@@ -66,6 +84,7 @@ let persistQueue: Promise<void> = Promise.resolve();
 const dirtySettingKeys = new Set<keyof PersistedSettings>();
 let trackedBillIdCounter = 0;
 let goalIdCounter = 0;
+let challengeIdCounter = 0;
 
 /** Linked transaction ids are stored as strings; numeric tx ids normalize here. */
 function goalTxIdString(txId: string | number): string {
@@ -102,6 +121,8 @@ interface PersistedSettings {
   trackedBills?: TrackedBill[];
   // Optional on read: settings written before goals existed lack this.
   goals?: Goal[];
+  // Optional on read: settings written before challenges existed lack this.
+  challenges?: Challenge[];
   // Optional on read: settings written before the banner field existed lack this.
   homeBannerDismissedForPeriod?: string;
 }
@@ -235,6 +256,7 @@ function persistSettings(
     hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
     trackedBills: state.trackedBills,
     goals: state.goals,
+    challenges: state.challenges,
     homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
   };
   persistQueue = persistQueue
@@ -310,6 +332,7 @@ interface KharchaState {
   categories: CategoryEntry[];
   trackedBills: TrackedBill[];
   goals: Goal[];
+  challenges: Challenge[];
   homeBannerDismissedForPeriod: string;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
@@ -356,6 +379,25 @@ interface KharchaState {
   deleteGoal: (id: string) => void;
   linkTxToGoal: (goalId: string, txId: string | number) => void;
   unlinkTxFromGoal: (goalId: string, txId: string | number) => void;
+  addChallenge: (input: {
+    name: string;
+    dailyLimitPaise: number;
+    graceDaysAllowed: number;
+    startMs: number;
+    endMs: number;
+  }) => string;
+  updateChallenge: (
+    id: string,
+    patch: {
+      name?: string;
+      dailyLimitPaise?: number;
+      graceDaysAllowed?: number;
+      startMs?: number;
+      endMs?: number;
+      active?: boolean;
+    },
+  ) => void;
+  deleteChallenge: (id: string) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -389,6 +431,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   categories: BUILTIN_CATEGORIES,
   trackedBills: [],
   goals: [],
+  challenges: [],
   homeBannerDismissedForPeriod: '',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
@@ -671,6 +714,56 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  addChallenge: (input) => {
+    const current = get().challenges;
+    if (current.length >= 20) return '';
+    const nowMs = Date.now();
+    challengeIdCounter += 1;
+    const seqPart = challengeIdCounter.toString(36).padStart(2, '0');
+    const randPart = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+    let id = `challenge-${nowMs}-${seqPart}${randPart}`;
+    let guard = 0;
+    while (current.some((c) => c.id === id) && guard < 10) {
+      guard += 1;
+      id = `challenge-${nowMs}-${seqPart}${randPart}-${guard}`;
+    }
+    const candidate: Challenge = {
+      id,
+      name: input.name,
+      dailyLimitPaise: input.dailyLimitPaise,
+      graceDaysAllowed: input.graceDaysAllowed,
+      startMs: input.startMs,
+      endMs: input.endMs,
+      createdAtMs: nowMs,
+      active: true,
+    };
+    const [clean] = sanitizeChallenges([candidate]);
+    if (!clean) return '';
+    markSettingDirty('challenges', get().settingsHydrated);
+    set({ challenges: [...current, clean] });
+    persistSettings(get());
+    return clean.id;
+  },
+
+  updateChallenge: (id, patch) => {
+    const current = get().challenges;
+    const existing = current.find((c) => c.id === id);
+    if (!existing) return;
+    const [clean] = sanitizeChallenges([{ ...existing, ...patch }]);
+    if (!clean) return;
+    markSettingDirty('challenges', get().settingsHydrated);
+    set({ challenges: current.map((c) => (c.id === id ? clean : c)) });
+    persistSettings(get());
+  },
+
+  deleteChallenge: (id) => {
+    const current = get().challenges;
+    if (!current.some((c) => c.id === id)) return;
+    markSettingDirty('challenges', get().settingsHydrated);
+    set({ challenges: current.filter((c) => c.id !== id) });
+    persistSettings(get());
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -779,6 +872,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // key and hydrate to the default empty list untouched.
         if (!dirtySettingKeys.has('goals') && Array.isArray(parsed.goals)) {
           patch.goals = sanitizeGoals(parsed.goals);
+        }
+        // Optional-tolerant: settings written before challenges existed lack
+        // this key and hydrate to the default empty list untouched.
+        if (!dirtySettingKeys.has('challenges') && Array.isArray(parsed.challenges)) {
+          patch.challenges = sanitizeChallenges(parsed.challenges);
         }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
@@ -1078,6 +1176,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
         trackedBills: s.trackedBills,
         goals: s.goals,
+        challenges: s.challenges,
         transactions: s.transactions,
       })
     );
@@ -1107,6 +1206,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       homeBannerDismissedForPeriod?: unknown;
       trackedBills?: unknown;
       goals?: unknown;
+      challenges?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -1133,6 +1233,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
       trackedBills: s.trackedBills,
       goals: s.goals,
+      challenges: s.challenges,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1195,6 +1296,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       categories: BUILTIN_CATEGORIES,
       trackedBills: [],
       goals: [],
+      challenges: [],
       homeBannerDismissedForPeriod: '',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
