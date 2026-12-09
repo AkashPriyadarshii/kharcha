@@ -68,6 +68,31 @@ class KharchaEngineModule : Module() {
             KharchaCapturePipeline.clearUnrecognized()
         }
 
+        AsyncFunction("getUnrecognizedInbox") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            InboxQueue.listUnrecognized(
+                KharchaDb.getInstance(ctx).writableDatabase,
+                limit.coerceIn(1L, 200L).toInt()
+            ).map { it.toMap() }
+        }
+
+        AsyncFunction("setUnrecognizedStatus") { id: Long, status: String ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            InboxQueue.setInboxStatus(KharchaDb.getInstance(ctx).writableDatabase, id, status)
+            null
+        }
+
+        AsyncFunction("clearUnrecognizedInbox") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            InboxQueue.clearInbox(KharchaDb.getInstance(ctx).writableDatabase)
+            null
+        }
+
+        AsyncFunction("getUnrecognizedCount") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction 0L
+            InboxQueue.inboxCount(KharchaDb.getInstance(ctx).writableDatabase)
+        }
+
         AsyncFunction("drainSmsInbox") { sinceMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction 0
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {

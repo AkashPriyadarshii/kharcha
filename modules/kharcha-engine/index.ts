@@ -85,6 +85,10 @@ interface NativeKharchaEngine {
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
   getCaptureHealth(): Promise<CaptureHealth | null>;
+  getUnrecognizedInbox(limit: number): Promise<UnrecognizedInboxItem[]>;
+  setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void>;
+  clearUnrecognizedInbox(): Promise<void>;
+  getUnrecognizedCount(): Promise<number>;
   getTransactions(): Promise<KharchaTransaction[]>;
   updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
   softDeleteTransaction(id: number): Promise<void>;
@@ -106,6 +110,16 @@ export interface UnrecognizedCapture {
   timestampMs: number;
   recordedAtMs?: number;
   reason: string;
+}
+
+export type InboxStatus = 'pending' | 'taught' | 'dismissed';
+
+export interface UnrecognizedInboxItem {
+  id: number;
+  sender: string;
+  body: string;
+  receivedMs: number;
+  status: InboxStatus;
 }
 
 const Native = requireOptionalNativeModule<NativeKharchaEngine>('KharchaEngine');
@@ -221,5 +235,21 @@ export const KharchaEngine = {
   clearUnrecognized(): void {
     if (!Native || typeof Native.clearUnrecognized !== 'function') return;
     Native.clearUnrecognized();
+  },
+  async getUnrecognizedInbox(limit = 200): Promise<UnrecognizedInboxItem[]> {
+    if (!Native) return [];
+    return Native.getUnrecognizedInbox(limit);
+  },
+  async setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void> {
+    if (!Native) return;
+    await Native.setUnrecognizedStatus(id, status);
+  },
+  async clearUnrecognizedInbox(): Promise<void> {
+    if (!Native) return;
+    await Native.clearUnrecognizedInbox();
+  },
+  async getUnrecognizedCount(): Promise<number> {
+    if (!Native) return 0;
+    return Native.getUnrecognizedCount();
   },
 };

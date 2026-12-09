@@ -99,11 +99,11 @@ object KharchaCapturePipeline {
         RegexOption.IGNORE_CASE
     )
 
-    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String) {
-        if (body.isBlank()) return
-        if (sender.equals("com.whatsapp", ignoreCase = true)) return
-        if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return
-        if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return
+    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String): Boolean {
+        if (body.isBlank()) return false
+        if (sender.equals("com.whatsapp", ignoreCase = true)) return false
+        if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return false
+        if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return false
         synchronized(unrecognizedBuffer) {
             unrecognizedBuffer.addLast(
                 UnrecognizedCapture(
@@ -118,6 +118,23 @@ object KharchaCapturePipeline {
                 unrecognizedBuffer.removeFirst()
             }
         }
+        return true
+    }
+
+    // Durable queue boundary: only the two parser-miss seams in ingest call
+    // this. Blank/OTP bodies never reach it (ingest head returns first);
+    // WhatsApp and dot-sender notifications without an amount hint are
+    // filtered by recordUnrecognized above and are NOT queued. SMS has no
+    // sender allowlist, so any other parser miss is queued here (bounded,
+    // InboxQueue) instead of vanishing. Booked transactions never carry bodies.
+    private fun queueUnrecognized(context: Context, body: String, sender: String, timestampMs: Long, reason: String) {
+        if (!recordUnrecognized(body, sender, timestampMs, reason)) return
+        InboxQueue.enqueueUnrecognized(
+            KharchaDb.getInstance(context.applicationContext).writableDatabase,
+            sender,
+            body,
+            timestampMs
+        )
     }
 
     fun getRecentUnrecognized(): List<UnrecognizedCapture> = synchronized(unrecognizedBuffer) {
@@ -155,11 +172,11 @@ object KharchaCapturePipeline {
         val hit = try {
             parseCapture(body, sender, timestampMs)
         } catch (e: Exception) {
-            recordUnrecognized(body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
+            queueUnrecognized(context, body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
             return null
         }
         if (hit == null) {
-            recordUnrecognized(body, sender, timestampMs, "unrecognized")
+            queueUnrecognized(context, body, sender, timestampMs, "unrecognized")
             return null
         }
         val db = KharchaDb.getInstance(context.applicationContext)

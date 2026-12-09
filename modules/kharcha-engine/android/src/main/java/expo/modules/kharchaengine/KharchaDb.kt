@@ -44,7 +44,7 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 4) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 5) {
 
     private val writeLock = Any()
 
@@ -109,6 +109,18 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             )
             """.trimIndent()
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS unrecognized_inbox (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                sender TEXT NOT NULL,
+                body TEXT NOT NULL,
+                received_ms INTEGER NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending'
+            )
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_received ON unrecognized_inbox(received_ms DESC)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -159,6 +171,21 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 )
                 """.trimIndent()
             )
+        }
+        if (oldVersion < 5) {
+            // v4 -> v5: additive unrecognized_inbox table only; existing tables untouched.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS unrecognized_inbox (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    sender TEXT NOT NULL,
+                    body TEXT NOT NULL,
+                    received_ms INTEGER NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'pending'
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_received ON unrecognized_inbox(received_ms DESC)")
         }
     }
 
@@ -301,6 +328,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     fun wipeAllTransactions() = synchronized(writeLock) {
         val db = writableDatabase
         db.execSQL("DELETE FROM transactions")
+        // Wipe deletes queued unrecognized bodies too (before VACUUM below,
+        // so no queued body lingers in freed pages).
+        InboxQueue.clearInbox(db)
         db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
         db.execSQL("VACUUM")
         KharchaCapturePipeline.clearUnrecognized()
