@@ -19,6 +19,7 @@ import {
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
   sanitizeTrackedBills,
+  sanitizeGoals,
 } from '../utils/storeHelpers';
 import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
@@ -41,12 +42,38 @@ import {
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
+/**
+ * A savings goal funded only by linked real transactions (ids stored as
+ * strings via String(tx.id)). Progress is always derived from those linked
+ * transactions, never typed/stored. Deleting a goal removes only the goal;
+ * it never touches transactions. Inactive goals accept no new links
+ * (linkTxToGoal is a no-op for them) and the active toggle UI is reserved.
+ */
+export interface Goal {
+  id: string;
+  name: string;
+  targetPaise: number;
+  targetDateMs: number | null;
+  createdAtMs: number;
+  linkedTxIds: string[];
+  active: boolean;
+}
+
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
 let persistQueue: Promise<void> = Promise.resolve();
 const dirtySettingKeys = new Set<keyof PersistedSettings>();
 let trackedBillIdCounter = 0;
+let goalIdCounter = 0;
+
+/** Linked transaction ids are stored as strings; numeric tx ids normalize here. */
+function goalTxIdString(txId: string | number): string {
+  if (typeof txId === 'number') {
+    return Number.isSafeInteger(txId) && txId > 0 ? String(txId) : '';
+  }
+  return txId.trim();
+}
 
 function markSettingDirty(key: keyof PersistedSettings, settingsHydrated: boolean): void {
   if (!settingsHydrated) {
@@ -73,6 +100,8 @@ interface PersistedSettings {
   hiddenCategoryIds?: string[];
   // Optional on read: settings written before tracked bills existed lack this.
   trackedBills?: TrackedBill[];
+  // Optional on read: settings written before goals existed lack this.
+  goals?: Goal[];
   // Optional on read: settings written before the banner field existed lack this.
   homeBannerDismissedForPeriod?: string;
 }
@@ -205,6 +234,7 @@ function persistSettings(
     customCategories: state.categories.filter((e) => !e.system),
     hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
     trackedBills: state.trackedBills,
+    goals: state.goals,
     homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
   };
   persistQueue = persistQueue
@@ -279,6 +309,7 @@ interface KharchaState {
   merchantCategories: MerchantCategoryMap;
   categories: CategoryEntry[];
   trackedBills: TrackedBill[];
+  goals: Goal[];
   homeBannerDismissedForPeriod: string;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
@@ -317,6 +348,14 @@ interface KharchaState {
   deleteTrackedBill: (id: string) => void;
   markBillPaid: (id: string, paidMs: number) => void;
   skipBillOccurrence: (id: string) => void;
+  addGoal: (input: { name: string; targetPaise: number; targetDateMs: number | null }) => string;
+  updateGoal: (
+    id: string,
+    patch: { name?: string; targetPaise?: number; targetDateMs?: number | null; active?: boolean },
+  ) => void;
+  deleteGoal: (id: string) => void;
+  linkTxToGoal: (goalId: string, txId: string | number) => void;
+  unlinkTxFromGoal: (goalId: string, txId: string | number) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -349,6 +388,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   merchantCategories: {},
   categories: BUILTIN_CATEGORIES,
   trackedBills: [],
+  goals: [],
   homeBannerDismissedForPeriod: '',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
@@ -539,6 +579,98 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  addGoal: (input) => {
+    const current = get().goals;
+    if (current.length >= 50) return '';
+    const nowMs = Date.now();
+    goalIdCounter += 1;
+    const seqPart = goalIdCounter.toString(36).padStart(2, '0');
+    const randPart = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+    let id = `goal-${nowMs}-${seqPart}${randPart}`;
+    let guard = 0;
+    while (current.some((g) => g.id === id) && guard < 10) {
+      guard += 1;
+      id = `goal-${nowMs}-${seqPart}${randPart}-${guard}`;
+    }
+    const candidate: Goal = {
+      id,
+      name: input.name,
+      targetPaise: input.targetPaise,
+      targetDateMs: input.targetDateMs,
+      createdAtMs: nowMs,
+      linkedTxIds: [],
+      active: true,
+    };
+    const [clean] = sanitizeGoals([candidate]);
+    if (!clean) return '';
+    markSettingDirty('goals', get().settingsHydrated);
+    set({ goals: [...current, clean] });
+    persistSettings(get());
+    return clean.id;
+  },
+
+  updateGoal: (id, patch) => {
+    const current = get().goals;
+    const existing = current.find((g) => g.id === id);
+    if (!existing) return;
+    const [clean] = sanitizeGoals([{ ...existing, ...patch }]);
+    if (!clean) return;
+    markSettingDirty('goals', get().settingsHydrated);
+    set({ goals: current.map((g) => (g.id === id ? clean : g)) });
+    persistSettings(get());
+  },
+
+  deleteGoal: (id) => {
+    const current = get().goals;
+    if (!current.some((g) => g.id === id)) return;
+    markSettingDirty('goals', get().settingsHydrated);
+    // Removes the goal only; linked transactions are never touched.
+    set({ goals: current.filter((g) => g.id !== id) });
+    persistSettings(get());
+  },
+
+  linkTxToGoal: (goalId, txId) => {
+    const cleanTxId = goalTxIdString(txId);
+    if (!cleanTxId) return;
+    const current = get().goals;
+    const target = current.find((g) => g.id === goalId);
+    // Inactive (or missing) goals accept no new links: no-op.
+    if (!target || !target.active) return;
+    const alreadyLinkedHere = target.linkedTxIds.includes(cleanTxId);
+    const linkedElsewhere = current.some((g) => g.id !== goalId && g.linkedTxIds.includes(cleanTxId));
+    if (alreadyLinkedHere && !linkedElsewhere) return;
+    if (!alreadyLinkedHere && target.linkedTxIds.length >= 500) return;
+    // Cross-goal cap: one tx funds at most one goal, so strip the tx from
+    // every other goal first, then link it here.
+    const next = current.map((g) => {
+      if (g.id === goalId) {
+        return { ...g, linkedTxIds: alreadyLinkedHere ? g.linkedTxIds : [...g.linkedTxIds, cleanTxId] };
+      }
+      return g.linkedTxIds.includes(cleanTxId)
+        ? { ...g, linkedTxIds: g.linkedTxIds.filter((id) => id !== cleanTxId) }
+        : g;
+    });
+    const clean = sanitizeGoals(next);
+    markSettingDirty('goals', get().settingsHydrated);
+    set({ goals: clean });
+    persistSettings(get());
+  },
+
+  unlinkTxFromGoal: (goalId, txId) => {
+    const cleanTxId = goalTxIdString(txId);
+    if (!cleanTxId) return;
+    const current = get().goals;
+    const target = current.find((g) => g.id === goalId);
+    if (!target || !target.linkedTxIds.includes(cleanTxId)) return;
+    markSettingDirty('goals', get().settingsHydrated);
+    set({
+      goals: current.map((g) =>
+        g.id === goalId ? { ...g, linkedTxIds: g.linkedTxIds.filter((id) => id !== cleanTxId) } : g,
+      ),
+    });
+    persistSettings(get());
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -642,6 +774,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // lack this key and hydrate to the default empty list untouched.
         if (!dirtySettingKeys.has('trackedBills') && Array.isArray(parsed.trackedBills)) {
           patch.trackedBills = sanitizeTrackedBills(parsed.trackedBills);
+        }
+        // Optional-tolerant: settings written before goals existed lack this
+        // key and hydrate to the default empty list untouched.
+        if (!dirtySettingKeys.has('goals') && Array.isArray(parsed.goals)) {
+          patch.goals = sanitizeGoals(parsed.goals);
         }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
@@ -940,6 +1077,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         lockTimeoutMs: s.lockTimeoutMs,
         homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
         trackedBills: s.trackedBills,
+        goals: s.goals,
         transactions: s.transactions,
       })
     );
@@ -968,6 +1106,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lockTimeoutMs?: unknown;
       homeBannerDismissedForPeriod?: unknown;
       trackedBills?: unknown;
+      goals?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -993,6 +1132,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lockTimeoutMs: s.lockTimeoutMs,
       homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
       trackedBills: s.trackedBills,
+      goals: s.goals,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1054,6 +1194,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       merchantCategories: {},
       categories: BUILTIN_CATEGORIES,
       trackedBills: [],
+      goals: [],
       homeBannerDismissedForPeriod: '',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,

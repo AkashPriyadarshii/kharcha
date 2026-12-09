@@ -7,6 +7,7 @@ import {
   type CategoryEntry,
 } from './categoryRegistry.ts';
 import type { TrackedBill } from './billSchedule.ts';
+import type { Goal } from '../store/useKharchaStore';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -54,6 +55,7 @@ export interface BackupSettingsSnapshot {
   lockTimeoutMs?: number;
   homeBannerDismissedForPeriod?: string;
   trackedBills?: TrackedBill[];
+  goals?: Goal[];
 }
 
 /**
@@ -109,6 +111,59 @@ export function sanitizeTrackedBills(raw: unknown): TrackedBill[] {
   return out;
 }
 
+/**
+ * Boundary sanitizer for persisted settings and backup payloads: drops
+ * invalid rows, caps at 50 goals, name 1-60 chars, target safe-int > 0,
+ * targetDateMs finite-or-null, linkedTxIds deduped (cap 500/goal). One
+ * transaction funds at most one goal: a txId already linked to an earlier
+ * goal is stripped from later goals (first goal wins), matching the
+ * cross-goal cap the store actions enforce.
+ */
+export function sanitizeGoals(raw: unknown): Goal[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const seenTxIds = new Set<string>();
+  const out: Goal[] = [];
+  for (const item of raw) {
+    if (out.length >= 50) break;
+    if (!item || typeof item !== 'object') continue;
+    const g = item as Record<string, unknown>;
+    const id = typeof g.id === 'string' ? g.id.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id)) continue;
+    const name = typeof g.name === 'string' ? g.name.trim() : '';
+    if (!name || name.length > 60) continue;
+    if (typeof g.targetPaise !== 'number' || !Number.isSafeInteger(g.targetPaise) || g.targetPaise <= 0) continue;
+    seenIds.add(id);
+    const linkedTxIds: string[] = [];
+    if (Array.isArray(g.linkedTxIds)) {
+      const seenLinked = new Set<string>();
+      for (const v of g.linkedTxIds) {
+        if (typeof v !== 'string') continue;
+        const txId = v.trim();
+        if (!txId || seenLinked.has(txId) || seenTxIds.has(txId)) continue;
+        seenLinked.add(txId);
+        seenTxIds.add(txId);
+        linkedTxIds.push(txId);
+        if (linkedTxIds.length >= 500) break;
+      }
+    }
+    out.push({
+      id,
+      name,
+      targetPaise: g.targetPaise,
+      targetDateMs:
+        typeof g.targetDateMs === 'number' && Number.isFinite(g.targetDateMs)
+          ? Math.round(g.targetDateMs)
+          : null,
+      createdAtMs:
+        typeof g.createdAtMs === 'number' && Number.isFinite(g.createdAtMs) ? Math.round(g.createdAtMs) : 0,
+      linkedTxIds,
+      active: typeof g.active === 'boolean' ? g.active : true,
+    });
+  }
+  return out;
+}
+
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
@@ -118,6 +173,7 @@ export function buildBackupPayload(
     snapshot.homeBannerDismissedForPeriod,
   );
   const cleanBills = sanitizeTrackedBills(snapshot.trackedBills);
+  const cleanGoals = sanitizeGoals(snapshot.goals);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -133,6 +189,7 @@ export function buildBackupPayload(
     ...(lockTimeoutMs !== null && lockTimeoutMs > 0 ? { lockTimeoutMs } : {}),
     ...(homeBannerDismissedForPeriod ? { homeBannerDismissedForPeriod } : {}),
     ...(cleanBills.length ? { trackedBills: cleanBills } : {}),
+    ...(cleanGoals.length ? { goals: cleanGoals } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -212,6 +269,7 @@ export function extractBackupSettingsPatch(
     lockTimeoutMs?: unknown;
     homeBannerDismissedForPeriod?: unknown;
     trackedBills?: unknown;
+    goals?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -267,6 +325,12 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.trackedBills)) {
     const cleanBills = sanitizeTrackedBills(parsed.trackedBills);
     if (cleanBills.length > 0) patch.trackedBills = cleanBills;
+  }
+  // Goals surface only when a non-empty sanitized result survives, so older
+  // backups (no such field) leave this device's goals untouched.
+  if (Array.isArray(parsed.goals)) {
+    const cleanGoals = sanitizeGoals(parsed.goals);
+    if (cleanGoals.length > 0) patch.goals = cleanGoals;
   }
   return patch;
 }

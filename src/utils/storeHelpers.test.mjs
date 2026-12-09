@@ -6,6 +6,7 @@ import {
   extractBackupSettingsPatch,
   sanitizeCategoryLimits,
   sanitizeHomeBannerDismissedForPeriod,
+  sanitizeGoals,
   nextFallbackIdBase,
 } from './storeHelpers.ts';
 
@@ -138,6 +139,167 @@ test('extractBackupSettingsPatch: home banner dismissal surfaces only when prese
   assert.equal(
     extractBackupSettingsPatch({ homeBannerDismissedForPeriod: '2026-12' }, current).homeBannerDismissedForPeriod,
     '2026-12',
+  );
+});
+
+function makeGoal(id, overrides = {}) {
+  return {
+    id,
+    name: `Goal ${id}`,
+    targetPaise: 500_000,
+    targetDateMs: null,
+    createdAtMs: 1_700_000_000_000,
+    linkedTxIds: [],
+    active: true,
+    ...overrides,
+  };
+}
+
+test('sanitizeGoals: trims, rounds dates, dedupes linked ids, keeps active=false', () => {
+  assert.deepEqual(
+    sanitizeGoals([
+      {
+        id: ' goal-1 ',
+        name: ' Bike ',
+        targetPaise: 500_000,
+        targetDateMs: 1_700_000_000_000.6,
+        createdAtMs: 1_700_000_000_123.4,
+        linkedTxIds: ['t1', ' t1 ', 't2', 42, '', 't2'],
+        active: false,
+      },
+    ]),
+    [
+      {
+        id: 'goal-1',
+        name: 'Bike',
+        targetPaise: 500_000,
+        targetDateMs: 1_700_000_000_001,
+        createdAtMs: 1_700_000_000_123,
+        linkedTxIds: ['t1', 't2'],
+        active: false,
+      },
+    ],
+  );
+});
+
+test('sanitizeGoals: defaults targetDateMs null, createdAtMs 0, active true, linked []', () => {
+  assert.deepEqual(sanitizeGoals([{ id: 'g1', name: 'Trip', targetPaise: 100 }]), [
+    {
+      id: 'g1',
+      name: 'Trip',
+      targetPaise: 100,
+      targetDateMs: null,
+      createdAtMs: 0,
+      linkedTxIds: [],
+      active: true,
+    },
+  ]);
+  // Non-finite / non-number targetDateMs becomes null, goal is kept.
+  for (const bad of ['tomorrow', Number.NaN, Number.POSITIVE_INFINITY, {}]) {
+    assert.equal(sanitizeGoals([makeGoal('g', { targetDateMs: bad })])[0].targetDateMs, null);
+  }
+  assert.equal(sanitizeGoals([makeGoal('g', { createdAtMs: 'x' })])[0].createdAtMs, 0);
+  assert.equal(sanitizeGoals([makeGoal('g', { active: 'yes' })])[0].active, true);
+});
+
+test('sanitizeGoals: drops invalid rows and non-arrays; dup ids dropped', () => {
+  assert.deepEqual(sanitizeGoals(null), []);
+  assert.deepEqual(sanitizeGoals('goals'), []);
+  assert.deepEqual(sanitizeGoals({}), []);
+  const out = sanitizeGoals([
+    null,
+    'x',
+    makeGoal('', {}),
+    makeGoal('x'.repeat(81), {}),
+    makeGoal('g-empty-name', { name: '   ' }),
+    makeGoal('g-long-name', { name: 'a'.repeat(61) }),
+    makeGoal('g-zero', { targetPaise: 0 }),
+    makeGoal('g-neg', { targetPaise: -100 }),
+    makeGoal('g-float', { targetPaise: 100.5 }),
+    makeGoal('g-str', { targetPaise: '100' }),
+    makeGoal('dup', { name: 'First' }),
+    makeGoal('dup', { name: 'Second' }),
+    makeGoal('ok', {}),
+  ]);
+  assert.deepEqual(
+    out.map((g) => g.id),
+    ['dup', 'ok'],
+  );
+  assert.equal(out[0].name, 'First');
+});
+
+test('sanitizeGoals: caps at 50 goals and 500 linked ids per goal', () => {
+  const many = Array.from({ length: 60 }, (_, i) => makeGoal(`g${i}`, {}));
+  const capped = sanitizeGoals(many);
+  assert.equal(capped.length, 50);
+  assert.equal(capped[49].id, 'g49');
+
+  const linked = Array.from({ length: 505 }, (_, i) => `t${i}`);
+  assert.equal(sanitizeGoals([makeGoal('g', { linkedTxIds: linked })])[0].linkedTxIds.length, 500);
+});
+
+test('sanitizeGoals: a txId linked to an earlier goal is stripped from later goals', () => {
+  const out = sanitizeGoals([
+    makeGoal('g1', { linkedTxIds: ['t1', 't2'] }),
+    makeGoal('g2', { linkedTxIds: ['t2', 't3'] }),
+    makeGoal('g3', { linkedTxIds: ['t1', 't3'] }),
+  ]);
+  assert.deepEqual(out[0].linkedTxIds, ['t1', 't2']);
+  assert.deepEqual(out[1].linkedTxIds, ['t3']);
+  assert.deepEqual(out[2].linkedTxIds, []);
+});
+
+test('buildBackupPayload: goals included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('goals' in buildBackupPayload(base), false);
+  assert.equal('goals' in buildBackupPayload({ ...base, goals: [] }), false);
+  assert.equal(
+    'goals' in buildBackupPayload({ ...base, goals: [makeGoal('g', { targetPaise: 0 })] }),
+    false,
+  );
+  const payload = buildBackupPayload({
+    ...base,
+    goals: [makeGoal(' g1 ', { name: ' Bike ', linkedTxIds: ['t1', 't1'], active: 'yes' })],
+  });
+  assert.deepEqual(payload.goals, [
+    {
+      id: 'g1',
+      name: 'Bike',
+      targetPaise: 500_000,
+      targetDateMs: null,
+      createdAtMs: 1_700_000_000_000,
+      linkedTxIds: ['t1'],
+      active: true,
+    },
+  ]);
+});
+
+test('extractBackupSettingsPatch: goals surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    goals: [makeGoal('cur', {})],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).goals, undefined);
+  assert.equal(extractBackupSettingsPatch({ goals: 'nope' }, current).goals, undefined);
+  assert.equal(extractBackupSettingsPatch({ goals: [] }, current).goals, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ goals: [makeGoal('g', { targetPaise: 0 })] }, current).goals,
+    undefined,
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ goals: [makeGoal(' g1 ', { name: ' Bike ' })] }, current).goals,
+    [makeGoal('g1', { name: 'Bike' })],
   );
 });
 

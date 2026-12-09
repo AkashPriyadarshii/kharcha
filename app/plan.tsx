@@ -2,14 +2,20 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Plus, Receipt } from 'phosphor-react-native';
+import { ArrowLeft, Plus, Receipt, Target } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
+import { GoalEditSheet } from '../src/components/GoalEditSheet';
 import { MarkAsPaidSheet } from '../src/components/MarkAsPaidSheet';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore } from '../src/store/useKharchaStore';
+import { useKharchaStore, type Goal } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import type { TrackedBill } from '../src/utils/billSchedule';
+import {
+  computeGoalProgress,
+  goalMonthlyPace,
+  type GoalContributionView,
+} from '../src/utils/goalProgress';
 import { formatPaise } from '../src/utils/money';
 
 const TABS = ['Bills', 'Budgets', 'Goals', 'Challenges'] as const;
@@ -46,6 +52,7 @@ export default function PlanScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
+  const goals = useKharchaStore((s) => s.goals);
   const transactions = useKharchaStore((s) => s.transactions);
   const markBillPaid = useKharchaStore((s) => s.markBillPaid);
   const skipBillOccurrence = useKharchaStore((s) => s.skipBillOccurrence);
@@ -54,6 +61,8 @@ export default function PlanScreen() {
   const [tab, setTab] = useState<PlanTab>('Bills');
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editingBill, setEditingBill] = useState<TrackedBill | null>(null);
+  const [goalSheetVisible, setGoalSheetVisible] = useState(false);
+  const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [selectedBillForPaid, setSelectedBillForPaid] = useState<TrackedBill | null>(null);
   const [nowMs] = useState(() => Date.now());
 
@@ -74,9 +83,25 @@ export default function PlanScreen() {
     return { todayStartMs, overdue, dueSoon, later, activeCount: active.length };
   }, [trackedBills, nowMs]);
 
+  const sortedGoals = useMemo(
+    () => [...goals].sort((a, b) => b.createdAtMs - a.createdAtMs),
+    [goals],
+  );
+
+  const txById = useMemo(() => {
+    const map = new Map<string, (typeof transactions)[number]>();
+    for (const tx of transactions) map.set(String(tx.id), tx);
+    return map;
+  }, [transactions]);
+
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
 
   const openCreate = () => {
+    if (tab === 'Goals') {
+      setEditingGoal(null);
+      setGoalSheetVisible(true);
+      return;
+    }
     setEditingBill(null);
     setSheetVisible(true);
   };
@@ -84,6 +109,101 @@ export default function PlanScreen() {
   const openEdit = (bill: TrackedBill) => {
     setEditingBill(bill);
     setSheetVisible(true);
+  };
+
+  const openEditGoal = (goal: Goal) => {
+    setEditingGoal(goal);
+    setGoalSheetVisible(true);
+  };
+
+  const renderGoalRow = (goal: Goal) => {
+    // Adapter: only linked real transactions count, and only when they are
+    // not soft-deleted, not Transfer (by category or payment method), and
+    // not income. computeGoalProgress re-guards the rest (duplicates,
+    // future dates, invalid amounts, target cap).
+    const contributions: GoalContributionView[] = [];
+    for (const txId of goal.linkedTxIds) {
+      const tx = txById.get(txId);
+      if (!tx || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER' || tx.isIncome) {
+        continue;
+      }
+      contributions.push({ txId, amountPaise: tx.amountPaise, timestampMs: tx.timestampMs });
+    }
+    const progress = computeGoalProgress(
+      { targetPaise: goal.targetPaise, contributions },
+      nowMs,
+    );
+    const savedPaise = progress?.savedPaise ?? 0;
+    const remainingPaise = progress?.remainingPaise ?? goal.targetPaise;
+    const pctFloored = progress?.pctFloored ?? 0;
+    const funded = progress !== null && remainingPaise === 0;
+
+    let paceText: string | null = null;
+    if (!funded && goal.targetDateMs !== null && goal.targetDateMs > nowMs) {
+      const monthsLeft = Math.max(1, Math.ceil((goal.targetDateMs - nowMs) / (30 * DAY_MS)));
+      const pacePaise = goalMonthlyPace({
+        savedPaise,
+        targetPaise: goal.targetPaise,
+        monthsLeft,
+      });
+      if (pacePaise !== null && pacePaise > 0) {
+        paceText = `${money(pacePaise)}/mo by ${SHORT_DATE_FMT.format(new Date(goal.targetDateMs))}`;
+      }
+    }
+
+    const remainingLabel = funded
+      ? 'Funded'
+      : stealth
+        ? 'remaining amount hidden'
+        : `${formatPaise(remainingPaise)} remaining`;
+    return (
+      <PressableScale
+        key={goal.id}
+        onPress={() => openEditGoal(goal)}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit ${goal.name} goal, ${pctFloored} percent funded, ${remainingLabel}`}
+        style={[
+          styles.billCard,
+          styles.goalCard,
+          { backgroundColor: theme.surface1, borderColor: theme.hairline },
+        ]}
+      >
+        <View style={styles.billTopRow}>
+          <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
+            <Text style={[styles.tileText, { color: theme.accent }]}>{initialOf(goal.name)}</Text>
+          </View>
+          <View style={styles.flex}>
+            <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+              {goal.name}
+            </Text>
+            <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+              {funded ? 'Funded' : `${pctFloored}% · ${money(remainingPaise)} left`}
+            </Text>
+          </View>
+          <Text
+            accessibilityLabel={stealth ? 'Target amount hidden' : undefined}
+            style={[Type.amount, { color: theme.ink }]}
+          >
+            {money(goal.targetPaise)}
+          </Text>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.progressTrack, { backgroundColor: theme.surface3 }]}
+        >
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${pctFloored}%`, backgroundColor: theme.accent },
+            ]}
+          />
+        </View>
+        {paceText ? (
+          <Text style={[Type.rowSub, styles.paceText, { color: theme.ink2 }]}>{paceText}</Text>
+        ) : null}
+      </PressableScale>
+    );
   };
 
   const renderBillRow = (bill: TrackedBill) => {
@@ -180,7 +300,7 @@ export default function PlanScreen() {
         <PressableScale
           onPress={openCreate}
           accessibilityRole="button"
-          accessibilityLabel="Add bill"
+          accessibilityLabel={tab === 'Goals' ? 'Add goal' : 'Add bill'}
           hitSlop={12}
           style={[styles.backBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
         >
@@ -233,6 +353,19 @@ export default function PlanScreen() {
             {renderGroup('Later', groups.later)}
           </ScrollView>
         )
+      ) : tab === 'Goals' ? (
+        sortedGoals.length === 0 ? (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<Target size={36} color={theme.ink3} weight="duotone" />}
+            title="No goals yet"
+            subtitle="Tap + to set a target. Progress comes from linked transactions."
+          />
+        ) : (
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+            <View>{sortedGoals.map(renderGoalRow)}</View>
+          </ScrollView>
+        )
       ) : (
         <View style={styles.centered}>
           <ExpressiveEmptyState theme={theme} title="Coming in a later update" />
@@ -243,6 +376,12 @@ export default function PlanScreen() {
         visible={sheetVisible}
         bill={editingBill}
         onClose={() => setSheetVisible(false)}
+      />
+
+      <GoalEditSheet
+        visible={goalSheetVisible}
+        goal={editingGoal}
+        onClose={() => setGoalSheetVisible(false)}
       />
 
       <MarkAsPaidSheet
@@ -313,6 +452,22 @@ const styles = StyleSheet.create({
     borderRadius: Radius.lg,
     padding: Space[4],
     marginBottom: Space[3],
+  },
+  goalCard: {
+    marginBottom: Space[3],
+  },
+  progressTrack: {
+    height: 8,
+    borderRadius: Radius.pill,
+    overflow: 'hidden',
+    marginTop: Space[3],
+  },
+  progressFill: {
+    height: '100%',
+    borderRadius: Radius.pill,
+  },
+  paceText: {
+    marginTop: Space[2],
   },
   billTopRow: {
     flexDirection: 'row',
