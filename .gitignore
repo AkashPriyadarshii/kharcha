@@ -69,3 +69,9 @@ Desktop.ini
 *.log
 coverage/
 .nyc_output/
+
+# private planning & research docs (local only, never published)
+docs/plans/*
+!docs/plans/2026-12-09-ci-pipeline.md
+docs/research/
+scratch/
