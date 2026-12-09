@@ -19,7 +19,9 @@ import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../../src/utils/money';
-import { computeCategoryBudgets, type BudgetTrafficStatus } from '../../src/utils/categoryBudgets';
+import { computeCategoryBudgetStatus, type BudgetTrafficStatus, type CategoryBudgetStatus } from '../../src/utils/categoryBudgets';
+import { budgetUsage } from '../../src/utils/budgetWindows';
+import { computeEffectiveBudget } from '../../src/utils/budgetRollover';
 import { computeConsistencyScore } from '../../src/utils/consistency';
 import { computeMonthForecast } from '../../src/utils/forecast';
 import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils/recurringCommitments';
@@ -30,7 +32,7 @@ import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
 import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
-import { insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
+import { effectiveBudgets, insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -58,6 +60,12 @@ function localDateKey(ms: number): string {
   const d = new Date(ms);
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// Merchant identity for payday dedupe: trim, lowercase, collapse
+// internal whitespace (mirrors insightFacts' internal normaliser).
+function normalizeMerchantName(merchant: string): string {
+  return merchant.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
 // Local Monday 00:00 of the week containing ms. Mirrors mondayStartMs in
@@ -103,6 +111,7 @@ export default function InsightsScreen() {
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const accounts = useKharchaStore((s) => s.accounts);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
+  const budgets = useKharchaStore((s) => s.budgets);
   const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
   const insightDismissals = useKharchaStore((s) => s.insightDismissals);
   const dismissInsight = useKharchaStore((s) => s.dismissInsight);
@@ -283,9 +292,17 @@ export default function InsightsScreen() {
           derivedBalancePaise: derivedByAccount.get(a.key) ?? null,
         })),
     )) {
+      // Stealth: the utilization % is a figure too — mask it with words.
+      // The detector only flags >=80% utilization, so "near its credit
+      // limit" stays accurate; the severity bucket above still uses the
+      // real percentage either way. The row label doubles as the a11y
+      // label at render, so both surfaces stay masked together.
+      const cardLabel = stealth
+        ? `${f.label} is near its credit limit`
+        : `${f.label} is at ${f.utilizationPctFloored}% of its credit limit`;
       pushRow(
         insightDismissalKey('card-use', f.key, Math.floor(f.utilizationPctFloored / 10)),
-        `${f.label} is at ${f.utilizationPctFloored}% of its credit limit`,
+        cardLabel,
         `card-${f.key}`,
       );
     }
@@ -376,27 +393,57 @@ export default function InsightsScreen() {
   );
 
   // Month-end projection inputs (lite): derived total mirrors the Pulse
-  // pill (empty balance map -> null, never 0); commitments adapt the
-  // visible recurring subscriptions. No dated income events exist in
-  // the store yet, so the util books dues only. Invalid adapted rows
-  // are skipped and flagged partial inside the util.
+  // pill (empty balance map -> null, never 0); commitments adapt BOTH
+  // sources — visible recurring subscriptions and active tracked bills
+  // (the pill's bill lines already come from tracked bills alone) — so
+  // the payday card and the pill book the same obligations. No dated
+  // income events exist in the store yet, so the util books dues only.
+  // Invalid adapted rows are skipped and flagged partial inside the util.
   const paydayDerivedTotalPaise = useMemo(() => {
     const balances = derivedBalancesByAccount(transactions, nowMs);
     return balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
   }, [transactions, nowMs]);
 
-  const paydayCommitments = useMemo<PaydayCommitmentLike[]>(
-    () =>
-      visibleRecurring.map((sub) => ({
-        amountPaise: sub.amountPaise,
-        cadence: sub.cadence,
-        nextDueMs: sub.nextExpectedMs,
-        lastPaidMs: sub.lastTimestampMs,
-        paymentsMade: sub.occurrences,
-        totalPayments: null,
-      })),
-    [visibleRecurring],
-  );
+  const paydayCommitments = useMemo<PaydayCommitmentLike[]>(() => {
+    const fromSubs = visibleRecurring.map((sub) => ({
+      amountPaise: sub.amountPaise,
+      cadence: sub.cadence,
+      nextDueMs: sub.nextExpectedMs,
+      lastPaidMs: sub.lastTimestampMs,
+      paymentsMade: sub.occurrences,
+      totalPayments: null,
+    }));
+    // Dedupe tradeoff: a tracked bill matching a detected subscription
+    // on normalized merchant AND equal amount AND due within 3 days is
+    // assumed to be the same obligation seen twice (detector vs manual
+    // bill), so only the subscription copy counts. Two genuinely
+    // distinct same-merchant/same-amount obligations due within 3 days
+    // would undercount by one — accepted over double-booking the same
+    // bill on a payday projection. Ended bills contribute zero inside
+    // the projection util, so they are not pre-filtered here.
+    const threeDaysMs = 3 * 86_400_000;
+    const fromBills: PaydayCommitmentLike[] = [];
+    for (const bill of trackedBills) {
+      if (!bill.active) continue;
+      const merchant = normalizeMerchantName(bill.merchant);
+      const duplicate = visibleRecurring.some(
+        (sub) =>
+          normalizeMerchantName(sub.merchant) === merchant &&
+          sub.amountPaise === bill.amountPaise &&
+          Math.abs(bill.nextDueMs - sub.nextExpectedMs) <= threeDaysMs,
+      );
+      if (duplicate) continue;
+      fromBills.push({
+        amountPaise: bill.amountPaise,
+        cadence: bill.cadence,
+        nextDueMs: bill.nextDueMs,
+        lastPaidMs: bill.lastPaidMs,
+        paymentsMade: bill.paymentsMade,
+        totalPayments: bill.totalPayments,
+      });
+    }
+    return [...fromSubs, ...fromBills];
+  }, [visibleRecurring, trackedBills]);
 
   const priceFlagByMerchant = useMemo(() => {
     const flags = detectPriceChanges(
@@ -466,10 +513,36 @@ export default function InsightsScreen() {
     return map;
   }, [transactions, nowMs]);
 
-  const categoryBudgets = useMemo(
-    () => computeCategoryBudgets(monthlySpendByCategoryPaise, categoryLimitsPaise),
-    [monthlySpendByCategoryPaise, categoryLimitsPaise],
-  );
+  // Budget rows read the same effective budgets as Plan/Home (active
+  // LIMIT rows via effectiveBudgets, incl. legacy-synthesised) and the
+  // same computeEffectiveBudget spent/effective pair, so the % and bar
+  // here agree with Plan. Helper null (invalid row/overflow) falls back
+  // to the legacy reading: base limit + calendar-month spend map.
+  const categoryBudgets = useMemo<CategoryBudgetStatus[]>(() => {
+    const rows = effectiveBudgets(budgets, categoryLimitsPaise).filter(
+      (b) => b.active && b.kind === 'LIMIT',
+    );
+    const statuses = rows.map((budget) => {
+      const eff = computeEffectiveBudget(budget, transactions, nowMs);
+      const spentPaise = eff?.spentPaise ?? (monthlySpendByCategoryPaise[budget.category] ?? 0);
+      const limitPaise = eff?.effectiveLimitPaise ?? budget.basePaise;
+      const status = computeCategoryBudgetStatus(spentPaise, limitPaise);
+      // Consume budgetUsage (incl. its zero-limit over reading) for the
+      // over flag so a floored-to-0 effective limit does not read "ok".
+      const usage = eff
+        ? budgetUsage(spentPaise, limitPaise, eff.elapsedMs, eff.windowMs)
+        : null;
+      return {
+        category: budget.category,
+        ...status,
+        pct: usage ? Math.max(status.pct, usage.pctFloored) : status.pct,
+        barPct: usage ? Math.min(100, Math.max(status.barPct, usage.pctFloored)) : status.barPct,
+        status: usage?.isOver ? ('over' as BudgetTrafficStatus) : status.status,
+      };
+    });
+    statuses.sort((a, b) => b.pct - a.pct || a.category.localeCompare(b.category));
+    return statuses;
+  }, [budgets, categoryLimitsPaise, transactions, nowMs, monthlySpendByCategoryPaise]);
 
   const unbudgetedCategories = useMemo(
     () => CATEGORIES.filter((c) => !(categoryLimitsPaise[c] > 0)),

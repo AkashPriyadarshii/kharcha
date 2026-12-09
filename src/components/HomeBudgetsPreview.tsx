@@ -4,39 +4,11 @@ import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
-import { budgetUsage, budgetWindowFor } from '../utils/budgetWindows';
+import { budgetUsage } from '../utils/budgetWindows';
+import { computeEffectiveBudget } from '../utils/budgetRollover';
 import { formatPaise } from '../utils/money';
 import { effectiveBudgets } from '../utils/storeHelpers';
 import { PressableScale } from './PressableScale';
-
-/**
- * Counted category spend in [startMs, endMsExclusive), mirroring Plan's
- * helper and the forecast rules: expense only, not deleted, amount > 0,
- * category match, neither Transfer guard (category or payment method).
- */
-function categorySpendInWindow(
-  txs: readonly {
-    amountPaise: number;
-    isIncome: boolean;
-    category: string;
-    paymentMethod?: string | null;
-    timestampMs: number;
-    isDeleted?: boolean;
-  }[],
-  category: string,
-  startMs: number,
-  endMsExclusive: number,
-): number {
-  let sum = 0;
-  for (const tx of txs) {
-    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
-    if (tx.category !== category) continue;
-    if (!Number.isFinite(tx.amountPaise) || tx.amountPaise <= 0) continue;
-    if (tx.timestampMs < startMs || tx.timestampMs >= endMsExclusive) continue;
-    sum += tx.amountPaise;
-  }
-  return sum;
-}
 
 function initialOf(category: string): string {
   return category.trim().charAt(0).toUpperCase() || '?';
@@ -46,13 +18,13 @@ function initialOf(category: string): string {
  * Home budgets preview: up to 3 active LIMIT budgets from
  * effectiveBudgets (migration-on-read truth: real budget rows when
  * present, legacy categoryLimitsPaise synthesised otherwise), each with
- * spent vs its base limit and a mini bar from budgetUsage.
+ * spent vs its effective limit and a mini bar from budgetUsage.
  *
- * Documented simplification: the preview uses basePaise only. Rollover
- * carry (which can raise the effective limit) is computed in Plan; the
- * preview deliberately does not reproduce it, so a rolled-over budget
- * can read slightly higher % here than in Plan. EXPECTED/TARGET rows
- * are excluded (only LIMIT caps/paces).
+ * Effective limit + spent come from computeEffectiveBudget, the same
+ * single source Plan uses (rollover carry included), so the bar and
+ * percentage here agree with Plan. Base-only figures appear ONLY as
+ * the helper-null fallback (invalid row/now: spent 0, no usage).
+ * EXPECTED/TARGET rows are excluded (only LIMIT caps/paces).
  */
 export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -67,24 +39,13 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
       (b) => b.active && b.kind === 'LIMIT',
     );
     return activeLimits.slice(0, 3).map((budget) => {
-      const cycleWindow = budgetWindowFor(nowMs, budget.cycleStartDay);
-      const spentPaise = cycleWindow
-        ? categorySpendInWindow(
-            transactions,
-            budget.category,
-            cycleWindow.startMs,
-            cycleWindow.endMsExclusive,
-          )
-        : 0;
-      const usage = cycleWindow
-        ? budgetUsage(
-            spentPaise,
-            budget.basePaise,
-            nowMs - cycleWindow.startMs,
-            cycleWindow.endMsExclusive - cycleWindow.startMs,
-          )
+      const eff = computeEffectiveBudget(budget, transactions, nowMs);
+      const spentPaise = eff?.spentPaise ?? 0;
+      const limitPaise = eff?.effectiveLimitPaise ?? budget.basePaise;
+      const usage = eff
+        ? budgetUsage(spentPaise, limitPaise, eff.elapsedMs, eff.windowMs)
         : null;
-      return { budget, spentPaise, usage };
+      return { budget, spentPaise, limitPaise, usage };
     });
   }, [budgets, categoryLimitsPaise, transactions, nowMs]);
 
@@ -129,7 +90,7 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
         </PressableScale>
       </View>
       <View>
-        {rows.map(({ budget, spentPaise, usage }) => {
+        {rows.map(({ budget, spentPaise, limitPaise, usage }) => {
           const pctFloored = usage?.pctFloored ?? 0;
           const barPct = Math.min(100, pctFloored);
           const statusText = usage?.isOver ? 'Over limit' : usage?.warn ? 'Near limit' : null;
@@ -141,7 +102,7 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
               accessibilityLabel={
                 stealth
                   ? `${budget.category} budget, amounts hidden`
-                  : `${budget.category} budget, ${pctFloored} percent used, ${formatPaise(spentPaise)} of ${formatPaise(budget.basePaise)}${statusText ? `, ${statusText.toLowerCase()}` : ''}`
+                  : `${budget.category} budget, ${pctFloored} percent used, ${formatPaise(spentPaise)} of ${formatPaise(limitPaise)}${statusText ? `, ${statusText.toLowerCase()}` : ''}`
               }
               style={[
                 styles.rowCard,
@@ -159,7 +120,7 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
                     {budget.category}
                   </Text>
                   <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-                    {money(spentPaise)} of {money(budget.basePaise)}
+                    {money(spentPaise)} of {money(limitPaise)}
                     {statusText ? (
                       <Text style={{ color: theme.warn }}>{` · ${statusText}`}</Text>
                     ) : null}

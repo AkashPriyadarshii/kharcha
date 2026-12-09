@@ -13,8 +13,8 @@ import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore, type BudgetRow, type Challenge, type Goal } from '../src/store/useKharchaStore';
 import { effectiveBudgets } from '../src/utils/storeHelpers';
-import { budgetUsage, budgetWindowFor } from '../src/utils/budgetWindows';
-import { effectiveLimitPaise, rolloverCarryPaise } from '../src/utils/budgetRollover';
+import { budgetUsage } from '../src/utils/budgetWindows';
+import { computeEffectiveBudget } from '../src/utils/budgetRollover';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import type { TrackedBill } from '../src/utils/billSchedule';
 import {
@@ -106,36 +106,6 @@ function buildDailySpendPaise(
     totals[key] = (totals[key] ?? 0) + tx.amountPaise;
   }
   return totals;
-}
-
-/**
- * Counted category spend in [startMs, endMsExclusive), mirroring the
- * forecast counted-spend rules: expense only, not deleted, amount > 0,
- * category match, and neither Transfer guard (category or payment
- * method) matched.
- */
-function categorySpendInWindow(
-  txs: readonly {
-    amountPaise: number;
-    isIncome: boolean;
-    category: string;
-    paymentMethod?: string | null;
-    timestampMs: number;
-    isDeleted?: boolean;
-  }[],
-  category: string,
-  startMs: number,
-  endMsExclusive: number,
-): number {
-  let sum = 0;
-  for (const tx of txs) {
-    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
-    if (tx.category !== category) continue;
-    if (!Number.isFinite(tx.amountPaise) || tx.amountPaise <= 0) continue;
-    if (tx.timestampMs < startMs || tx.timestampMs >= endMsExclusive) continue;
-    sum += tx.amountPaise;
-  }
-  return sum;
 }
 
 export default function PlanScreen() {
@@ -446,46 +416,17 @@ export default function PlanScreen() {
   };
 
   const renderBudgetRow = (budget: BudgetRow) => {
-    const cycleWindow = budgetWindowFor(nowMs, budget.cycleStartDay);
-    let spentPaise = 0;
-    let carryPaise = 0;
-    let effectivePaise = budget.basePaise;
-    if (cycleWindow) {
-      spentPaise = categorySpendInWindow(
-        transactions,
-        budget.category,
-        cycleWindow.startMs,
-        cycleWindow.endMsExclusive,
-      );
-      if (budget.rolloverEnabled) {
-        // Single-period carry: only the immediately previous window feeds
-        // this one, and only when the row predates this window (legacy
-        // synthesised rows carry createdAtMs 0, so they always qualify).
-        // The oracle takes a missing prev as null -> carry 0.
-        const prevWindow = budgetWindowFor(cycleWindow.startMs - 1, budget.cycleStartDay);
-        const prevSpendPaise = prevWindow
-          ? categorySpendInWindow(
-              transactions,
-              budget.category,
-              prevWindow.startMs,
-              prevWindow.endMsExclusive,
-            )
-          : 0;
-        const prev =
-          budget.createdAtMs < cycleWindow.startMs
-            ? { basePaise: budget.basePaise, spentPaise: prevSpendPaise }
-            : null;
-        carryPaise = rolloverCarryPaise(prev) ?? 0;
-        effectivePaise = effectiveLimitPaise(budget.basePaise, carryPaise) ?? budget.basePaise;
-      }
-    }
-    const usage = cycleWindow
-      ? budgetUsage(
-          spentPaise,
-          effectivePaise,
-          nowMs - cycleWindow.startMs,
-          cycleWindow.endMsExclusive - cycleWindow.startMs,
-        )
+    // Single source for effective limit + spent + carry (shared with
+    // Home preview, Insights and the Pulse pill): the helper derives the
+    // cycle window, counted spend and the single-step prev-window carry.
+    // Helper null (invalid row/now): fall back to base-only with no
+    // fabricated spend/carry/usage figure.
+    const eff = computeEffectiveBudget(budget, transactions, nowMs);
+    const spentPaise = eff?.spentPaise ?? 0;
+    const carryPaise = eff?.carryPaise ?? 0;
+    const effectivePaise = eff?.effectiveLimitPaise ?? budget.basePaise;
+    const usage = eff
+      ? budgetUsage(spentPaise, effectivePaise, eff.elapsedMs, eff.windowMs)
       : null;
     const pctFloored = usage?.pctFloored ?? 0;
     const barPct = Math.min(100, pctFloored);

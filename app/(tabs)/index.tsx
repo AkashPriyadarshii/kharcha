@@ -38,6 +38,9 @@ import {
   type SafeToSpendBillLineInput,
 } from '../../src/utils/safeToSpend';
 import { isUnsortedTx } from '../../src/utils/unsorted';
+import { budgetWindowFor } from '../../src/utils/budgetWindows';
+import { computeEffectiveBudget } from '../../src/utils/budgetRollover';
+import { effectiveBudgets } from '../../src/utils/storeHelpers';
 
 type ActiveSheet =
   | { kind: 'add' }
@@ -83,6 +86,7 @@ export default function PulseScreen() {
   const stealth = useKharchaStore((s) => s.stealth);
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
+  const budgets = useKharchaStore((s) => s.budgets);
   const transactions = useKharchaStore((s) => s.transactions);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const accountRows = useKharchaStore((s) => s.accounts);
@@ -295,7 +299,6 @@ export default function PulseScreen() {
   // occurrencesBetween window that sums billsDuePaise.
   const { safeToSpend, safeToSpendBreakdown } = useMemo(() => {
     const nowDate = new Date(nowMs);
-    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
     const monthEndExclusiveMs = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).getTime();
 
     let billsDuePaise = 0;
@@ -315,30 +318,51 @@ export default function PulseScreen() {
       }
     }
 
-    const limitedEntries = Object.entries(categoryLimitsPaise).filter(
-      ([, v]) => typeof v === 'number' && v > 0,
+    // Pill cap: sum of per-row remaining over active LIMIT rows, each
+    // from computeEffectiveBudget (the Plan/Home/Insights single
+    // source) — an over-limit row contributes 0, never negative. No
+    // LIMIT rows -> null (uncapped), as before. Helper-null fallback
+    // per row: legacy base minus counted spend in that row's own
+    // cycle window (same counted-spend guards, window-bounded).
+    const limitRows = effectiveBudgets(budgets, categoryLimitsPaise).filter(
+      (b) => b.active && b.kind === 'LIMIT',
     );
     let monthlyLimitRemainingPaise: number | null = null;
-    if (limitedEntries.length > 0) {
-      const limitedCategories = new Set(limitedEntries.map(([category]) => category));
-      const totalLimitPaise = limitedEntries.reduce((sum, [, v]) => sum + v, 0);
-      let monthSpendOnLimitedCategories = 0;
-      for (const t of transactions) {
-        if (
-          t.isIncome ||
-          t.isDeleted ||
-          t.category === 'Transfer' ||
-          t.paymentMethod === 'TRANSFER' ||
-          t.amountPaise <= 0 ||
-          t.timestampMs < monthStartMs ||
-          t.timestampMs > nowMs ||
-          !limitedCategories.has(t.category)
-        ) {
+    if (limitRows.length > 0) {
+      let totalRemainingPaise = 0;
+      for (const row of limitRows) {
+        const eff = computeEffectiveBudget(row, transactions, nowMs);
+        if (eff) {
+          totalRemainingPaise += Math.max(0, eff.effectiveLimitPaise - eff.spentPaise);
           continue;
         }
-        monthSpendOnLimitedCategories += t.amountPaise;
+        const cycleWindow = budgetWindowFor(nowMs, row.cycleStartDay);
+        let windowSpentPaise = 0;
+        if (cycleWindow) {
+          const wanted = row.category.trim();
+          for (const t of transactions) {
+            const cat = typeof t.category === 'string' ? t.category.trim() : '';
+            if (
+              t.isIncome ||
+              t.isDeleted ||
+              cat === 'Transfer' ||
+              t.paymentMethod === 'TRANSFER' ||
+              cat !== wanted ||
+              !Number.isSafeInteger(t.amountPaise) ||
+              t.amountPaise <= 0 ||
+              !Number.isFinite(t.timestampMs) ||
+              t.timestampMs < cycleWindow.startMs ||
+              t.timestampMs >= cycleWindow.endMsExclusive ||
+              t.timestampMs > nowMs
+            ) {
+              continue;
+            }
+            windowSpentPaise += t.amountPaise;
+          }
+        }
+        totalRemainingPaise += Math.max(0, row.basePaise - windowSpentPaise);
       }
-      monthlyLimitRemainingPaise = totalLimitPaise - monthSpendOnLimitedCategories;
+      monthlyLimitRemainingPaise = totalRemainingPaise;
     }
 
     const breakdownInput = {
@@ -352,7 +376,7 @@ export default function PulseScreen() {
       safeToSpend: computeSafeToSpendLite(breakdownInput),
       safeToSpendBreakdown: computeSafeToSpendBreakdown(breakdownInput),
     };
-  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, nowMs, accountLines]);
+  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, budgets, nowMs, accountLines]);
 
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
