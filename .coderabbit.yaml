@@ -1,0 +1,26 @@
+language: "en-US"
+reviews:
+  profile: "chill"
+  auto_approvals:
+    enabled: false
+  high_level_summary: true
+  poem: false
+  review_status: true
+  auto_review:
+    enabled: true
+    drafts: false
+  path_filters:
+    - "!src/generated/**"
+    - "!package-lock.json"
+    - "!**/kharcha_core.kt"
+    - "!docs/plans/**"
+    - "!android/app/build/**"
+  path_instructions:
+    - path: "modules/kharcha-engine/**"
+      instructions: "Native Android module. The generated android/ app project must never be hand-edited; native source lives in this module. Builds are arm64-v8a only."
+    - path: "src/store/**"
+      instructions: "Financial ledger store. Flag any change that could send amounts, merchants, UPI refs, SMS bodies, notes, or balances off-device or into logs and reports."
+    - path: "src/utils/**"
+      instructions: "Pure utilities carry node:test coverage in sibling .test.mjs files. Flag behavior changes that ship without tests."
+chat:
+  auto_reply: true
