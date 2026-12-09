@@ -25,6 +25,8 @@ import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils
 import { computeSavingsRate } from '../../src/utils/savingsRate';
 import { buildMonthlySeries } from '../../src/utils/periodSeries';
 import { buildCategoryBreakdown } from '../../src/utils/breakdown';
+import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -67,6 +69,8 @@ export default function InsightsScreen() {
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
   const recurring = useKharchaStore((s) => s.recurring);
+  const trackedBills = useKharchaStore((s) => s.trackedBills);
+  const accounts = useKharchaStore((s) => s.accounts);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
   const setCategoryLimit = useKharchaStore((s) => s.setCategoryLimit);
   const drainSms = useKharchaStore((s) => s.drainSms);
@@ -165,6 +169,45 @@ export default function InsightsScreen() {
     }
     return { rows: breakdown.rows, totalPaise: breakdown.totalPaise, txsByCategory };
   }, [transactions, nowMs]);
+
+  // Insight facts (show-only this slice): dismissal persistence is deferred
+  // to a store slice — no dismiss controls here, and no ephemeral fake.
+  // Severity order in the facts card below: bills-due (dated obligation) >
+  // card-use > spike > large-tx. The card-usage detector is arithmetic-only;
+  // this caller is what filters rows to type === 'card', joining each card
+  // row to its derived balance (null when the key is absent from the map).
+  const insightFacts = useMemo(
+    () => {
+      const derivedByAccount = derivedBalancesByAccount(transactions, nowMs);
+      // Boundary adaptation: store ids are numeric, InsightTxLike ids are strings.
+      const insightTxs = transactions.map((t) => ({
+        id: String(t.id),
+        merchant: t.merchant,
+        amountPaise: t.amountPaise,
+        isIncome: t.isIncome,
+        category: t.category,
+        timestampMs: t.timestampMs,
+        isDeleted: t.isDeleted,
+      }));
+      return {
+        spikes: detectCategorySpikes(insightTxs, nowMs),
+        largeTxs: detectLargeTransactions(insightTxs, nowMs),
+        billsDue: detectBillsDueFacts(trackedBills, nowMs),
+        cards: detectCardUseFacts(
+          accounts
+            .filter((a) => a.type === 'card')
+            .map((a) => ({
+              key: a.key,
+              bankName: a.bankName,
+              mask: a.accountMask,
+              creditLimitPaise: a.creditLimitPaise,
+              derivedBalancePaise: derivedByAccount.get(a.key) ?? null,
+            })),
+        ),
+      };
+    },
+    [transactions, trackedBills, accounts, nowMs],
+  );
 
   const detailTransactions = useMemo(
     () =>
@@ -631,6 +674,51 @@ export default function InsightsScreen() {
           onSelectOthers={handleSelectOthers}
         />
 
+        {insightFacts.billsDue.length + insightFacts.cards.length + insightFacts.spikes.length + insightFacts.largeTxs.length > 0 ? (
+          <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <View style={styles.cardHead}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Worth noting</Text>
+            </View>
+            <View style={{ gap: 10 }}>
+              {insightFacts.billsDue.map((f) => {
+                const label = `${f.merchant} bill ${stealth ? '••••' : formatPaise(f.amountPaise)} due ${SHORT_DATE_FMT.format(new Date(f.dueMs))}`;
+                return (
+                  <View key={`bill-${f.billId}`} accessible accessibilityLabel={label}>
+                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
+                  </View>
+                );
+              })}
+              {insightFacts.cards.map((f) => {
+                const label = `${f.label} is at ${f.utilizationPctFloored}% of its credit limit`;
+                return (
+                  <View key={`card-${f.key}`} accessible accessibilityLabel={label}>
+                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
+                  </View>
+                );
+              })}
+              {insightFacts.spikes.map((f) => {
+                const label = `${f.category} spending is ${f.pctOver}% higher than usual · ${stealth ? '••••' : formatPaise(f.excessPaise)} more`;
+                return (
+                  <View key={`spike-${f.category}`} accessible accessibilityLabel={label}>
+                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
+                  </View>
+                );
+              })}
+              {insightFacts.largeTxs.slice(0, 3).map((f, idx) => {
+                const merchant = f.merchant.trim();
+                const label = merchant
+                  ? `Unusually large ${stealth ? '••••' : formatPaise(f.amountPaise)} at ${merchant}`
+                  : `Unusually large ${stealth ? '••••' : formatPaise(f.amountPaise)}`;
+                return (
+                  <View key={`large-${f.txId ?? `${merchant}-${f.amountPaise}-${idx}`}`} accessible accessibilityLabel={label}>
+                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
+                  </View>
+                );
+              })}
+            </View>
+          </View>
+        ) : null}
+
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -677,7 +765,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFacts]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

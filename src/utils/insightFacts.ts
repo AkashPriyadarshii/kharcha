@@ -1,3 +1,4 @@
+import { isBillEnded, occurrencesBetween, type TrackedBill } from './billSchedule.ts';
 import { meanOrNull, median, roundHalfUpDiv } from './stats.ts';
 
 /**
@@ -196,4 +197,149 @@ export function detectLargeTransactions(
     (a.merchant < b.merchant ? -1 : a.merchant > b.merchant ? 1 : 0),
   );
   return flags;
+}
+
+/** Structural subset of TrackedBill the bills-due detector reads. */
+export type TrackedBillLike = Pick<
+  TrackedBill,
+  'id' | 'merchant' | 'amountPaise' | 'cadence' | 'nextDueMs' | 'lastPaidMs' | 'paymentsMade' | 'totalPayments' | 'active'
+>;
+
+export interface BillDueFact {
+  billId: string;
+  merchant: string;
+  amountPaise: number;
+  dueMs: number;
+}
+
+const BILLS_DUE_WINDOW_MS = 3 * 86_400_000;
+
+function isUsableBill(bill: TrackedBillLike): boolean {
+  if (!bill || typeof bill !== 'object') return false;
+  if (typeof bill.id !== 'string' || bill.id.trim() === '') return false;
+  if (typeof bill.merchant !== 'string' || bill.merchant.trim() === '') return false;
+  if (!Number.isSafeInteger(bill.amountPaise) || bill.amountPaise <= 0) return false;
+  if (bill.cadence !== 'Weekly' && bill.cadence !== 'Monthly' && bill.cadence !== 'Yearly') return false;
+  if (!Number.isFinite(bill.nextDueMs) || bill.nextDueMs <= 0) return false;
+  if (bill.active !== true) return false;
+  if (!Number.isSafeInteger(bill.paymentsMade) || bill.paymentsMade < 0) return false;
+  if (bill.totalPayments !== null && (!Number.isSafeInteger(bill.totalPayments) || bill.totalPayments < 0)) return false;
+  return true;
+}
+
+/**
+ * Active, not-ended bills with an anchored occurrence in (nowMs, nowMs + 3d].
+ * Occurrences always come from occurrencesBetween on the original nextDueMs
+ * anchor (clamped calendar steps from billSchedule), never from a stored
+ * flag or the raw nextDueMs alone — so a past anchor still flags its next
+ * in-window occurrence. One flag per bill at its earliest in-window
+ * occurrence; invalid rows are skipped. Sorted by dueMs asc, capped at 3.
+ * lastPaidMs is carried in the Like shape but occurrence maths never reads it.
+ */
+export function detectBillsDueFacts(
+  bills: readonly TrackedBillLike[],
+  nowMs: number,
+): BillDueFact[] {
+  if (!Number.isFinite(nowMs)) return [];
+  const endMs = nowMs + BILLS_DUE_WINDOW_MS;
+  const facts: BillDueFact[] = [];
+  for (const bill of bills) {
+    if (!isUsableBill(bill)) continue;
+    // Pad the two fields occurrence maths never reads so the Like satisfies
+    // the full TrackedBill the schedule engine expects, with no cast.
+    const fullBill: TrackedBill = { ...bill, fundingAccountKey: null, note: null };
+    if (isBillEnded(fullBill)) continue;
+    // occurrencesBetween is inclusive at both ends; the find enforces (nowMs, endMs].
+    const dueMs = occurrencesBetween(fullBill, nowMs, endMs).find((ms) => ms > nowMs);
+    if (dueMs === undefined) continue;
+    facts.push({
+      billId: bill.id,
+      merchant: bill.merchant.trim(),
+      amountPaise: bill.amountPaise,
+      dueMs,
+    });
+  }
+  facts.sort((a, b) =>
+    a.dueMs - b.dueMs ||
+    (a.merchant < b.merchant ? -1 : a.merchant > b.merchant ? 1 : 0) ||
+    (a.billId < b.billId ? -1 : a.billId > b.billId ? 1 : 0),
+  );
+  return facts.slice(0, 3);
+}
+
+export interface CardUseInput {
+  key: string;
+  bankName: string;
+  mask: string;
+  creditLimitPaise: number | null;
+  derivedBalancePaise: number | null;
+}
+
+export interface CardUseFact {
+  key: string;
+  label: string;
+  utilizationPctFloored: number;
+  owedPaise: number;
+  creditLimitPaise: number;
+}
+
+function cardLabel(bankName: unknown, mask: unknown): string {
+  const bank = typeof bankName === 'string' ? bankName.trim() : '';
+  const cleanMask = typeof mask === 'string' ? mask.trim() : '';
+  if (bank && cleanMask) return `${bank} ••${cleanMask}`;
+  if (bank) return bank;
+  if (cleanMask) return `••${cleanMask}`;
+  return 'Card';
+}
+
+/**
+ * Arithmetic-only card-use detector: the CALLER filters rows to cards
+ * (type === 'card'); this function never sees an account type. There is no
+ * nowMs param — the derivation is time-independent and the caller supplies
+ * derivedBalancePaise as-of its own now (derivedBalancesByAccount).
+ *
+ * Sign convention (verified in accountBalance.ts): signedEffectPaise gives
+ * income +amount and expense -amount, and deriveBalanceAsOf walks the
+ * stated anchor forward by those signed effects. On a card wallet a spend
+ * therefore drives the derived balance DOWN and a payment (income) drives
+ * it UP, so a negative derived balance is the amount owed
+ * (owed = max(0, -derivedBalancePaise)) and a positive derived balance is a
+ * credit balance — never owed, never flagged.
+ *
+ * Flags when owed >= 80% of a safe, positive credit limit, compared by
+ * BigInt cross-multiplication (owed*100 >= 80*limit) so the boundary is
+ * exact at any safe magnitude. Null/unsafe limit or derived balance yields
+ * no flag — never a fabricated 0. Sorted by utilization desc, capped at 3.
+ */
+export function detectCardUseFacts(
+  inputs: readonly CardUseInput[],
+): CardUseFact[] {
+  const facts: CardUseFact[] = [];
+  for (const input of inputs) {
+    if (!input || typeof input !== 'object') continue;
+    if (typeof input.key !== 'string' || input.key.trim() === '') continue;
+    const creditLimitPaise = input.creditLimitPaise;
+    if (creditLimitPaise === null) continue;
+    if (!Number.isSafeInteger(creditLimitPaise) || creditLimitPaise <= 0) continue;
+    const derivedBalancePaise = input.derivedBalancePaise;
+    if (derivedBalancePaise === null) continue;
+    if (!Number.isSafeInteger(derivedBalancePaise)) continue;
+    const owedPaise = derivedBalancePaise < 0 ? -derivedBalancePaise : 0;
+    if (owedPaise <= 0) continue;
+    if (BigInt(owedPaise) * 100n < 80n * BigInt(creditLimitPaise)) continue;
+    facts.push({
+      key: input.key,
+      label: cardLabel(input.bankName, input.mask),
+      utilizationPctFloored: Number((BigInt(owedPaise) * 100n) / BigInt(creditLimitPaise)),
+      owedPaise,
+      creditLimitPaise,
+    });
+  }
+  facts.sort((a, b) =>
+    b.utilizationPctFloored - a.utilizationPctFloored ||
+    b.owedPaise - a.owedPaise ||
+    (a.label < b.label ? -1 : a.label > b.label ? 1 : 0) ||
+    (a.key < b.key ? -1 : a.key > b.key ? 1 : 0),
+  );
+  return facts.slice(0, 3);
 }

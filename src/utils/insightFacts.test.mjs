@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { detectCategorySpikes, detectLargeTransactions } from './insightFacts.ts';
+import {
+  detectBillsDueFacts,
+  detectCardUseFacts,
+  detectCategorySpikes,
+  detectLargeTransactions,
+} from './insightFacts.ts';
 
 const d = (y, m, day) => new Date(y, m, day, 12, 0, 0).getTime();
 const NOW = d(2026, 3, 15); // Apr 15 2026
@@ -200,4 +205,185 @@ test('large-tx: missing merchant/id tolerated', () => {
   assert.equal(out[0].merchant, '');
   assert.equal(out[0].txId, undefined);
   assert.equal(out[0].amountPaise, 3001);
+});
+
+const DAY_MS = 86_400_000;
+const bill = (over = {}) => ({
+  id: 'b1',
+  merchant: 'Electric',
+  amountPaise: 150_000,
+  cadence: 'Monthly',
+  nextDueMs: NOW + DAY_MS,
+  lastPaidMs: null,
+  paymentsMade: 0,
+  totalPayments: null,
+  active: true,
+  ...over,
+});
+
+test('bills-due: flags an occurrence inside the 3-day window', () => {
+  assert.deepEqual(detectBillsDueFacts([bill()], NOW), [
+    { billId: 'b1', merchant: 'Electric', amountPaise: 150_000, dueMs: NOW + DAY_MS },
+  ]);
+});
+
+test('bills-due: window is (now, now+3d] — at now and past +3d excluded, exactly +3d included', () => {
+  assert.deepEqual(detectBillsDueFacts([bill({ nextDueMs: NOW })], NOW), []);
+  assert.deepEqual(detectBillsDueFacts([bill({ nextDueMs: NOW - 1 })], NOW), []);
+  assert.deepEqual(detectBillsDueFacts([bill({ nextDueMs: NOW + 3 * DAY_MS + 1 })], NOW), []);
+  assert.deepEqual(detectBillsDueFacts([bill({ nextDueMs: NOW + 3 * DAY_MS })], NOW), [
+    { billId: 'b1', merchant: 'Electric', amountPaise: 150_000, dueMs: NOW + 3 * DAY_MS },
+  ]);
+});
+
+test('bills-due: anchored occurrences, not the stored nextDueMs (past anchor steps into window)', () => {
+  // Monthly anchor Mar 16 (noon) -> occurrences Apr 16, May 16, ... Apr 16 is 1d after NOW.
+  const pastAnchor = bill({ nextDueMs: d(2026, 2, 16) });
+  assert.deepEqual(detectBillsDueFacts([pastAnchor], NOW), [
+    { billId: 'b1', merchant: 'Electric', amountPaise: 150_000, dueMs: d(2026, 3, 16) },
+  ]);
+  // Weekly anchor 10 days ago -> next occurrence in 4 days (outside); 11 days ago -> in 3 days (inside, earliest only).
+  const weeklyOut = bill({ cadence: 'Weekly', nextDueMs: NOW - 10 * DAY_MS });
+  assert.deepEqual(detectBillsDueFacts([weeklyOut], NOW), []);
+  const weeklyIn = bill({ cadence: 'Weekly', nextDueMs: NOW - 11 * DAY_MS });
+  assert.deepEqual(detectBillsDueFacts([weeklyIn], NOW), [
+    { billId: 'b1', merchant: 'Electric', amountPaise: 150_000, dueMs: NOW - 11 * DAY_MS + 14 * DAY_MS },
+  ]);
+});
+
+test('bills-due: inactive and ended bills never flag', () => {
+  assert.deepEqual(detectBillsDueFacts([bill({ active: false })], NOW), []);
+  assert.deepEqual(
+    detectBillsDueFacts([bill({ paymentsMade: 2, totalPayments: 2 })], NOW),
+    [],
+  );
+  assert.deepEqual(
+    detectBillsDueFacts([bill({ paymentsMade: 3, totalPayments: 2 })], NOW),
+    [],
+  );
+  // One payment left: still flags.
+  assert.equal(
+    detectBillsDueFacts([bill({ paymentsMade: 1, totalPayments: 2 })], NOW).length,
+    1,
+  );
+});
+
+test('bills-due: invalid bill rows are skipped, valid rows still flag', () => {
+  const invalid = [
+    bill({ id: 'bad-id', amountPaise: 0 }),
+    bill({ id: 'bad-amt-neg', amountPaise: -5 }),
+    bill({ id: 'bad-amt-frac', amountPaise: 100.5 }),
+    bill({ id: 'bad-merchant', merchant: '   ' }),
+    bill({ id: 'bad-cadence', cadence: 'Daily' }),
+    bill({ id: 'bad-due-nan', nextDueMs: Number.NaN }),
+    bill({ id: 'bad-due-zero', nextDueMs: 0 }),
+    bill({ id: '', }),
+    bill({ id: 'bad-payments', paymentsMade: -1 }),
+    bill({ id: 'bad-total', totalPayments: 1.5 }),
+    null,
+    'not-a-bill',
+  ];
+  assert.deepEqual(detectBillsDueFacts(invalid, NOW), []);
+  assert.deepEqual(detectBillsDueFacts([...invalid, bill({ id: 'ok' })], NOW), [
+    { billId: 'ok', merchant: 'Electric', amountPaise: 150_000, dueMs: NOW + DAY_MS },
+  ]);
+  assert.deepEqual(detectBillsDueFacts([bill()], Number.NaN), []);
+});
+
+test('bills-due: sorted by due asc, capped at 3, one flag per bill', () => {
+  const bills = [
+    bill({ id: 'late', merchant: 'Late', nextDueMs: NOW + 3 * DAY_MS }),
+    bill({ id: 'early', merchant: 'Early', nextDueMs: NOW + 1 * DAY_MS, cadence: 'Weekly' }),
+    bill({ id: 'mid', merchant: 'Mid', nextDueMs: NOW + 2 * DAY_MS }),
+    bill({ id: 'latest', merchant: 'Latest', nextDueMs: NOW + 3 * DAY_MS, amountPaise: 1 }),
+  ];
+  const out = detectBillsDueFacts(bills, NOW);
+  assert.deepEqual(out.map((f) => f.billId), ['early', 'mid', 'late']);
+  // Weekly 'early' occurs on +1d, +8d... only the earliest is reported (already 1 row above).
+  assert.equal(out.filter((f) => f.billId === 'early').length, 1);
+});
+
+const card = (over = {}) => ({
+  key: 'hdfc|1234',
+  bankName: 'HDFC',
+  mask: '1234',
+  creditLimitPaise: 100_000,
+  derivedBalancePaise: -80_000,
+  ...over,
+});
+
+test('card-use: flags at exactly 80% utilization, not at 79% nor 1 paise below 80%', () => {
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: -79_000 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: -79_999 })]), []);
+  assert.deepEqual(detectCardUseFacts([card()]), [
+    {
+      key: 'hdfc|1234',
+      label: 'HDFC ••1234',
+      utilizationPctFloored: 80,
+      owedPaise: 80_000,
+      creditLimitPaise: 100_000,
+    },
+  ]);
+});
+
+test('card-use: negative derived balance is owed; positive (credit) and zero never flag', () => {
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: 50_000 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: 0 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: 1 })]), []);
+});
+
+test('card-use: null/unknown limit or derived balance never flags (no fabricated 0)', () => {
+  assert.deepEqual(detectCardUseFacts([card({ creditLimitPaise: null })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: null })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ creditLimitPaise: 0 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ creditLimitPaise: -100 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ creditLimitPaise: 100_000.5 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: -80_000.5 })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: Number.NaN })]), []);
+  assert.deepEqual(detectCardUseFacts([card({ key: '  ' })]), []);
+  assert.deepEqual(detectCardUseFacts([null]), []);
+});
+
+test('card-use: utilization floors and scales past 100% (BigInt cross-multiplication at the boundary)', () => {
+  assert.equal(detectCardUseFacts([card({ derivedBalancePaise: -85_555 })])[0].utilizationPctFloored, 85);
+  assert.deepEqual(detectCardUseFacts([card({ derivedBalancePaise: -150_000 })]), [
+    {
+      key: 'hdfc|1234',
+      label: 'HDFC ••1234',
+      utilizationPctFloored: 150,
+      owedPaise: 150_000,
+      creditLimitPaise: 100_000,
+    },
+  ]);
+  const bigLimit = 1_000_000_000_000_000;
+  const bigOwed80 = (bigLimit * 4) / 5;
+  assert.deepEqual(
+    detectCardUseFacts([card({ creditLimitPaise: bigLimit, derivedBalancePaise: -(bigOwed80 - 1) })]),
+    [],
+  );
+  assert.equal(
+    detectCardUseFacts([card({ creditLimitPaise: bigLimit, derivedBalancePaise: -(bigLimit * 4) / 5 })])[0]
+      .utilizationPctFloored,
+    80,
+  );
+});
+
+test('card-use: label trims parts and falls back to Card', () => {
+  const labelOf = (over) => detectCardUseFacts([card(over)])[0].label;
+  assert.equal(labelOf({ bankName: ' HDFC ', mask: ' 1234 ' }), 'HDFC ••1234');
+  assert.equal(labelOf({ bankName: 'HDFC', mask: '' }), 'HDFC');
+  assert.equal(labelOf({ bankName: '', mask: '1234' }), '••1234');
+  assert.equal(labelOf({ bankName: ' ', mask: ' ' }), 'Card');
+});
+
+test('card-use: sorted by utilization desc, capped at 3', () => {
+  const cards = [
+    card({ key: 'a|1', bankName: 'A', mask: '1', derivedBalancePaise: -85_000 }),
+    card({ key: 'b|2', bankName: 'B', mask: '2', derivedBalancePaise: -95_000 }),
+    card({ key: 'c|3', bankName: 'C', mask: '3', derivedBalancePaise: -90_000 }),
+    card({ key: 'd|4', bankName: 'D', mask: '4', derivedBalancePaise: -81_000 }),
+  ];
+  const out = detectCardUseFacts(cards);
+  assert.deepEqual(out.map((f) => f.key), ['b|2', 'c|3', 'a|1']);
+  assert.deepEqual(out.map((f) => f.utilizationPctFloored), [95, 90, 85]);
 });
