@@ -4,6 +4,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { ArrowLeft, Plus, Receipt } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
+import { MarkAsPaidSheet } from '../src/components/MarkAsPaidSheet';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
@@ -45,12 +46,15 @@ export default function PlanScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
+  const transactions = useKharchaStore((s) => s.transactions);
   const markBillPaid = useKharchaStore((s) => s.markBillPaid);
+  const skipBillOccurrence = useKharchaStore((s) => s.skipBillOccurrence);
   const theme = Palette[themeMode];
 
   const [tab, setTab] = useState<PlanTab>('Bills');
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editingBill, setEditingBill] = useState<TrackedBill | null>(null);
+  const [selectedBillForPaid, setSelectedBillForPaid] = useState<TrackedBill | null>(null);
   const [nowMs] = useState(() => Date.now());
 
   const groups = useMemo(() => {
@@ -121,7 +125,7 @@ export default function PlanScreen() {
         </View>
         <View style={styles.billActions}>
           <PressableScale
-            onPress={() => markBillPaid(bill.id, Date.now())}
+            onPress={() => setSelectedBillForPaid(bill)}
             accessibilityRole="button"
             accessibilityLabel={`Mark ${bill.merchant} paid`}
             hitSlop={8}
@@ -239,6 +243,22 @@ export default function PlanScreen() {
         visible={sheetVisible}
         bill={editingBill}
         onClose={() => setSheetVisible(false)}
+      />
+
+      <MarkAsPaidSheet
+        visible={selectedBillForPaid !== null}
+        bill={selectedBillForPaid}
+        txs={transactions}
+        nowMs={nowMs}
+        onClose={() => setSelectedBillForPaid(null)}
+        onConfirmPaid={(paidMs) => {
+          if (selectedBillForPaid) markBillPaid(selectedBillForPaid.id, paidMs);
+          setSelectedBillForPaid(null);
+        }}
+        onSkip={() => {
+          if (selectedBillForPaid) skipBillOccurrence(selectedBillForPaid.id);
+          setSelectedBillForPaid(null);
+        }}
       />
     </SafeAreaView>
   );
