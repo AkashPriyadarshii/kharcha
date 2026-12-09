@@ -25,6 +25,24 @@
  *
  * Shares are floored integer percents via BigInt (spend*100/total),
  * so floored shares never sum above 100.
+ *
+ * Optional parent rollup (`opts.parentByCategory`, child name -> parent
+ * name): a categorised row resolves its parent chain transitively to the
+ * root and is bucketed there, so the parent row includes every
+ * descendant's spend and child rows are omitted. Rules:
+ * - map keys/values are trimmed; resolution uses exact (case-sensitive)
+ *   names, matching how tx.category strings are stored;
+ * - an uncategorised source ('Other' / '') never rolls up — the Other
+ *   bucket keeps its flag and swallows nothing;
+ * - a parent resolving to '' / 'Other' / 'Transfer', a non-string
+ *   parent, or any cycle/self-parent in the chain aborts the rollup for
+ *   that source category (it keeps its own bucket). 'Other' can never
+ *   be a rollup target, so rolled spend never lands uncategorised and
+ *   `isUncategorized` always follows the bucket actually credited;
+ * - map entries for categories that never appear create no phantom rows;
+ * - no opts (or an empty map) is byte-identical to the plain breakdown.
+ * Shares are computed on the rolled totals; rows still reconcile to the
+ * paise because bucketing only remaps keys before summing.
  */
 export interface BreakdownTxLike {
   amountPaise: number;
@@ -62,16 +80,56 @@ interface Bucket {
   isUncategorized: boolean;
 }
 
+export interface CategoryBreakdownOpts {
+  parentByCategory?: ReadonlyMap<string, string>;
+}
+
+/**
+ * Resolves a categorised tx category to its rollup root by walking the
+ * parent chain. Any invalid step (blank / 'Other' / 'Transfer' / cycle /
+ * self-parent) aborts the whole rollup and returns the original category.
+ */
+function resolveRollupRoot(
+  category: string,
+  parentByCategory: ReadonlyMap<string, string>,
+): string {
+  if (typeof parentByCategory.get !== 'function') return category;
+  const seen = new Set<string>([category]);
+  let current = category;
+  for (;;) {
+    const has =
+      typeof parentByCategory.has === 'function'
+        ? parentByCategory.has(current)
+        : parentByCategory.get(current) !== undefined;
+    if (!has) return current;
+    let rawParent: string | undefined;
+    try {
+      rawParent = parentByCategory.get(current);
+    } catch {
+      return category;
+    }
+    if (typeof rawParent !== 'string') return category;
+    const parent = rawParent.trim();
+    if (parent === '' || parent === 'Other' || parent === 'Transfer') return category;
+    if (seen.has(parent)) return category;
+    seen.add(parent);
+    current = parent;
+  }
+}
+
 export function buildCategoryBreakdown(
   txs: readonly BreakdownTxLike[],
   fromMs: number,
   toMs: number,
+  opts?: CategoryBreakdownOpts,
 ): CategoryBreakdown {
   const empty: CategoryBreakdown = { rows: [], totalPaise: 0 };
   if (!Number.isFinite(fromMs) || !Number.isFinite(toMs) || toMs <= fromMs) return empty;
   if (!Array.isArray(txs)) return empty;
 
   const buckets = new Map<string, Bucket>();
+  const parentByCategory = opts?.parentByCategory;
+  const resolvedRoots = new Map<string, string>();
   let totalPaise = 0;
 
   for (const tx of txs) {
@@ -82,8 +140,19 @@ export function buildCategoryBreakdown(
     if (!Number.isSafeInteger(tx.amountPaise) || tx.amountPaise <= 0) continue;
     if (!Number.isFinite(tx.timestampMs) || tx.timestampMs < fromMs || tx.timestampMs >= toMs) continue;
 
-    const isUncategorized = trimmed === '' || trimmed === 'Other';
-    const category = isUncategorized ? 'Other' : trimmed;
+    const sourceUncategorized = trimmed === '' || trimmed === 'Other';
+    let category = sourceUncategorized ? 'Other' : trimmed;
+    if (!sourceUncategorized && parentByCategory) {
+      let root = resolvedRoots.get(category);
+      if (root === undefined) {
+        root = resolveRollupRoot(category, parentByCategory);
+        resolvedRoots.set(category, root);
+      }
+      category = root;
+    }
+    // The flag follows the bucket actually credited: rolled spend lands
+    // in the parent's (categorised) bucket, never in 'Other'.
+    const isUncategorized = category === 'Other';
     const bucket = buckets.get(category) ?? {
       category,
       spendPaise: 0,

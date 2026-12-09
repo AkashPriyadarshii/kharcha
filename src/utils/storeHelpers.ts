@@ -790,10 +790,11 @@ function sanitizeBackupCustomCategories(raw: unknown): CategoryEntry[] {
     if (takenIds.has(id)) continue;
     takenIds.add(id);
     takenNames.add(name.toLowerCase());
+    const rawParentId = typeof e.parentId === 'string' ? e.parentId.trim() : '';
     out.push({
       id,
       name,
-      parentId: typeof e.parentId === 'string' && e.parentId.trim() ? e.parentId : null,
+      parentId: rawParentId || null,
       system: false,
       hidden: false,
       sortOrder:
@@ -801,6 +802,36 @@ function sanitizeBackupCustomCategories(raw: unknown): CategoryEntry[] {
           ? Math.round(e.sortOrder)
           : BUILTIN_CATEGORIES.length + out.length,
     });
+  }
+  // Parent cleanup (mirrors the store's persisted-settings sanitizer):
+  // self/dangling/cyclic parentIds become null. Known ids are the builtins
+  // plus the customs that survived above — a parent dropped for colliding
+  // with a builtin name leaves its children dangling, hence null here.
+  const knownIds = new Set<string>([
+    ...BUILTIN_CATEGORIES.map((e) => e.id),
+    ...out.map((e) => e.id),
+  ]);
+  const parentById = new Map<string, string | null>(out.map((e) => [e.id, e.parentId]));
+  for (const entry of out) {
+    let parentId = entry.parentId;
+    if (parentId === entry.id || (parentId !== null && !knownIds.has(parentId))) {
+      parentId = null;
+    } else if (parentId !== null) {
+      const seen = new Set<string>([entry.id]);
+      let cursor: string | null = parentId;
+      while (cursor !== null) {
+        if (seen.has(cursor)) {
+          parentId = null;
+          break;
+        }
+        seen.add(cursor);
+        cursor = parentById.get(cursor) ?? null;
+      }
+    }
+    if (parentId !== entry.parentId) {
+      entry.parentId = parentId;
+      parentById.set(entry.id, parentId);
+    }
   }
   return out;
 }

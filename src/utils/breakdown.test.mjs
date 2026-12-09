@@ -202,3 +202,89 @@ test('topCategoryShare: first row, includes Other when it tops, null when empty/
     null,
   );
 });
+
+test('breakdown rollup: child and grandchild spend rolls into the parent row (transitive)', () => {
+  const txs = [
+    tx({ amountPaise: 300, category: 'Food' }),
+    tx({ amountPaise: 200, category: 'Pets' }),
+    tx({ amountPaise: 100, category: 'Toys' }),
+    tx({ amountPaise: 400, category: 'Travel' }),
+  ];
+  const parentByCategory = new Map([
+    ['Pets', 'Food'],
+    ['Toys', 'Pets'],
+  ]);
+  const result = buildCategoryBreakdown(txs, FROM, TO, { parentByCategory });
+  assert.equal(result.totalPaise, 1000);
+  assert.equal(result.rows.reduce((sum, r) => sum + r.spendPaise, 0), result.totalPaise);
+  assert.deepEqual(result.rows, [
+    { category: 'Food', spendPaise: 600, sharePctFloored: 60, txCount: 3, isUncategorized: false },
+    { category: 'Travel', spendPaise: 400, sharePctFloored: 40, txCount: 1, isUncategorized: false },
+  ]);
+});
+
+test('breakdown rollup: shares are floored on rolled totals (sum <= 100)', () => {
+  const txs = [
+    tx({ amountPaise: 100, category: 'Alpha' }),
+    tx({ amountPaise: 100, category: 'Beta' }),
+    tx({ amountPaise: 100, category: 'BetaChild' }),
+  ];
+  const parentByCategory = new Map([['BetaChild', 'Beta']]);
+  const result = buildCategoryBreakdown(txs, FROM, TO, { parentByCategory });
+  assert.equal(result.totalPaise, 300);
+  assert.deepEqual(result.rows, [
+    { category: 'Beta', spendPaise: 200, sharePctFloored: 66, txCount: 2, isUncategorized: false },
+    { category: 'Alpha', spendPaise: 100, sharePctFloored: 33, txCount: 1, isUncategorized: false },
+  ]);
+  assert.ok(result.rows.reduce((sum, r) => sum + r.sharePctFloored, 0) <= 100);
+});
+
+test('breakdown rollup: parent name is trimmed; uncategorized follows the parent bucket', () => {
+  const txs = [
+    tx({ amountPaise: 100, category: 'Food' }),
+    tx({ amountPaise: 100, category: 'Pets' }),
+    tx({ amountPaise: 50, category: '' }),
+    tx({ amountPaise: 25, category: 'Other' }),
+  ];
+  const parentByCategory = new Map([['Pets', ' Food ']]);
+  const result = buildCategoryBreakdown(txs, FROM, TO, { parentByCategory });
+  assert.deepEqual(result.rows, [
+    { category: 'Food', spendPaise: 200, sharePctFloored: 72, txCount: 2, isUncategorized: false },
+    { category: 'Other', spendPaise: 75, sharePctFloored: 27, txCount: 2, isUncategorized: true },
+  ]);
+});
+
+test('breakdown rollup: unknown / Other / cyclic parents are ignored, no phantom rows', () => {
+  const txs = [
+    tx({ amountPaise: 100, category: 'Food' }),
+    tx({ amountPaise: 50, category: 'Pets' }),
+    tx({ amountPaise: 30, category: 'Alpha' }),
+    tx({ amountPaise: 20, category: 'Beta' }),
+  ];
+  const parentByCategory = new Map([
+    ['Ghost', 'Nowhere'], // category never appears -> no phantom 'Nowhere' row
+    ['Pets', 'Other'], // rollup never targets the uncategorized bucket
+    ['Alpha', 'Beta'], // Alpha <-> Beta cycle -> both keep their own rows
+    ['Beta', 'Alpha'],
+  ]);
+  const result = buildCategoryBreakdown(txs, FROM, TO, { parentByCategory });
+  assert.equal(result.totalPaise, 200);
+  assert.deepEqual(result.rows, [
+    { category: 'Food', spendPaise: 100, sharePctFloored: 50, txCount: 1, isUncategorized: false },
+    { category: 'Pets', spendPaise: 50, sharePctFloored: 25, txCount: 1, isUncategorized: false },
+    { category: 'Alpha', spendPaise: 30, sharePctFloored: 15, txCount: 1, isUncategorized: false },
+    { category: 'Beta', spendPaise: 20, sharePctFloored: 10, txCount: 1, isUncategorized: false },
+  ]);
+});
+
+test('breakdown rollup: no opts / empty map is byte-identical to the plain breakdown', () => {
+  const txs = [
+    tx({ amountPaise: 100, category: 'Pets' }),
+    tx({ amountPaise: 100, category: 'Food' }),
+    tx({ amountPaise: 50, category: '' }),
+  ];
+  const plain = buildCategoryBreakdown(txs, FROM, TO);
+  assert.deepEqual(buildCategoryBreakdown(txs, FROM, TO, {}), plain);
+  assert.deepEqual(buildCategoryBreakdown(txs, FROM, TO, { parentByCategory: new Map() }), plain);
+  assert.deepEqual(buildCategoryBreakdown(txs, FROM, TO, { parentByCategory: undefined }), plain);
+});

@@ -23,7 +23,15 @@ export default function CategoriesScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const setCategoryHidden = useKharchaStore((s) => s.setCategoryHidden);
   const theme = Palette[themeMode];
-  const [sheetVisible, setSheetVisible] = useState(false);
+  const [createVisible, setCreateVisible] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const editingEntry = editingId
+    ? (categories.find((e) => e.id === editingId && !e.system) ?? null)
+    : null;
+  const closeSheet = () => {
+    setCreateVisible(false);
+    setEditingId(null);
+  };
 
   const { systemCategories, customCategories, countThisMonth } = useMemo(() => {
     const now = new Date();
@@ -45,18 +53,11 @@ export default function CategoriesScreen() {
 
   const renderRow = (entry: CategoryEntry, idx: number) => {
     const count = countThisMonth(entry);
-    return (
-      <View
-        key={entry.id}
-        accessible
-        accessibilityLabel={`${entry.name}, ${count} this month, ${entry.hidden ? 'hidden' : 'visible'}`}
-        style={[
-          styles.row,
-          { backgroundColor: theme.surface1, borderColor: theme.hairline },
-          idx > 0 ? styles.rowSpaced : null,
-          entry.hidden ? styles.rowHidden : null,
-        ]}
-      >
+    const parentEntry = entry.parentId
+      ? (categories.find((e) => e.id === entry.parentId) ?? null)
+      : null;
+    const rowContent = (
+      <>
         <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
           <Text style={[styles.tileText, { color: theme.accent }]}>{initialOf(entry.name)}</Text>
         </View>
@@ -67,8 +68,37 @@ export default function CategoriesScreen() {
           <Text style={[Type.rowSub, { color: theme.ink2 }]}>
             {count === 1 ? '1 this month' : `${count} this month`}
             {entry.hidden ? ' · Hidden' : ''}
+            {parentEntry ? ` · under ${parentEntry.name}` : ''}
           </Text>
         </View>
+      </>
+    );
+    return (
+      <View
+        key={entry.id}
+        accessible
+        accessibilityLabel={`${entry.name}, ${count} this month, ${entry.hidden ? 'hidden' : 'visible'}${parentEntry ? `, under ${parentEntry.name}` : ''}${entry.system ? '' : ', tap to edit'}`}
+        style={[
+          styles.row,
+          { backgroundColor: theme.surface1, borderColor: theme.hairline },
+          idx > 0 ? styles.rowSpaced : null,
+          entry.hidden ? styles.rowHidden : null,
+        ]}
+      >
+        {entry.system ? (
+          rowContent
+        ) : (
+          <PressableScale
+            onPress={() => setEditingId(entry.id)}
+            accessibilityRole="button"
+            accessibilityLabel={`Edit ${entry.name}`}
+            hitSlop={4}
+            containerStyle={styles.flex}
+            style={styles.rowTap}
+          >
+            {rowContent}
+          </PressableScale>
+        )}
         <PressableScale
           onPress={() => setCategoryHidden(entry.id, !entry.hidden)}
           accessibilityRole="button"
@@ -103,7 +133,7 @@ export default function CategoriesScreen() {
           Categories
         </Text>
         <PressableScale
-          onPress={() => setSheetVisible(true)}
+          onPress={() => setCreateVisible(true)}
           accessibilityRole="button"
           accessibilityLabel="Add category"
           hitSlop={12}
@@ -131,7 +161,12 @@ export default function CategoriesScreen() {
         )}
       </ScrollView>
 
-      <CategoryEditSheet visible={sheetVisible} onClose={() => setSheetVisible(false)} mode="create" />
+      <CategoryEditSheet
+        visible={createVisible || editingEntry !== null}
+        onClose={closeSheet}
+        mode={editingEntry ? 'edit' : 'create'}
+        entry={editingEntry}
+      />
     </SafeAreaView>
   );
 }
@@ -176,6 +211,7 @@ const styles = StyleSheet.create({
   },
   tileText: { fontSize: 18, fontFamily: AlloFont.bold },
   flex: { flex: 1 },
+  rowTap: { flexDirection: 'row', alignItems: 'center', gap: Space[4] },
   eyeBtn: {
     width: 38,
     height: 38,

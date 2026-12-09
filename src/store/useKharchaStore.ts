@@ -374,10 +374,11 @@ function sanitizeCustomCategories(raw: unknown): CategoryEntry[] {
     if (takenIds.has(id)) continue;
     takenIds.add(id);
     takenNames.add(name.toLowerCase());
+    const rawParentId = typeof e.parentId === 'string' ? e.parentId.trim() : '';
     out.push({
       id,
       name,
-      parentId: typeof e.parentId === 'string' && e.parentId.trim() ? e.parentId : null,
+      parentId: rawParentId || null,
       system: false,
       hidden: false,
       sortOrder:
@@ -386,7 +387,66 @@ function sanitizeCustomCategories(raw: unknown): CategoryEntry[] {
           : BUILTIN_CATEGORIES.length + out.length,
     });
   }
+  // Parent cleanup (mirrors storeHelpers' backup sanitizer): a parentId
+  // that is self-referential, dangling (not a builtin/custom id), or part
+  // of a cycle becomes null — one corrupt stored row must never poison
+  // every chain walk downstream.
+  const knownIds = new Set<string>([
+    ...BUILTIN_CATEGORIES.map((e) => e.id),
+    ...out.map((e) => e.id),
+  ]);
+  const parentById = new Map<string, string | null>(out.map((e) => [e.id, e.parentId]));
+  for (const entry of out) {
+    let parentId = entry.parentId;
+    if (parentId === entry.id || (parentId !== null && !knownIds.has(parentId))) {
+      parentId = null;
+    } else if (parentId !== null) {
+      const seen = new Set<string>([entry.id]);
+      let cursor: string | null = parentId;
+      while (cursor !== null) {
+        if (seen.has(cursor)) {
+          parentId = null;
+          break;
+        }
+        seen.add(cursor);
+        cursor = parentById.get(cursor) ?? null;
+      }
+    }
+    if (parentId !== entry.parentId) {
+      entry.parentId = parentId;
+      parentById.set(entry.id, parentId);
+    }
+  }
   return out;
+}
+
+/** Trim, collapse whitespace runs to one space, cap at 60 chars (rename input). */
+function normalizeCategoryRename(raw: string): string {
+  if (typeof raw !== 'string') return '';
+  return raw.trim().replace(/\s+/g, ' ').slice(0, 60).trim();
+}
+
+/**
+ * True when making `candidateParentId` the parent of `childId` would close
+ * a cycle: walking up from the candidate parent encounters the child.
+ * The walk is visited-guarded so a pre-existing corrupt cycle elsewhere
+ * terminates instead of looping.
+ */
+function wouldCreateParentCycle(
+  entries: readonly CategoryEntry[],
+  childId: string,
+  candidateParentId: string,
+): boolean {
+  const byId = new Map<string, CategoryEntry>(entries.map((e) => [e.id, e]));
+  const seen = new Set<string>();
+  let cursor: string | null = candidateParentId;
+  while (cursor !== null) {
+    if (cursor === childId) return true;
+    if (seen.has(cursor)) return false;
+    seen.add(cursor);
+    cursor = byId.get(cursor)?.parentId ?? null;
+  }
+  return false;
 }
 
 function sanitizeHiddenCategoryIds(raw: unknown): string[] {
@@ -588,7 +648,9 @@ interface KharchaState {
   toggleHomeSectionHidden: (id: string) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
-  addCustomCategory: (name: string) => string | null;
+  addCustomCategory: (name: string, parentId?: string | null) => string | null;
+  renameCustomCategory: (id: string, newNameRaw: string) => Promise<boolean>;
+  setCategoryParent: (id: string, parentId: string | null) => boolean;
   setCategoryHidden: (id: string, hidden: boolean) => void;
   forgetMerchantCategory: (key: string) => void;
   addTrackedBill: (input: {
@@ -932,7 +994,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     set({ categoryLimitsPaise: next });
     persistSettings(get());
   },
-  addCustomCategory: (name) => {
+  addCustomCategory: (name, parentId) => {
     const trimmed = name.trim();
     if (!trimmed) return null;
     const current = get().categories;
@@ -940,10 +1002,158 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (next === current) {
       return current.find((e) => e.name.trim().toLowerCase() === trimmed.toLowerCase())?.id ?? null;
     }
+    // Optional parent (edit-sheet create path only): validated against the
+    // pre-create registry. A dangling id or the 'Other' builtin is dropped
+    // to null (tolerant boundary) rather than failing the whole create;
+    // cycles are impossible for a brand-new entry (no descendants yet).
+    let cleanParentId: string | null = null;
+    if (typeof parentId === 'string' && parentId.trim()) {
+      const parent = current.find((e) => e.id === parentId.trim());
+      if (parent && parent.name.trim() !== 'Other') cleanParentId = parent.id;
+    }
+    const newEntryId = next[next.length - 1]?.id ?? null;
+    const finalNext =
+      cleanParentId !== null && newEntryId !== null
+        ? next.map((e) => (e.id === newEntryId ? { ...e, parentId: cleanParentId } : e))
+        : next;
     markSettingDirty('customCategories', get().settingsHydrated);
-    set({ categories: next });
+    set({ categories: finalNext });
     persistSettings(get());
-    return next[next.length - 1]?.id ?? null;
+    return newEntryId;
+  },
+  // Rename-by-id as ONE atomic store transaction (mirrors mergeAccounts):
+  // the registry row, every live + soft-deleted tx.category string, the
+  // categoryLimitsPaise key, budget rows and learned-merchant values are
+  // rewritten together in one set, committed with a single
+  // replaceTransactions bulk write. On throw every slice rolls back to
+  // its exact pre-image ref and the error rethrows — after a successful
+  // commit the old name exists nowhere. Ids are stable, so hidden flags
+  // and parentId links are untouched. Builtins are never renameable and
+  // renaming onto any other VISIBLE entry's name (case-insensitive) is
+  // rejected. Collision rules for name-keyed maps that may still hold a
+  // hidden/orphan entry under the new name: limits keep the EXISTING
+  // newName value and drop the old (never summed); budgets keep the
+  // existing newName row and drop the old row.
+  renameCustomCategory: async (id, newNameRaw) => {
+    const state = get();
+    const entry = state.categories.find((e) => e.id === id);
+    if (!entry || entry.system) return false;
+    const oldName = entry.name;
+    const newName = normalizeCategoryRename(newNameRaw);
+    if (!newName || newName === oldName) return false;
+    const newLower = newName.toLowerCase();
+    const collision = state.categories.some(
+      (e) => e.id !== id && !e.hidden && e.name.trim().toLowerCase() === newLower,
+    );
+    if (collision) return false;
+
+    const prevCategories = state.categories;
+    const prevTransactions = state.transactions;
+    const prevDeleted = state.deletedStack;
+    const prevLastDeleted = state.lastDeleted;
+    const prevLimits = state.categoryLimitsPaise;
+    const prevBudgets = state.budgets;
+    const prevMerchantCategories = state.merchantCategories;
+
+    const renameTxCategory = (tx: StoreTransaction): StoreTransaction =>
+      tx.category === oldName ? { ...tx, category: newName } : tx;
+    const nextTransactions = prevTransactions.map(renameTxCategory);
+    const nextDeleted = prevDeleted.map(renameTxCategory);
+    const nextLastDeleted = prevLastDeleted ? renameTxCategory(prevLastDeleted) : null;
+
+    let nextLimits = prevLimits;
+    if (Object.prototype.hasOwnProperty.call(prevLimits, oldName)) {
+      nextLimits = { ...prevLimits };
+      const oldValue = nextLimits[oldName];
+      delete nextLimits[oldName];
+      if (!Object.prototype.hasOwnProperty.call(nextLimits, newName)) {
+        nextLimits[newName] = oldValue;
+      }
+      markSettingDirty('categoryLimitsPaise', get().settingsHydrated);
+    }
+
+    let nextBudgets = prevBudgets;
+    if (prevBudgets.some((b) => b.category === oldName)) {
+      const hasNewNameRow = prevBudgets.some((b) => b.category === newName);
+      nextBudgets = hasNewNameRow
+        ? prevBudgets.filter((b) => b.category !== oldName)
+        : prevBudgets.map((b) => (b.category === oldName ? { ...b, category: newName } : b));
+      markSettingDirty('budgets', get().settingsHydrated);
+    }
+
+    let nextMerchantCategories = prevMerchantCategories;
+    if (Object.values(prevMerchantCategories).includes(oldName)) {
+      const remapped: MerchantCategoryMap = {};
+      for (const [key, value] of Object.entries(prevMerchantCategories)) {
+        remapped[key] = value === oldName ? newName : value;
+      }
+      nextMerchantCategories = remapped;
+      markSettingDirty('merchantCategories', get().settingsHydrated);
+    }
+
+    markSettingDirty('customCategories', get().settingsHydrated);
+    set({
+      categories: prevCategories.map((e) => (e.id === id ? { ...e, name: newName } : e)),
+      transactions: nextTransactions,
+      deletedStack: nextDeleted,
+      lastDeleted: nextLastDeleted,
+      categoryLimitsPaise: nextLimits,
+      budgets: nextBudgets,
+      merchantCategories: nextMerchantCategories,
+    });
+    try {
+      // One bulk writer commits live + deleted rows together (soft-deleted
+      // rows ride along or the delete-all inside would erase them; they
+      // are renamed too so an undo-delete resurfaces the new name).
+      await KharchaEngine.replaceTransactions([...nextTransactions, ...nextDeleted]);
+      persistSettings(get());
+    } catch (err) {
+      set({
+        categories: prevCategories,
+        transactions: prevTransactions,
+        deletedStack: prevDeleted,
+        lastDeleted: prevLastDeleted,
+        categoryLimitsPaise: prevLimits,
+        budgets: prevBudgets,
+        merchantCategories: prevMerchantCategories,
+      });
+      throw err;
+    }
+    return true;
+  },
+  // Parent link by id (custom children only — builtins are unparentable in
+  // v1). The parent must exist (builtin or custom), must not be the child
+  // itself, must not be the 'Other' builtin (rollup must never target the
+  // uncategorized bucket), and must not close a cycle. No tx rewrite:
+  // parentage is a registry-only link; breakdown reads it at query time.
+  setCategoryParent: (id, parentId) => {
+    const current = get().categories;
+    const child = current.find((e) => e.id === id);
+    if (!child || child.system) return false;
+    if (parentId === null) {
+      if (child.parentId === null) return true;
+      markSettingDirty('customCategories', get().settingsHydrated);
+      set({
+        categories: current.map((e) => (e.id === id ? { ...e, parentId: null } : e)),
+      });
+      persistSettings(get());
+      return true;
+    }
+    if (!parentId || typeof parentId !== 'string') return false;
+    const cleanParentId = parentId.trim();
+    if (!cleanParentId) return false;
+    const parent = current.find((e) => e.id === cleanParentId);
+    if (!parent) return false;
+    if (parent.id === id) return false;
+    if (parent.name.trim() === 'Other') return false;
+    if (wouldCreateParentCycle(current, id, parent.id)) return false;
+    if (child.parentId === parent.id) return true;
+    markSettingDirty('customCategories', get().settingsHydrated);
+    set({
+      categories: current.map((e) => (e.id === id ? { ...e, parentId: parent.id } : e)),
+    });
+    persistSettings(get());
+    return true;
   },
   setCategoryHidden: (id, hidden) => {
     const target = get().categories.find((e) => e.id === id);
