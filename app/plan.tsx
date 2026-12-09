@@ -2,14 +2,18 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Flame, Plus, Receipt, Target } from 'phosphor-react-native';
+import { ArrowLeft, Flame, Plus, Receipt, Target, Wallet } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
+import { BudgetEditSheet } from '../src/components/BudgetEditSheet';
 import { ChallengeEditSheet } from '../src/components/ChallengeEditSheet';
 import { GoalEditSheet } from '../src/components/GoalEditSheet';
 import { MarkAsPaidSheet } from '../src/components/MarkAsPaidSheet';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore, type Challenge, type Goal } from '../src/store/useKharchaStore';
+import { useKharchaStore, type BudgetRow, type Challenge, type Goal } from '../src/store/useKharchaStore';
+import { effectiveBudgets } from '../src/utils/storeHelpers';
+import { budgetUsage, budgetWindowFor } from '../src/utils/budgetWindows';
+import { effectiveLimitPaise, rolloverCarryPaise } from '../src/utils/budgetRollover';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import type { TrackedBill } from '../src/utils/billSchedule';
 import {
@@ -103,12 +107,44 @@ function buildDailySpendPaise(
   return totals;
 }
 
+/**
+ * Counted category spend in [startMs, endMsExclusive), mirroring the
+ * forecast counted-spend rules: expense only, not deleted, amount > 0,
+ * category match, and neither Transfer guard (category or payment
+ * method) matched.
+ */
+function categorySpendInWindow(
+  txs: readonly {
+    amountPaise: number;
+    isIncome: boolean;
+    category: string;
+    paymentMethod?: string | null;
+    timestampMs: number;
+    isDeleted?: boolean;
+  }[],
+  category: string,
+  startMs: number,
+  endMsExclusive: number,
+): number {
+  let sum = 0;
+  for (const tx of txs) {
+    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
+    if (tx.category !== category) continue;
+    if (!Number.isFinite(tx.amountPaise) || tx.amountPaise <= 0) continue;
+    if (tx.timestampMs < startMs || tx.timestampMs >= endMsExclusive) continue;
+    sum += tx.amountPaise;
+  }
+  return sum;
+}
+
 export default function PlanScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const goals = useKharchaStore((s) => s.goals);
   const challenges = useKharchaStore((s) => s.challenges);
+  const budgets = useKharchaStore((s) => s.budgets);
+  const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
   const transactions = useKharchaStore((s) => s.transactions);
   const markBillPaid = useKharchaStore((s) => s.markBillPaid);
   const skipBillOccurrence = useKharchaStore((s) => s.skipBillOccurrence);
@@ -121,6 +157,8 @@ export default function PlanScreen() {
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [challengeSheetVisible, setChallengeSheetVisible] = useState(false);
   const [editingChallenge, setEditingChallenge] = useState<Challenge | null>(null);
+  const [budgetSheetVisible, setBudgetSheetVisible] = useState(false);
+  const [editingBudget, setEditingBudget] = useState<BudgetRow | null>(null);
   const [selectedBillForPaid, setSelectedBillForPaid] = useState<TrackedBill | null>(null);
   const [nowMs] = useState(() => Date.now());
 
@@ -154,6 +192,19 @@ export default function PlanScreen() {
     [challenges],
   );
 
+  const budgetGroups = useMemo(() => {
+    // Migration-on-read: real budget rows when present, otherwise LIMIT
+    // rows synthesised from the legacy category limits (old installs keep
+    // their budgets here). Only active rows are listed.
+    const active = effectiveBudgets(budgets, categoryLimitsPaise).filter((b) => b.active);
+    return {
+      limits: active.filter((b) => b.kind === 'LIMIT'),
+      expected: active.filter((b) => b.kind === 'EXPECTED'),
+      target: active.filter((b) => b.kind === 'TARGET'),
+      total: active.length,
+    };
+  }, [budgets, categoryLimitsPaise]);
+
   const txById = useMemo(() => {
     const map = new Map<string, (typeof transactions)[number]>();
     for (const tx of transactions) map.set(String(tx.id), tx);
@@ -163,6 +214,11 @@ export default function PlanScreen() {
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
 
   const openCreate = () => {
+    if (tab === 'Budgets') {
+      setEditingBudget(null);
+      setBudgetSheetVisible(true);
+      return;
+    }
     if (tab === 'Challenges') {
       setEditingChallenge(null);
       setChallengeSheetVisible(true);
@@ -190,6 +246,11 @@ export default function PlanScreen() {
   const openEditChallenge = (challenge: Challenge) => {
     setEditingChallenge(challenge);
     setChallengeSheetVisible(true);
+  };
+
+  const openEditBudget = (budget: BudgetRow) => {
+    setEditingBudget(budget);
+    setBudgetSheetVisible(true);
   };
 
   const renderGoalRow = (goal: Goal) => {
@@ -370,6 +431,114 @@ export default function PlanScreen() {
     );
   };
 
+  const renderBudgetRow = (budget: BudgetRow) => {
+    const cycleWindow = budgetWindowFor(nowMs, budget.cycleStartDay);
+    let spentPaise = 0;
+    let carryPaise = 0;
+    let effectivePaise = budget.basePaise;
+    if (cycleWindow) {
+      spentPaise = categorySpendInWindow(
+        transactions,
+        budget.category,
+        cycleWindow.startMs,
+        cycleWindow.endMsExclusive,
+      );
+      if (budget.rolloverEnabled) {
+        // Single-period carry: only the immediately previous window feeds
+        // this one, and only when the row predates this window (legacy
+        // synthesised rows carry createdAtMs 0, so they always qualify).
+        // The oracle takes a missing prev as null -> carry 0.
+        const prevWindow = budgetWindowFor(cycleWindow.startMs - 1, budget.cycleStartDay);
+        const prevSpendPaise = prevWindow
+          ? categorySpendInWindow(
+              transactions,
+              budget.category,
+              prevWindow.startMs,
+              prevWindow.endMsExclusive,
+            )
+          : 0;
+        const prev =
+          budget.createdAtMs < cycleWindow.startMs
+            ? { basePaise: budget.basePaise, spentPaise: prevSpendPaise }
+            : null;
+        carryPaise = rolloverCarryPaise(prev) ?? 0;
+        effectivePaise = effectiveLimitPaise(budget.basePaise, carryPaise) ?? budget.basePaise;
+      }
+    }
+    const usage = cycleWindow
+      ? budgetUsage(
+          spentPaise,
+          effectivePaise,
+          nowMs - cycleWindow.startMs,
+          cycleWindow.endMsExclusive - cycleWindow.startMs,
+        )
+      : null;
+    const pctFloored = usage?.pctFloored ?? 0;
+    const barPct = Math.min(100, pctFloored);
+    // Only LIMIT rows cap/alert: EXPECTED/TARGET never show warn/over
+    // colours or words, whatever their percentage.
+    const isLimit = budget.kind === 'LIMIT';
+    const statusText = isLimit && usage?.isOver ? 'Over limit' : isLimit && usage?.warn ? 'Near limit' : null;
+    const carryNote =
+      carryPaise > 0
+        ? ` · +${money(carryPaise)} carried`
+        : carryPaise < 0
+          ? ` · ${money(carryPaise)} carried`
+          : '';
+    const subText = isLimit
+      ? `${money(spentPaise)} of ${money(effectivePaise)}${carryNote}`
+      : `${pctFloored}% of ${money(effectivePaise)}${carryNote}`;
+    const kindLabel = isLimit ? 'Limit' : budget.kind === 'EXPECTED' ? 'Expected' : 'Target';
+    return (
+      <PressableScale
+        key={budget.id}
+        onPress={() => openEditBudget(budget)}
+        accessibilityRole="button"
+        accessibilityLabel={`Edit ${budget.category} ${kindLabel.toLowerCase()} budget, ${pctFloored} percent used${
+          statusText ? `, ${statusText.toLowerCase()}` : ''
+        }, ${stealth ? 'amounts hidden' : `${formatPaise(spentPaise)} of ${formatPaise(effectivePaise)}`}`}
+        style={[
+          styles.billCard,
+          styles.budgetCard,
+          { backgroundColor: theme.surface1, borderColor: theme.hairline },
+        ]}
+      >
+        <View style={styles.billTopRow}>
+          <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
+            <Text style={[styles.tileText, { color: theme.accent }]}>{initialOf(budget.category)}</Text>
+          </View>
+          <View style={styles.flex}>
+            <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+              {budget.category}
+            </Text>
+            <Text style={[Type.rowSub, { color: theme.ink2 }]}>{subText}</Text>
+          </View>
+          <Text
+            accessibilityLabel={stealth ? 'Budget amount hidden' : undefined}
+            style={[Type.amount, { color: theme.ink }]}
+          >
+            {money(effectivePaise)}
+          </Text>
+        </View>
+        <View
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+          style={[styles.progressTrack, { backgroundColor: theme.surface3 }]}
+        >
+          <View
+            style={[
+              styles.progressFill,
+              { width: `${barPct}%`, backgroundColor: statusText ? theme.warn : theme.accent },
+            ]}
+          />
+        </View>
+        {statusText ? (
+          <Text style={[Type.rowSub, styles.paceText, { color: theme.warn }]}>{statusText}</Text>
+        ) : null}
+      </PressableScale>
+    );
+  };
+
   const renderBillRow = (bill: TrackedBill) => {
     const label = dueLabel(bill, groups.todayStartMs);
     const overdue = dayDiffFromToday(bill.nextDueMs, groups.todayStartMs) < 0;
@@ -431,6 +600,21 @@ export default function PlanScreen() {
     );
   };
 
+  const renderBudgetGroup = (title: string, rows: BudgetRow[]) => {
+    if (rows.length === 0) return null;
+    return (
+      <View key={title}>
+        <Text
+          accessibilityRole="header"
+          style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+        >
+          {title} · {rows.length}
+        </Text>
+        <View>{rows.map(renderBudgetRow)}</View>
+      </View>
+    );
+  };
+
   const renderGroup = (title: string, bills: TrackedBill[]) => {
     if (bills.length === 0) return null;
     return (
@@ -465,7 +649,13 @@ export default function PlanScreen() {
           onPress={openCreate}
           accessibilityRole="button"
           accessibilityLabel={
-            tab === 'Challenges' ? 'Add challenge' : tab === 'Goals' ? 'Add goal' : 'Add bill'
+            tab === 'Budgets'
+              ? 'Add budget'
+              : tab === 'Challenges'
+                ? 'Add challenge'
+                : tab === 'Goals'
+                  ? 'Add goal'
+                  : 'Add bill'
           }
           hitSlop={12}
           style={[styles.backBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
@@ -545,6 +735,21 @@ export default function PlanScreen() {
             <View>{sortedChallenges.map(renderChallengeRow)}</View>
           </ScrollView>
         )
+      ) : tab === 'Budgets' ? (
+        budgetGroups.total === 0 ? (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<Wallet size={36} color={theme.ink3} weight="duotone" />}
+            title="No budgets yet"
+            subtitle="Tap + to set a limit, an expected amount, or a target for a category."
+          />
+        ) : (
+          <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+            {renderBudgetGroup('Limits', budgetGroups.limits)}
+            {renderBudgetGroup('Expected', budgetGroups.expected)}
+            {renderBudgetGroup('Target', budgetGroups.target)}
+          </ScrollView>
+        )
       ) : (
         <View style={styles.centered}>
           <ExpressiveEmptyState theme={theme} title="Coming in a later update" />
@@ -567,6 +772,13 @@ export default function PlanScreen() {
         visible={challengeSheetVisible}
         challenge={editingChallenge}
         onClose={() => setChallengeSheetVisible(false)}
+      />
+
+      <BudgetEditSheet
+        visible={budgetSheetVisible}
+        row={editingBudget}
+        transactions={transactions}
+        onClose={() => setBudgetSheetVisible(false)}
       />
 
       <MarkAsPaidSheet
@@ -642,6 +854,9 @@ const styles = StyleSheet.create({
     marginBottom: Space[3],
   },
   challengeCard: {
+    marginBottom: Space[3],
+  },
+  budgetCard: {
     marginBottom: Space[3],
   },
   progressTrack: {

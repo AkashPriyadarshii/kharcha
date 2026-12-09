@@ -8,6 +8,9 @@ import {
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeGoals,
   sanitizeChallenges,
+  sanitizeBudgets,
+  effectiveBudgets,
+  applyBudgetWriteThrough,
   nextFallbackIdBase,
 } from './storeHelpers.ts';
 
@@ -447,6 +450,235 @@ test('extractBackupSettingsPatch: challenges surface only when a non-empty sanit
   assert.deepEqual(
     extractBackupSettingsPatch({ challenges: [makeChallenge(' c1 ', { name: ' Low spend ' })] }, current).challenges,
     [makeChallenge('c1', { name: 'Low spend' })],
+  );
+});
+
+function makeBudget(id, overrides = {}) {
+  return {
+    id,
+    category: 'Food',
+    kind: 'LIMIT',
+    basePaise: 100_000,
+    rolloverEnabled: false,
+    cycleStartDay: 1,
+    createdAtMs: 1_700_000_000_000,
+    active: true,
+    ...overrides,
+  };
+}
+
+test('sanitizeBudgets: trims, rounds createdAtMs, keeps active=false, defaults cycle/active', () => {
+  assert.deepEqual(
+    sanitizeBudgets([
+      makeBudget(' budget-1 ', {
+        category: ' Food ',
+        basePaise: 100_000,
+        cycleStartDay: 11,
+        createdAtMs: 1_700_000_000_123.4,
+        active: false,
+      }),
+    ]),
+    [makeBudget('budget-1', { createdAtMs: 1_700_000_000_123, active: false, cycleStartDay: 11 })],
+  );
+  // Invalid cycleStartDay falls back to 1 (row kept); bad createdAtMs -> 0;
+  // non-boolean active -> true; non-boolean rollover -> false.
+  for (const bad of [0, 29, 1.5, 'x', null, undefined]) {
+    assert.equal(sanitizeBudgets([makeBudget('b', { cycleStartDay: bad })])[0].cycleStartDay, 1);
+  }
+  assert.equal(sanitizeBudgets([makeBudget('b', { createdAtMs: 'x' })])[0].createdAtMs, 0);
+  assert.equal(sanitizeBudgets([makeBudget('b', { createdAtMs: Number.NaN })])[0].createdAtMs, 0);
+  assert.equal(sanitizeBudgets([makeBudget('b', { active: 'yes' })])[0].active, true);
+  assert.equal(sanitizeBudgets([makeBudget('b', { rolloverEnabled: 'yes' })])[0].rolloverEnabled, false);
+  // Rollover exists on LIMIT rows only: EXPECTED/TARGET rows lose it.
+  assert.equal(
+    sanitizeBudgets([makeBudget('b', { kind: 'EXPECTED', rolloverEnabled: true })])[0].rolloverEnabled,
+    false,
+  );
+  assert.equal(
+    sanitizeBudgets([makeBudget('b', { kind: 'TARGET', rolloverEnabled: true })])[0].rolloverEnabled,
+    false,
+  );
+  assert.equal(
+    sanitizeBudgets([makeBudget('b', { kind: 'LIMIT', rolloverEnabled: true })])[0].rolloverEnabled,
+    true,
+  );
+});
+
+test('sanitizeBudgets: drops invalid rows and non-arrays; dup ids dropped (first wins)', () => {
+  assert.deepEqual(sanitizeBudgets(null), []);
+  assert.deepEqual(sanitizeBudgets('budgets'), []);
+  assert.deepEqual(sanitizeBudgets({}), []);
+  const out = sanitizeBudgets([
+    null,
+    'x',
+    makeBudget('', {}),
+    makeBudget('x'.repeat(81), {}),
+    makeBudget('b-empty-cat', { category: '   ' }),
+    makeBudget('b-long-cat', { category: 'a'.repeat(61) }),
+    makeBudget('b-bad-kind', { kind: 'CAP' }),
+    makeBudget('b-lower-kind', { kind: 'limit' }),
+    makeBudget('b-zero', { basePaise: 0 }),
+    makeBudget('b-neg', { basePaise: -100 }),
+    makeBudget('b-float', { basePaise: 100.5 }),
+    makeBudget('b-str', { basePaise: '100' }),
+    makeBudget('dup', { category: 'Food' }),
+    makeBudget('dup', { category: 'Travel' }),
+    makeBudget('ok', { category: 'Travel' }),
+  ]);
+  assert.deepEqual(
+    out.map((b) => b.id),
+    ['dup', 'ok'],
+  );
+  assert.equal(out[0].category, 'Food');
+});
+
+test('sanitizeBudgets: one row per category, latest createdAtMs wins (tie: later row wins)', () => {
+  const out = sanitizeBudgets([
+    makeBudget('old', { category: 'Food', basePaise: 111, createdAtMs: 100 }),
+    makeBudget('new', { category: 'Food', basePaise: 222, createdAtMs: 200 }),
+    makeBudget('stale', { category: 'Food', basePaise: 333, createdAtMs: 150 }),
+    makeBudget('tie-a', { category: 'Travel', basePaise: 444, createdAtMs: 300 }),
+    makeBudget('tie-b', { category: 'Travel', basePaise: 555, createdAtMs: 300 }),
+  ]);
+  assert.deepEqual(
+    out.map((b) => b.id),
+    ['new', 'tie-b'],
+  );
+  assert.equal(out[0].basePaise, 222);
+  assert.equal(out[1].basePaise, 555);
+});
+
+test('sanitizeBudgets: caps at 60 rows after category dedupe', () => {
+  const many = Array.from({ length: 65 }, (_, i) =>
+    makeBudget(`b${i}`, { category: `Cat${i}` }),
+  );
+  const capped = sanitizeBudgets(many);
+  assert.equal(capped.length, 60);
+  assert.equal(capped[59].category, 'Cat59');
+  // A duplicate-category row past the cap input still dedupes before capping:
+  // 61 inputs, 60 categories -> all 60 kept.
+  const withDup = [
+    ...Array.from({ length: 60 }, (_, i) => makeBudget(`c${i}`, { category: `Cat${i}` })),
+    makeBudget('late', { category: 'Cat0', createdAtMs: 9_999_999_999_999 }),
+  ];
+  const deduped = sanitizeBudgets(withDup);
+  assert.equal(deduped.length, 60);
+  assert.equal(deduped[0].id, 'late');
+});
+
+test('effectiveBudgets: real rows win when present; legacy limits synthesise LIMIT rows otherwise', () => {
+  const rows = [makeBudget('b1', { kind: 'EXPECTED' })];
+  assert.deepEqual(effectiveBudgets(rows, { Food: 999 }), rows);
+
+  assert.deepEqual(effectiveBudgets([], { Food: 100_000, Travel: 50_000 }), [
+    {
+      id: 'legacy-Food',
+      category: 'Food',
+      kind: 'LIMIT',
+      basePaise: 100_000,
+      rolloverEnabled: false,
+      cycleStartDay: 1,
+      createdAtMs: 0,
+      active: true,
+    },
+    {
+      id: 'legacy-Travel',
+      category: 'Travel',
+      kind: 'LIMIT',
+      basePaise: 50_000,
+      rolloverEnabled: false,
+      cycleStartDay: 1,
+      createdAtMs: 0,
+      active: true,
+    },
+  ]);
+  assert.deepEqual(effectiveBudgets([], {}), []);
+  // Invalid legacy entries are skipped; finite floats round like the legacy sanitizer.
+  assert.deepEqual(
+    effectiveBudgets([], { Zero: 0, Neg: -5, Nan: Number.NaN, Str: '100', '': 500, '  ': 500, Float: 100.4 }).map(
+      (b) => [b.category, b.basePaise],
+    ),
+    [['Float', 100]],
+  );
+});
+
+test('applyBudgetWriteThrough: active LIMIT writes the legacy map; other states clear only their own value', () => {
+  const limitRow = makeBudget('b1', { category: 'Food', kind: 'LIMIT', basePaise: 100_000, active: true });
+  // Create/update an active LIMIT -> legacy set.
+  assert.deepEqual(applyBudgetWriteThrough({}, null, limitRow), { Food: 100_000 });
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 50_000 }, { ...limitRow, basePaise: 50_000 }, limitRow), {
+    Food: 100_000,
+  });
+  // Delete an active LIMIT whose value the legacy map still holds -> removed.
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 100_000 }, limitRow, null), {});
+  // Delete when the legacy map holds a DIFFERENT value (set again by the old
+  // UI after this row was written) -> left untouched, never clobbered.
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 77_000 }, limitRow, null), { Food: 77_000 });
+  // Kind change LIMIT -> EXPECTED -> legacy removed (it equals the prev base).
+  const expectedRow = { ...limitRow, kind: 'EXPECTED' };
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 100_000 }, limitRow, expectedRow), {});
+  // Inactive LIMIT behaves like a non-LIMIT for the legacy map.
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 100_000 }, limitRow, { ...limitRow, active: false }), {});
+  assert.deepEqual(applyBudgetWriteThrough({}, limitRow, { ...limitRow, active: false }), {});
+  // Creating an EXPECTED/TARGET row never writes legacy, and leaves an
+  // unrelated divergent legacy value alone on delete.
+  assert.deepEqual(applyBudgetWriteThrough({}, null, expectedRow), {});
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 77_000 }, expectedRow, null), { Food: 77_000 });
+  // Category change: old key cleared only when it holds the prev base; new
+  // key set for an active LIMIT.
+  const moved = { ...limitRow, category: 'Travel', basePaise: 60_000 };
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 100_000 }, limitRow, moved), { Travel: 60_000 });
+  assert.deepEqual(applyBudgetWriteThrough({ Food: 77_000 }, limitRow, moved), {
+    Food: 77_000,
+    Travel: 60_000,
+  });
+  // Input map is never mutated.
+  const input = { Food: 100_000 };
+  applyBudgetWriteThrough(input, limitRow, null);
+  assert.deepEqual(input, { Food: 100_000 });
+});
+
+test('buildBackupPayload: budgets included only when sanitized non-empty', () => {
+  const base = {
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [],
+  };
+  assert.equal('budgets' in buildBackupPayload(base), false);
+  assert.equal('budgets' in buildBackupPayload({ ...base, budgets: [] }), false);
+  assert.equal(
+    'budgets' in buildBackupPayload({ ...base, budgets: [makeBudget('b', { basePaise: 0 })] }),
+    false,
+  );
+  const payload = buildBackupPayload({
+    ...base,
+    budgets: [makeBudget(' b1 ', { category: ' Food ', kind: 'EXPECTED', rolloverEnabled: true, active: 'yes' })],
+  });
+  assert.deepEqual(payload.budgets, [makeBudget('b1', { kind: 'EXPECTED' })]);
+});
+
+test('extractBackupSettingsPatch: budgets surface only when a non-empty sanitized result survives', () => {
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    budgets: [makeBudget('cur', {})],
+  };
+  assert.equal(extractBackupSettingsPatch({}, current).budgets, undefined);
+  assert.equal(extractBackupSettingsPatch({ budgets: 'nope' }, current).budgets, undefined);
+  assert.equal(extractBackupSettingsPatch({ budgets: [] }, current).budgets, undefined);
+  assert.equal(
+    extractBackupSettingsPatch({ budgets: [makeBudget('b', { basePaise: 0 })] }, current).budgets,
+    undefined,
+  );
+  assert.deepEqual(
+    extractBackupSettingsPatch({ budgets: [makeBudget(' b1 ', { category: ' Food ' })] }, current).budgets,
+    [makeBudget('b1', {})],
   );
 });
 

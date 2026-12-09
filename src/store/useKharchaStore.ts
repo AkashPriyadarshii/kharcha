@@ -11,10 +11,13 @@ import type { ThemeMode } from '../theme/tokens';
 import { disableBiometricLock } from '../utils/biometric';
 import { createSubmissionDeduper } from '../utils/dedupe';
 import {
+  applyBudgetWriteThrough,
   buildBackupPayload,
   computeSmsDrainSinceMs,
+  effectiveBudgets,
   extractBackupSettingsPatch,
   nextFallbackIdBase,
+  sanitizeBudgets,
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
@@ -77,6 +80,29 @@ export interface Challenge {
   active: boolean;
 }
 
+export type BudgetKind = 'LIMIT' | 'EXPECTED' | 'TARGET';
+
+/**
+ * One budget row per category (kind is a property of the row; changing kind
+ * replaces it in place). Rows are truth once the slice is non-empty:
+ * migration-on-read (effectiveBudgets in storeHelpers) synthesises LIMIT
+ * rows from the legacy categoryLimitsPaise map until the first budgets
+ * write seeds the slice, and every budgets mutation writes through to the
+ * legacy map so Pulse/pill/preview keep reading one truth. Only LIMIT rows
+ * cap, pace-warn or alert; EXPECTED/TARGET rows are pace-neutral display.
+ * Rollover carry is single-period (immediately previous window only).
+ */
+export interface BudgetRow {
+  id: string;
+  category: string;
+  kind: BudgetKind;
+  basePaise: number;
+  rolloverEnabled: boolean;
+  cycleStartDay: number;
+  createdAtMs: number;
+  active: boolean;
+}
+
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
@@ -85,6 +111,20 @@ const dirtySettingKeys = new Set<keyof PersistedSettings>();
 let trackedBillIdCounter = 0;
 let goalIdCounter = 0;
 let challengeIdCounter = 0;
+let budgetIdCounter = 0;
+
+function nextBudgetId(existingRows: readonly BudgetRow[], nowMs: number): string {
+  budgetIdCounter += 1;
+  const seqPart = budgetIdCounter.toString(36).padStart(2, '0');
+  const randPart = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+  let id = `budget-${nowMs}-${seqPart}${randPart}`;
+  let guard = 0;
+  while (existingRows.some((b) => b.id === id) && guard < 10) {
+    guard += 1;
+    id = `budget-${nowMs}-${seqPart}${randPart}-${guard}`;
+  }
+  return id;
+}
 
 /** Linked transaction ids are stored as strings; numeric tx ids normalize here. */
 function goalTxIdString(txId: string | number): string {
@@ -123,6 +163,8 @@ interface PersistedSettings {
   goals?: Goal[];
   // Optional on read: settings written before challenges existed lack this.
   challenges?: Challenge[];
+  // Optional on read: settings written before budgets existed lack this.
+  budgets?: BudgetRow[];
   // Optional on read: settings written before the banner field existed lack this.
   homeBannerDismissedForPeriod?: string;
 }
@@ -257,6 +299,7 @@ function persistSettings(
     trackedBills: state.trackedBills,
     goals: state.goals,
     challenges: state.challenges,
+    budgets: state.budgets,
     homeBannerDismissedForPeriod: state.homeBannerDismissedForPeriod,
   };
   persistQueue = persistQueue
@@ -333,6 +376,7 @@ interface KharchaState {
   trackedBills: TrackedBill[];
   goals: Goal[];
   challenges: Challenge[];
+  budgets: BudgetRow[];
   homeBannerDismissedForPeriod: string;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
@@ -398,6 +442,18 @@ interface KharchaState {
     },
   ) => void;
   deleteChallenge: (id: string) => void;
+  upsertBudget: (input: {
+    category: string;
+    kind: BudgetKind;
+    basePaise: number;
+    rolloverEnabled: boolean;
+    cycleStartDay: number;
+  }) => string;
+  updateBudgetRow: (
+    id: string,
+    patch: Partial<Pick<BudgetRow, 'category' | 'kind' | 'basePaise' | 'rolloverEnabled' | 'cycleStartDay' | 'active'>>,
+  ) => void;
+  deleteBudgetRow: (id: string) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -432,6 +488,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   trackedBills: [],
   goals: [],
   challenges: [],
+  budgets: [],
   homeBannerDismissedForPeriod: '',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
@@ -494,12 +551,72 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
   setCategoryLimit: (category, limitPaise) => {
+    const current = get();
+    const roundedRaw =
+      typeof limitPaise === 'number' && Number.isFinite(limitPaise) && limitPaise > 0
+        ? Math.round(limitPaise)
+        : null;
+    const rounded = roundedRaw !== null && roundedRaw > 0 ? roundedRaw : null;
+    // Reverse write-through: once budget rows exist they are truth, so the
+    // legacy limit editor edits the category's row (converting it to an
+    // active LIMIT, preserving rollover/cycle) instead of forking a
+    // legacy-only value the budgets surfaces could never see. With no rows
+    // yet the legacy map is the only spelling and reads synthesise from it.
+    if (current.budgets.length > 0) {
+      const existing = current.budgets.find((b) => b.category === category);
+      if (rounded === null) {
+        // Clearing removes the row with its legacy key: "no limit for this
+        // category" in both spellings, never a resurrected ghost row.
+        if (existing) {
+          const nextLimits = { ...current.categoryLimitsPaise };
+          delete nextLimits[category];
+          markSettingDirty('categoryLimitsPaise', current.settingsHydrated);
+          markSettingDirty('budgets', current.settingsHydrated);
+          set({
+            budgets: current.budgets.filter((b) => b.id !== existing.id),
+            categoryLimitsPaise: nextLimits,
+          });
+          persistSettings(get());
+          return;
+        }
+      } else {
+        const nowMs = Date.now();
+        const candidate: BudgetRow = existing
+          ? { ...existing, kind: 'LIMIT', basePaise: rounded, active: true }
+          : {
+              id: nextBudgetId(current.budgets, nowMs),
+              category,
+              kind: 'LIMIT',
+              basePaise: rounded,
+              rolloverEnabled: false,
+              cycleStartDay: 1,
+              createdAtMs: nowMs,
+              active: true,
+            };
+        const [clean] = sanitizeBudgets([candidate]);
+        // Cap/validity edge: fall through to the legacy-only write below so
+        // the old surface still records the limit (a documented divergence
+        // until a budget slot frees up).
+        if (clean && (existing || current.budgets.length < 60)) {
+          markSettingDirty('categoryLimitsPaise', current.settingsHydrated);
+          markSettingDirty('budgets', current.settingsHydrated);
+          set({
+            budgets: existing
+              ? current.budgets.map((b) => (b.id === existing.id ? clean : b))
+              : [...current.budgets, clean],
+            categoryLimitsPaise: applyBudgetWriteThrough(current.categoryLimitsPaise, existing ?? null, clean),
+          });
+          persistSettings(get());
+          return;
+        }
+      }
+    }
     markSettingDirty('categoryLimitsPaise', get().settingsHydrated);
     const next = { ...get().categoryLimitsPaise };
-    if (limitPaise === null || !Number.isFinite(limitPaise) || limitPaise <= 0) {
+    if (rounded === null) {
       delete next[category];
     } else {
-      next[category] = Math.round(limitPaise);
+      next[category] = rounded;
     }
     set({ categoryLimitsPaise: next });
     persistSettings(get());
@@ -764,6 +881,94 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  upsertBudget: (input) => {
+    const state = get();
+    // Migration made real on first write: when only legacy limits exist,
+    // seed the slice from the synthesised rows (they keep their
+    // `legacy-<category>` ids and createdAtMs 0) then apply the upsert, so
+    // no legacy budget is lost and an upserted category keeps its identity.
+    const seeded =
+      state.budgets.length > 0 ? state.budgets : effectiveBudgets([], state.categoryLimitsPaise);
+    const category = input.category.trim();
+    // One row per category: an existing row for the category is updated in
+    // place (id/createdAtMs preserved); kind changes replace, never fork.
+    const existing = seeded.find((b) => b.category === category);
+    if (!existing && seeded.length >= 60) return '';
+    const nowMs = Date.now();
+    const candidate: BudgetRow = existing
+      ? {
+          ...existing,
+          kind: input.kind,
+          basePaise: input.basePaise,
+          rolloverEnabled: input.rolloverEnabled,
+          cycleStartDay: input.cycleStartDay,
+        }
+      : {
+          id: nextBudgetId(seeded, nowMs),
+          category: input.category,
+          kind: input.kind,
+          basePaise: input.basePaise,
+          rolloverEnabled: input.rolloverEnabled,
+          cycleStartDay: input.cycleStartDay,
+          createdAtMs: nowMs,
+          active: true,
+        };
+    const [clean] = sanitizeBudgets([candidate]);
+    if (!clean) return '';
+    markSettingDirty('budgets', state.settingsHydrated);
+    markSettingDirty('categoryLimitsPaise', state.settingsHydrated);
+    set({
+      budgets: existing ? seeded.map((b) => (b.id === existing.id ? clean : b)) : [...seeded, clean],
+      // Write-through (direct map manipulation, never via setCategoryLimit,
+      // so there is no recursion): active LIMIT rows set the legacy key;
+      // anything else clears it only when it still holds the prev base.
+      categoryLimitsPaise: applyBudgetWriteThrough(state.categoryLimitsPaise, existing ?? null, clean),
+    });
+    persistSettings(get());
+    return clean.id;
+  },
+
+  updateBudgetRow: (id, patch) => {
+    const current = get().budgets;
+    const existing = current.find((b) => b.id === id);
+    if (!existing) return;
+    const [clean] = sanitizeBudgets([{ ...existing, ...patch }]);
+    if (!clean) return;
+    // One row per category: if the patch moves this row onto a category
+    // that already has a row, the edited row wins and the displaced row is
+    // removed; its legacy value clears under the same equality rule.
+    const displaced = current.find((b) => b.id !== id && b.category === clean.category) ?? null;
+    let nextLimits = get().categoryLimitsPaise;
+    if (displaced) {
+      nextLimits = applyBudgetWriteThrough(nextLimits, displaced, null);
+    }
+    nextLimits = applyBudgetWriteThrough(nextLimits, existing, clean);
+    markSettingDirty('budgets', get().settingsHydrated);
+    markSettingDirty('categoryLimitsPaise', get().settingsHydrated);
+    set({
+      budgets: current
+        .map((b) => (b.id === id ? clean : b))
+        .filter((b) => !displaced || b.id !== displaced.id),
+      categoryLimitsPaise: nextLimits,
+    });
+    persistSettings(get());
+  },
+
+  deleteBudgetRow: (id) => {
+    const current = get().budgets;
+    const existing = current.find((b) => b.id === id);
+    if (!existing) return;
+    markSettingDirty('budgets', get().settingsHydrated);
+    markSettingDirty('categoryLimitsPaise', get().settingsHydrated);
+    set({
+      budgets: current.filter((b) => b.id !== id),
+      // Removes the row only; the legacy key goes with it only when it
+      // still equals this row's base (see applyBudgetWriteThrough).
+      categoryLimitsPaise: applyBudgetWriteThrough(get().categoryLimitsPaise, existing, null),
+    });
+    persistSettings(get());
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -877,6 +1082,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // this key and hydrate to the default empty list untouched.
         if (!dirtySettingKeys.has('challenges') && Array.isArray(parsed.challenges)) {
           patch.challenges = sanitizeChallenges(parsed.challenges);
+        }
+        // Optional-tolerant: settings written before budgets existed lack
+        // this key and hydrate to the default empty list untouched; reads
+        // then synthesise rows from the legacy limits (effectiveBudgets).
+        if (!dirtySettingKeys.has('budgets') && Array.isArray(parsed.budgets)) {
+          patch.budgets = sanitizeBudgets(parsed.budgets);
         }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
@@ -1177,6 +1388,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         trackedBills: s.trackedBills,
         goals: s.goals,
         challenges: s.challenges,
+        budgets: s.budgets,
         transactions: s.transactions,
       })
     );
@@ -1207,6 +1419,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       trackedBills?: unknown;
       goals?: unknown;
       challenges?: unknown;
+      budgets?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -1234,6 +1447,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       trackedBills: s.trackedBills,
       goals: s.goals,
       challenges: s.challenges,
+      budgets: s.budgets,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -1297,6 +1511,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       trackedBills: [],
       goals: [],
       challenges: [],
+      budgets: [],
       homeBannerDismissedForPeriod: '',
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,

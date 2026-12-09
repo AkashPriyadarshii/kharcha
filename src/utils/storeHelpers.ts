@@ -7,7 +7,7 @@ import {
   type CategoryEntry,
 } from './categoryRegistry.ts';
 import type { TrackedBill } from './billSchedule.ts';
-import type { Challenge, Goal } from '../store/useKharchaStore';
+import type { BudgetRow, Challenge, Goal } from '../store/useKharchaStore';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -57,6 +57,7 @@ export interface BackupSettingsSnapshot {
   trackedBills?: TrackedBill[];
   goals?: Goal[];
   challenges?: Challenge[];
+  budgets?: BudgetRow[];
 }
 
 /**
@@ -211,6 +212,120 @@ export function sanitizeChallenges(raw: unknown): Challenge[] {
   return out;
 }
 
+/**
+ * Boundary sanitizer for persisted settings and backup payloads: drops
+ * invalid rows, caps at 60 budgets, category trimmed 1-60 chars, kind enum
+ * (LIMIT/EXPECTED/TARGET), basePaise safe-int > 0, cycleStartDay int 1..28
+ * else 1, createdAtMs finite-or-0, unique ids, active defaults true.
+ * One row per category: kind is a property of the category's single row,
+ * so duplicates for a category keep the LATEST createdAtMs (a tie keeps
+ * the later row in the array) and the 60 cap applies after that dedupe.
+ * Rollover exists on LIMIT rows only, so other kinds lose the flag here.
+ */
+export function sanitizeBudgets(raw: unknown): BudgetRow[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const byCategory = new Map<string, BudgetRow>();
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    const id = typeof b.id === 'string' ? b.id.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id)) continue;
+    const category = typeof b.category === 'string' ? b.category.trim() : '';
+    if (!category || category.length > 60) continue;
+    if (b.kind !== 'LIMIT' && b.kind !== 'EXPECTED' && b.kind !== 'TARGET') continue;
+    if (typeof b.basePaise !== 'number' || !Number.isSafeInteger(b.basePaise) || b.basePaise <= 0) continue;
+    seenIds.add(id);
+    const row: BudgetRow = {
+      id,
+      category,
+      kind: b.kind,
+      basePaise: b.basePaise,
+      rolloverEnabled: b.kind === 'LIMIT' && b.rolloverEnabled === true,
+      cycleStartDay:
+        typeof b.cycleStartDay === 'number' &&
+        Number.isSafeInteger(b.cycleStartDay) &&
+        b.cycleStartDay >= 1 &&
+        b.cycleStartDay <= 28
+          ? b.cycleStartDay
+          : 1,
+      createdAtMs:
+        typeof b.createdAtMs === 'number' && Number.isFinite(b.createdAtMs) ? Math.round(b.createdAtMs) : 0,
+      active: typeof b.active === 'boolean' ? b.active : true,
+    };
+    const existing = byCategory.get(category);
+    if (!existing || row.createdAtMs >= existing.createdAtMs) {
+      byCategory.set(category, row);
+    }
+  }
+  return [...byCategory.values()].slice(0, 60);
+}
+
+/**
+ * Migration-on-read: `budgets` rows are truth once present. When the slice
+ * is empty (old installs, older backups), LIMIT rows are synthesised from
+ * the legacy categoryLimitsPaise map so no surface loses a budget; the
+ * first budgets write seeds the real slice from these rows (see the store
+ * upsert) and they become ordinary rows from then on. Invalid legacy
+ * entries are skipped; finite positive floats round like the legacy
+ * sanitizer. Synthesised rows are never persisted by this helper itself.
+ */
+export function effectiveBudgets(
+  budgets: readonly BudgetRow[],
+  categoryLimitsPaise: Record<string, number>,
+): BudgetRow[] {
+  if (budgets.length > 0) return [...budgets];
+  const out: BudgetRow[] = [];
+  for (const [category, value] of Object.entries(categoryLimitsPaise)) {
+    if (!category.trim() || category.length > 60) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) continue;
+    const basePaise = Math.round(value);
+    if (!Number.isSafeInteger(basePaise) || basePaise <= 0) continue;
+    out.push({
+      id: `legacy-${category}`,
+      category,
+      kind: 'LIMIT',
+      basePaise,
+      rolloverEnabled: false,
+      cycleStartDay: 1,
+      createdAtMs: 0,
+      active: true,
+    });
+  }
+  return out;
+}
+
+/**
+ * Write-through from budget rows to the legacy categoryLimitsPaise map that
+ * Pulse/pill/preview still read, so there is ONE truth with two spellings:
+ * - next row is an active LIMIT -> its base is written to its category.
+ * - otherwise (deleted, kind changed away from LIMIT, deactivated, or the
+ *   row moved category) -> the prev category key is removed ONLY when it
+ *   still equals the prev row's base, i.e. only the value this row wrote.
+ *   A divergent legacy value (re-set by the old limit UI since) is never
+ *   clobbered. Returns a new map; the input is not mutated.
+ */
+export function applyBudgetWriteThrough(
+  categoryLimitsPaise: Record<string, number>,
+  prevRow: BudgetRow | null,
+  nextRow: BudgetRow | null,
+): Record<string, number> {
+  const next = { ...categoryLimitsPaise };
+  const nextWritesLegacy =
+    nextRow !== null && nextRow.kind === 'LIMIT' && nextRow.active;
+  if (prevRow) {
+    const sameCategoryLiveLimit =
+      nextWritesLegacy && nextRow !== null && nextRow.category === prevRow.category;
+    if (!sameCategoryLiveLimit && next[prevRow.category] === prevRow.basePaise) {
+      delete next[prevRow.category];
+    }
+  }
+  if (nextWritesLegacy && nextRow) {
+    next[nextRow.category] = nextRow.basePaise;
+  }
+  return next;
+}
+
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
@@ -222,6 +337,7 @@ export function buildBackupPayload(
   const cleanBills = sanitizeTrackedBills(snapshot.trackedBills);
   const cleanGoals = sanitizeGoals(snapshot.goals);
   const cleanChallenges = sanitizeChallenges(snapshot.challenges);
+  const cleanBudgets = sanitizeBudgets(snapshot.budgets);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -239,6 +355,7 @@ export function buildBackupPayload(
     ...(cleanBills.length ? { trackedBills: cleanBills } : {}),
     ...(cleanGoals.length ? { goals: cleanGoals } : {}),
     ...(cleanChallenges.length ? { challenges: cleanChallenges } : {}),
+    ...(cleanBudgets.length ? { budgets: cleanBudgets } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -320,6 +437,7 @@ export function extractBackupSettingsPatch(
     trackedBills?: unknown;
     goals?: unknown;
     challenges?: unknown;
+    budgets?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -387,6 +505,13 @@ export function extractBackupSettingsPatch(
   if (Array.isArray(parsed.challenges)) {
     const cleanChallenges = sanitizeChallenges(parsed.challenges);
     if (cleanChallenges.length > 0) patch.challenges = cleanChallenges;
+  }
+  // Budgets surface only when a non-empty sanitized result survives, so
+  // older backups (no such field) leave this device's budgets untouched and
+  // keep synthesising them from the restored legacy limits instead.
+  if (Array.isArray(parsed.budgets)) {
+    const cleanBudgets = sanitizeBudgets(parsed.budgets);
+    if (cleanBudgets.length > 0) patch.budgets = cleanBudgets;
   }
   return patch;
 }
