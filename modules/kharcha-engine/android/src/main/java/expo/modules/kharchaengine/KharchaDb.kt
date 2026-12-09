@@ -44,7 +44,7 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 5) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 6) {
 
     private val writeLock = Any()
 
@@ -121,6 +121,10 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             """.trimIndent()
         )
         db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_received ON unrecognized_inbox(received_ms DESC)")
+        // v6: queue-level dedupe key (sender, body, received_ms). This is
+        // separate from the transaction-level content_hash unique index:
+        // unrecognized bodies have no hash, so rescans must not re-enqueue.
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_dedupe ON unrecognized_inbox(sender, body, received_ms)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -186,6 +190,22 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 """.trimIndent()
             )
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_inbox_received ON unrecognized_inbox(received_ms DESC)")
+        }
+        if (oldVersion < 6) {
+            // v5 -> v6: additive queue-level dedupe key. Remove only repeat
+            // rows first, keeping the highest (newest) id for each key, or
+            // CREATE UNIQUE INDEX would fail on existing duplicates.
+            db.execSQL(
+                """
+                DELETE FROM unrecognized_inbox
+                WHERE id NOT IN (
+                    SELECT MAX(id)
+                    FROM unrecognized_inbox
+                    GROUP BY sender, body, received_ms
+                )
+                """.trimIndent()
+            )
+            db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_dedupe ON unrecognized_inbox(sender, body, received_ms)")
         }
     }
 

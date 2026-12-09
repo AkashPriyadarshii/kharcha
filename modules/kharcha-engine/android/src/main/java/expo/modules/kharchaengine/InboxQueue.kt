@@ -20,7 +20,7 @@ data class InboxItem(
 }
 
 /**
- * Bounded durable queue for parser-miss SMS bodies (DB v5, table
+ * Bounded durable queue for parser-miss SMS bodies (DB v6, table
  * unrecognized_inbox). Full bodies live ONLY here, never on booked
  * transactions; the cap is enforced in the same write transaction as the
  * insert, so a miss cannot be recorded without eviction being applied.
@@ -43,7 +43,7 @@ object InboxQueue {
         // cap is coerced to a plain Int before interpolation into LIMIT;
         // no user input reaches the SQL text (all values are bound).
         val clampedCap = cap.coerceAtLeast(1)
-        var newId = -1L
+        var resultId = -1L
         db.beginTransaction()
         try {
             val cv = ContentValues().apply {
@@ -52,7 +52,26 @@ object InboxQueue {
                 put("received_ms", receivedMs)
                 put("status", "pending")
             }
-            newId = db.insertOrThrow("unrecognized_inbox", null, cv)
+            // DB v6 unique key (sender, body, received_ms). A rescan that
+            // re-sees the same capture returns the existing row id and does
+            // not insert, evict, or reset its status. This queue-level key is
+            // separate from transactions.content_hash (the tx-level guard).
+            resultId = db.insertWithOnConflict(
+                "unrecognized_inbox",
+                null,
+                cv,
+                SQLiteDatabase.CONFLICT_IGNORE
+            )
+            if (resultId == -1L) {
+                db.rawQuery(
+                    "SELECT id FROM unrecognized_inbox WHERE sender = ? AND body = ? AND received_ms = ? LIMIT 1",
+                    arrayOf(sender, body, receivedMs.toString())
+                ).use { c ->
+                    if (c.moveToFirst()) resultId = c.getLong(0)
+                }
+                db.setTransactionSuccessful()
+                return resultId
+            }
             // Oldest-first eviction (received_ms ASC, id ASC) beyond cap:
             // keep only the newest `clampedCap` rows, in the same transaction.
             db.execSQL(
@@ -69,7 +88,7 @@ object InboxQueue {
         } finally {
             db.endTransaction()
         }
-        newId
+        resultId
     }
 
     fun listUnrecognized(db: SQLiteDatabase, limit: Int): List<InboxItem> {
@@ -105,8 +124,12 @@ object InboxQueue {
         Unit
     }
 
+    /**
+     * Number of items still awaiting triage. `taught` and `dismissed` rows
+     * remain available for history/filtering but are not a waiting badge.
+     */
     fun inboxCount(db: SQLiteDatabase): Long {
-        db.rawQuery("SELECT COUNT(*) FROM unrecognized_inbox", null).use { c ->
+        db.rawQuery("SELECT COUNT(*) FROM unrecognized_inbox WHERE status = 'pending'", null).use { c ->
             return if (c.moveToFirst()) c.getLong(0) else 0L
         }
     }

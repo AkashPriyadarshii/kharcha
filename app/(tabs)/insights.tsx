@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { Repeat, X } from 'phosphor-react-native';
+import { Repeat, ShareNetwork, X } from 'phosphor-react-native';
 import type { KharchaTransaction, RecurringSubscription } from '../../modules/kharcha-engine';
 import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
@@ -34,6 +34,7 @@ import { buildPaydayTimeline, type PaydayTimelineBillLike, type PaydayTimelineCa
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
 import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
 import { effectiveBudgets, insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
+import { shareCard, type ShareCardPeriod } from '../../src/utils/shareCard';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -663,6 +664,8 @@ export default function InsightsScreen() {
     const radius = 42;
     const circ = 2 * Math.PI * radius;
     const activePeriodLabel = PERIOD_OPTIONS.find((p) => p.key === period)?.label ?? 'Month';
+    const shareCardPeriod: ShareCardPeriod = period === '7d' ? 'week' : period === '1y' ? 'year' : 'month';
+    const shareCardAvailable = shareCard(transactions, shareCardPeriod, nowMs) !== null;
     const donutSegments = displayCategories.reduce<
       { cat: string; amt: number; dash: number; offset: number }[]
     >((acc, [cat, amt]) => {
@@ -681,6 +684,20 @@ export default function InsightsScreen() {
             <Text style={[styles.subLabel, { color: theme.ink3 }]}>
               {stealth ? '••••' : formatPaise(grandTotal)}
             </Text>
+            {shareCardAvailable ? (
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel="Share period summary"
+                onPress={() => {
+                  Haptics.selectionAsync().catch(() => {});
+                  router.push({ pathname: '/share-card', params: { period: shareCardPeriod } });
+                }}
+                hitSlop={8}
+                style={[styles.shareCardBtn, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}
+              >
+                <ShareNetwork size={17} color={theme.accent} weight="regular" />
+              </PressableScale>
+            ) : null}
           </View>
           <View accessibilityRole="tablist" style={[styles.segmented, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}>
             {PERIOD_OPTIONS.map((opt) => {
@@ -1254,6 +1271,7 @@ const styles = StyleSheet.create({
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 },
+  shareCardBtn: { width: 32, height: 32, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
   segmented: { flexDirection: 'row', borderRadius: Radius.pill, borderWidth: 1, padding: 3, marginBottom: 12, gap: 4 },
   segmentBtn: { minHeight: 44, paddingVertical: 10, justifyContent: 'center', borderRadius: Radius.pill, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
   segmentText: { fontSize: 13, fontFamily: AlloFont.semiBold },

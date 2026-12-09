@@ -258,6 +258,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: { type: 'route', route: '/reviews' },
   },
   {
+    id: 'share-card',
+    title: 'Share card',
+    keywords: ['share', 'card', 'summary', 'image', 'period', 'png', 'export'],
+    section: 'Planning',
+    action: { type: 'route', route: '/share-card' },
+  },
+  {
     id: 'spending-calendar',
     title: 'Spending calendar',
     keywords: ['calendar', 'daily', 'spending', 'days'],

@@ -83,6 +83,7 @@ function RootLayoutNav() {
             <Stack.Screen name="account/[key]" options={{ headerShown: false }} />
             <Stack.Screen name="calendar" options={{ headerShown: false }} />
             <Stack.Screen name="reviews" options={{ headerShown: false }} />
+            <Stack.Screen name="share-card" options={{ headerShown: false }} />
             <Stack.Screen name="categories" options={{ headerShown: false }} />
             <Stack.Screen name="learned-categories" options={{ headerShown: false }} />
             <Stack.Screen name="profile" options={{ headerShown: false }} />

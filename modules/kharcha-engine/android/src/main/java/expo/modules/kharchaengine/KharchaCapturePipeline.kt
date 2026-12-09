@@ -1,8 +1,10 @@
 package expo.modules.kharchaengine
 
 import android.content.Context
+import android.content.res.Resources
 import android.database.sqlite.SQLiteConstraintException
 import android.os.SystemClock
+import java.util.Locale
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
@@ -42,6 +44,22 @@ object KharchaCapturePipeline {
     private const val CAPTURED_SMS_TTL_MS = 10 * 60_000L
     private const val MAX_CAPTURED_SMS_ENTRIES = 50
     private const val MAX_UNRECOGNIZED_ENTRIES = 50
+
+    /** Maximum clock lead accepted at ingest; larger/future-invalid -> now. */
+    internal const val TIMESTAMP_FUTURE_TOLERANCE_MS = 120_000L
+    private const val RULES_PREFS_NAME = "kharcha_engine"
+    private const val RULES_PREF_KEY = "kharcha_rules_json"
+    private const val RULE_USAGE_PREF_PREFIX = "rule_usage:"
+
+    private val rulePrefsLock = Any()
+
+    /** Ingest-side timestamp invariant: zero/negative/too-far-future -> now. */
+    internal fun clampIngestTimestampMs(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Long =
+        when {
+            timestampMs <= 0L -> nowMs
+            timestampMs > nowMs + TIMESTAMP_FUTURE_TOLERANCE_MS -> nowMs
+            else -> timestampMs
+        }
 
     private val capturedSmsEntries = ArrayDeque<CapturedSmsEntry>()
     private val unrecognizedBuffer = ArrayDeque<UnrecognizedCapture>()
@@ -109,13 +127,14 @@ object KharchaCapturePipeline {
         if (body.isBlank()) return false
         if (sender.equals("com.whatsapp", ignoreCase = true)) return false
         if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return false
+        if (isAndroidRedactedContent(body)) return false
         if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return false
         synchronized(unrecognizedBuffer) {
             unrecognizedBuffer.addLast(
                 UnrecognizedCapture(
                     body = body,
                     sender = sender,
-                    timestampMs = timestampMs,
+                    timestampMs = clampIngestTimestampMs(timestampMs),
                     recordedAtMs = System.currentTimeMillis(),
                     reason = reason
                 )
@@ -128,18 +147,19 @@ object KharchaCapturePipeline {
     }
 
     // Durable queue boundary: only the two parser-miss seams in ingest call
-    // this. Blank/OTP bodies never reach it (ingest head returns first);
+    // this. Blank/OTP/Android-redacted bodies never reach it (ingest head returns first);
     // WhatsApp and dot-sender notifications without an amount hint are
     // filtered by recordUnrecognized above and are NOT queued. SMS has no
     // sender allowlist, so any other parser miss is queued here (bounded,
     // InboxQueue) instead of vanishing. Booked transactions never carry bodies.
     private fun queueUnrecognized(context: Context, body: String, sender: String, timestampMs: Long, reason: String) {
-        if (!recordUnrecognized(body, sender, timestampMs, reason)) return
+        val safeTimestampMs = clampIngestTimestampMs(timestampMs)
+        if (!recordUnrecognized(body, sender, safeTimestampMs, reason)) return
         InboxQueue.enqueueUnrecognized(
             KharchaDb.getInstance(context.applicationContext).writableDatabase,
             sender,
             body,
-            timestampMs
+            safeTimestampMs
         )
     }
 
@@ -149,6 +169,63 @@ object KharchaCapturePipeline {
 
     fun clearUnrecognized() = synchronized(unrecognizedBuffer) {
         unrecognizedBuffer.clear()
+    }
+
+    /** Store validated enabled rules JSON natively; blank resets to `[]`. */
+    fun setNativeRulesJson(appContext: Context, json: String) {
+        val payload = json.ifBlank { "[]" }
+        synchronized(rulePrefsLock) {
+            prefs(appContext).edit().putString(RULES_PREF_KEY, payload).apply()
+        }
+    }
+
+    fun storedRulesJson(appContext: Context): String =
+        prefs(appContext).getString(RULES_PREF_KEY, "[]")?.takeIf { it.isNotBlank() } ?: "[]"
+
+    /** Live receiver/listener seam: local rules + native per-rule usage. */
+    fun ingestLive(appContext: Context, body: String, sender: String, timestampMs: Long): IngestOutcome {
+        val outcome = ingest(
+            context = appContext,
+            body = body,
+            sender = sender,
+            timestampMs = timestampMs,
+            isRealtime = true,
+            rulesJson = storedRulesJson(appContext)
+        )
+        outcome.matchedRuleId?.takeIf { it.isNotBlank() }?.let { incrementRuleUsage(appContext, it) }
+        return outcome
+    }
+
+    private fun prefs(appContext: Context) =
+        appContext.applicationContext.getSharedPreferences(RULES_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun incrementRuleUsage(appContext: Context, ruleId: String) = synchronized(rulePrefsLock) {
+        val sharedPrefs = prefs(appContext)
+        val key = "$RULE_USAGE_PREF_PREFIX$ruleId"
+        val next = sharedPrefs.getLong(key, 0L).let { if (it == Long.MAX_VALUE) it else it + 1L }
+        sharedPrefs.edit().putLong(key, next).apply()
+    }
+
+    /**
+     * Android 15 can replace OTP-bearing notification content with a
+     * localized `redacted_notification_message`. Detect that system marker
+     * (plus its English placeholder); redacted bodies are skipped entirely,
+     * never sent to inbox. SMS_RECEIVED remains the primary SMS path.
+     */
+    fun isAndroidRedactedContent(text: String): Boolean {
+        if (text.isBlank()) return false
+        val markers = mutableListOf("sensitive notification content hidden", "hidden sensitive notification content")
+        val systemMarker = runCatching {
+            val resources = Resources.getSystem()
+            val id = resources.getIdentifier("redacted_notification_message", "string", "android")
+            if (id != 0) resources.getString(id) else null
+        }.getOrNull()
+        if (!systemMarker.isNullOrBlank()) markers.add(systemMarker)
+        val normalized = text.lowercase(Locale.ROOT)
+        return markers.any { marker ->
+            val normalizedMarker = marker.trim().lowercase(Locale.ROOT)
+            normalizedMarker.isNotEmpty() && normalized.contains(normalizedMarker)
+        }
     }
 
     private val BUILTIN_RULES = listOf(
@@ -164,11 +241,9 @@ object KharchaCapturePipeline {
         SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
     )
 
-    // rulesJson is threaded only by the SMS drain (JS passes its validated
-    // enabled rules once per drain). Live paths (KharchaSmsReceiver,
-    // KharchaNotificationListenerService, ingestText) call with the default
-    // "[]": they run outside JS and have no rules this slice. Covering them
-    // needs native rule storage (a follow-up, out of scope here).
+    // Drain passes JS-validated enabled rules explicitly. Live receiver /
+    // listener calls use [ingestLive], which reads locally-stored rules JSON.
+    // Both use this same builtin-first + RuleEngineNative evaluator.
     @Synchronized
     fun ingest(
         context: Context,
@@ -179,23 +254,25 @@ object KharchaCapturePipeline {
         rulesJson: String = "[]"
     ): IngestOutcome {
         val none = IngestOutcome(null, null, false)
-        if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) {
+        if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body) || isAndroidRedactedContent(body)) {
             return none
         }
+        val safeTimestampMs = clampIngestTimestampMs(timestampMs)
         val hit = try {
-            parseCapture(body, sender, timestampMs)
+            parseCapture(body, sender, safeTimestampMs)
         } catch (e: Exception) {
-            queueUnrecognized(context, body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
+            queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
             return none
         }
         if (hit == null) {
-            queueUnrecognized(context, body, sender, timestampMs, "unrecognized")
+            queueUnrecognized(context, body, sender, safeTimestampMs, "unrecognized")
             return none
         }
+        val safeHitTimestampMs = clampIngestTimestampMs(hit.timestampMs)
         val db = KharchaDb.getInstance(context.applicationContext)
         val dedupePairs = db.queryRowsForDedupe(
             hit.payment.upiRef,
-            hit.timestampMs,
+            safeHitTimestampMs,
             hit.contentHash.toString()
         )
         // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
@@ -221,7 +298,7 @@ object KharchaCapturePipeline {
             candidateRef = hit.payment.upiRef,
             amountPaise = hit.payment.amountPaise,
             isIncome = hit.payment.isIncome,
-            txnMs = hit.timestampMs,
+            txnMs = safeHitTimestampMs,
             candidateHash = hit.contentHash,
             existing = existingRows
         )
@@ -302,7 +379,7 @@ object KharchaCapturePipeline {
                         paymentMethod = hit.payment.paymentMethod,
                         note = hit.payment.note,
                         sender = hit.sender,
-                        timestampMs = hit.timestampMs,
+                        timestampMs = safeHitTimestampMs,
                         contentHash = hit.contentHash.toString(),
                         isDeleted = false
                     )

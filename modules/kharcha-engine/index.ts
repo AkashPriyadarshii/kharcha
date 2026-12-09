@@ -61,6 +61,8 @@ export interface DrainSmsResult {
   saved: number;
   blocked: number;
   matchedRuleIds: string[];
+  /** True only when a real native scan ran; false for denied/gated/unavailable skips. */
+  ran: boolean;
 }
 
 export interface CaptureHealth {
@@ -89,6 +91,8 @@ interface NativeKharchaEngine {
   rebindNotificationListener(): void;
   openNotificationListenerSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
+  /** Stores validated enabled rules JSON in local native SharedPreferences. */
+  setNativeRulesJson(json: string): void;
   drainSmsInbox(sinceMs: number, rulesJson: string): Promise<DrainSmsResult>;
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
@@ -96,6 +100,7 @@ interface NativeKharchaEngine {
   getUnrecognizedInbox(limit: number): Promise<UnrecognizedInboxItem[]>;
   setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void>;
   clearUnrecognizedInbox(): Promise<void>;
+  /** Counts only `pending` rows; `taught` and `dismissed` are excluded. */
   getUnrecognizedCount(): Promise<number>;
   getTransactions(): Promise<KharchaTransaction[]>;
   updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
@@ -107,7 +112,7 @@ interface NativeKharchaEngine {
   addManualBatch(items: ManualTransactionInput[]): Promise<KharchaTransaction[]>;
   getRecentUnrecognized(): UnrecognizedCapture[];
   splitBill(totalPaise: number, count: number): number[];
-  simplifyDebts(balances: Array<{ name: string; netBalancePaise: number }>): DebtSettlement[];
+  simplifyDebts(balances: { name: string; netBalancePaise: number }[]): DebtSettlement[];
   detectRecurring(): Promise<RecurringSubscription[]>;
   clearUnrecognized?: () => void;
 }
@@ -152,8 +157,11 @@ export const KharchaEngine = {
     if (!Native) return null;
     return Native.ingestText(body, sender, timestampMs);
   },
+  setNativeRulesJson(json: string): void {
+    Native?.setNativeRulesJson(json);
+  },
   async drainSmsInbox(sinceMs: number, rulesJson: string = '[]'): Promise<DrainSmsResult> {
-    if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [] };
+    if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [], ran: false };
     return Native.drainSmsInbox(sinceMs, rulesJson);
   },
   async getLatestScanRecord(): Promise<ScanRecord | null> {
@@ -217,7 +225,7 @@ export const KharchaEngine = {
     const rem = totalPaise % count;
     return Array.from({ length: count }, (_, i) => base + (i < rem ? 1 : 0));
   },
-  simplifyDebts(balances: Array<{ name: string; netBalancePaise: number }>): DebtSettlement[] {
+  simplifyDebts(balances: { name: string; netBalancePaise: number }[]): DebtSettlement[] {
     if (Native) return Native.simplifyDebts(balances);
     const sum = balances.reduce((s, b) => s + b.netBalancePaise, 0);
     if (sum !== 0 || balances.length === 0) return [];

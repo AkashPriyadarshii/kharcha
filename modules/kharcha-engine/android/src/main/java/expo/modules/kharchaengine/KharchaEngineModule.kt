@@ -68,6 +68,12 @@ class KharchaEngineModule : Module() {
             KharchaCapturePipeline.clearUnrecognized()
         }
 
+        Function("setNativeRulesJson") { json: String ->
+            val ctx = appContext.reactContext ?: return@Function null
+            KharchaCapturePipeline.setNativeRulesJson(ctx, json)
+            null
+        }
+
         AsyncFunction("getUnrecognizedInbox") { limit: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
             InboxQueue.listUnrecognized(
@@ -90,21 +96,22 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("getUnrecognizedCount") {
             val ctx = appContext.reactContext ?: return@AsyncFunction 0L
+            // Badge semantic: rows still awaiting triage, not teach/dismiss history.
             InboxQueue.inboxCount(KharchaDb.getInstance(ctx).writableDatabase)
         }
 
         AsyncFunction("drainSmsInbox") { sinceMs: Long, rulesJson: String ->
-            fun drainResult(saved: Long, blocked: Long, matchedRuleIds: List<String>): Map<String, Any> =
-                mapOf("saved" to saved, "blocked" to blocked, "matchedRuleIds" to matchedRuleIds)
-            val ctx = appContext.reactContext ?: return@AsyncFunction drainResult(0L, 0L, emptyList())
+            fun drainResult(saved: Long, blocked: Long, matchedRuleIds: List<String>, ran: Boolean): Map<String, Any> =
+                mapOf("saved" to saved, "blocked" to blocked, "matchedRuleIds" to matchedRuleIds, "ran" to ran)
+            val ctx = appContext.reactContext ?: return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-                return@AsyncFunction drainResult(0L, 0L, emptyList())
+                return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
             }
             // Native scan record: written at start, completed at end. If a
             // "running" scan started < 10 min ago owns the gate, skip here.
             val scanDb = KharchaDb.getInstance(ctx).writableDatabase
             val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
-                ?: return@AsyncFunction drainResult(0L, 0L, emptyList())
+                ?: return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
             var inserted = 0L
             var blocked = 0L
             val matchedRuleIds = mutableListOf<String>()
@@ -115,19 +122,27 @@ class KharchaEngineModule : Module() {
             // (never inferred here). User-rule matches/blocked are tracked via
             // IngestOutcome because the store bumps usage from them.
             try {
-                ctx.contentResolver.query(
+                val queryCursor = ctx.contentResolver.query(
                     Telephony.Sms.Inbox.CONTENT_URI,
                     arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
                     "${Telephony.Sms.DATE} >= ?",
                     arrayOf(sinceMs.toString()),
                     "${Telephony.Sms.DATE} DESC"
-                )?.use { c ->
+                )
+                if (queryCursor == null) {
+                    ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+                    return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                }
+                queryCursor.use { c ->
                     while (c.moveToNext()) {
                         examined += 1
                         try {
                             val sender = c.getString(0) ?: ""
                             val body = c.getString(1) ?: ""
-                            val dateMs = c.getLong(2)
+                            // SMS provider DATE is used when sane; the shared
+                            // ingest clamp replaces absent/invalid, zero,
+                            // negative, or too-far-future values with now.
+                            val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
                             val outcome = KharchaCapturePipeline.ingest(
                                 ctx, body, sender, dateMs, isRealtime = false, rulesJson = rulesJson
                             )
@@ -138,6 +153,8 @@ class KharchaEngineModule : Module() {
                                 blocked += 1
                             }
                             outcome.matchedRuleId?.let { matchedRuleIds.add(it) }
+                        } catch (e: SecurityException) {
+                            throw e
                         } catch (_: Exception) {
                             failed += 1
                         }
@@ -145,10 +162,10 @@ class KharchaEngineModule : Module() {
                 }
             } catch (_: SecurityException) {
                 ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
-                return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList())
+                return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
             }
             ScanRecords.recordScanEnd(scanDb, scanId, "done", examined, 0L, inserted, 0L, failed)
-            drainResult(inserted, blocked, matchedRuleIds.toList())
+            drainResult(inserted, blocked, matchedRuleIds.toList(), true)
         }
 
         AsyncFunction("getLatestScanRecord") {

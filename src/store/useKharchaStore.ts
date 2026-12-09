@@ -280,6 +280,67 @@ function markSettingDirty(key: keyof PersistedSettings, settingsHydrated: boolea
   }
 }
 
+/** Keep native live-capture evaluation in lockstep with the validated slice. */
+function syncNativeRules(state: { rules?: StoredRule[] }): void {
+  if (!KharchaEngine.isNativeAvailable()) return;
+  const enabledRules = (state.rules ?? []).filter((rule) => rule.enabled).map(withoutUsageCount);
+  KharchaEngine.setNativeRulesJson(JSON.stringify(enabledRules));
+}
+
+/**
+ * Kotlin BUILTIN_RULES b1..b10, expressed in the shared ruleEngine shape.
+ * `priority` is list order; `createdAtMs` is epoch-zero. Existing rows win.
+ */
+const SYSTEM_BUILTIN_SOURCES = [
+  ['b1', 'swiggy instamart', 'Groceries', 'Swiggy Instamart'],
+  ['b2', 'zepto', 'Groceries', 'Zepto'],
+  ['b3', 'blinkit', 'Groceries', 'Blinkit'],
+  ['b4', 'swiggy', 'Food', 'Swiggy'],
+  ['b5', 'zomato', 'Food', 'Zomato'],
+  ['b6', 'netflix', 'Subscriptions', 'Netflix'],
+  ['b7', 'spotify', 'Subscriptions', 'Spotify'],
+  ['b8', 'uber', 'Travel', 'Uber'],
+  ['b9', 'ola', 'Travel', 'Ola'],
+  ['b10', 'amazon', 'Shopping', 'Amazon'],
+] as const;
+
+export const SYSTEM_BUILTIN_RULES: readonly StoredRule[] = SYSTEM_BUILTIN_SOURCES.map(
+  ([id, match, category, name], priority) => ({
+    id: `system-builtin-${id}`,
+    name,
+    enabled: true,
+    priority,
+    system: true,
+    createdAtMs: 0,
+    conditions: [{ field: 'merchant', op: 'contains', value: match }],
+    actions: [
+      { type: 'setCategory', value: category },
+      { type: 'renameMerchant', value: name },
+    ],
+    usageCount: 0,
+  }),
+);
+
+function cloneSystemRule(rule: StoredRule): StoredRule {
+  return {
+    ...rule,
+    conditions: rule.conditions.map((condition) => ({ ...condition })),
+    actions: rule.actions.map((action) => ({ ...action })),
+  };
+}
+
+/** Add missing system templates in source order; never replace existing ids. */
+export function ensureSystemRules(existing: readonly StoredRule[] = []): StoredRule[] {
+  const rows = [...existing];
+  const seenIds = new Set(rows.map((rule) => rule.id));
+  for (const template of SYSTEM_BUILTIN_RULES) {
+    if (seenIds.has(template.id)) continue;
+    rows.push(cloneSystemRule(template));
+    seenIds.add(template.id);
+  }
+  return rows;
+}
+
 interface PersistedSettings {
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
@@ -508,6 +569,7 @@ function persistSettings(
   },
 ): Promise<void> {
   if (!state.settingsHydrated) return Promise.resolve();
+  syncNativeRules(state);
   const payload: PersistedSettings = {
     monthlyLimitPaise: state.monthlyLimitPaise,
     categoryLimitsPaise: state.categoryLimitsPaise,
@@ -1888,6 +1950,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // the previous undo payload before rethrowing.
   applyRulesToAll: async () => {
     const state = get();
+    syncNativeRules(state);
     const result = applyRulesToPast(state.rules, state.transactions);
     if (result.changedCount === 0) {
       return { changedCount: 0, blockedCount: result.blockedCount };
@@ -2108,7 +2171,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           patch.insightDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
         }
         // Optional-tolerant: settings written before smart rules existed
-        // lack this key and hydrate to the default empty list untouched.
+        // lack this key and hydrate with only the system templates added.
         // Invalid rows drop silently in sanitizeRules.
         if (!dirtySettingKeys.has('rules') && Array.isArray(parsed.rules)) {
           patch.rules = sanitizeRules(parsed.rules);
@@ -2127,10 +2190,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
-        set({ ...patch, settingsHydrated: true });
+        const rulesBefore = patch.rules ?? get().rules;
+        const rulesWithSystem = ensureSystemRules(rulesBefore);
+        set({ ...patch, rules: rulesWithSystem, settingsHydrated: true });
         // Every formatPaise call now reads the hydrated grouping.
         setNumberGroupingConfig(get().numberFormat);
-        if (hadDirty) {
+        syncNativeRules(get());
+        if (hadDirty || rulesWithSystem.length !== rulesBefore.length) {
           persistSettings(get());
         }
         // Tx load may have beaten settings hydration; backfill against the
@@ -2143,11 +2209,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     }
     const hadDirty = dirtySettingKeys.size > 0;
     dirtySettingKeys.clear();
-    set({ settingsHydrated: true });
+    const rulesBefore = get().rules;
+    const rulesWithSystem = ensureSystemRules(rulesBefore);
+    set({ rules: rulesWithSystem, settingsHydrated: true });
     // No/corrupt stored settings: keep the in-memory pref (a pre-hydrate
     // tap already set the module config) and re-assert it either way.
     setNumberGroupingConfig(get().numberFormat);
-    if (hadDirty) {
+    syncNativeRules(get());
+    if (hadDirty || rulesWithSystem.length !== rulesBefore.length) {
       persistSettings(get());
     }
     get().ensureAccountsBackfilled();
@@ -2437,8 +2506,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // ignores unknown keys anyway, but only the validated SmartRule shape
   // should cross). Native order: builtin rules enrich the parsed row first,
   // then user rules rewrite/block pre-insert. Live realtime capture
-  // (notification listener / SMS receiver) has no JS in its loop and is NOT
-  // covered this slice; it needs native rule storage (follow-up).
+  // (notification listener / SMS receiver) reads the same native rules JSON.
   drainSms: async () => {
     if (Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
       // READ_SMS powers the inbox drain; RECEIVE_SMS powers the realtime
@@ -2465,8 +2533,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     for (const matchedRuleId of result.matchedRuleIds) {
       get().bumpRuleUsage(matchedRuleId);
     }
-    set({ lastSmsSyncMs: nowMs });
-    persistSettings(get());
+    // A denied, gated, unavailable, or otherwise skipped native scan must
+    // not advance the SMS watermark past messages it never examined.
+    if (result.ran) {
+      set({ lastSmsSyncMs: nowMs });
+      persistSettings(get());
+    }
     if (count > 0) await get().hydrate();
     return count;
   },
@@ -2578,6 +2650,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // state fields carried in restPatch only when the backup has them.
     const { customCategories, hiddenCategoryIds, themeMode: restoredThemePreference, ...restPatch } =
       settingsPatch;
+    if (restPatch.rules !== undefined) restPatch.rules = ensureSystemRules(restPatch.rules);
     const themePatch: Partial<KharchaState> =
       restoredThemePreference !== undefined
         ? {
@@ -2677,6 +2750,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       onboardingDismissed: false,
       hapticsEnabled: true,
     });
+    syncNativeRules(get());
     setNumberGroupingConfig('in');
   },
 }));
