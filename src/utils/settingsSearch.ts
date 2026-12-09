@@ -170,7 +170,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     title: 'Built by',
     keywords: ['developer', 'author', 'about'],
     section: 'About',
-    action: { type: 'none' },
+    action: settingsSection('about'),
   },
   {
     id: 'report-an-issue',

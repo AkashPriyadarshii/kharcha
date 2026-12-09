@@ -2,7 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { X } from 'phosphor-react-native';
+import { Check, X } from 'phosphor-react-native';
 import { KharchaEngine, type UnrecognizedInboxItem } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
@@ -21,12 +21,15 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const categories = useKharchaStore((s) => s.categories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const addRule = useKharchaStore((s) => s.addRule);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
 
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [createRule, setCreateRule] = useState(false);
+  const [ruleNote, setRuleNote] = useState<string | null>(null);
 
   // Render adjustment: draft resets each time the sheet opens for a new item.
   const [prevOpen, setPrevOpen] = useState<{ visible: boolean; id: number | null }>({ visible: false, id: null });
@@ -37,6 +40,8 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
       setSelected(sender ? learnedCategoryFor(useKharchaStore.getState().merchantCategories, sender, false) : null);
       setBusy(false);
       setError(null);
+      setCreateRule(false);
+      setRuleNote(null);
     }
   }
 
@@ -54,6 +59,7 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
     tick();
     setBusy(true);
     setError(null);
+    setRuleNote(null);
     const state = useKharchaStore.getState();
     const prevMap = state.merchantCategories;
     // Existing learned-map writer (merchantCategory.ts learnCategory, the same
@@ -70,6 +76,35 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
       setBusy(false);
       setError('Could not save. Please try again.');
       return;
+    }
+    // Teach-first order: the learned-map write and 'taught' status above have
+    // already succeeded, so a rule failure must never roll them back or fail
+    // the teach. The rule is attempted only after the teach lands.
+    const senderToken = item.sender.trim().slice(0, 60);
+    if (createRule && senderToken) {
+      // Name token is capped at 55 so `From ${senderTrunc}` stays within the
+      // 60-char validateRule name limit; the condition keeps the full token.
+      const senderTrunc = senderToken.slice(0, 55);
+      let ruleId = '';
+      try {
+        ruleId = addRule({
+          name: `From ${senderTrunc}`,
+          enabled: true,
+          priority: 100,
+          conditions: [{ field: 'merchant', op: 'contains', value: senderToken }],
+          actions: [{ type: 'setCategory', value: selected }],
+        });
+      } catch {
+        ruleId = '';
+      }
+      if (!ruleId) {
+        // Non-blocking: teach is already saved. Keep the sheet open so the
+        // note is actually seen; Cancel/Close still dismiss normally.
+        setBusy(false);
+        setRuleNote("Rule couldn't be created — teach saved anyway.");
+        onTaught();
+        return;
+      }
     }
     setBusy(false);
     onTaught();
@@ -94,6 +129,8 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
   };
 
   const learnable = item ? !isPlaceholderMerchant(item.sender) : false;
+  const senderToken = (item?.sender ?? '').trim().slice(0, 60);
+  const showRuleCheckbox = !!selected && selected !== 'Other' && senderToken.length > 0;
 
   return (
     <Modal visible={visible} transparent animationType="fade" statusBarTranslucent onRequestClose={onClose}>
@@ -177,6 +214,41 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
                 })}
               </View>
 
+              {showRuleCheckbox ? (
+                <>
+                  <PressableScale
+                    onPress={() => {
+                      tick();
+                      setCreateRule((v) => !v);
+                    }}
+                    disabled={busy}
+                    accessibilityRole="checkbox"
+                    accessibilityLabel="Also create a rule for messages like this"
+                    accessibilityState={{ checked: createRule, disabled: busy }}
+                    hitSlop={6}
+                    style={styles.ruleRow}
+                  >
+                    <View
+                      style={[
+                        styles.checkbox,
+                        {
+                          backgroundColor: createRule ? theme.accent : 'transparent',
+                          borderColor: createRule ? theme.accent : theme.hairlineStrong,
+                        },
+                      ]}
+                    >
+                      {createRule ? <Check size={15} color={theme.accentInk} weight="bold" /> : null}
+                    </View>
+                    <Text style={[styles.ruleLabel, { color: theme.ink }]}>
+                      Also create a rule for messages like this
+                    </Text>
+                  </PressableScale>
+                  <Text style={[styles.ruleMicrocopy, { color: theme.ink3 }]}>
+                    Matches when the parsed merchant contains this sender text.
+                  </Text>
+                </>
+              ) : null}
+
               <Text style={[styles.note, { color: theme.ink2 }]}>
                 {learnable
                   ? 'This category is remembered for this sender and may apply to future recognised messages.'
@@ -185,6 +257,11 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
               {error ? (
                 <Text accessibilityLiveRegion="polite" style={[styles.errorText, { color: theme.ink2 }]}>
                   {error}
+                </Text>
+              ) : null}
+              {ruleNote ? (
+                <Text accessibilityLiveRegion="polite" style={[styles.errorText, { color: theme.ink2 }]}>
+                  {ruleNote}
                 </Text>
               ) : null}
 
@@ -251,6 +328,17 @@ const styles = StyleSheet.create({
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
   chipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
+  ruleRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3], minHeight: 48, marginTop: Space[3] },
+  checkbox: {
+    width: 26,
+    height: 26,
+    borderRadius: 7,
+    borderWidth: 1.5,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  ruleLabel: { flex: 1, fontSize: 13, fontFamily: AlloFont.semiBold, lineHeight: 18 },
+  ruleMicrocopy: { fontSize: 12, lineHeight: 17, marginTop: 2, marginLeft: 38 },
   note: { fontSize: 12, lineHeight: 17, marginTop: Space[3] },
   errorText: { fontSize: 12, fontFamily: AlloFont.semiBold, marginTop: Space[2] },
   actions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: Space[4], flexWrap: 'wrap' },

@@ -63,6 +63,7 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
   const updateTrackedBill = useKharchaStore((s) => s.updateTrackedBill);
+  const deleteTrackedBill = useKharchaStore((s) => s.deleteTrackedBill);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
   const merchantInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
@@ -72,6 +73,7 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
   const [cadence, setCadence] = useState<TrackedBill['cadence']>('Monthly');
   const [totalPayments, setTotalPayments] = useState('');
   const [note, setNote] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Seed the form when the sheet opens for a (possibly different) bill.
   const [prevVisible, setPrevVisible] = useState(visible);
@@ -86,6 +88,7 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
       setCadence(bill?.cadence ?? 'Monthly');
       setTotalPayments(bill?.totalPayments == null ? '' : String(bill.totalPayments));
       setNote(bill?.note ?? '');
+      setConfirmDelete(false);
     }
   }
 
@@ -128,6 +131,20 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
         note: trimmedNote ? trimmedNote : null,
       });
     }
+    if (hapticsEnabled && Platform.OS !== 'web') {
+      void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+    }
+    onClose();
+  };
+
+  const handleDelete = () => {
+    if (!bill) return;
+    if (!confirmDelete) {
+      setConfirmDelete(true);
+      return;
+    }
+    // Removing a bill never touches past transactions.
+    deleteTrackedBill(bill.id);
     if (hapticsEnabled && Platform.OS !== 'web') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
     }
@@ -306,6 +323,32 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
                 {bill ? 'Save bill' : 'Add bill'}
               </Text>
             </PressableScale>
+
+            {bill ? (
+              <>
+                <Text style={[styles.deleteCopy, { color: theme.ink3 }]}>
+                  Remove this bill? Its due dates and home pill amounts will update. Past transactions are not affected.
+                </Text>
+                <PressableScale
+                  onPress={handleDelete}
+                  accessibilityRole="button"
+                  accessibilityLabel={confirmDelete ? `Confirm delete ${bill.merchant} bill` : `Delete ${bill.merchant} bill`}
+                  accessibilityHint={confirmDelete ? undefined : 'Tap once to arm, tap again to delete'}
+                  accessibilityState={{ selected: confirmDelete }}
+                  style={[
+                    styles.deleteBtn,
+                    {
+                      backgroundColor: confirmDelete ? theme.warn : theme.surface3,
+                      borderColor: confirmDelete ? theme.warn : theme.hairline,
+                    },
+                  ]}
+                >
+                  <Text style={[styles.deleteText, { color: confirmDelete ? theme.warnInk : theme.warn }]}>
+                    {confirmDelete ? 'Tap again to delete' : 'Delete bill'}
+                  </Text>
+                </PressableScale>
+              </>
+            ) : null}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>
@@ -397,6 +440,26 @@ const styles = StyleSheet.create({
     marginTop: Space[2],
   },
   saveText: {
+    fontSize: 14,
+    fontFamily: AlloFont.bold,
+    lineHeight: 18,
+  },
+  deleteCopy: {
+    fontSize: 12,
+    fontFamily: AlloFont.medium,
+    lineHeight: 17,
+    marginTop: Space[3],
+    marginBottom: Space[2],
+  },
+  deleteBtn: {
+    width: '100%',
+    height: 48,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  deleteText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
     lineHeight: 18,
