@@ -34,9 +34,10 @@ import { PressableScale } from './PressableScale';
 interface Props {
   visible: boolean;
   onClose: () => void;
+  onOpenFullForm?: () => void;
 }
 
-export function QuickAddSheet({ visible, onClose }: Props) {
+export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -326,6 +327,17 @@ export function QuickAddSheet({ visible, onClose }: Props) {
                 {saving ? 'Adding...' : 'Save expense'}
               </Text>
             </PressableScale>
+            {onOpenFullForm ? (
+              <PressableScale
+                onPress={onOpenFullForm}
+                accessibilityRole="button"
+                accessibilityLabel="Open full add form"
+                hitSlop={6}
+                style={{ alignSelf: 'center', marginTop: 10, minHeight: 44, justifyContent: 'center' }}
+              >
+                <Text style={[Type.rowSub, { color: theme.accent }]}>Full form ›</Text>
+              </PressableScale>
+            ) : null}
           </Animated.View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>

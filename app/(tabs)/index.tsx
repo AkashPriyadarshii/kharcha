@@ -6,6 +6,7 @@ import { Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor
 import { router } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
+import { QuickAddSheet } from '../../src/components/QuickAddSheet';
 import { BudgetLimitModal } from '../../src/components/BudgetLimitModal';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { GroupedList } from '../../src/components/GroupedList';
@@ -58,6 +59,7 @@ export default function PulseScreen() {
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [reviewBannerDismissed, setReviewBannerDismissed] = useState(false);
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -608,7 +610,7 @@ export default function PulseScreen() {
       <PressableScale
         onPress={() => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          setSheet({ kind: 'add' });
+          setShowQuickAdd(true);
         }}
         accessibilityLabel="Add expense"
         accessibilityRole="button"
@@ -623,6 +625,14 @@ export default function PulseScreen() {
       {sheet?.kind === 'add' ? (
         <AddExpenseModal visible onClose={closeSheet} />
       ) : null}
+      <QuickAddSheet
+        visible={showQuickAdd}
+        onClose={() => setShowQuickAdd(false)}
+        onOpenFullForm={() => {
+          setShowQuickAdd(false);
+          setSheet({ kind: 'add' });
+        }}
+      />
       {sheet?.kind === 'budget' ? (
         <BudgetLimitModal visible onClose={closeSheet} />
       ) : null}

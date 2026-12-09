@@ -11,6 +11,7 @@ import { PressableScale } from '../../src/components/PressableScale';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { TransactionFiltersSheet } from '../../src/components/TransactionFiltersSheet';
 import { TransactionRow } from '../../src/components/TransactionRow';
+import { UnsortedWalk } from '../../src/components/UnsortedWalk';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { buildTransactionsCsv } from '../../src/utils/csv';
@@ -60,6 +61,7 @@ export default function LedgerScreen() {
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [showWalk, setShowWalk] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [filtersVisible, setFiltersVisible] = useState(false);
   const [showChipScrollHint, setShowChipScrollHint] = useState(false);
@@ -396,6 +398,17 @@ export default function LedgerScreen() {
               Spent {stealth ? '••••' : formatPaise(filteredTotals.spentPaise)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.incomePaise)}
             </Text>
           ) : null}
+          {activeFilter === 'review' ? (
+            <PressableScale
+              onPress={() => setShowWalk(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open categorize walk"
+              hitSlop={6}
+              style={[styles.walkBtn, { borderColor: theme.hairline, backgroundColor: theme.surface1 }]}
+            >
+              <Text style={[styles.chipText, { color: theme.accent }]}>Categorize walk ›</Text>
+            </PressableScale>
+          ) : null}
         </View>
 
         <FlashList
@@ -485,6 +498,7 @@ export default function LedgerScreen() {
         </View>
       ) : null}
       <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+      <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />
       <TransactionFiltersSheet
         visible={filtersVisible}
         onClose={() => setFiltersVisible(false)}
@@ -598,6 +612,7 @@ const styles = StyleSheet.create({
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   sortBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
   totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
+  walkBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },
