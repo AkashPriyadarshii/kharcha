@@ -22,6 +22,19 @@ export function computeSmsDrainSinceMs(lastSmsSyncMs: number | null | undefined,
   return Math.max(lastSmsSyncMs - 60_000, floorMs);
 }
 
+export const PROFILE_NAME_MAX_LENGTH = 40;
+export const LOCK_TIMEOUT_MAX_MS = 1_800_000;
+
+export function sanitizeProfileName(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  return raw.trim().slice(0, PROFILE_NAME_MAX_LENGTH);
+}
+
+export function sanitizeLockTimeoutMs(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  return Math.min(LOCK_TIMEOUT_MAX_MS, Math.max(0, raw));
+}
+
 export interface BackupSettingsSnapshot {
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
@@ -31,11 +44,15 @@ export interface BackupSettingsSnapshot {
   merchantCategories?: MerchantCategoryMap;
   customCategories?: CategoryEntry[];
   hiddenCategoryIds?: string[];
+  profileName?: string;
+  lockTimeoutMs?: number;
 }
 
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
+  const profileName = sanitizeProfileName(snapshot.profileName);
+  const lockTimeoutMs = sanitizeLockTimeoutMs(snapshot.lockTimeoutMs);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -47,6 +64,8 @@ export function buildBackupPayload(
     ...(snapshot.merchantCategories ? { merchantCategories: snapshot.merchantCategories } : {}),
     ...(snapshot.customCategories?.length ? { customCategories: snapshot.customCategories } : {}),
     ...(snapshot.hiddenCategoryIds?.length ? { hiddenCategoryIds: snapshot.hiddenCategoryIds } : {}),
+    ...(profileName ? { profileName } : {}),
+    ...(lockTimeoutMs !== null && lockTimeoutMs > 0 ? { lockTimeoutMs } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -122,6 +141,8 @@ export function extractBackupSettingsPatch(
     merchantCategories?: unknown;
     customCategories?: unknown;
     hiddenCategoryIds?: unknown;
+    profileName?: unknown;
+    lockTimeoutMs?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -160,6 +181,12 @@ export function extractBackupSettingsPatch(
     const cleanHidden = sanitizeBackupHiddenCategoryIds(parsed.hiddenCategoryIds);
     if (cleanHidden.length > 0) patch.hiddenCategoryIds = cleanHidden;
   }
+  // Profile fields surface only when present and valid, so older backups
+  // (no such fields) leave this device's identity/lock timeout untouched.
+  const profileName = sanitizeProfileName(parsed.profileName);
+  if (profileName !== null) patch.profileName = profileName;
+  const lockTimeoutMs = sanitizeLockTimeoutMs(parsed.lockTimeoutMs);
+  if (lockTimeoutMs !== null) patch.lockTimeoutMs = lockTimeoutMs;
   return patch;
 }
 

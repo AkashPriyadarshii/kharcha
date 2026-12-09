@@ -13,13 +13,37 @@ import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/ut
 
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
 
+const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
+  { label: 'Immediate', ms: 0 },
+  { label: '1 min', ms: 60_000 },
+  { label: '5 min', ms: 300_000 },
+  { label: '15 min', ms: 900_000 },
+  { label: '30 min', ms: 1_800_000 },
+];
+
+function nearestLockPresetIndex(ms: number): number {
+  let best = 0;
+  for (let i = 1; i < LOCK_TIMEOUT_PRESETS.length; i += 1) {
+    if (Math.abs(LOCK_TIMEOUT_PRESETS[i].ms - ms) < Math.abs(LOCK_TIMEOUT_PRESETS[best].ms - ms)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
 export default function ProfileScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const profileName = useKharchaStore((s) => s.profileName);
+  const lockTimeoutMs = useKharchaStore((s) => s.lockTimeoutMs);
+  const setProfileName = useKharchaStore((s) => s.setProfileName);
+  const setLockTimeoutMs = useKharchaStore((s) => s.setLockTimeoutMs);
   const theme = Palette[themeMode];
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [budgetVisible, setBudgetVisible] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
 
   const results = useMemo(() => searchSettings(SETTINGS_REGISTRY, query), [query]);
   const isSearching = query.trim().length > 0;
@@ -41,6 +65,30 @@ export default function ProfileScreen() {
     } else {
       setSettingsVisible(true);
     }
+  };
+
+  const avatarInitial = profileName.trim().charAt(0).toUpperCase() || 'K';
+  const lockPresetIndex = nearestLockPresetIndex(lockTimeoutMs);
+  const lockPresetLabel = LOCK_TIMEOUT_PRESETS[lockPresetIndex].label;
+
+  const openNameEdit = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setDraftName(profileName);
+    setEditingName(true);
+  };
+  const saveNameEdit = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setProfileName(draftName);
+    setEditingName(false);
+  };
+  const cancelNameEdit = () => {
+    setDraftName(profileName);
+    setEditingName(false);
+  };
+  const cycleLockTimeout = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    const next = LOCK_TIMEOUT_PRESETS[(lockPresetIndex + 1) % LOCK_TIMEOUT_PRESETS.length];
+    setLockTimeoutMs(next.ms);
   };
 
   return (
@@ -104,6 +152,91 @@ export default function ProfileScreen() {
           >
             {results.length} result{results.length === 1 ? '' : 's'}
           </Text>
+        ) : null}
+
+        {!isSearching ? (
+          <View
+            style={[
+              styles.groupCard,
+              styles.identityCard,
+              { backgroundColor: theme.surface1, borderColor: theme.hairline },
+            ]}
+          >
+            <View style={styles.identityHeader}>
+              <View style={[styles.avatarTile, { backgroundColor: theme.accentTint }]}>
+                <Text style={[styles.avatarText, { color: theme.accent }]}>{avatarInitial}</Text>
+              </View>
+              <Text numberOfLines={1} style={[styles.identityName, { color: theme.ink }]}>
+                {profileName || 'Your profile'}
+              </Text>
+            </View>
+
+            {editingName ? (
+              <View style={styles.nameEditRow}>
+                <TextInput
+                  value={draftName}
+                  onChangeText={setDraftName}
+                  placeholder="Your name"
+                  placeholderTextColor={theme.ink3}
+                  accessibilityLabel="Profile name"
+                  returnKeyType="done"
+                  autoFocus
+                  maxLength={40}
+                  onSubmitEditing={saveNameEdit}
+                  style={[
+                    styles.nameInput,
+                    { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink },
+                  ]}
+                />
+                <PressableScale
+                  onPress={saveNameEdit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save name"
+                  hitSlop={4}
+                  style={[styles.nameEditBtn, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={[styles.nameEditBtnText, { color: theme.accentInk }]}>Save</Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={cancelNameEdit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing name"
+                  hitSlop={4}
+                  style={[styles.nameEditBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[styles.nameEditBtnText, { color: theme.ink }]}>Cancel</Text>
+                </PressableScale>
+              </View>
+            ) : (
+              <PressableScale
+                onPress={openNameEdit}
+                accessibilityRole="button"
+                accessibilityLabel="Edit name"
+                hitSlop={0}
+                style={styles.row}
+              >
+                <Text numberOfLines={1} style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}>
+                  Edit name
+                </Text>
+                <CaretRight size={15} color={theme.ink3} weight="bold" />
+              </PressableScale>
+            )}
+
+            <View style={[styles.divider, styles.identityDivider, { backgroundColor: theme.hairline }]} />
+            <PressableScale
+              onPress={cycleLockTimeout}
+              accessibilityRole="button"
+              accessibilityLabel={`Lock timeout, ${lockPresetLabel}. Tap to change.`}
+              hitSlop={0}
+              style={styles.row}
+            >
+              <Text numberOfLines={1} style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}>
+                Lock timeout
+              </Text>
+              <Text style={[Type.rowSub, styles.lockValue, { color: theme.ink2 }]}>{lockPresetLabel}</Text>
+              <CaretRight size={15} color={theme.ink3} weight="bold" />
+            </PressableScale>
+          </View>
         ) : null}
 
         {results.length === 0 ? (
@@ -235,4 +368,48 @@ const styles = StyleSheet.create({
   },
   rowTitle: { flex: 1, paddingRight: Space[2] },
   divider: { height: StyleSheet.hairlineWidth, marginLeft: Space[4] },
+  identityCard: { marginTop: Space[4] },
+  identityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    paddingHorizontal: Space[4],
+    paddingTop: Space[4],
+    paddingBottom: Space[2],
+  },
+  avatarTile: {
+    width: 52,
+    height: 52,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 22, fontFamily: AlloFont.bold },
+  identityName: { flex: 1, fontSize: 18, fontFamily: AlloFont.bold, letterSpacing: -0.3 },
+  identityDivider: { marginLeft: Space[4] },
+  lockValue: { marginRight: Space[2] },
+  nameEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[2],
+    paddingHorizontal: Space[4],
+    paddingVertical: Space[2],
+  },
+  nameInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: Space[3],
+    fontSize: 16,
+  },
+  nameEditBtn: {
+    minHeight: 40,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: Space[3],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameEditBtnText: { fontSize: 14, fontFamily: AlloFont.semiBold },
 });

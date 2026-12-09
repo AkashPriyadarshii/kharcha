@@ -15,6 +15,8 @@ import {
   computeSmsDrainSinceMs,
   extractBackupSettingsPatch,
   nextFallbackIdBase,
+  sanitizeLockTimeoutMs,
+  sanitizeProfileName,
 } from '../utils/storeHelpers';
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
@@ -56,6 +58,8 @@ interface PersistedSettings {
   onboardingDismissed: boolean;
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
+  profileName: string;
+  lockTimeoutMs: number;
   lastSmsSyncMs: number | null;
   lastBackupAtMs: number | null;
   userEditedIds: number[];
@@ -150,6 +154,8 @@ function persistSettings(
     onboardingDismissed: state.onboardingDismissed,
     hapticsEnabled: state.hapticsEnabled,
     biometricEnabled: state.biometricEnabled,
+    profileName: state.profileName,
+    lockTimeoutMs: state.lockTimeoutMs,
     lastSmsSyncMs: state.lastSmsSyncMs,
     lastBackupAtMs: state.lastBackupAtMs,
     userEditedIds: state.userEditedIds,
@@ -219,6 +225,8 @@ interface KharchaState {
   onboardingDismissed: boolean;
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
+  profileName: string;
+  lockTimeoutMs: number;
   lastSmsSyncMs: number | null;
   lastBackupAtMs: number | null;
   monthlyLimitPaise: number;
@@ -239,6 +247,8 @@ interface KharchaState {
   setOnboardingDismissed: (v: boolean) => void;
   toggleHaptics: () => void;
   setBiometricEnabled: (v: boolean) => void;
+  setProfileName: (name: string) => void;
+  setLockTimeoutMs: (ms: number) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
   addCustomCategory: (name: string) => string | null;
@@ -266,6 +276,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   onboardingDismissed: false,
   hapticsEnabled: true,
   biometricEnabled: false,
+  profileName: '',
+  lockTimeoutMs: 0,
   lastSmsSyncMs: null,
   lastBackupAtMs: null,
   monthlyLimitPaise: 3_000_000,
@@ -309,6 +321,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   setBiometricEnabled: (v) => {
     markSettingDirty('biometricEnabled', get().settingsHydrated);
     set({ biometricEnabled: v });
+    persistSettings(get());
+  },
+  setProfileName: (name) => {
+    markSettingDirty('profileName', get().settingsHydrated);
+    set({ profileName: sanitizeProfileName(name) ?? '' });
+    persistSettings(get());
+  },
+  setLockTimeoutMs: (ms) => {
+    markSettingDirty('lockTimeoutMs', get().settingsHydrated);
+    set({ lockTimeoutMs: sanitizeLockTimeoutMs(ms) ?? 0 });
     persistSettings(get());
   },
   setMonthlyLimit: (paise) => {
@@ -402,6 +424,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         }
         if (!dirtySettingKeys.has('biometricEnabled') && typeof parsed.biometricEnabled === 'boolean') {
           patch.biometricEnabled = parsed.biometricEnabled;
+        }
+        // Optional-tolerant: settings written before profile fields existed
+        // lack these keys and hydrate to defaults ('', 0) untouched.
+        const storedProfileName = sanitizeProfileName(parsed.profileName);
+        if (!dirtySettingKeys.has('profileName') && storedProfileName !== null) {
+          patch.profileName = storedProfileName;
+        }
+        const storedLockTimeoutMs = sanitizeLockTimeoutMs(parsed.lockTimeoutMs);
+        if (!dirtySettingKeys.has('lockTimeoutMs') && storedLockTimeoutMs !== null) {
+          patch.lockTimeoutMs = storedLockTimeoutMs;
         }
         if (
           !dirtySettingKeys.has('lastSmsSyncMs') &&
@@ -732,6 +764,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         merchantCategories: s.merchantCategories,
         customCategories: s.categories.filter((e) => !e.system),
         hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
+        profileName: s.profileName,
+        lockTimeoutMs: s.lockTimeoutMs,
         transactions: s.transactions,
       })
     );
@@ -756,6 +790,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hapticsEnabled?: unknown;
       customCategories?: unknown;
       hiddenCategoryIds?: unknown;
+      profileName?: unknown;
+      lockTimeoutMs?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -777,7 +813,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       themeMode: s.themeMode,
       stealth: s.stealth,
       hapticsEnabled: s.hapticsEnabled,
+      profileName: s.profileName,
+      lockTimeoutMs: s.lockTimeoutMs,
     });
+    // Categories are rebuilt (buildRestoredCategories); profile fields are flat
+    // state fields carried in restPatch only when the backup has them.
     const { customCategories, hiddenCategoryIds, ...restPatch } = settingsPatch;
     const restoredCategories = buildRestoredCategories(s.categories, { customCategories, hiddenCategoryIds });
     const categoriesPatch = restoredCategories ? { categories: restoredCategories } : {};
@@ -828,6 +868,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastDeleted: null,
       errorMsg: null,
       biometricEnabled: false,
+      profileName: '',
+      lockTimeoutMs: 0,
       lastSmsSyncMs: null,
       lastBackupAtMs: null,
       userEditedIds: [],
