@@ -16,6 +16,9 @@ import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../../src/utils/money';
 import { computeCategoryBudgets, type BudgetTrafficStatus } from '../../src/utils/categoryBudgets';
 import { computeConsistencyScore } from '../../src/utils/consistency';
+import { computeMonthForecast } from '../../src/utils/forecast';
+import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils/recurringCommitments';
+import { computeSavingsRate } from '../../src/utils/savingsRate';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -26,6 +29,31 @@ const PERIOD_OPTIONS: { key: PeriodFilter; label: string; days: number }[] = [
   { key: '30d', label: 'Month', days: 30 },
   { key: '1y', label: 'Year', days: 365 },
 ];
+
+function suggestedBudgetRupees(
+  txs: { amountPaise: number; isIncome: boolean; category: string; timestampMs: number; isDeleted?: boolean }[],
+  category: string,
+  nowMs: number,
+): number | null {
+  const now = new Date(nowMs);
+  let totalPaise = 0;
+  for (let back = 1; back <= 3; back += 1) {
+    const monthStart = new Date(now.getFullYear(), now.getMonth() - back, 1);
+    const monthEnd = new Date(now.getFullYear(), now.getMonth() - back + 1, 1);
+    let sum = 0;
+    let rows = 0;
+    for (const t of txs) {
+      if (t.isDeleted || t.isIncome || t.category !== category || t.category === 'Transfer') continue;
+      if (t.timestampMs >= monthStart.getTime() && t.timestampMs < monthEnd.getTime()) {
+        sum += t.amountPaise;
+        rows += 1;
+      }
+    }
+    if (rows === 0) return null;
+    totalPaise += sum;
+  }
+  return Math.round(totalPaise / 3 / 100);
+}
 
 export default function InsightsScreen() {
   const insets = useSafeAreaInsets();
@@ -71,6 +99,51 @@ export default function InsightsScreen() {
       ),
     [recurring, dismissedRecurringKeys]
   );
+
+  const monthOutlook = useMemo(() => {
+    const forecast = computeMonthForecast(transactions, nowMs);
+    const nowDate = new Date(nowMs);
+    const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
+    let monthIncomePaise = 0;
+    const latestByAccount = new Map<string, { bal: number; ts: number }>();
+    for (const t of transactions) {
+      if (t.isIncome && !t.isDeleted && t.timestampMs >= monthStartMs && t.timestampMs <= nowMs) {
+        monthIncomePaise += t.amountPaise;
+      }
+      if (t.balancePaise != null && t.bankName) {
+        const key = `${t.bankName}-${t.accountMask ?? ''}`;
+        const prev = latestByAccount.get(key);
+        if (!prev || t.timestampMs >= prev.ts) {
+          latestByAccount.set(key, { bal: t.balancePaise, ts: t.timestampMs });
+        }
+      }
+    }
+    let liquidPaise = 0;
+    for (const entry of latestByAccount.values()) liquidPaise += entry.bal;
+    liquidPaise = Math.max(0, liquidPaise);
+    const savings = computeSavingsRate(monthIncomePaise, forecast.spentPaise, forecast.elapsedDays);
+    const usual = forecast.usualPaise;
+    const runwayMonths =
+      usual !== null && usual > 0 && liquidPaise > 0 ? Math.floor((liquidPaise / usual) * 10) / 10 : null;
+    return { forecast, savings, liquidPaise, runwayMonths };
+  }, [transactions, nowMs]);
+
+  const commitments = useMemo(
+    () => computeRecurringCommitments(visibleRecurring, nowMs),
+    [visibleRecurring, nowMs],
+  );
+
+  const priceFlagByMerchant = useMemo(() => {
+    const flags = detectPriceChanges(
+      transactions,
+      visibleRecurring.map((sub) => sub.merchant),
+    );
+    const map = new Map<string, (typeof flags)[number]>();
+    for (const flag of flags) {
+      map.set(flag.merchant.trim().toLowerCase(), flag);
+    }
+    return map;
+  }, [transactions, visibleRecurring]);
 
   const dismissRecurring = useCallback((key: string) => {
     Haptics.selectionAsync().catch(() => {});
@@ -142,11 +215,14 @@ export default function InsightsScreen() {
     (category: string) => {
       Haptics.selectionAsync().catch(() => {});
       const existing = categoryLimitsPaise[category];
-      setLimitInput(existing ? String(Math.round(existing / 100)) : '');
+      const suggested = suggestedBudgetRupees(transactions, category, nowMs);
+      setLimitInput(
+        existing ? String(Math.round(existing / 100)) : suggested !== null ? String(suggested) : '',
+      );
       setLimitError(null);
       setEditingCategory(category);
     },
-    [categoryLimitsPaise],
+    [categoryLimitsPaise, transactions, nowMs],
   );
 
   const closeBudgetModal = useCallback(() => {
@@ -364,6 +440,13 @@ export default function InsightsScreen() {
             <View style={styles.budgetList}>
               {categoryBudgets.map((b) => {
                 const barColor = statusColor(b.status);
+                const daysOver =
+                  b.limitPaise > 0
+                    ? Math.trunc(
+                        (b.spendPaise * monthOutlook.forecast.daysInMonth) / b.limitPaise -
+                          monthOutlook.forecast.elapsedDays,
+                      )
+                    : 0;
                 return (
                   <PressableScale
                     key={b.category}
@@ -377,6 +460,7 @@ export default function InsightsScreen() {
                       <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.legendCat, { color: theme.ink, flexShrink: 1 }]}>{b.category}</Text>
                       <Text style={[styles.subLabel, { color: barColor }]}>
                         {stealth ? '••••' : `${formatPaise(b.spendPaise)} / ${formatPaise(b.limitPaise)}`} ({b.pct}%)
+                        {daysOver >= 1 ? ` · ${daysOver}d over pace` : ''}
                       </Text>
                     </View>
                     <View style={[styles.progressTrack, { backgroundColor: theme.surface2 }]}>
@@ -410,6 +494,65 @@ export default function InsightsScreen() {
           )}
         </View>
 
+        {monthOutlook.forecast.projectedPaise !== null ||
+        monthOutlook.savings.ratePct !== null ||
+        monthOutlook.runwayMonths !== null ? (
+          <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <View style={styles.cardHead}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
+                Month outlook
+              </Text>
+            </View>
+            {monthOutlook.forecast.projectedPaise !== null ? (
+              <>
+                <View style={styles.cardHead}>
+                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Projection</Text>
+                  <Text style={[Type.amount, { color: theme.ink }]}>
+                    {stealth ? '••••' : formatPaise(monthOutlook.forecast.projectedPaise)}
+                  </Text>
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
+                  {monthOutlook.forecast.usualPaise !== null
+                    ? monthOutlook.forecast.overUsualPaise !== null
+                      ? `${stealth ? '••••' : formatPaise(monthOutlook.forecast.overUsualPaise)} over your usual${monthOutlook.forecast.dailyToStayAtUsualPaise !== null ? ` · ${stealth ? '••••' : formatPaise(monthOutlook.forecast.dailyToStayAtUsualPaise)}/day lands on usual` : ''}`
+                      : `Usual ${stealth ? '••••' : formatPaise(monthOutlook.forecast.usualPaise)}`
+                    : "at this month's pace"}
+                </Text>
+              </>
+            ) : null}
+            {monthOutlook.savings.ratePct !== null ? (
+              <>
+                <View style={styles.cardHead}>
+                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Savings</Text>
+                  <Text style={[Type.amount, { color: theme.ink }]}>
+                    {monthOutlook.savings.ratePct < 0
+                      ? `${monthOutlook.savings.ratePct}% · over income`
+                      : `${monthOutlook.savings.ratePct}% saved`}
+                  </Text>
+                </View>
+                {monthOutlook.savings.band !== null ? (
+                  <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
+                    {monthOutlook.savings.band === 'good'
+                      ? 'Above 20% — nice'
+                      : 'Spent more than income this month'}
+                  </Text>
+                ) : null}
+              </>
+            ) : null}
+            {monthOutlook.runwayMonths !== null && monthOutlook.forecast.usualPaise !== null ? (
+              <>
+                <View style={styles.cardHead}>
+                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Runway</Text>
+                  <Text style={[Type.amount, { color: theme.ink }]}>{`${monthOutlook.runwayMonths.toFixed(1)} months`}</Text>
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
+                  {`at your usual ${stealth ? '••••' : formatPaise(monthOutlook.forecast.usualPaise)}/mo${monthOutlook.runwayMonths >= 6 ? ' · 6+ months covered' : ''}`}
+                </Text>
+              </>
+            ) : null}
+          </View>
+        ) : null}
+
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -433,11 +576,13 @@ export default function InsightsScreen() {
 
         <View style={styles.sectionHead}>
           <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recurring</Text>
-          <Text style={[styles.subLabel, { color: theme.ink3 }]}>{visibleRecurring.length} active</Text>
+          <Text style={[styles.subLabel, { color: theme.ink3 }]}>
+            {`${visibleRecurring.length} active${commitments.monthlyEquivalentPaise > 0 ? ` · ${stealth ? '••••' : formatPaise(commitments.monthlyEquivalentPaise)}/mo` : ''}`}
+          </Text>
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -485,6 +630,7 @@ export default function InsightsScreen() {
   const renderItem = useCallback(
     ({ item: sub, index }: { item: RecurringSubscription; index: number }) => {
       const subKey = `${sub.merchant}-${sub.cadence}`;
+      const priceFlag = priceFlagByMerchant.get(sub.merchant.trim().toLowerCase());
       return (
         <PressableScale
           hitSlop={0}
@@ -512,6 +658,13 @@ export default function InsightsScreen() {
               <Text numberOfLines={1} ellipsizeMode="middle" style={[Type.rowSub, { color: theme.ink2 }]}>
                 {sub.cadence} · {sub.occurrences} charges · Next {SHORT_DATE_FMT.format(new Date(sub.nextExpectedMs))}
               </Text>
+              {priceFlag ? (
+                <Text numberOfLines={1} ellipsizeMode="middle" style={[Type.rowSub, { color: theme.warn }]}>
+                  {stealth
+                    ? 'Price changed •••• → ••••'
+                    : `Price changed ${formatPaise(priceFlag.previousPaise)} → ${formatPaise(priceFlag.latestPaise)}`}
+                </Text>
+              ) : null}
             </View>
             <Text style={[Type.amount, { color: theme.ink }]}>
               {stealth ? '••••' : formatPaise(sub.amountPaise)}
@@ -532,7 +685,7 @@ export default function InsightsScreen() {
         </PressableScale>
       );
     },
-    [theme, stealth, visibleRecurring.length, dismissRecurring]
+    [theme, stealth, visibleRecurring.length, dismissRecurring, priceFlagByMerchant]
   );
 
   const listBottomPad = Math.max(insets.bottom, 10) + 124;
