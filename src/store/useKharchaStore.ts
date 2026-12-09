@@ -29,6 +29,11 @@ import {
   backfillAccountsFromHints,
 } from '../utils/storeHelpers';
 import { accountHintsFromTxs, accountKeyFor, parseAccountKey } from '../utils/accountKey';
+import {
+  mergeAccountTxs,
+  planAccountMerge,
+  type AccountMergeTarget,
+} from '../utils/accountMerge';
 import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
@@ -128,6 +133,25 @@ export interface AccountRow {
   statementDay: number | null;
   createdAtMs: number;
   active: boolean;
+}
+
+/**
+ * Session-only undo payload for the most recent account merge (Batch 5,
+ * F4). Single-level: a new merge replaces this payload wholesale, and an
+ * app kill loses it (accepted lite — later UI copy must not promise
+ * cross-restart undo). Deliberately absent from PersistedSettings,
+ * persistSettings, hydrateSettings and every backup payload, so it can
+ * never be persisted, restored, or exported. The snapshots are the exact
+ * pre-merge array references (store actions never mutate these arrays in
+ * place), so restoring them is an exact undo.
+ */
+export interface LastMergeUndo {
+  snapshot: StoreTransaction[];
+  accountsSnapshot: AccountRow[];
+  deletedSnapshot: StoreTransaction[];
+  fromKey: string;
+  toKey: string;
+  changedCount: number;
 }
 
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
@@ -431,6 +455,8 @@ interface KharchaState {
   settingsHydrated: boolean;
   deletedStack: StoreTransaction[];
   lastDeleted: StoreTransaction | null;
+  /** Session-only single-level merge undo; see LastMergeUndo. Never persisted. */
+  lastMergeUndo: LastMergeUndo | null;
   errorMsg: string | null;
   toggleTheme: () => void;
   setThemeMode: (mode: ThemeMode) => void;
@@ -510,6 +536,12 @@ interface KharchaState {
   }) => void;
   removeAccountRow: (key: string) => void;
   ensureAccountsBackfilled: () => void;
+  planMergeAccounts: (
+    fromKey: string,
+    to: AccountMergeTarget,
+  ) => { affectedCount: number; targetKey: string | null } | null;
+  mergeAccounts: (fromKey: string, to: AccountMergeTarget) => Promise<{ changedCount: number }>;
+  undoLastMerge: () => Promise<boolean>;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -562,6 +594,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   settingsHydrated: false,
   deletedStack: [],
   lastDeleted: null,
+  lastMergeUndo: null,
   errorMsg: null,
 
   toggleTheme: () => {
@@ -1118,6 +1151,136 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  planMergeAccounts: (fromKey, to) => planAccountMerge(get().transactions, fromKey, to),
+
+  mergeAccounts: async (fromKey, to) => {
+    const state = get();
+    const result = mergeAccountTxs(state.transactions, fromKey, to);
+    // No-op (self/invalid/zero-affected): touch nothing at all — in
+    // particular the prior undo payload stays intact for a later undo.
+    if (result.changedCount === 0) return { changedCount: 0 };
+    const plan = planAccountMerge(state.transactions, fromKey, to);
+    const toKey = plan?.targetKey ?? accountKeyFor({ bank: to.bankName, mask: to.accountMask });
+    if (!toKey) return { changedCount: 0 };
+    const fromCanonical = canonicalAccountKey(fromKey) ?? fromKey;
+    const prevAccounts = state.accounts;
+    const prevDeleted = state.deletedStack;
+    const prevUndo = state.lastMergeUndo;
+    // Soft-deleted rows ride along in the same bulk write, re-keyed too,
+    // so a later undoDelete resurrects them under the target identity
+    // rather than the merged-away source one.
+    const mergedDeleted = mergeAccountTxs(prevDeleted, fromKey, to).txs;
+    // Accounts slice reconciled inline in the same set (mirrors the
+    // linkTxToGoal cross-strip): drop the source row, upsert the target
+    // row manual. An existing target keeps its type/limits/statement/
+    // active/createdAt; only its identity spellings become `to` verbatim
+    // (matching the re-keyed tx rows) and inferred flips false, since a
+    // user-confirmed merge is a manual identity statement. sanitizeAccounts
+    // is deliberately not run on the candidate: it rebuilds bank/mask from
+    // the canonical key, discarding the `to` spellings the txs now carry.
+    // The 100-row cap mirrors upsertAccountRow for a brand-new target row.
+    const withoutSource = prevAccounts.filter((a) => a.key !== fromCanonical);
+    const targetExisting = withoutSource.find((a) => a.key === toKey);
+    const nextAccounts: AccountRow[] = targetExisting
+      ? withoutSource.map((a) =>
+          a.key === toKey
+            ? { ...a, bankName: to.bankName, accountMask: to.accountMask, inferred: false }
+            : a,
+        )
+      : withoutSource.length >= 100
+        ? withoutSource
+        : [
+            ...withoutSource,
+            {
+              key: toKey,
+              bankName: to.bankName,
+              accountMask: to.accountMask,
+              type: 'unknown',
+              inferred: false,
+              creditLimitPaise: null,
+              statementDay: null,
+              createdAtMs: Date.now(),
+              active: true,
+            },
+          ];
+    markSettingDirty('accounts', get().settingsHydrated);
+    set({
+      transactions: result.txs,
+      accounts: nextAccounts,
+      deletedStack: mergedDeleted,
+      lastDeleted: mergedDeleted[mergedDeleted.length - 1] ?? null,
+      balanceDiscrepancies: computeDiscrepancies(result.txs),
+      // result.snapshot is the exact pre-merge state array ref (util
+      // contract: inputs are never mutated); the cast only drops the
+      // util's readonly view of that same array so undo can restore the
+      // reference itself. This replaces any prior undo (single-level).
+      lastMergeUndo: {
+        snapshot: result.snapshot as StoreTransaction[],
+        accountsSnapshot: prevAccounts,
+        deletedSnapshot: prevDeleted,
+        fromKey: fromCanonical,
+        toKey,
+        changedCount: result.changedCount,
+      },
+    });
+    try {
+      // replaceTransactions is the one existing bulk writer that can
+      // persist bank/mask (updateTransaction writes merchant/category/
+      // note only); restoreFromJson uses the same path. The payload must
+      // include soft-deleted rows or its delete-all would erase them.
+      // ensureAccountsBackfilled is intentionally not called: hints derive
+      // from txs, and merged txs carry only the target identity, so the
+      // source key cannot be resurrected from history.
+      await KharchaEngine.replaceTransactions([...result.txs, ...mergedDeleted]);
+      persistSettings(get());
+    } catch (err) {
+      set({
+        transactions: state.transactions,
+        accounts: prevAccounts,
+        deletedStack: prevDeleted,
+        lastDeleted: state.lastDeleted,
+        balanceDiscrepancies: computeDiscrepancies(state.transactions),
+        lastMergeUndo: prevUndo,
+      });
+      throw err;
+    }
+    return { changedCount: result.changedCount };
+  },
+
+  undoLastMerge: async () => {
+    const undo = get().lastMergeUndo;
+    if (!undo) return false;
+    const state = get();
+    markSettingDirty('accounts', get().settingsHydrated);
+    // Wholesale restore of the exact pre-merge refs. Edits made after the
+    // merge are discarded — this is an immediate, single-level undo.
+    set({
+      transactions: undo.snapshot,
+      accounts: undo.accountsSnapshot,
+      deletedStack: undo.deletedSnapshot,
+      lastDeleted: undo.deletedSnapshot[undo.deletedSnapshot.length - 1] ?? null,
+      balanceDiscrepancies: computeDiscrepancies(undo.snapshot),
+      lastMergeUndo: null,
+    });
+    try {
+      await KharchaEngine.replaceTransactions([...undo.snapshot, ...undo.deletedSnapshot]);
+      persistSettings(get());
+    } catch {
+      // Roll back and keep the payload: the undo did not happen and the
+      // caller may retry it.
+      set({
+        transactions: state.transactions,
+        accounts: state.accounts,
+        deletedStack: state.deletedStack,
+        lastDeleted: state.lastDeleted,
+        balanceDiscrepancies: computeDiscrepancies(state.transactions),
+        lastMergeUndo: undo,
+      });
+      return false;
+    }
+    return true;
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -1640,6 +1803,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
+        // A restore replaces every transaction; a retained merge undo
+        // would resurrect the pre-restore array on undoLastMerge.
+        lastMergeUndo: null,
         errorMsg: null,
       });
       await get().hydrate();
@@ -1653,6 +1819,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
+        lastMergeUndo: null,
         errorMsg: null,
         balanceDiscrepancies: computeDiscrepancies(nextTxs),
       });
@@ -1681,6 +1848,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       recurring: [],
       deletedStack: [],
       lastDeleted: null,
+      lastMergeUndo: null,
       errorMsg: null,
       biometricEnabled: false,
       profileName: '',
