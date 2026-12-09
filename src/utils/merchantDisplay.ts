@@ -108,7 +108,7 @@ export function resolveMerchantLabel(tx: MerchantLabelInput): string {
   return `Bank ${direction} · ${methodLabel}`;
 }
 
-const BRAND_RULES: ReadonlyArray<{ key: CategoryIconKey; pattern: RegExp }> = [
+const BRAND_RULES: readonly { key: CategoryIconKey; pattern: RegExp }[] = [
   {
     key: 'coffee',
     pattern: /\b(starbucks|blue tokai|third wave|costa coffee|cafe coffee day|ccd|barista|tim hortons|chai|coffee|cafe)\b/i,

@@ -18,7 +18,9 @@ export function BiometricGate() {
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
 
-  const [locked, setLocked] = useState(true);
+  // Lazy init from the store: the root layout mounts this gate only after
+  // settings hydrate, so biometricEnabled is already authoritative here.
+  const [locked, setLocked] = useState(() => biometricEnabled);
   const [enrolledChanged, setEnrolledChanged] = useState(false);
   const [verifying, setVerifying] = useState(false);
   const [isBackgrounded, setIsBackgrounded] = useState(
@@ -32,7 +34,9 @@ export function BiometricGate() {
   const lastAuthFinishedAtRef = useRef(0);
   const backgroundedAtRef = useRef<number | null>(null);
   const lockedRef = useRef(locked);
-  lockedRef.current = locked;
+  useEffect(() => {
+    lockedRef.current = locked;
+  }, [locked]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -61,14 +65,21 @@ export function BiometricGate() {
     }
   }, []);
 
+  // Render adjustment: once settings hydrate with biometrics off, unlock
+  // (locked already starts true, which is correct for the enabled path).
+  const [prevSettingsHydrated, setPrevSettingsHydrated] = useState(settingsHydrated);
+  if (settingsHydrated !== prevSettingsHydrated) {
+    setPrevSettingsHydrated(settingsHydrated);
+    if (settingsHydrated) {
+      setLocked(biometricEnabled);
+    }
+  }
+
   useEffect(() => {
     if (!settingsHydrated || didInitRef.current) return;
     didInitRef.current = true;
     if (biometricEnabled) {
-      setLocked(true);
       attemptUnlock();
-    } else {
-      setLocked(false);
     }
   }, [settingsHydrated, biometricEnabled, attemptUnlock]);
 

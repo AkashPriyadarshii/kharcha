@@ -56,10 +56,13 @@ import {
   disableBiometricLock,
   enableBiometricLock,
 } from '../utils/biometric';
+import { summarizeBackupJson } from '../utils/backupPreview';
+import { OSS_NOTICES } from '../generated/notices';
 import { buildTransactionsCsv } from '../utils/csv';
 import { parseTransactionsCsv } from '../utils/csvImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
+import { ProfileAboutSection } from './ProfileAboutSection';
 
 interface Props {
   visible: boolean;
@@ -80,6 +83,8 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const setBiometricEnabled = useKharchaStore((s) => s.setBiometricEnabled);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
+const markBackupExported = useKharchaStore((s) => s.markBackupExported);
+const lastBackupAtMs = useKharchaStore((s) => s.lastBackupAtMs);
   const restoreFromJson = useKharchaStore((s) => s.restoreFromJson);
   const addManual = useKharchaStore((s) => s.addManual);
   const addManualBatch = useKharchaStore((s) => s.addManualBatch);
@@ -91,6 +96,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const switchThumbColor = themeMode === 'dark' ? theme.ink : theme.surface1;
 
   const [listenerActive, setListenerActive] = useState(false);
+const [listenerBound, setListenerBound] = useState(false);
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<string | null>(null);
   const [showRestore, setShowRestore] = useState(false);
@@ -157,11 +163,42 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const [confirmWipe, setConfirmWipe] = useState(false);
   const [wipeInput, setWipeInput] = useState('');
   const [wiping, setWiping] = useState(false);
+  const [confirmRestore, setConfirmRestore] = useState(false);
+  const [confirmRestoreError, setConfirmRestoreError] = useState<string | null>(null);
+  const [showLicenses, setShowLicenses] = useState(false);
   const [confirmSmsDisclosure, setConfirmSmsDisclosure] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [showUnrecognizedSms, setShowUnrecognizedSms] = useState(false);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
+
+  // Render adjustment: reset all transient sheet state on the rising edge.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setScanResult(null);
+      setShowRestore(false);
+      setRestoreText('');
+      setRestoreStatus(null);
+      setRestoreError(null);
+      setRestoring(false);
+      setBiometricBusy(false);
+      setShowCsvImport(false);
+      setCsvText('');
+      setCsvStatus(null);
+      setCsvError(null);
+      setCsvBusy(false);
+      setConfirmWipe(false);
+      setWipeInput('');
+      setWiping(false);
+      setConfirmRestore(false);
+      setConfirmRestoreError(null);
+      setConfirmSmsDisclosure(false);
+      setShowPrivacyPolicy(false);
+      setShowLicenses(false);
+    }
+  }
 
   useEffect(() => {
     if (!visible) {
@@ -169,31 +206,41 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
       return;
     }
     translateY.set(0);
-    setListenerActive(KharchaEngine.isNotificationListenerEnabled());
-    setScanResult(null);
-    setShowRestore(false);
-    setRestoreText('');
-    setRestoreStatus(null);
-    setRestoreError(null);
-    setRestoring(false);
-    setBiometricBusy(false);
-    setShowCsvImport(false);
-    setCsvText('');
-    setCsvStatus(null);
-    setCsvError(null);
-    setCsvBusy(false);
-    setConfirmWipe(false);
-    setWipeInput('');
-    setWiping(false);
-    setConfirmSmsDisclosure(false);
-    setShowPrivacyPolicy(false);
+    const boundTimers: ReturnType<typeof setTimeout>[] = [];
+    const refreshBoundAndRetry = (enabled: boolean) => {
+      setListenerActive(enabled);
+      setListenerBound(KharchaEngine.isNotificationListenerBound());
+      if (enabled && !KharchaEngine.isNotificationListenerBound()) {
+        KharchaEngine.rebindNotificationListener();
+        // Binding completes asynchronously; re-read after the native retry window.
+        // Keep observing until bound: the native toggle fallback fires at
+        // ~1500ms and the bind can land after any finite retry reads.
+        boundTimers.forEach(clearTimeout);
+        boundTimers.length = 0;
+        const pollBound = () => {
+          const boundNow = KharchaEngine.isNotificationListenerBound();
+          setListenerBound(boundNow);
+          if (!boundNow) {
+            boundTimers.push(setTimeout(pollBound, 2500));
+          }
+        };
+        boundTimers.push(setTimeout(pollBound, 600));
+      }
+    };
+    const enabledOnOpen = KharchaEngine.isNotificationListenerEnabled();
+    refreshBoundAndRetry(enabledOnOpen);
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+        const enabledNow = KharchaEngine.isNotificationListenerEnabled();
+        setListenerActive(enabledNow);
+        refreshBoundAndRetry(enabledNow);
       }
     });
 
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      boundTimers.forEach(clearTimeout);
+    };
   }, [visible, translateY]);
 
   const panGesture = Gesture.Pan()
@@ -204,6 +251,25 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
       translateY.set(Math.max(0, e.translationY));
     })
     .onEnd((e) => {
+      // Same guard as handleCloseSheet: swipe must not close the sheet while an
+      // inner dialog is open or a destructive commit is in flight.
+      const blockedByDialog =
+        restoring ||
+        wiping ||
+        csvBusy ||
+        confirmRestore ||
+        confirmWipe ||
+        showLicenses ||
+        showPrivacyPolicy ||
+        confirmSmsDisclosure;
+      if (blockedByDialog) {
+        if (reduced) {
+          translateY.set(0);
+        } else {
+          translateY.set(withSpring(0, SPRING.snap));
+        }
+        return;
+      }
       if (e.translationY > 90 || e.velocityY > 600) {
         if (reduced) {
           translateY.set(sheetHeight.get());
@@ -234,10 +300,23 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
     try {
       const count = await drainSms();
       if (count === 0 && Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!granted) {
+        // Report the two grants separately: inbox read can be on while
+        // realtime capture is off (and vice versa).
+        const readGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.READ_SMS
+        );
+        const receiveGranted = await PermissionsAndroid.check(
+          PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+        );
+        if (!readGranted) {
           if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-          setScanResult('Permission denied');
+          setScanResult(
+            receiveGranted ? 'Inbox access off · realtime on' : 'Permission denied'
+          );
+          return;
+        }
+        if (!receiveGranted) {
+          setScanResult('Up to date · realtime SMS off');
           return;
         }
       }
@@ -254,8 +333,14 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
   const handleScanSms = async () => {
     if (scanning) return;
     if (Platform.OS === 'android') {
-      const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-      if (!granted) {
+      // Gate on BOTH permissions: the scan also requests RECEIVE_SMS for
+      // ongoing realtime capture, which needs its own disclosure (below)
+      // even for users who previously granted inbox read access.
+      const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+      const receiveGranted = await PermissionsAndroid.check(
+        PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
+      );
+      if (!readGranted || !receiveGranted) {
         if (hapticsEnabled) Haptics.selectionAsync();
         setConfirmSmsDisclosure(true);
         return;
@@ -272,6 +357,8 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
         message: csv,
         title: 'kharcha-export.csv',
       });
+      // Intentionally does not advance "Last backup": CSV cannot be restored
+      // via Restore JSON, so only the JSON backup handler records that time.
     } catch (err) {
       Alert.alert('Export Failed', err instanceof Error ? err.message : 'Could not export CSV.');
     }
@@ -281,29 +368,55 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
     if (hapticsEnabled) Haptics.selectionAsync();
     try {
       const json = exportJsonBackup();
-      await Share.share({
+      const jsonResult = await Share.share({
         message: json,
         title: 'kharcha-backup.json',
       });
+      // See CSV handler: sharedAction is "chooser launched" on Android.
+      if (jsonResult.action === Share.sharedAction) {
+        markBackupExported();
+      }
     } catch (err) {
       Alert.alert('Backup Failed', err instanceof Error ? err.message : 'Could not export JSON backup.');
     }
   };
 
-  const handleRestoreJson = async () => {
+  const handleOpenRestore = () => {
     if (restoring || restoreText.trim().length === 0) return;
     if (hapticsEnabled) Haptics.selectionAsync();
+    const preview = summarizeBackupJson(restoreText);
+    if ('error' in preview) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setRestoreError(preview.error);
+      return;
+    }
+    setRestoreError(null);
+    setConfirmRestoreError(null);
+    setConfirmRestore(true);
+  };
+
+  const handleCancelRestore = () => {
+    if (restoring) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setConfirmRestore(false);
+    setConfirmRestoreError(null);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (restoring || restoreText.trim().length === 0) return;
     setRestoring(true);
     setRestoreStatus(null);
     setRestoreError(null);
+    setConfirmRestoreError(null);
     try {
       const count = await restoreFromJson(restoreText);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setRestoreStatus(`Restored ${count} transactions`);
       setRestoreText('');
+      setConfirmRestore(false);
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setRestoreError(err instanceof Error ? err.message : 'Invalid JSON');
+      setConfirmRestoreError(err instanceof Error ? err.message : 'Invalid JSON');
     } finally {
       setRestoring(false);
     }
@@ -338,6 +451,33 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
     }
   };
 
+  // Hardware Back / backdrop / X must dismiss only the top inner dialog,
+  // and never close the sheet while a destructive commit is in flight.
+  const handleCloseSheet = () => {
+    if (restoring || wiping || csvBusy) return;
+    if (confirmRestore) {
+      handleCancelRestore();
+      return;
+    }
+    if (confirmWipe) {
+      handleCancelWipe();
+      return;
+    }
+    if (showLicenses) {
+      setShowLicenses(false);
+      return;
+    }
+    if (showPrivacyPolicy) {
+      setShowPrivacyPolicy(false);
+      return;
+    }
+    if (confirmSmsDisclosure) {
+      setConfirmSmsDisclosure(false);
+      return;
+    }
+    onClose();
+  };
+
   const handleToggleBiometric = async (next: boolean) => {
     if (biometricBusy) return;
     if (hapticsEnabled) Haptics.selectionAsync();
@@ -365,7 +505,11 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
     }
   };
 
-  const hasInnerDialog = confirmSmsDisclosure || showPrivacyPolicy || confirmWipe;
+  const hasInnerDialog =
+    confirmSmsDisclosure || showPrivacyPolicy || confirmWipe || confirmRestore || showLicenses;
+  const restorePreview = confirmRestore ? summarizeBackupJson(restoreText) : null;
+  const restoreBackupCount =
+    restorePreview && 'count' in restorePreview ? restorePreview.count : null;
 
   return (
     <Modal
@@ -373,7 +517,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
       transparent
       statusBarTranslucent={true}
       animationType={reduced ? 'none' : 'slide'}
-      onRequestClose={onClose}
+      onRequestClose={handleCloseSheet}
     >
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
@@ -382,7 +526,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
         >
           <Pressable
             style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-            onPress={onClose}
+            onPress={handleCloseSheet}
             accessibilityRole="button"
             accessibilityLabel="Dismiss settings"
             accessibilityElementsHidden={hasInnerDialog}
@@ -417,7 +561,7 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                     Settings
                   </Text>
                   <PressableScale
-                    onPress={onClose}
+                    onPress={handleCloseSheet}
                     hitSlop={8}
                     accessibilityLabel="Close settings"
                     accessibilityRole="button"
@@ -447,7 +591,9 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                     KharchaEngine.openNotificationListenerSettings();
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel={`Notification Listener, ${listenerActive ? 'Active' : 'Off'}`}
+                  accessibilityLabel={`Notification Listener, ${
+                    listenerActive ? (listenerBound ? 'Active' : 'Reconnecting') : 'Off'
+                  }`}
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
@@ -458,14 +604,24 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                     <Text
                       style={[
                         styles.statusText,
-                        { color: listenerActive ? theme.accent : theme.ink3 },
+                        {
+                          color:
+                            listenerActive && listenerBound
+                              ? theme.accent
+                              : theme.ink3,
+                        },
                       ]}
                     >
-                      {listenerActive ? 'Active' : 'Off'}
+                      {!listenerActive ? 'Off' : listenerBound ? 'Active' : 'Reconnecting…'}
                     </Text>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </View>
                 </PressableScale>
+
+                <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                  Toggle greyed out? On Android 13+ with a sideloaded install: try enabling once,
+                  then App info → ⋮ → Allow restricted settings, then come back here.
+                </Text>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
@@ -737,14 +893,14 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                         )}
                       </View>
                       <PressableScale
-                        onPress={handleRestoreJson}
+                        onPress={handleOpenRestore}
                         disabled={restoring || restoreText.trim().length === 0}
                         accessibilityRole="button"
                         accessibilityLabel="Restore backup"
                         accessibilityHint={
                           restoreText.trim().length === 0 && !restoring
                             ? 'Paste backup JSON to enable restore'
-                            : undefined
+                            : 'Review backup before replacing the ledger'
                         }
                         accessibilityState={{
                           disabled: restoring || restoreText.trim().length === 0,
@@ -891,6 +1047,17 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   <CaretRight size={15} color={theme.spendOver} weight="bold" />
                 </PressableScale>
               </View>
+
+              <ProfileAboutSection
+                theme={theme}
+                listenerEnabled={listenerActive}
+                listenerBound={listenerBound}
+                transactionCount={transactions.length}
+                lastBackupAtMs={lastBackupAtMs}
+                hapticsEnabled={hapticsEnabled}
+                onOpenLicenses={() => setShowLicenses(true)}
+                onBackupNow={handleBackupJson}
+              />
             </ScrollView>
           </Animated.View>
 
@@ -919,9 +1086,11 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   SMS Access Disclosure
                 </Text>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
-                  Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to scan
-                  your last 30 days of bank &amp; UPI transaction alerts locally on your device.
-                  Personal messages and OTPs are ignored, and no SMS data is ever uploaded or shared.
+                  Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your last
+                  30 days of bank &amp; UPI transaction alerts locally on your device, and
+                  RECEIVE_SMS so new alerts can be captured automatically as they arrive.
+                  Personal messages and OTPs are ignored, and no SMS data is ever uploaded or
+                  shared.
                 </Text>
                 <View style={styles.wipeActions}>
                   <PressableScale
@@ -990,8 +1159,10 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric
                   authentication.
-                  {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, and
-                  you can erase everything anytime via Wipe Local Data.
+                  {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, open
+                  an external link, or send a report you start yourself. Reports carry only
+                  version, device and capture status — never amounts, merchants or message
+                  contents. You can erase everything anytime via Wipe Local Data.
                 </Text>
                 <PressableScale
                   onPress={() => {
@@ -1000,6 +1171,62 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
                   }}
                   accessibilityRole="button"
                   accessibilityLabel="Close Privacy Policy"
+                  style={[
+                    styles.wipeActionBtn,
+                    { backgroundColor: theme.accent, flex: 0, width: '100%' },
+                  ]}
+                >
+                  <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
+                </PressableScale>
+              </View>
+            </View>
+          )}
+
+          {showLicenses && (
+            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
+              <Pressable
+                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                onPress={() => setShowLicenses(false)}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss open-source licenses"
+              />
+              <View
+                style={[
+                  styles.wipeDialogCard,
+                  {
+                    backgroundColor: theme.surface2,
+                    borderColor: theme.hairlineStrong,
+                    borderTopColor: theme.specularTop,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
+                >
+                  Open-Source Licenses
+                </Text>
+                <ScrollView style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
+                  {OSS_NOTICES.map((notice) => (
+                    <View key={notice.name} style={styles.licenseEntry}>
+                      <Text style={[styles.licenseName, { color: theme.ink }]}>
+                        {notice.name} {notice.version} · {notice.license}
+                      </Text>
+                      {notice.text ? (
+                        <Text style={[styles.licenseText, { color: theme.ink2 }]} selectable>
+                          {notice.text}
+                        </Text>
+                      ) : null}
+                    </View>
+                  ))}
+                </ScrollView>
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowLicenses(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Close Licenses"
                   style={[
                     styles.wipeActionBtn,
                     { backgroundColor: theme.accent, flex: 0, width: '100%' },
@@ -1122,6 +1349,115 @@ export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) 
               </View>
             </View>
           )}
+          {confirmRestore && (
+            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
+              <Pressable
+                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+                onPress={handleCancelRestore}
+                accessibilityRole="button"
+                accessibilityLabel="Dismiss restore confirmation"
+              />
+              <View
+                style={[
+                  styles.wipeDialogCard,
+                  {
+                    backgroundColor: theme.surface2,
+                    borderColor: theme.hairlineStrong,
+                    borderTopColor: theme.specularTop,
+                  },
+                ]}
+              >
+                <Text
+                  accessibilityRole="header"
+                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
+                >
+                  {transactions.length === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}
+                </Text>
+                <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
+                  {restoreBackupCount !== null
+                    ? transactions.length === 0
+                      ? `This backup has ${restoreBackupCount} ${
+                          restoreBackupCount === 1 ? 'transaction' : 'transactions'
+                        }. It will become the ledger on this device.`
+                      : `This backup has ${restoreBackupCount} ${
+                          restoreBackupCount === 1 ? 'transaction' : 'transactions'
+                        }. It will replace the ${transactions.length} ${
+                          transactions.length === 1 ? 'transaction' : 'transactions'
+                        } on this device.`
+                    : 'This backup could not be read.'}
+                </Text>
+
+                <PressableScale
+                  onPress={handleBackupJson}
+                  disabled={restoring}
+                  accessibilityRole="button"
+                  accessibilityLabel="Export current ledger first"
+                  style={[
+                    styles.wipeExportBtn,
+                    { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong },
+                  ]}
+                >
+                  <Export size={16} color={theme.ink} weight="regular" />
+                  <Text style={[styles.wipeExportBtnText, { color: theme.ink }]}>
+                    Export current first
+                  </Text>
+                </PressableScale>
+
+                {confirmRestoreError && (
+                  <Text
+                    accessibilityLiveRegion="polite"
+                    style={[styles.statusText, { color: theme.spendOver }]}
+                  >
+                    {confirmRestoreError}
+                  </Text>
+                )}
+
+                <View style={styles.wipeActions}>
+                  <PressableScale
+                    onPress={handleCancelRestore}
+                    disabled={restoring}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel"
+                    style={[
+                      styles.wipeActionBtn,
+                      { backgroundColor: theme.surface3 },
+                      restoring && { opacity: 0.45 },
+                    ]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.ink }]}>Cancel</Text>
+                  </PressableScale>
+                  <PressableScale
+                    onPress={handleConfirmRestore}
+                    disabled={restoring || restoreBackupCount === null}
+                    accessibilityRole="button"
+                    accessibilityLabel="Confirm restore"
+                    accessibilityHint={
+                      restoreBackupCount === null && !restoring
+                        ? 'Backup could not be read'
+                        : undefined
+                    }
+                    accessibilityState={{
+                      disabled: restoring || restoreBackupCount === null,
+                      busy: restoring,
+                    }}
+                    style={[
+                      styles.wipeActionBtn,
+                      { backgroundColor: theme.spendOver },
+                      (restoring || restoreBackupCount === null) && { opacity: 0.45 },
+                    ]}
+                  >
+                    <Text style={[styles.wipeActionText, { color: theme.spendOverInk }]}>
+                      {restoring
+                        ? 'Restoring…'
+                        : transactions.length === 0
+                          ? `Restore ${restoreBackupCount ?? ''}`
+                          : `Replace with ${restoreBackupCount ?? ''}`}
+                    </Text>
+                  </PressableScale>
+                </View>
+              </View>
+            </View>
+          )}
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
     </Modal>
@@ -1212,6 +1548,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: AlloFont.semiBold,
     fontVariant: ['tabular-nums'],
+  },
+  troubleText: {
+    fontSize: 12,
+    lineHeight: 17,
+    paddingHorizontal: Space[4],
+    paddingTop: Space[2],
+    paddingBottom: Space[3],
+  },
+  licensesScroll: {
+    maxHeight: 420,
+    marginBottom: Space[3],
+  },
+  licenseEntry: {
+    marginBottom: Space[3],
+  },
+  licenseName: {
+    fontSize: 13,
+    fontFamily: AlloFont.bold,
+    marginBottom: Space[1],
+  },
+  licenseText: {
+    fontSize: 11,
+    lineHeight: 15,
   },
   divider: {
     height: 1,

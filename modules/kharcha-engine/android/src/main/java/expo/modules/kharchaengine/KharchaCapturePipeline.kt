@@ -89,10 +89,20 @@ object KharchaCapturePipeline {
 
     private fun normalizeBody(body: String): String = body.replace("\r\n", "\n").trim()
 
+    // Notification captures arrive with package-name senders (contain '.');
+    // SMS captures carry sender IDs (e.g. HDFCBK-S) or phone numbers.
+    // Buffer only transaction-like notification text, so promos/tips from the
+    // expanded UPI package list don't accumulate verbatim in diagnostics.
+    private val AMOUNT_HINT_REGEX = Regex(
+        """(₹|rs\.?|inr)\s*[\d,]+(\.\d{1,2})?""",
+        RegexOption.IGNORE_CASE
+    )
+
     private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String) {
         if (body.isBlank()) return
         if (sender.equals("com.whatsapp", ignoreCase = true)) return
         if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return
+        if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return
         synchronized(unrecognizedBuffer) {
             unrecognizedBuffer.addLast(
                 UnrecognizedCapture(

@@ -1,0 +1,35 @@
+name: Bug report
+description: Report a problem with Kharcha capture, ledger, or settings
+title: "Bug: "
+labels: [bug, needs-triage]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Describe the bug and what you expected instead.
+      placeholder: "Payment SMS arrived but nothing was captured"
+    validations:
+      required: true
+  - type: textarea
+    id: steps-to-reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Number the exact steps that trigger the problem.
+      placeholder: |
+        1.
+        2.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (auto-filled by the app — please do not edit)
+      description: "Version, device, capture status, and ledger size bucket. Contains no financial data."
+      render: text
+  - type: markdown
+    attributes:
+      value: |
+        ---
+        Please do not paste SMS contents, amounts, merchants, or UPI references.
+        The pre-filled diagnostics footer (version, device, capture status, ledger size bucket) is enough to triage.

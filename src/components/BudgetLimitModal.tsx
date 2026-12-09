@@ -45,7 +45,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(() => String(Math.round(monthlyLimitPaise / 100)));
   const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
@@ -70,6 +70,18 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
     );
   };
 
+  // Render adjustment: seed the input when the sheet opens or the saved
+  // limit changes underneath it.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  const [prevLimit, setPrevLimit] = useState(monthlyLimitPaise);
+  if (visible !== prevVisible || (visible && monthlyLimitPaise !== prevLimit)) {
+    setPrevVisible(visible);
+    setPrevLimit(monthlyLimitPaise);
+    if (visible) {
+      setValue(String(Math.round(monthlyLimitPaise / 100)));
+    }
+  }
+
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
@@ -82,14 +94,13 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    setValue(String(Math.round(monthlyLimitPaise / 100)));
     clearFocusTimer();
     focusTimerRef.current = setTimeout(() => {
       focusTimerRef.current = null;
       amountInputRef.current?.focus();
     }, 180);
     return () => clearFocusTimer();
-  }, [visible, monthlyLimitPaise, reduced, translateY, sheetHeight]);
+  }, [visible, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {

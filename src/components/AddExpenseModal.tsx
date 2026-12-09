@@ -47,7 +47,7 @@ const NUMPAD_ROWS = [
 
 type NumpadKey = (typeof NUMPAD_ROWS)[number][number];
 
-const MERCHANT_CATEGORY_RULES: ReadonlyArray<{ category: string; pattern: RegExp }> = [
+const MERCHANT_CATEGORY_RULES: readonly { category: string; pattern: RegExp }[] = [
   {
     category: 'Food',
     pattern: /\b(zomato|swiggy|chai|cafe|coffee|restaurant|biryani|pizza|burger|kfc|mcdonald|domino|bakery|dhaba|chaayos|starbucks|tea|lunch|dinner|breakfast|snacks)\b/i,
@@ -141,6 +141,23 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     );
   };
 
+  // Render adjustment: reset the form on the rising edge of `visible`.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setMode('expense');
+      setAmount('');
+      setMerchant('');
+      setCategory('Food');
+      setNote('');
+      setCategoryTouched(false);
+      setSaving(false);
+      setLoggedLabel(null);
+      setError(null);
+    }
+  }
+
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
@@ -153,15 +170,6 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    setMode('expense');
-    setAmount('');
-    setMerchant('');
-    setCategory('Food');
-    setNote('');
-    setCategoryTouched(false);
-    setSaving(false);
-    setLoggedLabel(null);
-    setError(null);
     return () => clearCloseTimer();
   }, [visible, reduced, translateY, sheetHeight]);
 

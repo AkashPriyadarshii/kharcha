@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AppState,
   KeyboardAvoidingView,
@@ -58,12 +58,30 @@ export function OnboardingModal({ visible, onClose }: Props) {
   const [smsCount, setSmsCount] = useState<number | null>(null);
   const [smsError, setSmsError] = useState<string | null>(null);
   const [listenerActive, setListenerActive] = useState(false);
+  const [listenerBound, setListenerBound] = useState(false);
+  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
+
+  // Render adjustment: reset the flow on the rising edge of `visible`.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
+    if (visible) {
+      setStep(1);
+      setScanning(false);
+      setSmsCount(null);
+      setSmsError(null);
+    }
+  }
 
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
       return;
     }
     if (reduced) {
@@ -72,17 +90,40 @@ export function OnboardingModal({ visible, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    setStep(1);
-    setScanning(false);
-    setSmsCount(null);
-    setSmsError(null);
-    setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+    const boundTimers: ReturnType<typeof setTimeout>[] = [];
+    const refreshBoundAndRetry = (enabled: boolean) => {
+      setListenerActive(enabled);
+      setListenerBound(KharchaEngine.isNotificationListenerBound());
+      if (enabled && !KharchaEngine.isNotificationListenerBound()) {
+        KharchaEngine.rebindNotificationListener();
+        // Binding completes asynchronously; re-read after the native retry window.
+        // Keep observing until bound: the native toggle fallback fires at
+        // ~1500ms and the bind can land after any finite retry reads.
+        boundTimers.forEach(clearTimeout);
+        boundTimers.length = 0;
+        const pollBound = () => {
+          const boundNow = KharchaEngine.isNotificationListenerBound();
+          setListenerBound(boundNow);
+          if (!boundNow) {
+            boundTimers.push(setTimeout(pollBound, 2500));
+          }
+        };
+        boundTimers.push(setTimeout(pollBound, 600));
+      }
+    };
+    const enabledOnOpen = KharchaEngine.isNotificationListenerEnabled();
+    refreshBoundAndRetry(enabledOnOpen);
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
-        setListenerActive(KharchaEngine.isNotificationListenerEnabled());
+        const enabledNow = KharchaEngine.isNotificationListenerEnabled();
+        setListenerActive(enabledNow);
+        refreshBoundAndRetry(enabledNow);
       }
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      boundTimers.forEach(clearTimeout);
+    };
   }, [visible, reduced, translateY, sheetHeight]);
 
   const handleDismiss = useCallback(() => {
@@ -138,8 +179,38 @@ export function OnboardingModal({ visible, onClose }: Props) {
     }
   };
 
+  // The delayed settings fallback must not outlive this onboarding session.
+  useEffect(() => {
+    return () => {
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+        fallbackTimerRef.current = null;
+      }
+    };
+  }, []);
+
   const handleEnableNotifications = () => {
     triggerSelectionHaptic();
+    if (listenerActive && !listenerBound) {
+      KharchaEngine.rebindNotificationListener();
+      setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 600);
+      setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600);
+      // Recovery failing must not trap the user: after the final retry read,
+      // fall back to opening system settings so access can be toggled manually.
+      // Tracked + deduped: repeated taps replace, dismissal/unmount cancels.
+      if (fallbackTimerRef.current) {
+        clearTimeout(fallbackTimerRef.current);
+      }
+      fallbackTimerRef.current = setTimeout(() => {
+        fallbackTimerRef.current = null;
+        const boundNow = KharchaEngine.isNotificationListenerBound();
+        setListenerBound(boundNow);
+        if (!boundNow) {
+          KharchaEngine.openNotificationListenerSettings();
+        }
+      }, 2600);
+      return;
+    }
     KharchaEngine.openNotificationListenerSettings();
   };
 
@@ -152,10 +223,12 @@ export function OnboardingModal({ visible, onClose }: Props) {
     try {
       const count = await drainSms();
       if (count === 0 && Platform.OS === 'android') {
-        const granted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!granted) {
+        // Only inbox access gates this scan's result; realtime (RECEIVE_SMS)
+        // being off does not make a successful zero-row scan a failure.
+        const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+        if (!readGranted) {
           setSmsError(
-            "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
+            "SMS inbox access wasn't granted. You can still track expenses via notifications or manual entry.",
           );
           return;
         }
@@ -312,9 +385,9 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     Backfill Past 30 Days (SMS)
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Prominent Disclosure: Kharcha requests SMS read access (READ_SMS) solely to
-                    scan your last 30 days of bank &amp; UPI transaction alerts locally on your
-                    device.
+                    Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your
+                    last 30 days of bank &amp; UPI transaction alerts locally on your device,
+                    and RECEIVE_SMS so new alerts can be captured automatically as they arrive.
                   </Text>
                   <View
                     style={[
@@ -426,7 +499,12 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         { color: listenerActive ? theme.accent : theme.ink2 },
                       ]}
                     >
-                      Notification Listener: {listenerActive ? 'Active' : 'Not enabled yet'}
+                      Notification Listener:{' '}
+                      {!listenerActive
+                        ? 'Not enabled yet'
+                        : listenerBound
+                          ? 'Active'
+                          : 'Reconnecting…'}
                     </Text>
                   </View>
 
@@ -434,14 +512,20 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     onPress={handleEnableNotifications}
                     accessibilityRole="button"
                     accessibilityLabel={
-                      listenerActive
+                      listenerActive && listenerBound
                         ? 'Notification Access Active'
-                        : 'Enable Notification Access'
+                        : listenerActive
+                          ? 'Notification Access Reconnecting'
+                          : 'Enable Notification Access'
                     }
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                   >
                     <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                      {listenerActive ? 'Notification Access Active' : 'Enable Notification Access'}
+                      {listenerActive && listenerBound
+                        ? 'Notification Access Active'
+                        : listenerActive
+                          ? 'Reconnecting…'
+                          : 'Enable Notification Access'}
                     </Text>
                   </PressableScale>
 
@@ -455,6 +539,20 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
                       OEM tip (MIUI, Vivo, Oppo, Samsung): allow Autostart / Unrestricted battery so
                       live alerts aren&apos;t paused in the background.
+                    </Text>
+                  </View>
+
+                  <View
+                    style={[
+                      styles.disclosureBox,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    ]}
+                  >
+                    <ShieldCheck size={18} color={theme.ink3} />
+                    <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
+                      Toggle greyed out (Android 13+, sideloaded install)? Try enabling it once,
+                      then go to App info → ⋮ → Allow restricted settings, and come back here to
+                      turn it on.
                     </Text>
                   </View>
 

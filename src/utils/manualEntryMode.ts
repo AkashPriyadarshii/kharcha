@@ -5,7 +5,7 @@ export interface ManualEntryModeOption {
   label: string;
 }
 
-export const MANUAL_ENTRY_MODES: ReadonlyArray<ManualEntryModeOption> = [
+export const MANUAL_ENTRY_MODES: readonly ManualEntryModeOption[] = [
   { key: 'expense', label: 'Expense' },
   { key: 'income', label: 'Income' },
   { key: 'transfer', label: 'Transfer' },

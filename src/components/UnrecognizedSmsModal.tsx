@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Modal,
   ScrollView,
@@ -28,15 +28,14 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const [entries, setEntries] = useState<UnrecognizedCapture[]>([]);
 
-  const refresh = useCallback(() => {
-    setEntries(KharchaEngine.getRecentUnrecognized());
-  }, []);
-
-  useEffect(() => {
+  // Render adjustment: reload from the native buffer on the rising edge.
+  const [prevVisible, setPrevVisible] = useState(visible);
+  if (visible !== prevVisible) {
+    setPrevVisible(visible);
     if (visible) {
-      refresh();
+      setEntries(KharchaEngine.getRecentUnrecognized());
     }
-  }, [visible, refresh]);
+  }
 
   const handleShareRedacted = async (entry: UnrecognizedCapture) => {
     if (hapticsEnabled) Haptics.selectionAsync();

@@ -4,7 +4,7 @@ export interface BalanceDraft {
 }
 
 export interface PreparedBalances {
-  parsed: Array<{ name: string; netBalancePaise: number }>;
+  parsed: { name: string; netBalancePaise: number }[];
   sumPaise: number;
   hasNonZero: boolean;
 }

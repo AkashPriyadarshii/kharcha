@@ -49,6 +49,10 @@ export default function PulseScreen() {
   const [listenerOn, setListenerOn] = useState(
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerEnabled()
   );
+  const [listenerBound, setListenerBound] = useState(
+    () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
+  );
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -56,13 +60,36 @@ export default function PulseScreen() {
   useEffect(() => {
     lastHydrateRef.current = Date.now();
     hydrate();
+    const boundTimers: ReturnType<typeof setTimeout>[] = [];
+    const refreshBoundAndRetry = (enabled: boolean) => {
+      const boundNow =
+        !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound();
+      setListenerBound(boundNow);
+      if (KharchaEngine.isNativeAvailable() && enabled && !boundNow) {
+        KharchaEngine.rebindNotificationListener();
+        // Binding completes asynchronously and the native toggle fallback
+        // fires at ~1500ms: keep polling until bound (cleanup clears timers).
+        boundTimers.forEach(clearTimeout);
+        boundTimers.length = 0;
+        const pollBound = () => {
+          const boundNow2 =
+            !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound();
+          setListenerBound(boundNow2);
+          if (!boundNow2) {
+            boundTimers.push(setTimeout(pollBound, 2500));
+          }
+        };
+        boundTimers.push(setTimeout(pollBound, 600));
+      }
+    };
+    refreshBoundAndRetry(KharchaEngine.isNotificationListenerEnabled());
     const sub = AppState.addEventListener('change', (nextState) => {
       const prevState = appStateRef.current;
       appStateRef.current = nextState;
       if (nextState === 'active') {
-        setListenerOn(
-          !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerEnabled()
-        );
+        const enabledRefresh = KharchaEngine.isNotificationListenerEnabled();
+        setListenerOn(!KharchaEngine.isNativeAvailable() || enabledRefresh);
+        refreshBoundAndRetry(enabledRefresh);
         // Skip redundant full SQLite re-hydration on quick inactive->active transitions (e.g. biometric prompt)
         const activeNowMs = Date.now();
         setNowMs(activeNowMs);
@@ -72,7 +99,10 @@ export default function PulseScreen() {
         }
       }
     });
-    return () => sub.remove();
+    return () => {
+      sub.remove();
+      boundTimers.forEach(clearTimeout);
+    };
   }, [hydrate]);
 
   useEffect(() => {
@@ -87,7 +117,6 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
-  const [nowMs, setNowMs] = useState(() => Date.now());
   const { spend, spentToday, income, reviewCount, recent, wallets } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
@@ -166,6 +195,35 @@ export default function PulseScreen() {
                 style={[styles.setupPill, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
               >
                 <Text style={[styles.setupPillText, { color: theme.warn }]}>Enable capture</Text>
+              </PressableScale>
+            ) : !listenerBound ? (
+              <PressableScale
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  KharchaEngine.rebindNotificationListener();
+                  setTimeout(
+                    () =>
+                      setListenerBound(
+                        !KharchaEngine.isNativeAvailable() ||
+                          KharchaEngine.isNotificationListenerBound()
+                      ),
+                    600
+                  );
+                  setTimeout(
+                    () =>
+                      setListenerBound(
+                        !KharchaEngine.isNativeAvailable() ||
+                          KharchaEngine.isNotificationListenerBound()
+                      ),
+                    1600
+                  );
+                }}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Notification capture reconnecting, tap to retry"
+                style={[styles.setupPill, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+              >
+                <Text style={[styles.setupPillText, { color: theme.warn }]}>Reconnecting…</Text>
               </PressableScale>
             ) : null}
           </View>
@@ -372,6 +430,7 @@ export default function PulseScreen() {
       theme,
       themeMode,
       listenerOn,
+      listenerBound,
       stealth,
       heroAccessibilityLabel,
       remaining,
@@ -382,6 +441,7 @@ export default function PulseScreen() {
       tomorrowDailySafePaise,
       daysLeft,
       pct,
+      pacePct,
       barColor,
       spend,
       income,
