@@ -69,6 +69,7 @@ function RootLayoutNav() {
             <Stack.Screen name="accounts" options={{ headerShown: false }} />
             <Stack.Screen name="calendar" options={{ headerShown: false }} />
             <Stack.Screen name="reviews" options={{ headerShown: false }} />
+            <Stack.Screen name="profile" options={{ headerShown: false }} />
           </Stack>
           <UndoToast />
           <BiometricGate />
