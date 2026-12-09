@@ -364,9 +364,10 @@ test('sanitizeChallenges: trims id/name, rounds timestamps, keeps active=false',
   );
 });
 
-test('sanitizeChallenges: defaults createdAtMs 0 and active true; grace bounds 0 and 30 kept', () => {
+test('sanitizeChallenges: defaults createdAtMs 0 and active true; grace 0 kept, 30 clamped to window days', () => {
   assert.deepEqual(sanitizeChallenges([makeChallenge('c1', { graceDaysAllowed: 0 })])[0].graceDaysAllowed, 0);
-  assert.deepEqual(sanitizeChallenges([makeChallenge('c1', { graceDaysAllowed: 30 })])[0].graceDaysAllowed, 30);
+  // Default window is start .. start+7d-1ms: floor(7d-1ms / DAY)+1 = 7 days.
+  assert.deepEqual(sanitizeChallenges([makeChallenge('c1', { graceDaysAllowed: 30 })])[0].graceDaysAllowed, 7);
   assert.equal(sanitizeChallenges([makeChallenge('c1', { createdAtMs: 'x' })])[0].createdAtMs, 0);
   assert.equal(sanitizeChallenges([makeChallenge('c1', { createdAtMs: Number.NaN })])[0].createdAtMs, 0);
   assert.equal(sanitizeChallenges([makeChallenge('c1', { active: 'yes' })])[0].active, true);
@@ -375,6 +376,28 @@ test('sanitizeChallenges: defaults createdAtMs 0 and active true; grace bounds 0
     sanitizeChallenges([makeChallenge('c1', { endMs: CHALLENGE_START })]).length,
     1,
   );
+});
+
+test('sanitizeChallenges: grace clamped to window length in days (totalDays)', () => {
+  // 3-day window (end-start = 2d): grace 5 clamps to 3, never > totalDays
+  // (the challenges classifier nulls grace > totalDays, so unclamped would
+  // be permanently unavailable).
+  const threeDay = makeChallenge('c3', { graceDaysAllowed: 5, endMs: CHALLENGE_START + 2 * DAY_MS });
+  assert.equal(sanitizeChallenges([threeDay])[0].graceDaysAllowed, 3);
+  // 90-day window: grace 5 is within the window and is kept verbatim.
+  const ninetyDay = makeChallenge('c90', {
+    graceDaysAllowed: 5,
+    endMs: CHALLENGE_START + 89 * DAY_MS,
+  });
+  assert.equal(sanitizeChallenges([ninetyDay])[0].graceDaysAllowed, 5);
+  // Same-instant window: totalDays = 1, any grace clamps to 1.
+  const instant = makeChallenge('c1d', { graceDaysAllowed: 5, endMs: CHALLENGE_START });
+  assert.equal(sanitizeChallenges([instant])[0].graceDaysAllowed, 1);
+  // Grace exactly at the window length is kept; grace 31 still drops the row
+  // (0..30 validation runs before clamping).
+  const exact = makeChallenge('cx', { graceDaysAllowed: 3, endMs: CHALLENGE_START + 2 * DAY_MS });
+  assert.equal(sanitizeChallenges([exact])[0].graceDaysAllowed, 3);
+  assert.deepEqual(sanitizeChallenges([makeChallenge('cbad', { graceDaysAllowed: 31 })]), []);
 });
 
 test('sanitizeChallenges: drops invalid rows and non-arrays; dup ids dropped', () => {

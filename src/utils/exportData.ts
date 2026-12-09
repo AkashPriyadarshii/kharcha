@@ -17,8 +17,14 @@
 //   expense '-', income '+', transfer signed by isIncome; zero is '0.00'
 //   with no sign. A negative amountPaise contributes its magnitude.
 // - CSV quoting mirrors statementTable's RFC-4180 rules: a cell is quoted
-//   only when it contains a comma, quote or newline; quotes double up. No
-//   spreadsheet-formula prefixing — an income amount keeps its leading '+'.
+//   only when it contains a comma, quote or newline; quotes double up.
+// - Spreadsheet formula-injection defence (CSV builder only, JSON is
+//   untouched): the TEXT cells merchant, category, bank_name and note whose
+//   trimmed value starts with =, +, -, @, tab or carriage return are
+//   prefixed with a single quote `'` before quoting, so a spreadsheet
+//   opens them as text, never as a formula. Amount cells are EXEMPT
+//   (per-column-type guard): a negative expense amount keeps its leading
+//   '-' and an income amount keeps its leading '+'.
 
 export type ExportRange = 'this-month' | 'last-3-months' | 'all';
 
@@ -141,21 +147,36 @@ function escapeCsvCell(value: string): string {
   return value;
 }
 
+/**
+ * Formula-injection guard for TEXT cells only: prefix `'` when the trimmed
+ * value starts with =, +, -, @, tab or carriage return. A leading tab/CR
+ * is itself a trigger (it is trimmed away by `.trim()`, so it is checked on
+ * the raw value first). Applied before CSV quoting; never applied to
+ * amount/id/date cells.
+ */
+function guardFormulaCell(value: string): string {
+  if (/^[\t\r]/.test(value) || /^[=+\-@]/.test(value.trim())) {
+    return `'${value}`;
+  }
+  return value;
+}
+
 function csvLine(row: ExportRow): string {
+  // Per-column-type guard: merchant/category/bank_name/note are guarded
+  // text; amount (and id/date/type/account_mask/deleted) are exempt, so
+  // '-1.05' / '+1.05' amounts are never prefixed.
   return [
-    row.id,
-    row.dateIso,
-    row.merchant,
-    row.category,
-    row.type,
-    row.amountRupees,
-    row.bankName,
-    row.accountMask,
-    row.note,
-    row.deleted,
-  ]
-    .map((cell) => escapeCsvCell(String(cell)))
-    .join(',');
+    escapeCsvCell(String(row.id)),
+    escapeCsvCell(row.dateIso),
+    escapeCsvCell(guardFormulaCell(row.merchant)),
+    escapeCsvCell(guardFormulaCell(row.category)),
+    escapeCsvCell(row.type),
+    escapeCsvCell(row.amountRupees),
+    escapeCsvCell(guardFormulaCell(row.bankName)),
+    escapeCsvCell(row.accountMask),
+    escapeCsvCell(guardFormulaCell(row.note)),
+    escapeCsvCell(row.deleted),
+  ].join(',');
 }
 
 /** CSV for `range` (filtered internally); empty range -> header-only string. */

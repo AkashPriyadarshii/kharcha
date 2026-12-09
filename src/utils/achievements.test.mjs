@@ -130,6 +130,31 @@ test('achievements: big-saver-month qualifies at 30% saved and unlocks at next m
   });
 });
 
+test('achievements: big-saver-month does not qualify for an income-only month (spend 0)', () => {
+  // A ₹0.01-income-only month is arithmetically 100% saved; with zero counted
+  // spend there is nothing saved against, so it must not unlock.
+  const onlyIncome = [
+    tx(local(2026, 1, 5), { isIncome: true, category: 'Salary', amountPaise: 1 }),
+  ];
+  assert.equal(find(detectAchievements(onlyIncome, local(2026, 2, 15)), 'big-saver-month'), undefined);
+
+  const bigIncomeNoSpend = [
+    tx(local(2026, 1, 5), { isIncome: true, category: 'Salary', amountPaise: 100000 }),
+  ];
+  assert.equal(find(detectAchievements(bigIncomeNoSpend, local(2026, 2, 15)), 'big-saver-month'), undefined);
+});
+
+test('achievements: big-saver-month still qualifies with income + small spend at >=20%', () => {
+  const rows = [
+    tx(local(2026, 1, 5), { isIncome: true, category: 'Salary', amountPaise: 100000 }),
+    tx(local(2026, 1, 10), { amountPaise: 100 }),
+  ];
+  assert.deepEqual(find(detectAchievements(rows, local(2026, 2, 15)), 'big-saver-month'), {
+    id: 'big-saver-month',
+    unlockedAtMs: dayStart(2026, 2, 1),
+  });
+});
+
 test('achievements: big-saver-month does not qualify at 10% saved', () => {
   const rows = [
     tx(local(2026, 1, 5), { isIncome: true, category: 'Salary', amountPaise: 100000 }),

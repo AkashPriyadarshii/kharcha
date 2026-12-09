@@ -2,11 +2,16 @@
 //
 // Tiers, processed in order (within a tier: draft order; within a tier an
 // existing tx is claimed by draft order, first-fit in existing input order):
-//   1. hash            — same local day + amount + direction + normalized
-//                        merchant (see statementHashKey).
-//   2. reference       — draft reference token appears in the existing tx's
+//   1. reference       — draft reference token appears in the existing tx's
 //                        note or merchant (case-insensitive), same amount +
-//                        direction, |day difference| <= 3 days.
+//                        direction, |day difference| <= 3 days. A bank
+//                        reference is a stronger identity than the hash: it
+//                        ties a draft to one specific booked tx even when a
+//                        plain same-day/same-amount draft would otherwise
+//                        claim that tx by hash first (a legit repeat purchase
+//                        must stay new while the ref-carrying row duplicates).
+//   2. hash            — same local day + amount + direction + normalized
+//                        merchant (see statementHashKey).
 //   3. amount + date   — same local day, amount and direction (merchant may
 //                        differ).
 // Invariants: each existing tx is claimed at most once across ALL tiers
@@ -61,7 +66,7 @@ function normalizeMerchant(merchant: string): string {
 }
 
 /**
- * Tier-1 hash key: `${dateMs}|${amountPaise}|${normalizedMerchant}`.
+ * Tier-2 hash key: `${dateMs}|${amountPaise}|${normalizedMerchant}`.
  * `dateMs` is used as given — callers pass a local day-start (the matcher
  * buckets both sides before building keys).
  */
@@ -124,23 +129,8 @@ export function matchStatementRows(
     result.set(draftIndex, verdict);
   };
 
-  // Tier 1 — hash. Queue per composite key, first-fit in input order.
-  const hashQueues = new Map<string, IndexedExisting[]>();
-  for (const entry of indexed) {
-    const queue = hashQueues.get(entry.hashKey);
-    if (queue) queue.push(entry);
-    else hashQueues.set(entry.hashKey, [entry]);
-  }
-  for (let i = 0; i < drafts.length; i += 1) {
-    const draft = drafts[i] as StatementMatchDraft;
-    if (!isUsableDraft(draft)) continue;
-    const key = `${statementHashKey(draftDayStart[i] as number, draft.amountPaise, draft.merchant)}|${directionKey(draft.isIncome)}`;
-    const queue = hashQueues.get(key);
-    if (!queue || queue.length === 0) continue;
-    claim(i, queue.shift() as IndexedExisting, 'duplicate-hash');
-  }
-
-  // Tier 2 — reference within ±3 local days, same amount + direction.
+  // Tier 1 — reference within ±3 local days, same amount + direction.
+  // Runs first: a reference/UTR token is stronger identity than the hash.
   for (let i = 0; i < drafts.length; i += 1) {
     if (result.has(i)) continue;
     const draft = drafts[i] as StatementMatchDraft;
@@ -159,6 +149,25 @@ export function matchStatementRows(
       claim(i, entry, 'duplicate-reference');
       break;
     }
+  }
+
+  // Tier 2 — hash. Queue per composite key, first-fit in input order.
+  // Entries already claimed by the reference tier are excluded (claim-once).
+  const hashQueues = new Map<string, IndexedExisting[]>();
+  for (const entry of indexed) {
+    if (claimedExisting.has(entry.index)) continue;
+    const queue = hashQueues.get(entry.hashKey);
+    if (queue) queue.push(entry);
+    else hashQueues.set(entry.hashKey, [entry]);
+  }
+  for (let i = 0; i < drafts.length; i += 1) {
+    if (result.has(i)) continue;
+    const draft = drafts[i] as StatementMatchDraft;
+    if (!isUsableDraft(draft)) continue;
+    const key = `${statementHashKey(draftDayStart[i] as number, draft.amountPaise, draft.merchant)}|${directionKey(draft.isIncome)}`;
+    const queue = hashQueues.get(key);
+    if (!queue || queue.length === 0) continue;
+    claim(i, queue.shift() as IndexedExisting, 'duplicate-hash');
   }
 
   // Tier 3 — amount + date (same local day), any merchant.

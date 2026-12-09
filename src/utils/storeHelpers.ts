@@ -427,10 +427,15 @@ export function sanitizeGoals(raw: unknown): Goal[] {
 /**
  * Boundary sanitizer for persisted settings and backup payloads: drops
  * invalid rows, caps at 20 challenges, name 1-60 chars, dailyLimitPaise
- * safe-int > 0, graceDaysAllowed int 0..30, finite start/end with
- * endMs >= startMs and a window of at most 366 days (endMs - startMs),
- * createdAtMs finite-or-0, unique ids, active defaults true. Challenge
- * truth itself is never stored here; it is derived daily from spend.
+ * safe-int > 0, graceDaysAllowed int 0..30 then clamped to the window
+ * length in days (totalDays = floor((endMs-startMs)/DAY_MS)+1, matching
+ * the challenges classifier's inclusive day counting),
+ * finite start/end with endMs >= startMs and a window of at most 366
+ * days (endMs - startMs), createdAtMs finite-or-0, unique ids, active
+ * defaults true. The clamp matters: the classifier nulls any challenge
+ * whose grace exceeds its window, so an unclamped grace (e.g. 5 on a
+ * 3-day window) would be permanently unavailable. Challenge truth
+ * itself is never stored here; it is derived daily from spend.
  */
 export function sanitizeChallenges(raw: unknown): Challenge[] {
   if (!Array.isArray(raw)) return [];
@@ -455,13 +460,16 @@ export function sanitizeChallenges(raw: unknown): Challenge[] {
     if (typeof c.endMs !== 'number' || !Number.isFinite(c.endMs)) continue;
     if (c.endMs < c.startMs || c.endMs - c.startMs > 366 * DAY_MS) continue;
     seenIds.add(id);
+    const startMs = Math.round(c.startMs);
+    const endMs = Math.round(c.endMs);
+    const totalDays = Math.floor((endMs - startMs) / DAY_MS) + 1;
     out.push({
       id,
       name,
       dailyLimitPaise: c.dailyLimitPaise,
-      graceDaysAllowed: c.graceDaysAllowed,
-      startMs: Math.round(c.startMs),
-      endMs: Math.round(c.endMs),
+      graceDaysAllowed: Math.min(c.graceDaysAllowed, totalDays),
+      startMs,
+      endMs,
       createdAtMs:
         typeof c.createdAtMs === 'number' && Number.isFinite(c.createdAtMs) ? Math.round(c.createdAtMs) : 0,
       active: typeof c.active === 'boolean' ? c.active : true,

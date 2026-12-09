@@ -147,6 +147,54 @@ test('buildExportCsv: RFC4180 quoting for comma, quote and newline', () => {
   assert.ok(csv.includes(',Plain,'));
 });
 
+test('buildExportCsv: formula guard prefixes dangerous text cells (merchant/category/bank_name/note)', () => {
+  const evil = tx({
+    merchant: '=2+5',
+    category: '+Food',
+    bankName: '@Bank',
+    note: '-note',
+    amountPaise: 105,
+    isIncome: false,
+  });
+  const { csv } = buildExportCsv([evil], 'all', NOW);
+  const cells = csv.split('\n')[1].split(',');
+  assert.equal(cells[2], "'=2+5"); // merchant
+  assert.equal(cells[3], "'+Food"); // category
+  assert.equal(cells[6], "'@Bank"); // bank_name
+  assert.equal(cells[8], "'-note"); // note
+  // Amount cells are EXEMPT: a negative expense amount keeps its leading '-'
+  // with no apostrophe prefix (numeric formatting, not a formula).
+  assert.equal(cells[5], '-1.05');
+});
+
+test('buildExportCsv: formula guard covers leading-space and tab starts', () => {
+  const spaced = tx({ merchant: '  =2+5' });
+  const tabbed = tx({ merchant: '\t=2+5' });
+  const { csv } = buildExportCsv([spaced, tabbed], 'all', NOW);
+  const lines = csv.split('\n');
+  assert.equal(lines[1].split(',')[2], "'  =2+5");
+  assert.equal(lines[2].split(',')[2], "'\t=2+5");
+});
+
+test('buildExportCsv: formula guard applies before RFC4180 quoting', () => {
+  const { csv } = buildExportCsv([tx({ merchant: '=a,b' })], 'all', NOW);
+  assert.ok(csv.includes("\"'=a,b\""));
+});
+
+test('buildExportCsv: income amount keeps leading + (amounts exempt from guard)', () => {
+  const { csv } = buildExportCsv([tx({ isIncome: true, amountPaise: 105, merchant: 'Salary' })], 'all', NOW);
+  const cells = csv.split('\n')[1].split(',');
+  assert.equal(cells[5], '+1.05');
+  assert.equal(cells[2], 'Salary');
+});
+
+test('buildExportJson: formula-like text is NOT prefixed (guard is CSV-only)', () => {
+  const { json } = buildExportJson([tx({ merchant: '=2+5', note: '@x' })], 'all', NOW);
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.transactions[0].merchant, '=2+5');
+  assert.equal(parsed.transactions[0].note, '@x');
+});
+
 test('buildExportCsv: deleted rows never exported', () => {
   const { csv, rowCount } = buildExportCsv(
     [tx({ merchant: 'Kept' }), tx({ merchant: 'Gone', isDeleted: true })],

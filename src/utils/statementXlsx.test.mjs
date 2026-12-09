@@ -46,7 +46,47 @@ test('xlsx round-trips through parseStatementCsv identical to its CSV twin', () 
   assert.deepEqual(parsed.rows.map((r) => r.signedPaise), [-123450, 25000000, -25050]);
 });
 
-test('multi-sheet workbook converts the first sheet only', () => {
+const STATEMENT_AOA = [
+  ['Date', 'Description', 'Debit', 'Credit', 'Balance'],
+  ['01/02/2026', 'Tea shop', '10.00', '', '90.00'],
+];
+const COVER_AOA = [
+  ['Welcome'],
+  ['This workbook contains a statement on the next sheet'],
+  ['Exported on 01/02/2026'],
+];
+
+test('cover sheet first: first MAPPABLE sheet is chosen, cover skipped', () => {
+  const buf = buildXlsx([
+    ['Cover', COVER_AOA],
+    ['Statement', STATEMENT_AOA],
+  ]);
+  const result = xlsxArrayBufferToCsvText(buf);
+  assert.equal(result.error, undefined);
+  assert.equal(result.sheetName, 'Statement');
+  const parsed = parseStatementCsv(result.csvText);
+  assert.notEqual(parsed.header, null);
+  assert.deepEqual(parsed.rows.map((r) => r.description), ['Tea shop']);
+});
+
+test('blank first sheet: skipped, statement sheet chosen', () => {
+  const buf = buildXlsx([
+    ['Empty', []],
+    ['Statement', STATEMENT_AOA],
+  ]);
+  const result = xlsxArrayBufferToCsvText(buf);
+  assert.equal(result.error, undefined);
+  assert.equal(result.sheetName, 'Statement');
+  const parsed = parseStatementCsv(result.csvText);
+  assert.deepEqual(parsed.rows.map((r) => r.description), ['Tea shop']);
+});
+
+test('cover-only workbook -> no-sheet error (no mappable sheet)', () => {
+  const buf = buildXlsx([['Cover', COVER_AOA]]);
+  assert.deepEqual(xlsxArrayBufferToCsvText(buf), { error: 'no-sheet' });
+});
+
+test('multi-sheet workbook converts the first mappable sheet only', () => {
   const buf = buildXlsx([
     ['First', [['Date', 'Description', 'Debit'], ['01/02/2026', 'From first', '10.00']]],
     ['Second', [['Date', 'Description', 'Debit'], ['02/02/2026', 'From second', '99.00']]],

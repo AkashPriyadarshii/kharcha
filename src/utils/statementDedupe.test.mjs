@@ -44,7 +44,7 @@ test('statementHashKey: merchant normalization trims, lowercases, collapses spac
   assert.equal(statementHashKey(DAY0, 100, '  Blue   CAFE\tHouse '), `${DAY0}|100|blue cafe house`);
 });
 
-// ---------- Tier 1: hash ----------
+// ---------- Tier 2: hash ----------
 
 test('hash tier: same day-bucket, amount, direction and normalized merchant matches', () => {
   const m = matchStatementRows([draft({ merchant: '  CAFE ' })], [existing({ merchant: 'cafe' })]);
@@ -67,14 +67,41 @@ test('hash tier beats amount-date tier label when both could claim', () => {
 
 test('tier order beats draft order: later hash draft claims tx before earlier amount-date draft', () => {
   // Draft 0 only matches E1 via tier 3 (merchant differs); draft 1 matches
-  // E1 via tier 1. Tier 1 runs first, so draft 1 claims E1 and draft 0 is new.
+  // E1 via tier 2 (hash). Hash runs before amount+date, so draft 1 claims E1.
   const drafts = [draft({ merchant: 'Other Shop' }), draft()];
   const m = matchStatementRows(drafts, [existing()]);
   assert.equal(m.get(1), 'duplicate-hash');
   assert.equal(m.has(0), false);
 });
 
-// ---------- Tier 2: reference ----------
+// ---------- Tier 1: reference (runs before hash) ----------
+
+test('challenger fixture: reference draft claims the tx before the plain same-day hash draft', () => {
+  // Existing Jan10 Café ₹50 note=UTR123; plain draft is a legit repeat and
+  // must land NEW, the Jan12 ref draft is the duplicate (reference tier first).
+  const jan10 = new Date(2026, 0, 10).getTime();
+  const txs = [
+    existing({
+      merchant: 'Café',
+      amountPaise: 5000,
+      note: 'UTR123',
+      timestampMs: at(jan10, 9, 0),
+    }),
+  ];
+  const drafts = [
+    draft({ dateMs: jan10, merchant: 'Café', amountPaise: 5000, reference: null }),
+    draft({ dateMs: jan10 + 2 * DAY_MS, merchant: 'CaféUPI', amountPaise: 5000, reference: 'UTR123' }),
+  ];
+  const m = matchStatementRows(drafts, txs);
+  assert.equal(m.get(1), 'duplicate-reference');
+  assert.equal(m.has(0), false);
+});
+
+test('reference tier beats hash label when one draft matches both', () => {
+  const d = draft({ reference: 'UTR12345678' });
+  const tx = existing({ note: 'UTR12345678' }); // same day/amount/merchant: hash also matches
+  assert.equal(matchStatementRows([d], [tx]).get(0), 'duplicate-reference');
+});
 
 test('reference tier: reference in note within 3 days matches even when merchant differs', () => {
   const d = draft({ merchant: 'Different Name', reference: 'UTR12345678', dateMs: DAY0 + 3 * DAY_MS });

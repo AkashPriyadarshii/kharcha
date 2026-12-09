@@ -26,6 +26,11 @@ import { computeSavingsRate } from './savingsRate.ts';
  *   monthly aggregates, i.e. its rounded rate >= 20% ('good' band) —
  *   same semantics as savingsRate.ts, including its documented
  *   limitation that refunds arrive as income and inflate the rate.
+ *   A qualifying month must ALSO have counted spend > 0 and
+ *   incomePaise > 0: an income-only month (e.g. a lone ₹0.01 credit) is
+ *   arithmetically 100% saved, so without the spend requirement it
+ *   would unlock big-saver on noise alone. The refund-as-income
+ *   limitation above remains.
  */
 export interface AchievementTxLike {
   amountPaise: number;
@@ -152,7 +157,7 @@ export function detectAchievements(
   }
   for (const absMonth of [...buckets.keys()].sort((a, b) => a - b)) {
     const bucket = buckets.get(absMonth);
-    if (!bucket || bucket.incomePaise <= 0) continue;
+    if (!bucket || bucket.incomePaise <= 0 || bucket.spendPaise <= 0) continue;
     const daysInMonth = new Date(bucket.year, bucket.month + 1, 0).getDate();
     const rate = computeSavingsRate(bucket.incomePaise, bucket.spendPaise, daysInMonth);
     if (rate.ratePct !== null && rate.ratePct >= 20) {
