@@ -122,25 +122,34 @@ test('unsorted input handled identically', () => {
   assert.equal(findBalanceDiscrepancies(shuffled).length, 1);
 });
 
-test('tie timestamps deterministic: anchor must be strictly before reporter ts; later-input anchor wins among earlier ties', () => {
-  // two anchors at t=1000: later input (8000) wins for reporter at t=3000
+test('tie timestamps deterministic: earlier-input same-ms snapshot anchors later reporter; later-input anchor wins among earlier ties', () => {
+  // two anchors at t=1000: later input (8000) wins as anchor for the t=3000
+  // reporter (r1 not flagged), but that 8000 snapshot itself now flags
+  // against the earlier-input 90000 same-ms anchor (index-order walk).
   const out = findBalanceDiscrepancies([
     tx({ timestampMs: 1000, balancePaise: 90000, amountPaise: 0 }),
     tx({ timestampMs: 1000, balancePaise: 8000, amountPaise: 0 }),
     tx({ id: 'r1', timestampMs: 3000, amountPaise: 100, isIncome: false, balancePaise: 8000 }),
   ]);
-  assert.deepEqual(out, []);
-  // snapshot at same ts as reporter does not anchor it (it flags itself
-  // against the t=1000 anchor; the t=2000 reporter does not)
+  assert.equal(out.length, 1);
+  assert.equal(out[0].expectedPaise, 90000);
+  assert.equal(out[0].reportedPaise, 8000);
+  assert.equal(out[0].deltaPaise, -82000);
+  assert.equal(out[0].atMs, 1000);
+  assert.equal(out.find((d) => d.txId === 'r1'), undefined);
+  // Index-order walk: s1 (earlier input at t=2000) anchors r1 (later input,
+  // same ts). s1 flags against the t=1000 anchor with no effects between
+  // indices; r1 flags against s1 (expected 12345, reported 10000).
   const out2 = findBalanceDiscrepancies([
     tx({ timestampMs: 1000, balancePaise: 10000, amountPaise: 0 }),
     tx({ id: 's1', timestampMs: 2000, balancePaise: 12345, amountPaise: 0 }),
     tx({ id: 'r1', timestampMs: 2000, amountPaise: 100, isIncome: false, balancePaise: 10000 }),
   ]);
-  assert.deepEqual(out2.map((d) => d.txId), ['s1']);
-  // s1 window (1000, 2000] excl. s1 includes r1's 100 expense at t=2000
-  assert.equal(out2[0].expectedPaise, 9900);
-  // effect at reporter's ts (entered before reporter) is inside (anchor, reporter] window
+  assert.deepEqual(out2.map((d) => d.txId), ['r1', 's1']);
+  assert.equal(out2.find((d) => d.txId === 's1')?.expectedPaise, 10000);
+  assert.equal(out2.find((d) => d.txId === 'r1')?.expectedPaise, 12345);
+  assert.equal(out2.find((d) => d.txId === 'r1')?.deltaPaise, -2345);
+  // effect at reporter's ts (entered before reporter) sits between anchor and reporter indices
   const out3 = findBalanceDiscrepancies([
     tx({ timestampMs: 1000, balancePaise: 10000, amountPaise: 0 }),
     tx({ id: 'e1', timestampMs: 2000, amountPaise: 1000, isIncome: false }),
@@ -180,4 +189,20 @@ test('reporter own effect excluded from expected', () => {
 
 test('empty input yields []', () => {
   assert.deepEqual(findBalanceDiscrepancies([]), []);
+});
+
+test('same-ms snapshots: earlier-input snapshot anchors later reporter (₹500→₹300 flags)', () => {
+  const out = findBalanceDiscrepancies([
+    tx({ id: 's1', timestampMs: 2000, balancePaise: 50000, amountPaise: 0 }),
+    tx({ id: 's2', timestampMs: 2000, balancePaise: 30000, amountPaise: 0 }),
+  ]);
+  assert.equal(out.length, 1);
+  assert.deepEqual(out[0], {
+    txId: 's2',
+    key: 'Bank A|1234',
+    expectedPaise: 50000,
+    reportedPaise: 30000,
+    deltaPaise: -20000,
+    atMs: 2000,
+  });
 });

@@ -28,6 +28,19 @@ test('forecast: projected + usual from prior 3 complete months', () => {
   assert.equal(f.daysLeftInclToday, 16);
 });
 
+test('forecast: TRANSFER paymentMethod excluded even when category is Other (legacy rows)', () => {
+  const now = d(2026, 3, 15);
+  const txs = [
+    exp(d(2026, 3, 2), 15000),
+    { ...exp(d(2026, 3, 3), 7000), category: 'Other', paymentMethod: 'TRANSFER' },
+    { ...exp(d(2026, 3, 4), 8000), category: 'Other', paymentMethod: 'TRANSFER', isIncome: true },
+    exp(d(2026, 2, 5), 9000),
+    { ...exp(d(2026, 2, 6), 4000), category: 'Other', paymentMethod: 'TRANSFER' },
+  ];
+  const f = computeMonthForecast(txs, now);
+  assert.equal(f.spentPaise, 15000);
+});
+
 test('forecast: suppressed before day 7, usual null when a prior month is empty', () => {
   const now = d(2026, 3, 3);
   const txs = [exp(d(2026, 3, 1), 5000), exp(d(2026, 2, 2), 9000)];
@@ -51,4 +64,19 @@ test('forecast: under usual gives no overage lines', () => {
   assert.equal(f.usualPaise, 30000);
   assert.equal(f.overUsualPaise, null);
   assert.equal(f.dailyToStayAtUsualPaise, null);
+});
+
+test('forecast: empty current month (0 counted rows) gives null projected, not ₹0', () => {
+  const now = d(2026, 3, 15); // day >= 7, so the day gate alone would project 0
+  const f = computeMonthForecast([], now);
+  assert.equal(f.spentPaise, 0);
+  assert.equal(f.projectedPaise, null);
+  assert.equal(f.overUsualPaise, null);
+});
+
+test('forecast: single current-month tx still projects', () => {
+  const now = d(2026, 3, 15);
+  const f = computeMonthForecast([exp(d(2026, 3, 2), 15000)], now);
+  assert.equal(f.spentPaise, 15000);
+  assert.equal(f.projectedPaise, 30000); // 15000*30/15
 });

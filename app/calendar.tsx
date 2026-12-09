@@ -54,7 +54,8 @@ export default function SpendingCalendarScreen() {
     if (selectedDay === null) return [];
     return transactions
       .filter((tx) => {
-        if (tx.isDeleted) return false;
+        if (tx.isDeleted || tx.isIncome) return false;
+        if (tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') return false;
         const d = new Date(tx.timestampMs);
         return d.getFullYear() === cursor.year && d.getMonth() === cursor.month && d.getDate() === selectedDay;
       })

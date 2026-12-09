@@ -81,6 +81,7 @@ export function computePeriodReview(
 
   for (const t of txs) {
     if (t.isDeleted || t.category === 'Transfer') continue;
+    if (!Number.isFinite(t.amountPaise) || t.amountPaise <= 0) continue;
     const inCurrent = t.timestampMs >= startMs && t.timestampMs < endMs;
     const inPrevious = t.timestampMs >= prev.startMs && t.timestampMs < prev.endMs;
     if (!inCurrent && !inPrevious) continue;

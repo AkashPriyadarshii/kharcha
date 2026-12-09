@@ -110,7 +110,7 @@ export default function InsightsScreen() {
       if (t.isIncome && !t.isDeleted && t.timestampMs >= monthStartMs && t.timestampMs <= nowMs) {
         monthIncomePaise += t.amountPaise;
       }
-      if (t.balancePaise != null && t.bankName) {
+      if (!t.isDeleted && t.timestampMs <= nowMs && t.balancePaise != null && t.bankName) {
         const key = `${t.bankName}-${t.accountMask ?? ''}`;
         const prev = latestByAccount.get(key);
         if (!prev || t.timestampMs >= prev.ts) {

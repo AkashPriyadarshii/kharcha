@@ -1,7 +1,10 @@
 // Expected-vs-reported balance reconciliation (flag only, never auto-correct).
-// For each row that states a balance, expected = previous anchor on the same
-// account + signed effects in (anchor, reporter]; the reporter itself is
-// excluded from its own window. Flag when |reported - expected| > tolerance.
+// Rows are walked in (timestampMs, input-order) sequence. For each row that
+// states a balance, expected = previous anchor on the same account (the last
+// balance row strictly before the reporter's INDEX in that sequence, so an
+// earlier-input snapshot at the SAME timestamp can anchor a later reporter)
+// + signed effects of rows after the anchor index and before the reporter
+// index. Flag when |reported - expected| > tolerance.
 import {
   accountKeyOf,
   signedEffectPaise,
@@ -40,13 +43,13 @@ export function findBalanceDiscrepancies(
     const key = accountKeyOf(reporter);
     if (!key) return;
 
-    // Previous anchor: latest stated-balance row for this key with
-    // timestampMs strictly before the reporter (ties: later input wins).
+    // Previous anchor: latest stated-balance row for this key strictly
+    // before the reporter INDEX in (timestampMs, input-order) sequence.
+    // Same-timestamp rows earlier in input order therefore CAN anchor.
     let anchorPos = -1;
     for (let i = pos - 1; i >= 0; i--) {
       const cand = rows[i].tx;
       if (cand.isDeleted || cand.balancePaise == null) continue;
-      if (cand.timestampMs >= reporter.timestampMs) continue;
       if (accountKeyOf(cand) !== key) continue;
       anchorPos = i;
       break;
@@ -55,10 +58,8 @@ export function findBalanceDiscrepancies(
     const anchor = rows[anchorPos].tx;
 
     let expected = anchor.balancePaise as number;
-    for (let i = 0; i < rows.length; i++) {
-      if (i === pos) continue; // reporter's own effect never counts
+    for (let i = anchorPos + 1; i < pos; i++) {
       const cand = rows[i].tx;
-      if (cand.timestampMs <= (anchor.timestampMs) || cand.timestampMs > reporter.timestampMs) continue;
       if (accountKeyOf(cand) !== key) continue;
       expected += signedEffectPaise(cand);
     }

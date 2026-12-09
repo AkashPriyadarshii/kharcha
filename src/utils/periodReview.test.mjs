@@ -83,6 +83,25 @@ test('prev spent 0 with current spend: pct null', () => {
   assert.equal(r.spentDeltaPct, null);
 });
 
+test('zero, negative and non-finite amounts excluded from spent, income, count, entries', () => {
+  const txs = [
+    tx(2000, false, 'Food', at(2026, 11, 6)),
+    tx(3000, true, 'Salary', at(2026, 11, 7)),
+    tx(-5000, false, 'Food', at(2026, 11, 5)), // -₹50 must not subtract
+    tx(0, false, 'Food', at(2026, 11, 5)),
+    tx(Number.NaN, false, 'Food', at(2026, 11, 5)),
+    tx(-5000, true, 'Salary', at(2026, 11, 5)),
+    tx(0, true, 'Salary', at(2026, 11, 5)),
+    tx(-5000, false, 'Food', at(2026, 10, 5)), // prev period: must not inflate/deflate prev spent
+  ];
+  const r = computePeriodReview(txs, 'month', at(2026, 11, 15));
+  assert.equal(r.spentPaise, 2000);
+  assert.equal(r.incomePaise, 3000);
+  assert.equal(r.count, 2);
+  assert.equal(r.spentDeltaPct, null);
+  assert.deepEqual(r.entries, [{ category: 'Food', spentPaise: 2000, deltaPaise: 2000 }]);
+});
+
 test('Transfer and deleted rows excluded from spent, income, count, entries', () => {
   const txs = [
     tx(10000, false, 'Transfer', at(2026, 11, 5)),

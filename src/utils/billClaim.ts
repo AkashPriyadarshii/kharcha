@@ -6,6 +6,13 @@ import type { TrackedBill } from './billSchedule.ts';
  * it lands within +/-5 days of an occurrence inside the +/-5 day window
  * around now. Exact-amount matches always win over repriced matches, and a
  * single charge can settle at most one bill.
+ *
+ * Nearest-due semantics: when the +/-5d window around now contains more than
+ * one occurrence (weekly bills: Mon Nov 30 and Mon Dec 7), the candidate due
+ * for a charge is the occurrence CLOSEST to that charge's timestamp within
+ * the window — a Dec 1 charge claims Nov 30, a Dec 4 charge claims Dec 7 —
+ * never simply the latest occurrence in the window. Equidistant ties go to
+ * the earlier due.
  */
 export interface BillClaimTxLike {
   id?: string;
@@ -40,11 +47,33 @@ function normalizeMerchant(merchant: string): string {
   return merchant.trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
-/** Latest occurrence inside [nowMs - 5d, nowMs + 5d], or null. */
-function candidateDueMs(bill: TrackedBill, nowMs: number): number | null {
-  if (isBillEnded(bill)) return null;
-  const occurrences = occurrencesBetween(bill, nowMs - BAND_MS, nowMs + BAND_MS);
-  return occurrences.length > 0 ? occurrences[occurrences.length - 1] : null;
+/** Every occurrence inside [nowMs - 5d, nowMs + 5d], ascending. */
+function occurrencesInWindow(bill: TrackedBill, nowMs: number): number[] {
+  if (isBillEnded(bill)) return [];
+  return occurrencesBetween(bill, nowMs - BAND_MS, nowMs + BAND_MS);
+}
+
+/**
+ * Candidate due for a charge: the occurrence in the +/-5d window around now
+ * CLOSEST to `chargeMs` (ties: earlier due). Without a charge timestamp,
+ * falls back to the latest occurrence in the window (sort-key use only).
+ */
+function candidateDueMs(bill: TrackedBill, nowMs: number, chargeMs?: number): number | null {
+  const occurrences = occurrencesInWindow(bill, nowMs);
+  if (occurrences.length === 0) return null;
+  if (chargeMs === undefined || !Number.isFinite(chargeMs)) {
+    return occurrences[occurrences.length - 1];
+  }
+  let best = occurrences[0] as number;
+  let bestDistance = Math.abs(best - chargeMs);
+  for (const dueMs of occurrences) {
+    const distance = Math.abs(dueMs - chargeMs);
+    if (distance < bestDistance) {
+      best = dueMs;
+      bestDistance = distance;
+    }
+  }
+  return best;
 }
 
 function isEligibleCharge(tx: BillClaimTxLike): boolean {
@@ -57,13 +86,21 @@ function isEligibleCharge(tx: BillClaimTxLike): boolean {
   );
 }
 
-function nearestFirst(dueMs: number): (a: IndexedTx, b: IndexedTx) => number {
-  return (a, b) => {
-    const byDistance = Math.abs(a.tx.timestampMs - dueMs) - Math.abs(b.tx.timestampMs - dueMs);
-    if (byDistance !== 0) return byDistance;
-    if (a.tx.timestampMs !== b.tx.timestampMs) return a.tx.timestampMs - b.tx.timestampMs;
-    return a.index - b.index;
-  };
+interface ClaimPair {
+  dueMs: number;
+  entry: IndexedTx;
+}
+
+/** Nearest charge-to-due first; ties: earlier due, earlier charge, input order. */
+function comparePairs(a: ClaimPair, b: ClaimPair): number {
+  const byDistance =
+    Math.abs(a.entry.tx.timestampMs - a.dueMs) - Math.abs(b.entry.tx.timestampMs - b.dueMs);
+  if (byDistance !== 0) return byDistance;
+  if (a.dueMs !== b.dueMs) return a.dueMs - b.dueMs;
+  if (a.entry.tx.timestampMs !== b.entry.tx.timestampMs) {
+    return a.entry.tx.timestampMs - b.entry.tx.timestampMs;
+  }
+  return a.entry.index - b.entry.index;
 }
 
 /** Same amount when the drift is at most 5% of the larger amount. */
@@ -80,42 +117,54 @@ function isPriceChangeBand(expectedPaise: number, actualPaise: number): boolean 
   return actualPaise * 2 >= expectedPaise && expectedPaise * 2 >= actualPaise;
 }
 
-function eligibleCandidates(
+/**
+ * (due, charge) pairs matching `matches`, nearest charge-to-due first. Each
+ * charge's due is candidateDueMs(bill, nowMs, charge.timestampMs) — the
+ * occurrence closest to that charge — and pairs beyond +/-5d are dropped.
+ */
+function claimPairs(
   bill: TrackedBill,
-  dueMs: number,
   txs: IndexedTx[],
   claimed: ReadonlySet<number>,
-): IndexedTx[] {
+  nowMs: number,
+  matches: (tx: BillClaimTxLike) => boolean,
+): ClaimPair[] {
   const wanted = normalizeMerchant(bill.merchant);
-  return txs.filter(
-    (entry) =>
-      !claimed.has(entry.index) &&
-      isEligibleCharge(entry.tx) &&
-      normalizeMerchant(entry.tx.merchant) === wanted &&
-      Math.abs(entry.tx.timestampMs - dueMs) <= BAND_MS,
+  const pairs: ClaimPair[] = [];
+  for (const entry of txs) {
+    if (claimed.has(entry.index)) continue;
+    if (!isEligibleCharge(entry.tx)) continue;
+    if (normalizeMerchant(entry.tx.merchant) !== wanted) continue;
+    if (!matches(entry.tx)) continue;
+    const dueMs = candidateDueMs(bill, nowMs, entry.tx.timestampMs);
+    if (dueMs === null) continue;
+    if (Math.abs(entry.tx.timestampMs - dueMs) > BAND_MS) continue;
+    pairs.push({ dueMs, entry });
+  }
+  pairs.sort(comparePairs);
+  return pairs;
+}
+
+function findExactPair(
+  bill: TrackedBill,
+  txs: IndexedTx[],
+  claimed: ReadonlySet<number>,
+  nowMs: number,
+): ClaimPair | null {
+  const pairs = claimPairs(bill, txs, claimed, nowMs, (tx) => tx.amountPaise === bill.amountPaise);
+  return pairs.length > 0 ? (pairs[0] as ClaimPair) : null;
+}
+
+function findPriceChangePair(
+  bill: TrackedBill,
+  txs: IndexedTx[],
+  claimed: ReadonlySet<number>,
+  nowMs: number,
+): ClaimPair | null {
+  const pairs = claimPairs(bill, txs, claimed, nowMs, (tx) =>
+    isPriceChangeBand(bill.amountPaise, tx.amountPaise),
   );
-}
-
-function findExact(
-  bill: TrackedBill,
-  dueMs: number,
-  candidates: IndexedTx[],
-): IndexedTx | null {
-  const exact = candidates
-    .filter((entry) => entry.tx.amountPaise === bill.amountPaise)
-    .sort(nearestFirst(dueMs));
-  return exact.length > 0 ? exact[0] : null;
-}
-
-function findPriceChange(
-  bill: TrackedBill,
-  dueMs: number,
-  candidates: IndexedTx[],
-): IndexedTx | null {
-  const band = candidates
-    .filter((entry) => isPriceChangeBand(bill.amountPaise, entry.tx.amountPaise))
-    .sort(nearestFirst(dueMs));
-  return band.length > 0 ? band[0] : null;
+  return pairs.length > 0 ? (pairs[0] as ClaimPair) : null;
 }
 
 export function findBillClaim(
@@ -123,23 +172,26 @@ export function findBillClaim(
   txs: BillClaimTxLike[],
   nowMs: number,
 ): BillClaim | null {
-  const dueMs = candidateDueMs(bill, nowMs);
-  if (dueMs === null) return null;
   const indexed = txs.map((tx, index) => ({ tx, index }));
-  const candidates = eligibleCandidates(bill, dueMs, indexed, new Set<number>());
+  const unclaimed = new Set<number>();
 
-  const exact = findExact(bill, dueMs, candidates);
+  const exact = findExactPair(bill, indexed, unclaimed, nowMs);
   if (exact !== null) {
-    return { kind: 'exact', txId: exact.tx.id ?? '', dueMs, amountPaise: exact.tx.amountPaise };
+    return {
+      kind: 'exact',
+      txId: exact.entry.tx.id ?? '',
+      dueMs: exact.dueMs,
+      amountPaise: exact.entry.tx.amountPaise,
+    };
   }
-  const repriced = findPriceChange(bill, dueMs, candidates);
+  const repriced = findPriceChangePair(bill, indexed, unclaimed, nowMs);
   if (repriced !== null) {
     return {
       kind: 'price-change',
-      txId: repriced.tx.id ?? '',
-      dueMs,
+      txId: repriced.entry.tx.id ?? '',
+      dueMs: repriced.dueMs,
       expectedPaise: bill.amountPaise,
-      actualPaise: repriced.tx.amountPaise,
+      actualPaise: repriced.entry.tx.amountPaise,
     };
   }
   return null;
@@ -154,40 +206,40 @@ export function claimChargesForBills(
   const claimed = new Set<number>();
   const result = new Map<string, BillChargeClaim>();
 
-  const pending: { bill: TrackedBill; dueMs: number }[] = [];
+  // Sort key: earliest occurrence in the window (claim order only). The due
+  // a charge actually claims is chosen per charge (nearest-due, see above).
+  const pending: { bill: TrackedBill; sortDueMs: number }[] = [];
   for (const bill of bills) {
-    const dueMs = candidateDueMs(bill, nowMs);
-    if (dueMs !== null) pending.push({ bill, dueMs });
+    const occurrences = occurrencesInWindow(bill, nowMs);
+    if (occurrences.length > 0) pending.push({ bill, sortDueMs: occurrences[0] as number });
   }
-  pending.sort((a, b) => a.dueMs - b.dueMs || a.bill.id.localeCompare(b.bill.id));
+  pending.sort((a, b) => a.sortDueMs - b.sortDueMs || a.bill.id.localeCompare(b.bill.id));
 
   // Pass 1: exact matches claim first, earliest due first.
-  for (const { bill, dueMs } of pending) {
-    const candidates = eligibleCandidates(bill, dueMs, indexed, claimed);
-    const exact = findExact(bill, dueMs, candidates);
+  for (const { bill } of pending) {
+    const exact = findExactPair(bill, indexed, claimed, nowMs);
     if (exact !== null) {
-      claimed.add(exact.index);
+      claimed.add(exact.entry.index);
       result.set(bill.id, {
         kind: 'exact',
-        txId: exact.tx.id ?? '',
-        dueMs,
-        amountPaise: exact.tx.amountPaise,
+        txId: exact.entry.tx.id ?? '',
+        dueMs: exact.dueMs,
+        amountPaise: exact.entry.tx.amountPaise,
       });
     }
   }
 
   // Pass 2: repriced matches claim whatever exact matches left behind.
-  for (const { bill, dueMs } of pending) {
+  for (const { bill } of pending) {
     if (result.has(bill.id)) continue;
-    const candidates = eligibleCandidates(bill, dueMs, indexed, claimed);
-    const repriced = findPriceChange(bill, dueMs, candidates);
+    const repriced = findPriceChangePair(bill, indexed, claimed, nowMs);
     if (repriced !== null) {
-      claimed.add(repriced.index);
+      claimed.add(repriced.entry.index);
       result.set(bill.id, {
         kind: 'price-change',
-        txId: repriced.tx.id ?? '',
-        dueMs,
-        amountPaise: repriced.tx.amountPaise,
+        txId: repriced.entry.tx.id ?? '',
+        dueMs: repriced.dueMs,
+        amountPaise: repriced.entry.tx.amountPaise,
         expectedPaise: bill.amountPaise,
       });
     }

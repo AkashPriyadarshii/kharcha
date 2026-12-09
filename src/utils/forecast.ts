@@ -4,7 +4,8 @@ import { roundHalfUpDiv } from './stats.ts';
  * Month-end spend forecast vs the user's own usual month.
  * Behaviour (clean-room scout reference):
  * - projected = spent × daysInMonth ÷ elapsedDays(incl today), suppressed
- *   before day 7 (too noisy to show).
+ *   before day 7 (too noisy to show) and when the current month has zero
+ *   counted rows (an empty dataset must not render a ₹0 projection).
  * - usual = mean of the previous 3 complete calendar months, only when all
  *   3 have data; otherwise null (never a fabricated ₹0 baseline).
  * - dailyToStayAtUsual = floor((usual − spent) ÷ daysLeft) shown only when
@@ -17,6 +18,7 @@ export interface ForecastTxLike {
   category: string;
   timestampMs: number;
   isDeleted?: boolean;
+  paymentMethod?: string | null;
 }
 
 export interface MonthForecast {
@@ -35,6 +37,7 @@ function isCounted(tx: ForecastTxLike, nowMs: number): boolean {
     !tx.isIncome &&
     !tx.isDeleted &&
     tx.category !== 'Transfer' &&
+    tx.paymentMethod !== 'TRANSFER' &&
     tx.timestampMs <= nowMs &&
     tx.amountPaise > 0
   );
@@ -63,9 +66,13 @@ export function computeMonthForecast(txs: ForecastTxLike[], nowMs: number): Mont
   const elapsedDays = now.getDate();
   const daysLeftInclToday = daysInMonth - elapsedDays + 1;
 
-  const spentPaise = monthSpendPaise(txs, year, month, nowMs) ?? 0;
+  const currentMonthSpendPaise = monthSpendPaise(txs, year, month, nowMs);
+  const spentPaise = currentMonthSpendPaise ?? 0;
+  // Zero counted rows this month -> null (never a fabricated ₹0 projection).
   const projectedPaise =
-    elapsedDays >= 7 ? roundHalfUpDiv(spentPaise * daysInMonth, elapsedDays) : null;
+    elapsedDays >= 7 && currentMonthSpendPaise !== null
+      ? roundHalfUpDiv(spentPaise * daysInMonth, elapsedDays)
+      : null;
 
   const prior: (number | null)[] = [];
   for (let back = 1; back <= 3; back += 1) {

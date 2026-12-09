@@ -155,3 +155,37 @@ test('claimChargesForBills reports price changes with expected and actual amount
     expectedPaise: 64900,
   });
 });
+
+const WEEKLY_DUE_1 = d(2026, 10, 30); // Mon Nov 30 noon local
+const WEEKLY_DUE_2 = d(2026, 11, 7); // Mon Dec 7 noon local
+const weeklyBill = () =>
+  bill({ cadence: 'Weekly', nextDueMs: WEEKLY_DUE_1, amountPaise: 10000 });
+
+test('weekly nearest-due: charge Dec 1 claims Nov 30 due, not latest in window', () => {
+  const now = d(2026, 11, 4); // window Nov 29..Dec 9 contains both weekly dues
+  const claim = findBillClaim(weeklyBill(), [tx({ amountPaise: 10000, timestampMs: d(2026, 11, 1) })], now);
+  assert.equal(claim?.dueMs, WEEKLY_DUE_1);
+  assert.equal(claim?.txId, 't1');
+});
+
+test('weekly nearest-due: charge Dec 4 claims Dec 7 due (closest occurrence)', () => {
+  const now = d(2026, 11, 4);
+  const claim = findBillClaim(weeklyBill(), [tx({ amountPaise: 10000, timestampMs: d(2026, 11, 4) })], now);
+  assert.equal(claim?.dueMs, WEEKLY_DUE_2);
+});
+
+test('weekly nearest-due: claimChargesForBills picks closest due for the charge', () => {
+  const now = d(2026, 11, 4);
+  const early = claimChargesForBills(
+    [weeklyBill()],
+    [tx({ id: 'c1', amountPaise: 10000, timestampMs: d(2026, 11, 1) })],
+    now,
+  );
+  assert.equal(early.get('b1')?.dueMs, WEEKLY_DUE_1);
+  const late = claimChargesForBills(
+    [weeklyBill()],
+    [tx({ id: 'c4', amountPaise: 10000, timestampMs: d(2026, 11, 4) })],
+    now,
+  );
+  assert.equal(late.get('b1')?.dueMs, WEEKLY_DUE_2);
+});
