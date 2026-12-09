@@ -44,7 +44,7 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 2) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 3) {
 
     private val writeLock = Any()
 
@@ -89,7 +89,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         )
         db.execSQL("CREATE INDEX idx_tx_ts ON transactions(timestamp_ms DESC)")
         db.execSQL("CREATE INDEX idx_tx_ref ON transactions(upi_ref COLLATE NOCASE)")
-        db.execSQL("CREATE INDEX idx_tx_hash ON transactions(content_hash)")
+        // Unique for real capture hashes; '0'/'' are manual-entry placeholders
+        // (many legitimate manual rows share them), so they are exempt.
+        db.execSQL("CREATE UNIQUE INDEX idx_tx_hash ON transactions(content_hash) WHERE content_hash <> '0' AND content_hash <> ''")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -97,38 +99,61 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             db.execSQL("DROP INDEX IF EXISTS idx_tx_ref")
             db.execSQL("CREATE INDEX IF NOT EXISTS idx_tx_ref ON transactions(upi_ref COLLATE NOCASE)")
         }
+        if (oldVersion < 3) {
+            // v2 -> v3: unique content_hash. SQLiteOpenHelper already runs
+            // onUpgrade in a transaction; only open one if not already in one.
+            val ownTransaction = !db.inTransaction()
+            if (ownTransaction) db.beginTransaction()
+            try {
+                db.execSQL(
+                    """
+                    DELETE FROM transactions
+                    WHERE content_hash <> '0' AND content_hash <> ''
+                      AND id NOT IN (
+                        SELECT MIN(id) FROM transactions
+                        WHERE content_hash <> '0' AND content_hash <> ''
+                        GROUP BY content_hash
+                      )
+                    """.trimIndent()
+                )
+                db.execSQL("DROP INDEX IF EXISTS idx_tx_hash")
+                db.execSQL("CREATE UNIQUE INDEX idx_tx_hash ON transactions(content_hash) WHERE content_hash <> '0' AND content_hash <> ''")
+                if (ownTransaction) db.setTransactionSuccessful()
+            } finally {
+                if (ownTransaction) db.endTransaction()
+            }
+        }
     }
 
     /**
-     * Returns live rows matching either `upiRef` (any time) OR within ±5 min of `txnMs`,
-     * ordered newest-first as required by kharcha-core's `checkCapture`.
+     * Returns rows (INCLUDING soft-deleted) matching `upiRef` (any time), exact
+     * `contentHash` (any time), OR within ±5 min of `txnMs`, newest-first.
+     * kharcha-core's `checkCapture` only dedupes live rows, so the caller
+     * applies its own deleted-row match gate on this result.
      */
-    fun queryLiveRowsForDedupe(upiRef: String?, txnMs: Long): List<Pair<Long, ExistingRow>> {
+    fun queryRowsForDedupe(upiRef: String?, txnMs: Long, contentHash: String?): List<Pair<Long, ExistingRow>> {
         val db = readableDatabase
         val windowStart = txnMs - 300_000L
         val windowEnd = txnMs + 300_000L
-        val sql = if (!upiRef.isNullOrBlank()) {
-            """
+        val clauses = mutableListOf("timestamp_ms BETWEEN ? AND ?")
+        val args = mutableListOf(windowStart.toString(), windowEnd.toString())
+        if (!upiRef.isNullOrBlank()) {
+            clauses.add("upi_ref = ? COLLATE NOCASE")
+            args.add(upiRef)
+        }
+        if (!contentHash.isNullOrBlank() && contentHash != "0") {
+            clauses.add("content_hash = ?")
+            args.add(contentHash)
+        }
+        val sql = """
             SELECT id, upi_ref, amount_paise, is_income, timestamp_ms, is_deleted, content_hash
             FROM transactions
-            WHERE is_deleted = 0 AND (upi_ref = ? COLLATE NOCASE OR (timestamp_ms BETWEEN ? AND ?))
+            WHERE ${clauses.joinToString(" OR ")}
             ORDER BY timestamp_ms DESC
             """.trimIndent()
-        } else {
-            """
-            SELECT id, upi_ref, amount_paise, is_income, timestamp_ms, is_deleted, content_hash
-            FROM transactions
-            WHERE is_deleted = 0 AND timestamp_ms BETWEEN ? AND ?
-            ORDER BY timestamp_ms DESC
-            """.trimIndent()
-        }
-        val args = if (!upiRef.isNullOrBlank()) {
-            arrayOf(upiRef, windowStart.toString(), windowEnd.toString())
-        } else {
-            arrayOf(windowStart.toString(), windowEnd.toString())
-        }
+        val argArray = args.toTypedArray()
         val out = mutableListOf<Pair<Long, ExistingRow>>()
-        db.rawQuery(sql, args).use { c ->
+        db.rawQuery(sql, argArray).use { c ->
             while (c.moveToNext()) {
                 val id = c.getLong(0)
                 val ref = if (c.isNull(1)) null else c.getString(1)

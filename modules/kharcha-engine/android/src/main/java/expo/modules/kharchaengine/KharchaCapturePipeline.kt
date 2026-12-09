@@ -1,6 +1,7 @@
 package expo.modules.kharchaengine
 
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.os.SystemClock
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.RuleCondition
@@ -162,8 +163,29 @@ object KharchaCapturePipeline {
             return null
         }
         val db = KharchaDb.getInstance(context.applicationContext)
-        val livePairs = db.queryLiveRowsForDedupe(hit.payment.upiRef, hit.timestampMs)
-        val existingRows = livePairs.map { it.second }
+        val dedupePairs = db.queryRowsForDedupe(
+            hit.payment.upiRef,
+            hit.timestampMs,
+            hit.contentHash.toString()
+        )
+        // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
+        // so enforce the deleted-row gate here: same ref or same content_hash
+        // on a soft-deleted row must not resurrect on SMS rescan.
+        val candidateRef = hit.payment.upiRef?.trim()?.takeIf { it.isNotEmpty() }
+        val deletedMatch = dedupePairs.any { (_, row) ->
+            row.isDeleted && (
+                (candidateRef != null &&
+                    row.upiRef?.trim()?.equals(candidateRef, ignoreCase = true) == true) ||
+                    row.contentHash == hit.contentHash
+                )
+        }
+        if (deletedMatch) {
+            if (isRealtime) {
+                recordCapturedSms(body)
+            }
+            return null
+        }
+        val existingRows = dedupePairs.map { it.second }
 
         val decision = checkCapture(
             candidateRef = hit.payment.upiRef,
@@ -178,7 +200,8 @@ object KharchaCapturePipeline {
             is CaptureDecision.Skip -> {
                 val ref = hit.payment.upiRef
                 if (decision.backfillRef && ref != null) {
-                    val targetId = livePairs.firstOrNull { (_, row) ->
+                    val targetId = dedupePairs.firstOrNull { (_, row) ->
+                        !row.isDeleted &&
                         row.amountPaise == hit.payment.amountPaise &&
                             row.isIncome == hit.payment.isIncome &&
                             row.upiRef == null
@@ -214,7 +237,15 @@ object KharchaCapturePipeline {
                     contentHash = hit.contentHash.toString(),
                     isDeleted = false
                 )
-                val id = db.insertTransaction(row)
+                val id = try {
+                    db.insertTransaction(row)
+                } catch (_: SQLiteConstraintException) {
+                    // Unique content_hash already present (live or deleted).
+                    if (isRealtime) {
+                        recordCapturedSms(body)
+                    }
+                    return null
+                }
                 if (isRealtime) {
                     recordCapturedSms(body)
                 }
