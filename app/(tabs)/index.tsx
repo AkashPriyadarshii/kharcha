@@ -18,6 +18,7 @@ import { TransactionRow } from '../../src/components/TransactionRow';
 import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { budgetBarColor } from '../../src/utils/colorLerp';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
@@ -125,7 +126,6 @@ export default function PulseScreen() {
     let spToday = 0;
     let inc = 0;
     let rev = 0;
-    const walletMap = new Map<string, { bank: string; mask: string; bal: number; ts: number }>();
     const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
       if (t.timestampMs >= monthStartMs) {
@@ -137,26 +137,22 @@ export default function PulseScreen() {
       }
       if (t.needsReview) rev += 1;
       if (rec.length < 6) rec.push(t);
-      if (t.balancePaise != null && t.bankName) {
-        const key = `${t.bankName}-${t.accountMask ?? ''}`;
-        const prevWallet = walletMap.get(key);
-        if (!prevWallet || t.timestampMs >= prevWallet.ts) {
-          walletMap.set(key, {
-            bank: t.bankName,
-            mask: t.accountMask ? `••${t.accountMask}` : 'Wallet',
-            bal: t.balancePaise,
-            ts: t.timestampMs,
-          });
-        }
-      }
     }
+    const wallets = [...derivedBalancesByAccount(transactions, nowMs).entries()].map(
+      ([key, bal]) => {
+        const sep = key.lastIndexOf('|');
+        const bank = sep >= 0 ? key.slice(0, sep) : key;
+        const maskRaw = sep >= 0 ? key.slice(sep + 1) : '';
+        return { bank, mask: maskRaw ? `••${maskRaw}` : 'Wallet', bal };
+      }
+    );
     return {
       spend: sp,
       spentToday: spToday,
       income: inc,
       reviewCount: rev,
       recent: rec,
-      wallets: [...walletMap.values()].map(({ bank, mask, bal }) => ({ bank, mask, bal })),
+      wallets,
     };
   }, [transactions, nowMs]);
 
@@ -255,7 +251,7 @@ export default function PulseScreen() {
             <PressableScale
               onPress={() => {
                 Haptics.selectionAsync();
-                setSheet({ kind: 'profile' });
+                router.push('/profile');
               }}
               accessibilityLabel="Profile and settings"
               accessibilityRole="button"
