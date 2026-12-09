@@ -13,7 +13,14 @@ import { TransactionRow } from '../../src/components/TransactionRow';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { buildTransactionsCsv } from '../../src/utils/csv';
-import { filterTransactions, type LedgerFilterId, reconcileSelectedIds } from '../../src/utils/ledgerFilter';
+import {
+  filterTransactions,
+  sortTransactions,
+  type LedgerFilterId,
+  type LedgerSortKey,
+  reconcileSelectedIds,
+} from '../../src/utils/ledgerFilter';
+import { formatPaise } from '../../src/utils/money';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -24,6 +31,16 @@ const FILTERS = [
   { id: 'lite', label: 'UPI Lite' },
   { id: 'review', label: 'Review' },
 ] as const;
+
+const SORT_ORDER: LedgerSortKey[] = ['newest', 'oldest', 'amountDesc', 'amountAsc', 'name'];
+
+const SORT_LABELS: Record<LedgerSortKey, string> = {
+  newest: 'Newest',
+  oldest: 'Oldest',
+  amountDesc: 'Amount ↓',
+  amountAsc: 'Amount ↑',
+  name: 'Name A–Z',
+};
 
 export default function LedgerScreen() {
   const insets = useSafeAreaInsets();
@@ -38,6 +55,7 @@ export default function LedgerScreen() {
   const deferredQuery = useDeferredValue(query);
   const [activeFilter, setActiveFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
@@ -118,6 +136,16 @@ export default function LedgerScreen() {
     () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
     [transactions, deferredQuery, activeFilter, activeCategory]
   );
+  const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
+  const filteredTotals = useMemo(() => {
+    let spent = 0;
+    let income = 0;
+    for (const t of filtered) {
+      if (t.isIncome) income += t.amountPaise;
+      else if (t.category !== 'Transfer') spent += t.amountPaise;
+    }
+    return { spent, income };
+  }, [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
   if (filtered !== prevFiltered) {
     setPrevFiltered(filtered);
@@ -148,7 +176,7 @@ export default function LedgerScreen() {
   const renderItem = useCallback(
     ({ item, index }: { item: KharchaTransaction; index: number }) => {
       const isSelected = selectedIds.has(item.id);
-      const isLast = index === filtered.length - 1;
+      const isLast = index === sortedFiltered.length - 1;
       return (
         <View
           style={[
@@ -175,7 +203,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, filtered.length]
+    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, sortedFiltered.length]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the list.
@@ -307,6 +335,21 @@ export default function LedgerScreen() {
           <View style={styles.metaRow}>
             <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Transactions</Text>
             <View style={styles.metaRight}>
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setSortKey((prev) => SORT_ORDER[(SORT_ORDER.indexOf(prev) + 1) % SORT_ORDER.length]);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Change sort order, currently ${SORT_LABELS[sortKey]}`}
+                style={[
+                  styles.sortBtn,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                <Text style={[styles.chipText, { color: theme.ink2 }]}>{SORT_LABELS[sortKey]}</Text>
+              </PressableScale>
               <Text style={[styles.countText, { color: theme.ink3 }]}>{filtered.length}</Text>
               <PressableScale
                 disabled={filtered.length === 0}
@@ -314,7 +357,7 @@ export default function LedgerScreen() {
                   if (hapticsEnabled) Haptics.selectionAsync();
                   try {
                     await Share.share({
-                      message: buildTransactionsCsv(filtered),
+                      message: buildTransactionsCsv(sortedFiltered),
                       title: 'kharcha-export.csv',
                     });
                   } catch {
@@ -338,10 +381,15 @@ export default function LedgerScreen() {
               </PressableScale>
             </View>
           </View>
+          {hasActiveFilters && filtered.length > 0 ? (
+            <Text style={[styles.totalsText, { color: theme.ink2 }]}>
+              Spent {stealth ? '••••' : formatPaise(filteredTotals.spent)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.income)}
+            </Text>
+          ) : null}
         </View>
 
         <FlashList
-          data={filtered}
+          data={sortedFiltered}
           extraData={selectedIds}
           keyExtractor={keyExtractor}
           keyboardShouldPersistTaps="handled"
@@ -523,6 +571,8 @@ const styles = StyleSheet.create({
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  sortBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },

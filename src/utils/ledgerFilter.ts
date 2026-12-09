@@ -1,5 +1,7 @@
 export type LedgerFilterId = 'all' | 'debit' | 'income' | 'transfer' | 'rupay' | 'lite' | 'review';
 
+export type LedgerSortKey = 'newest' | 'oldest' | 'amountDesc' | 'amountAsc' | 'name';
+
 export interface FilterableTransaction {
   id: number;
   merchant: string;
@@ -33,6 +35,39 @@ export function filterTransactions<T extends FilterableTransaction>(
     const hay = `${t.merchant} ${t.category} ${t.note ?? ''} ${t.upiRef ?? ''} ${amt}`.toLowerCase();
     return tokens.every((tok) => hay.includes(tok));
   });
+}
+
+export interface SortableTransaction {
+  merchant: string;
+  amountPaise: number;
+  timestampMs: number;
+}
+
+/** Returns a sorted copy of transactions; input is not mutated. Stable on ties. */
+export function sortTransactions<T extends SortableTransaction>(
+  transactions: readonly T[],
+  key: LedgerSortKey
+): T[] {
+  const copy = [...transactions];
+  switch (key) {
+    case 'oldest':
+      copy.sort((a, b) => a.timestampMs - b.timestampMs);
+      break;
+    case 'amountDesc':
+      copy.sort((a, b) => b.amountPaise - a.amountPaise);
+      break;
+    case 'amountAsc':
+      copy.sort((a, b) => a.amountPaise - b.amountPaise);
+      break;
+    case 'name':
+      copy.sort((a, b) => a.merchant.localeCompare(b.merchant));
+      break;
+    case 'newest':
+    default:
+      copy.sort((a, b) => b.timestampMs - a.timestampMs);
+      break;
+  }
+  return copy;
 }
 
 /** Prunes selected IDs that are no longer present in the visible transaction list. */
