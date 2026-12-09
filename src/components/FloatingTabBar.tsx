@@ -10,6 +10,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 import { ChartBar, GitFork, ListBullets, Pulse } from 'phosphor-react-native';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { SPRING } from '../theme/motion';
 import { AlloFont, Palette, Radius } from '../theme/tokens';
 import { useKharchaStore } from '../store/useKharchaStore';
@@ -115,6 +116,19 @@ export function FloatingTabBar({
         },
       ]}
     >
+      {/* Scroll-edge fade: content dissolves into the background above the
+          capsule instead of hard-clipping behind the floating chrome. */}
+      <View pointerEvents="none" style={styles.scrollEdgeFade}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id="kharchaTabFade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={theme.bg} stopOpacity={0} />
+              <Stop offset="1" stopColor={theme.bg} stopOpacity={1} />
+            </LinearGradient>
+          </Defs>
+          <Rect x="0" y="0" width="100%" height="100%" fill="url(#kharchaTabFade)" />
+        </Svg>
+      </View>
       <View
         accessibilityRole="tablist"
         onLayout={(e) => {
@@ -225,7 +239,7 @@ export function FloatingTabBar({
                   styles.label,
                   {
                     color: focused ? theme.ink : theme.ink3,
-                    fontFamily: focused ? AlloFont.bold : AlloFont.semiBold,
+                    fontFamily: AlloFont.semiBold,
                   },
                 ]}
               >
@@ -245,6 +259,13 @@ const styles = StyleSheet.create({
     left: 16,
     right: 16,
     alignItems: 'center',
+  },
+  scrollEdgeFade: {
+    position: 'absolute',
+    left: -16,
+    right: -16,
+    bottom: 58,
+    height: 30,
   },
   capsule: {
     width: '100%',
@@ -322,6 +343,8 @@ const styles = StyleSheet.create({
   },
   label: {
     fontSize: 10,
+    lineHeight: 13,
+    fontFamily: AlloFont.semiBold,
     letterSpacing: -0.1,
   },
 });

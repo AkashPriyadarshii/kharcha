@@ -14,6 +14,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  FadeIn,
   cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
@@ -282,7 +283,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                   </View>
                 </View>
               </GestureDetector>
-              <ScrollView
+              <ScrollView overScrollMode="never"
                 keyboardShouldPersistTaps="handled"
                 bounces={false}
                 showsVerticalScrollIndicator={false}
@@ -306,7 +307,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 />
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>What was this?</Text>
-                <ScrollView
+                <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.chips}
@@ -354,7 +355,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 </ScrollView>
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
-                <ScrollView
+                <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
                   contentContainerStyle={styles.chips}
@@ -395,7 +396,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>Note / #tag</Text>
                 {recentNotes.length > 0 ? (
-                  <ScrollView
+                  <ScrollView overScrollMode="never"
                     horizontal
                     showsHorizontalScrollIndicator={false}
                     contentContainerStyle={{ gap: 8, paddingBottom: 8 }}
@@ -454,7 +455,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 />
 
                 {tx.upiRef || tx.bankName ? (
-                  <Text style={[styles.meta, { color: theme.ink3 }]} numberOfLines={1}>
+                  <Text style={[styles.meta, { color: theme.ink3 }]} numberOfLines={1} ellipsizeMode="middle">
                     {[tx.bankName, tx.accountMask ? `••${tx.accountMask}` : null, tx.upiRef ? `Ref ${tx.upiRef}` : null]
                       .filter(Boolean)
                       .join(' · ')}
@@ -542,7 +543,11 @@ export function TransactionEditModal({ tx, onClose }: Props) {
               </View>
             </Animated.View>
             {confirmDelete ? (
-              <View style={styles.confirmWrap} accessibilityViewIsModal>
+              <Animated.View
+                entering={reduced ? undefined : FadeIn.duration(180)}
+                style={styles.confirmWrap}
+                accessibilityViewIsModal
+              >
                 <Pressable
                   style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
                   onPress={() => setConfirmDelete(false)}
@@ -591,7 +596,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                     </PressableScale>
                   </View>
                 </View>
-              </View>
+              </Animated.View>
             ) : null}
           </KeyboardAvoidingView>
         ) : null}
@@ -707,6 +712,7 @@ const styles = StyleSheet.create({
   saveText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
   confirmWrap: {
     ...StyleSheet.absoluteFill,
@@ -746,5 +752,6 @@ const styles = StyleSheet.create({
   confirmBtnText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
 });

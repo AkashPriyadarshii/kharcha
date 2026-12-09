@@ -127,12 +127,23 @@ export default function LedgerScreen() {
     setConfirmBatchDelete(false);
   }
 
+  const chipHintRef = useRef(false);
   const updateChipScrollHint = useCallback((scrollX = 0) => {
     const canScrollMore = chipsContentWidthRef.current - chipsLayoutWidthRef.current - scrollX > 12;
-    setShowChipScrollHint(canScrollMore);
+    if (chipHintRef.current !== canScrollMore) {
+      chipHintRef.current = canScrollMore;
+      setShowChipScrollHint(canScrollMore);
+    }
   }, []);
 
   const keyExtractor = useCallback((item: KharchaTransaction) => String(item.id), []);
+
+  const handleSplit = useCallback((t: KharchaTransaction) => {
+    router.push({
+      pathname: '/(tabs)/split',
+      params: { amount: String(t.amountPaise / 100), merchant: t.merchant },
+    });
+  }, []);
 
   const renderItem = useCallback(
     ({ item, index }: { item: KharchaTransaction; index: number }) => {
@@ -159,20 +170,16 @@ export default function LedgerScreen() {
             onPress={handleRowPress}
             onLongPress={handleRowLongPress}
             onDelete={softDeleteTx}
-            onSplit={(t) =>
-              router.push({
-                pathname: '/(tabs)/split',
-                params: { amount: String(t.amountPaise / 100), merchant: t.merchant },
-              })
-            }
+            onSplit={handleSplit}
           />
         </View>
       );
     },
-    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, selectedIds, filtered.length]
+    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, filtered.length]
   );
 
-  const listBottomPad = Math.max(insets.bottom, 10) + 96 + (selectedIds.size > 0 ? 72 : 0);
+  // Batch-bar space reserved always so selection start does not reflow the list.
+  const listBottomPad = Math.max(insets.bottom, 10) + 96 + 72;
   const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
   const isEmptyLedger = transactions.length === 0;
 
@@ -492,10 +499,10 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1,
   },
-  batchCount: { fontSize: 13, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  batchCount: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 17, fontVariant: ['tabular-nums'] },
   batchActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   batchBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radius.sm },
-  batchBtnText: { fontSize: 12, fontFamily: AlloFont.bold },
+  batchBtnText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   chipsWrap: { position: 'relative', justifyContent: 'center' },
   chipsScroll: { marginHorizontal: -Space[5] },
   chipsScrollHint: {
@@ -509,7 +516,7 @@ const styles = StyleSheet.create({
     opacity: 0.9,
   },
   chips: { gap: 8, paddingHorizontal: Space[5], paddingBottom: 12 },
-  chip: { minHeight: 38, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  chip: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
   categoryChip: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   chipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   metaRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 },
@@ -527,5 +534,5 @@ const styles = StyleSheet.create({
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 },
   modalCancelBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
   modalDeleteBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: Radius.pill, justifyContent: 'center', alignItems: 'center' },
-  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
+  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
 });

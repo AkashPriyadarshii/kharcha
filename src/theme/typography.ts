@@ -107,13 +107,20 @@ export function alloType(
   weight?: FontWeightToken,
   opts?: AlloTypeOptions
 ): AlloTextStyle {
-  return withTypeOptions(
+  const style: AlloTextStyle = withTypeOptions(
     {
       fontFamily: fontForWeight(weight),
       fontSize,
     },
     opts
   );
+  // Allo line-box metrics can measure ~0 height on Android 17 at small sizes,
+  // clipping text inside height-constrained containers (pills/buttons). Give
+  // every allo style a sane default line box unless the caller pinned one.
+  if (style.lineHeight === undefined) {
+    style.lineHeight = Math.ceil(fontSize * 1.35);
+  }
+  return style;
 }
 
 /** Platform system sans-serif style for crisp 11-14sp metadata, inputs, and dense badges. */

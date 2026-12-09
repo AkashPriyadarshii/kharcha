@@ -60,6 +60,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
   const [listenerActive, setListenerActive] = useState(false);
   const [listenerBound, setListenerBound] = useState(false);
   const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
 
@@ -74,6 +75,12 @@ export function OnboardingModal({ visible, onClose }: Props) {
       setSmsError(null);
     }
   }
+
+  useEffect(() => {
+    if (visible) {
+      scrollRef.current?.scrollTo({ y: 0, animated: false });
+    }
+  }, [step, visible]);
 
   useEffect(() => {
     if (!visible) {
@@ -318,7 +325,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
               </View>
             </GestureDetector>
 
-            <ScrollView
+            <ScrollView ref={scrollRef} overScrollMode="never"
               keyboardShouldPersistTaps="handled"
               bounces={false}
               showsVerticalScrollIndicator={false}
@@ -753,6 +760,7 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontSize: 15,
     fontFamily: AlloFont.bold,
+    lineHeight: 19,
   },
   footerRow: {
     flexDirection: 'row',
@@ -811,5 +819,6 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 15,
     fontFamily: AlloFont.bold,
+    lineHeight: 19,
   },
 });

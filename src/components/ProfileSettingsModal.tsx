@@ -170,6 +170,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [showUnrecognizedSms, setShowUnrecognizedSms] = useState(false);
   const translateY = useSharedValue(0);
+  const closingSv = useSharedValue(false);
   const sheetHeight = useSharedValue(400);
 
   // Render adjustment: reset all transient sheet state on the rising edge.
@@ -205,7 +206,13 @@ const [listenerBound, setListenerBound] = useState(false);
       cancelAnimation(translateY);
       return;
     }
-    translateY.set(0);
+    closingSv.set(false);
+    if (reduced) {
+      translateY.set(0);
+    } else {
+      translateY.set(sheetHeight.get());
+      translateY.set(withSpring(0, SPRING.snap));
+    }
     const boundTimers: ReturnType<typeof setTimeout>[] = [];
     const refreshBoundAndRetry = (enabled: boolean) => {
       setListenerActive(enabled);
@@ -241,10 +248,11 @@ const [listenerBound, setListenerBound] = useState(false);
       sub.remove();
       boundTimers.forEach(clearTimeout);
     };
-  }, [visible, translateY]);
+  }, [visible, reduced, translateY, sheetHeight, closingSv]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
+      closingSv.set(false);
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
@@ -275,6 +283,7 @@ const [listenerBound, setListenerBound] = useState(false);
           translateY.set(sheetHeight.get());
           scheduleOnRN(onClose);
         } else {
+          closingSv.set(true);
           translateY.set(
             withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
               if (done) scheduleOnRN(onClose);
@@ -454,7 +463,7 @@ const [listenerBound, setListenerBound] = useState(false);
   // Hardware Back / backdrop / X must dismiss only the top inner dialog,
   // and never close the sheet while a destructive commit is in flight.
   const handleCloseSheet = () => {
-    if (restoring || wiping || csvBusy) return;
+    if (restoring || wiping || csvBusy || biometricBusy || closingSv.get()) return;
     if (confirmRestore) {
       handleCancelRestore();
       return;
@@ -475,7 +484,16 @@ const [listenerBound, setListenerBound] = useState(false);
       setConfirmSmsDisclosure(false);
       return;
     }
-    onClose();
+    if (reduced) {
+      onClose();
+      return;
+    }
+    closingSv.set(true);
+    translateY.set(
+      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+        if (done) scheduleOnRN(onClose);
+      })
+    );
   };
 
   const handleToggleBiometric = async (next: boolean) => {
@@ -516,7 +534,7 @@ const [listenerBound, setListenerBound] = useState(false);
       visible={visible}
       transparent
       statusBarTranslucent={true}
-      animationType={reduced ? 'none' : 'slide'}
+      animationType="none"
       onRequestClose={handleCloseSheet}
     >
       <GestureHandlerRootView style={styles.flex}>
@@ -545,7 +563,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 backgroundColor: theme.surface2,
                 borderColor: theme.hairlineStrong,
                 borderTopColor: theme.specularTop,
-                paddingBottom: insets.bottom,
+                paddingBottom: Math.max(insets.bottom, 16) + 16,
               },
               sheetAnimStyle,
             ]}
@@ -556,7 +574,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={styles.header}>
                   <Text
                     accessibilityRole="header"
-                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
+                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
                   >
                     Settings
                   </Text>
@@ -573,7 +591,7 @@ const [listenerBound, setListenerBound] = useState(false);
               </View>
             </GestureDetector>
 
-            <ScrollView
+            <ScrollView overScrollMode="never"
               keyboardShouldPersistTaps="handled"
               showsVerticalScrollIndicator={true}
               contentContainerStyle={[
@@ -704,7 +722,16 @@ const [listenerBound, setListenerBound] = useState(false);
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
-                <View style={styles.row}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: themeMode === 'dark' }}
+                  accessibilityLabel="Toggle dark appearance"
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    toggleTheme();
+                  }}
+                  style={styles.row}
+                >
                   <View style={styles.rowLeft}>
                     {themeMode === 'dark' ? (
                       <Moon size={18} color={theme.ink2} weight="regular" />
@@ -723,16 +750,24 @@ const [listenerBound, setListenerBound] = useState(false);
                         if (hapticsEnabled) Haptics.selectionAsync();
                         toggleTheme();
                       }}
+                      pointerEvents="none"
+                      importantForAccessibility="no-hide-descendants"
                       accessibilityLabel="Dark appearance"
                       trackColor={{ false: theme.surface3, true: theme.accent }}
                       thumbColor={switchThumbColor}
                     />
                   </View>
-                </View>
+                </Pressable>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
-                <View style={styles.row}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: stealth }}
+                  accessibilityLabel="Toggle stealth mode"
+                  onPress={() => toggleStealth()}
+                  style={styles.row}
+                >
                   <View style={styles.rowLeft}>
                     {stealth ? (
                       <EyeSlash size={18} color={theme.ink2} weight="regular" />
@@ -747,15 +782,23 @@ const [listenerBound, setListenerBound] = useState(false);
                       if (hapticsEnabled) Haptics.selectionAsync();
                       toggleStealth();
                     }}
+                    pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Stealth Mode"
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
                   />
-                </View>
+                </Pressable>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
-                <View style={styles.row}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: hapticsEnabled }}
+                  accessibilityLabel="Toggle haptic feedback"
+                  onPress={() => toggleHaptics()}
+                  style={styles.row}
+                >
                   <View style={styles.rowLeft}>
                     <Vibrate size={18} color={theme.ink2} weight="regular" />
                     <Text style={[styles.rowTitle, { color: theme.ink }]}>Haptic Feedback</Text>
@@ -766,15 +809,24 @@ const [listenerBound, setListenerBound] = useState(false);
                       if (!hapticsEnabled) Haptics.selectionAsync();
                       toggleHaptics();
                     }}
+                    pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Haptic Feedback"
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
                   />
-                </View>
+                </Pressable>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
-                <View style={styles.row}>
+                <Pressable
+                  accessibilityRole="switch"
+                  accessibilityLabel="Toggle biometric app lock"
+                  accessibilityState={{ checked: biometricEnabled, disabled: biometricBusy, busy: biometricBusy }}
+                  disabled={biometricBusy}
+                  onPress={() => handleToggleBiometric(!biometricEnabled)}
+                  style={styles.row}
+                >
                   <View style={styles.rowLeft}>
                     <Lock size={18} color={theme.ink2} weight="regular" />
                     <Text style={[styles.rowTitle, { color: theme.ink }]}>Biometric App Lock</Text>
@@ -783,12 +835,14 @@ const [listenerBound, setListenerBound] = useState(false);
                     value={biometricEnabled}
                     disabled={biometricBusy}
                     onValueChange={handleToggleBiometric}
+                    pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Biometric App Lock"
                     accessibilityState={{ disabled: biometricBusy, busy: biometricBusy }}
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
                   />
-                </View>
+                </Pressable>
               </View>
 
               <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
@@ -1206,7 +1260,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 >
                   Open-Source Licenses
                 </Text>
-                <ScrollView style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
+                <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   {OSS_NOTICES.map((notice) => (
                     <View key={notice.name} style={styles.licenseEntry}>
                       <Text style={[styles.licenseName, { color: theme.ink }]}>
@@ -1613,6 +1667,7 @@ const styles = StyleSheet.create({
   },
   restoreBtnText: {
     fontSize: 13,
+    lineHeight: 18,
     fontFamily: AlloFont.bold,
   },
   wipeDialogWrap: {
@@ -1624,6 +1679,7 @@ const styles = StyleSheet.create({
   wipeDialogCard: {
     width: '100%',
     maxWidth: 360,
+    maxHeight: '90%',
     borderRadius: Radius.xl,
     borderWidth: 1,
     padding: Space[5],
@@ -1678,9 +1734,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.pill,
     paddingVertical: Space[3],
+    paddingHorizontal: Space[4],
+    minHeight: 48,
   },
   wipeActionText: {
     fontSize: 14,
+    // Explicit lineHeight: Allo-Bold metrics measure ~0 height at 14px on
+    // Android 17, clipping button labels inside the pill.
+    lineHeight: 20,
     fontFamily: AlloFont.bold,
   },
 });

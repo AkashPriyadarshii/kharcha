@@ -51,13 +51,10 @@ export default function SplitScreen() {
     { id: 'p-2', name: '', netRupees: '' },
   ]);
 
-  // Render adjustment: reset payment state whenever balances change.
-  const [prevBalances, setPrevBalances] = useState(balances);
-  if (balances !== prevBalances) {
-    setPrevBalances(balances);
-    setLoggedKeys({});
-    setUpiError(null);
-  }
+  // loggedKeys are keyed by participant IDs + amount (see settle rows) and
+  // are deliberately NEVER cleared mid-session: clearing on structural
+  // changes (add/remove/clear) or value edits un-marked already-logged
+  // settlements and allowed duplicate manual transactions.
 
   const billPaise = parseRupeesToPaise(billRupees) ?? 0;
   const peopleCount = Math.max(1, Math.min(20, Math.trunc(Number(peopleInput)) || 1));
@@ -75,12 +72,18 @@ export default function SplitScreen() {
     [transactions],
   );
 
-  const { settlements, sumPaise, hasNonZero } = useMemo(() => {
+  const { settlements, sumPaise, hasNonZero, idByName } = useMemo(() => {
     const prepared = prepareBalancesForSettlement(balances, parseSignedRupeesToPaise);
+    const ids = new Map<string, string>();
+    balances.forEach((b, idx) => {
+      const key = b.name.trim() || `Person ${idx + 1}`;
+      if (!ids.has(key)) ids.set(key, b.id);
+    });
     return {
       settlements: KharchaEngine.simplifyDebts(prepared.parsed),
       sumPaise: prepared.sumPaise,
       hasNonZero: prepared.hasNonZero,
+      idByName: ids,
     };
   }, [balances]);
 
@@ -213,6 +216,7 @@ export default function SplitScreen() {
                 <Text style={[styles.label, styles.recentLabel, { color: theme.ink2 }]}>Pick from recent</Text>
                 <ScrollView
                   horizontal
+                  overScrollMode="never"
                   showsHorizontalScrollIndicator={false}
                   keyboardShouldPersistTaps="handled"
                   contentContainerStyle={styles.recentStrip}
@@ -222,6 +226,7 @@ export default function SplitScreen() {
                     return (
                       <PressableScale
                         key={tx.id}
+                        hitSlop={4}
                         onPress={() => setBillRupees(String(tx.amountPaise / 100))}
                         accessibilityRole="button"
                         accessibilityLabel={`Use ${tx.merchant} ${formatPaise(tx.amountPaise)}`}
@@ -284,6 +289,7 @@ export default function SplitScreen() {
                 Settle Up
               </Text>
               <PressableScale
+                disabled={Boolean(loggingKey)}
                 onPress={() => setBalances([createBalanceRow(), createBalanceRow()])}
                 accessibilityRole="button"
                 accessibilityLabel="Clear participants"
@@ -298,6 +304,7 @@ export default function SplitScreen() {
               return (
               <View key={b.id} style={styles.debtRow}>
                 <TextInput
+                  editable={!loggingKey}
                   value={b.name}
                   onChangeText={(val) => {
                     setBalances((prev) =>
@@ -339,6 +346,7 @@ export default function SplitScreen() {
                   </Text>
                 </PressableScale>
                 <TextInput
+                  editable={!loggingKey}
                   value={b.netRupees}
                   onChangeText={(val) => {
                     setBalances((prev) =>
@@ -354,6 +362,7 @@ export default function SplitScreen() {
                 />
                 {balances.length > 2 ? (
                   <PressableScale
+                    disabled={Boolean(loggingKey)}
                     onPress={() => setBalances((prev) => prev.filter((item) => item.id !== b.id))}
                     accessibilityRole="button"
                     accessibilityLabel={`Remove participant ${idx + 1}`}
@@ -368,6 +377,7 @@ export default function SplitScreen() {
             })}
 
             <PressableScale
+              disabled={Boolean(loggingKey)}
               onPress={() => setBalances((prev) => [...prev, createBalanceRow()])}
               accessibilityRole="button"
               accessibilityLabel="Add person"
@@ -411,7 +421,7 @@ export default function SplitScreen() {
                 </View>
               ) : (
                 settlements.map((s, idx) => {
-                  const rowKey = `${idx}:${s.debtor}:${s.creditor}:${s.amountPaise}`;
+                  const rowKey = `${idByName.get(s.debtor) ?? s.debtor}->${idByName.get(s.creditor) ?? s.creditor}:${s.amountPaise}`;
                   const isLogged = Boolean(loggedKeys[rowKey]);
                   const isLogging = loggingKey === rowKey;
                   return (
@@ -533,29 +543,29 @@ const styles = StyleSheet.create({
   container: { padding: Space[5] },
   segmented: { flexDirection: 'row', borderRadius: Radius.pill, borderWidth: 1, padding: 4, marginBottom: 18 },
   segBtn: { flex: 1, minHeight: 44, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center' },
-  segText: { fontSize: 13, fontFamily: AlloFont.bold },
+  segText: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 17 },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18 },
   sectionTitleMb: { marginBottom: 12 },
   splitInputs: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   countBox: { width: 140 },
   stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepperBtn: { width: 44, height: 44, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepperText: { fontSize: 18, fontFamily: AlloFont.bold },
+  stepperText: { fontSize: 18, fontFamily: AlloFont.bold, lineHeight: 22 },
   stepperInput: { flex: 1, textAlign: 'center', paddingHorizontal: 4 },
   presetRow: { flexDirection: 'row', gap: 4, marginTop: 6 },
-  presetChip: { minHeight: 32, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  presetText: { fontSize: 12, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  presetChip: { minHeight: 40, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  presetText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   recentWrap: { marginBottom: 12 },
   recentLabel: { marginBottom: 6 },
   recentStrip: { gap: 8, paddingRight: 4 },
   recentChip: { maxWidth: 160, paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6 },
   recentMerchant: { fontSize: 12, fontFamily: AlloFont.semiBold, flexShrink: 1 },
-  recentAmt: { fontSize: 12, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  recentAmt: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   label: { fontSize: 11, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   input: { minHeight: 44, borderRadius: Radius.sm, borderWidth: 1, paddingHorizontal: 12, fontSize: 14, fontVariant: ['tabular-nums'] },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   partChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: Radius.pill, borderWidth: 1 },
-  partText: { fontSize: 12, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  partText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   debtRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
   debtName: { flex: 1, minWidth: 0, marginRight: 8, minHeight: 44, borderRadius: Radius.sm, borderWidth: 1, paddingHorizontal: 10, fontSize: 14, fontFamily: AlloFont.semiBold },
   signBtn: { width: 40, height: 44, marginRight: 6, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
@@ -564,20 +574,20 @@ const styles = StyleSheet.create({
   vpaWrap: { marginBottom: 8 },
   vpaNote: { fontSize: 11, marginTop: 4 },
   settleHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 },
-  clearBtn: { paddingHorizontal: 10, paddingVertical: 4, minHeight: 36, justifyContent: 'center' },
-  clearBtnText: { fontSize: 12, fontFamily: AlloFont.bold },
+  clearBtn: { paddingHorizontal: 10, paddingVertical: 4, minHeight: 44, justifyContent: 'center' },
+  clearBtnText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   settleList: { marginTop: 8, gap: 8 },
   settleRow: { padding: 12, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   settleInfo: { flex: 1, marginRight: 10 },
   settleActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   settleText: { fontSize: 13, fontFamily: AlloFont.semiBold },
-  settleAmt: { fontSize: 14, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
-  logBtn: { minHeight: 36, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.sm, borderWidth: 1 },
-  logBtnText: { fontSize: 12, fontFamily: AlloFont.bold },
+  settleAmt: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18, fontVariant: ['tabular-nums'] },
+  logBtn: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.sm, borderWidth: 1 },
+  logBtnText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   warnPill: { paddingHorizontal: 12, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1 },
   warnText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   removeBtn: { width: 44, height: 44, marginLeft: 8, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   removeBtnText: { fontSize: 18, fontFamily: AlloFont.semiBold, lineHeight: 20 },
   addPersonBtn: { minHeight: 44, borderRadius: Radius.sm, borderWidth: 1, borderStyle: 'dashed', alignItems: 'center', justifyContent: 'center', marginBottom: 10 },
-  addPersonText: { fontSize: 13, fontFamily: AlloFont.bold },
+  addPersonText: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 17 },
 });

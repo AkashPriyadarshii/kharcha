@@ -221,6 +221,7 @@ export default function InsightsScreen() {
                     Haptics.selectionAsync().catch(() => {});
                     setPeriod(opt.key);
                   }}
+                  hitSlop={0}
                   containerStyle={styles.flex}
                   style={[
                     styles.segmentBtn,
@@ -279,7 +280,7 @@ export default function InsightsScreen() {
                   const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
                   return (
                     <View style={styles.donutCenter} pointerEvents="none">
-                      <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.donutTotal, { color: theme.ink }]}>
+                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.donutTotal, { color: theme.ink }]}>
                         {stealth ? '••••' : formatPaise(centerAmount)}
                       </Text>
                       <Text numberOfLines={1} style={[styles.donutPeriod, { color: theme.ink3 }]}>
@@ -295,9 +296,9 @@ export default function InsightsScreen() {
                   const isSelected = selectedCategory === cat;
                   const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
                   return (
-                    <Pressable
+                    <PressableScale
                       key={cat}
-                      hitSlop={8}
+                      hitSlop={0}
                       onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
                       accessibilityRole="button"
                       accessibilityLabel={`Select ${cat} category`}
@@ -319,7 +320,7 @@ export default function InsightsScreen() {
                         </Text>
                       </View>
                       <Text style={[styles.legendPct, { color: isSelected ? theme.ink : theme.ink2 }]}>{pct}%</Text>
-                    </Pressable>
+                    </PressableScale>
                   );
                 })}
               </View>
@@ -346,15 +347,16 @@ export default function InsightsScreen() {
                   { category: 'Transport', limitPaise: 200000, label: 'Transport ₹2,000' },
                   { category: 'Shopping', limitPaise: 300000, label: 'Shopping ₹3,000' },
                 ].map((tpl) => (
-                  <Pressable
+                  <PressableScale
                     key={tpl.category}
+                    hitSlop={4}
                     onPress={() => setCategoryLimit(tpl.category, tpl.limitPaise)}
                     accessibilityRole="button"
                     accessibilityLabel={`Set ${tpl.label} budget`}
                     style={[styles.budgetChip, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
                   >
                     <Text style={[styles.budgetChipText, { color: theme.ink }]}>{tpl.label}</Text>
-                  </Pressable>
+                  </PressableScale>
                 ))}
               </View>
             </View>
@@ -363,16 +365,16 @@ export default function InsightsScreen() {
               {categoryBudgets.map((b) => {
                 const barColor = statusColor(b.status);
                 return (
-                  <Pressable
+                  <PressableScale
                     key={b.category}
-                    hitSlop={6}
+                    hitSlop={0}
                     onPress={() => openBudgetModal(b.category)}
                     accessibilityRole="button"
                     accessibilityLabel={`${b.category} budget ${b.pct} percent`}
                     style={styles.budgetRow}
                   >
                     <View style={styles.budgetRowHead}>
-                      <Text numberOfLines={1} style={[styles.legendCat, { color: theme.ink, flexShrink: 1 }]}>{b.category}</Text>
+                      <Text numberOfLines={1} ellipsizeMode="middle" style={[styles.legendCat, { color: theme.ink, flexShrink: 1 }]}>{b.category}</Text>
                       <Text style={[styles.subLabel, { color: barColor }]}>
                         {stealth ? '••••' : `${formatPaise(b.spendPaise)} / ${formatPaise(b.limitPaise)}`} ({b.pct}%)
                       </Text>
@@ -385,7 +387,7 @@ export default function InsightsScreen() {
                         ]}
                       />
                     </View>
-                  </Pressable>
+                  </PressableScale>
                 );
               })}
             </View>
@@ -484,8 +486,8 @@ export default function InsightsScreen() {
     ({ item: sub, index }: { item: RecurringSubscription; index: number }) => {
       const subKey = `${sub.merchant}-${sub.amountPaise}-${sub.cadence}`;
       return (
-        <Pressable
-          hitSlop={6}
+        <PressableScale
+          hitSlop={0}
           onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { q: sub.merchant } })}
           accessibilityRole="button"
           accessibilityLabel={`Search ledger for ${sub.merchant}`}
@@ -506,16 +508,16 @@ export default function InsightsScreen() {
             ]}
           >
             <View style={styles.subInfo}>
-              <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>{sub.merchant}</Text>
-              <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink2 }]}>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[Type.rowTitle, { color: theme.ink }]}>{sub.merchant}</Text>
+              <Text numberOfLines={1} ellipsizeMode="middle" style={[Type.rowSub, { color: theme.ink2 }]}>
                 {sub.cadence} · {sub.occurrences} charges · Next {SHORT_DATE_FMT.format(new Date(sub.nextExpectedMs))}
               </Text>
             </View>
             <Text style={[Type.amount, { color: theme.ink }]}>
               {stealth ? '••••' : formatPaise(sub.amountPaise)}
             </Text>
-            <Pressable
-              hitSlop={8}
+            <PressableScale
+              hitSlop={4}
               onPress={(e) => {
                 e.stopPropagation?.();
                 dismissRecurring(subKey);
@@ -525,9 +527,9 @@ export default function InsightsScreen() {
               style={styles.dismissBtn}
             >
               <X size={14} weight="bold" color={theme.ink3} />
-            </Pressable>
+            </PressableScale>
           </View>
-        </Pressable>
+        </PressableScale>
       );
     },
     [theme, stealth, visibleRecurring.length, dismissRecurring]
@@ -598,9 +600,7 @@ export default function InsightsScreen() {
                 },
               ]}
             />
-            {limitError ? (
-              <Text accessibilityLiveRegion="polite" style={[styles.modalError, { color: theme.spendOver }]}>{limitError}</Text>
-            ) : null}
+            <Text accessibilityLiveRegion="polite" style={[styles.modalError, { color: theme.spendOver, opacity: limitError ? 1 : 0 }]}>{limitError ?? ' '}</Text>
             <View style={styles.modalActions}>
               {editingCategory && categoryLimitsPaise[editingCategory] ? (
                 <Pressable
@@ -639,21 +639,21 @@ const styles = StyleSheet.create({
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 },
   segmented: { flexDirection: 'row', borderRadius: Radius.pill, borderWidth: 1, padding: 3, marginBottom: 12, gap: 4 },
-  segmentBtn: { paddingVertical: 10, borderRadius: Radius.pill, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
+  segmentBtn: { minHeight: 44, paddingVertical: 10, justifyContent: 'center', borderRadius: Radius.pill, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
   segmentText: { fontSize: 13, fontFamily: AlloFont.semiBold },
   subLabel: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   emptyDonutState: { paddingVertical: 20, alignItems: 'center', justifyContent: 'center' },
   ringRow: { flexDirection: 'row', alignItems: 'center', gap: 18 },
   donutWrap: { width: 116, height: 116, alignItems: 'center', justifyContent: 'center' },
   donutCenter: { position: 'absolute', width: 72, alignItems: 'center', justifyContent: 'center' },
-  donutTotal: { fontSize: 13, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  donutTotal: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   donutPeriod: { fontSize: 10, fontFamily: AlloFont.semiBold, marginTop: 1 },
   legend: { flex: 1, gap: 8 },
-  legendRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  legendRow: { minHeight: 44, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, marginRight: 8 },
   swatch: { width: 12, height: 4, borderRadius: 2 },
   legendCat: { fontSize: 13, fontFamily: AlloFont.medium },
-  legendPct: { fontSize: 12, fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  legendPct: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   emptyLegend: { fontSize: 12 },
   progressTrack: { height: 6, borderRadius: Radius.pill, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: Radius.pill },
@@ -663,26 +663,26 @@ const styles = StyleSheet.create({
   lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg, overflow: 'hidden' },
   subRow: { minHeight: 44, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   subInfo: { flex: 1 },
-  dismissBtn: { padding: 4, alignItems: 'center', justifyContent: 'center' },
+  dismissBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
   emptyCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   emptyTitle: { fontSize: 14, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   emptySub: { fontSize: 12 },
   footer: { marginTop: 18 },
   syncBtn: { minHeight: 48, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  syncBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
+  syncBtnText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
   syncMsg: { fontSize: 12, textAlign: 'center', marginTop: 10 },
   budgetList: { gap: 12, marginBottom: 12 },
-  budgetRow: { minHeight: 44, justifyContent: 'center', gap: 6 },
+  budgetRow: { minHeight: 48, justifyContent: 'center', gap: 6 },
   budgetRowHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 8 },
   budgetChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
-  budgetChip: { paddingHorizontal: 10, paddingVertical: 6, borderRadius: Radius.pill, borderWidth: 1 },
+  budgetChip: { minHeight: 36, paddingHorizontal: 10, paddingVertical: 8, justifyContent: 'center', borderRadius: Radius.pill, borderWidth: 1 },
   budgetChipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   modalBackdrop: { flex: 1, justifyContent: 'center', padding: Space[5] },
   modalCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   modalInput: { borderRadius: Radius.md, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontVariant: ['tabular-nums'], marginBottom: 10 },
-  modalError: { fontSize: 12, fontFamily: AlloFont.semiBold, marginBottom: 10 },
+  modalError: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16, minHeight: 16, marginBottom: 10 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 4 },
   modalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
   modalSaveBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: Radius.pill, justifyContent: 'center', alignItems: 'center' },
-  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold },
+  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
 });

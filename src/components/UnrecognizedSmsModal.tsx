@@ -105,7 +105,7 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
           </View>
         </View>
 
-        <ScrollView
+        <ScrollView overScrollMode="never"
           contentContainerStyle={[
             styles.scrollContent,
             entries.length === 0 ? styles.emptyContainer : undefined,
@@ -186,6 +186,8 @@ const styles = StyleSheet.create({
   clearBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 36,
     gap: Space[1],
     paddingHorizontal: Space[3],
     paddingVertical: Space[1],
@@ -242,6 +244,8 @@ const styles = StyleSheet.create({
   copyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 36,
     gap: Space[1],
     paddingHorizontal: Space[3],
     paddingVertical: Space[1],
@@ -250,5 +254,6 @@ const styles = StyleSheet.create({
   copyBtnText: {
     fontSize: 12,
     fontFamily: AlloFont.bold,
+    lineHeight: 16,
   },
 });

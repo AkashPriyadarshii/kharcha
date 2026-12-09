@@ -89,5 +89,6 @@ const styles = StyleSheet.create({
   undoText: {
     fontSize: 14,
     fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
 });
