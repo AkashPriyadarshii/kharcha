@@ -1,0 +1,643 @@
+import React, { useMemo, useState } from 'react';
+import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
+import { ArrowLeft, ArrowsLeftRight, Trash } from 'phosphor-react-native';
+import { PressableScale } from '../../src/components/PressableScale';
+import {
+  useKharchaStore,
+  type AccountRow,
+  type AccountType,
+} from '../../src/store/useKharchaStore';
+import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { accountKeyFor, parseAccountKey } from '../../src/utils/accountKey';
+import { formatPaise, parseRupeesToPaise } from '../../src/utils/money';
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+const HISTORY_DATE_FMT = new Intl.DateTimeFormat('en-IN', {
+  day: 'numeric',
+  month: 'short',
+  year: 'numeric',
+});
+
+function relativeTime(ts: number): string {
+  const diffMs = Date.now() - ts;
+  if (diffMs < 60_000) return 'Just now';
+  const mins = Math.floor(diffMs / 60_000);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(diffMs / 3_600_000);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(diffMs / 86_400_000);
+  if (days === 1) return 'Yesterday';
+  return SHORT_DATE_FMT.format(new Date(ts));
+}
+
+/** Title-case each word's first letter (same prettify as the accounts list). */
+function prettifyBankName(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+/**
+ * Canonical key from the route param. The list pushes
+ * encodeURIComponent(key), so `%7C`/`%25` escapes and the `|` separator
+ * arrive percent-encoded; the router may also hand back an already
+ * decoded param. Try the raw value first, then one decode, then a
+ * second: a canonical key (which may itself contain `%25`/`%7C`) parses
+ * on the first pass and is never blindly decoded again into a bogus
+ * extra separator. Anything unparseable at every level is null.
+ */
+function resolveCanonicalKey(raw: string | string[] | undefined): string | null {
+  const first = Array.isArray(raw) ? raw[0] : raw;
+  if (!first) return null;
+  const candidates = [first];
+  try {
+    const once = decodeURIComponent(first);
+    if (once !== first) candidates.push(once);
+    const twice = decodeURIComponent(once);
+    if (twice !== once) candidates.push(twice);
+  } catch {
+    // Malformed percent escapes: fall through with the raw candidate only.
+  }
+  for (const candidate of candidates) {
+    const parsed = parseAccountKey(candidate);
+    if (parsed) {
+      const canonical = accountKeyFor(parsed);
+      if (canonical) return canonical;
+    }
+  }
+  return null;
+}
+
+/**
+ * Display label for the key: slice row wins, else the parsed key
+ * (deleted-row case: a mask-only key shows 'Account', the mask in the
+ * subline; a bank key shows the prettified bank). Never renders raw.
+ */
+function resolveLabel(key: string | null, row: AccountRow | undefined): string {
+  if (row) {
+    const bank = row.bankName?.trim() || parseAccountKey(key ?? '')?.bank || '';
+    if (bank) return prettifyBankName(bank);
+    return row.type === 'card' ? 'Card' : 'Account';
+  }
+  const parsed = key ? parseAccountKey(key) : null;
+  if (parsed?.bank) return prettifyBankName(parsed.bank);
+  return 'Account';
+}
+
+function paiseToRupeesInput(paise: number | null): string {
+  if (paise == null) return '';
+  const rupees = Math.floor(paise / 100);
+  const rem = paise % 100;
+  if (rem === 0) return String(rupees);
+  return `${rupees}.${String(rem).padStart(2, '0').replace(/0$/, '')}`;
+}
+
+const TYPE_OPTIONS: { value: AccountType; label: string }[] = [
+  { value: 'bank', label: 'Bank' },
+  { value: 'card', label: 'Card' },
+  { value: 'loan', label: 'Loan' },
+  { value: 'wallet', label: 'Wallet' },
+  { value: 'unknown', label: 'Unknown' },
+];
+
+// Same statement-day entry as the add screen: 1st/15th preset chips plus
+// one numeric field for any other day, one shared draft string, 1..28.
+const STATEMENT_PRESETS: { day: number; label: string }[] = [
+  { day: 1, label: '1st' },
+  { day: 15, label: '15th' },
+];
+
+type StatementDayParse = { ok: true; value: number | null } | { ok: false };
+
+function parseStatementDayInput(text: string): StatementDayParse {
+  const trimmed = text.trim();
+  if (!trimmed) return { ok: true, value: null };
+  if (!/^\d+$/.test(trimmed)) return { ok: false };
+  const day = Number(trimmed);
+  if (!Number.isSafeInteger(day) || day < 1 || day > 28) return { ok: false };
+  return { ok: true, value: day };
+}
+
+function isTransfer(tx: { category: string; paymentMethod: string | null }): boolean {
+  return tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER';
+}
+
+export default function AccountDetailScreen() {
+  const params = useLocalSearchParams<{ key?: string | string[] }>();
+  const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const accounts = useKharchaStore((s) => s.accounts);
+  const upsertAccountRow = useKharchaStore((s) => s.upsertAccountRow);
+  const removeAccountRow = useKharchaStore((s) => s.removeAccountRow);
+  const theme = Palette[themeMode];
+
+  const [nowMs] = useState(() => Date.now());
+  const [confirmRemove, setConfirmRemove] = useState(false);
+
+  const canonicalKey = useMemo(() => resolveCanonicalKey(params.key), [params.key]);
+  const row = useMemo(
+    () => (canonicalKey ? accounts.find((a) => a.key === canonicalKey) : undefined),
+    [accounts, canonicalKey],
+  );
+  const label = resolveLabel(canonicalKey, row);
+  const mask = row?.accountMask || (canonicalKey ? parseAccountKey(canonicalKey)?.mask || '' : '');
+  const selectedType: AccountType = row?.type ?? 'unknown';
+  const isCardLoan = selectedType === 'card' || selectedType === 'loan';
+  const isDetected = Boolean(row?.inferred) && selectedType === 'unknown';
+
+  // Card/loan drafts mirror the stored row. Adjusting state during
+  // render when the stored values change (row created by a type chip,
+  // or just saved) keeps drafts in step without an effect; typing only
+  // changes local state, so an in-progress edit is never overwritten.
+  const storedCreditLimitPaise = row?.creditLimitPaise ?? null;
+  const storedStatementDay = row?.statementDay ?? null;
+  const [creditLimitInput, setCreditLimitInput] = useState(() =>
+    paiseToRupeesInput(storedCreditLimitPaise),
+  );
+  const [statementDayInput, setStatementDayInput] = useState(() =>
+    storedStatementDay != null ? String(storedStatementDay) : '',
+  );
+  const [cardError, setCardError] = useState<string | null>(null);
+  const [prevStored, setPrevStored] = useState({
+    creditLimitPaise: storedCreditLimitPaise,
+    statementDay: storedStatementDay,
+  });
+  if (
+    prevStored.creditLimitPaise !== storedCreditLimitPaise ||
+    prevStored.statementDay !== storedStatementDay
+  ) {
+    setPrevStored({
+      creditLimitPaise: storedCreditLimitPaise,
+      statementDay: storedStatementDay,
+    });
+    setCreditLimitInput(paiseToRupeesInput(storedCreditLimitPaise));
+    setStatementDayInput(storedStatementDay != null ? String(storedStatementDay) : '');
+  }
+
+  const derivedBalances = useMemo(
+    () => derivedBalancesByAccount(transactions, nowMs),
+    [transactions, nowMs],
+  );
+  const balancePaise = canonicalKey ? derivedBalances.get(canonicalKey) : undefined;
+
+  // Latest stated-balance snapshot for this key, mirroring the accounts
+  // list: the newest live row carrying a balancePaise for the key.
+  const latestSnapshotMs = useMemo(() => {
+    if (!canonicalKey) return null;
+    let latest: number | null = null;
+    for (const tx of transactions) {
+      if (tx.isDeleted || tx.balancePaise == null) continue;
+      if (accountKeyFor({ bank: tx.bankName, mask: tx.accountMask }) !== canonicalKey) continue;
+      if (latest == null || tx.timestampMs >= latest) latest = tx.timestampMs;
+    }
+    return latest;
+  }, [transactions, canonicalKey]);
+
+  const history = useMemo(() => {
+    if (!canonicalKey) return [];
+    return transactions
+      .filter(
+        (tx) =>
+          !tx.isDeleted &&
+          accountKeyFor({ bank: tx.bankName, mask: tx.accountMask }) === canonicalKey,
+      )
+      .sort((a, b) => b.timestampMs - a.timestampMs || b.id - a.id);
+  }, [transactions, canonicalKey]);
+
+  const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
+
+  const handleTypeChange = (type: AccountType) => {
+    if (!canonicalKey) return;
+    setCardError(null);
+    setConfirmRemove(false);
+    // Typing an account is metadata only; the store flips inferred to
+    // false for manual type/limit edits, and creates the row on the
+    // deleted-row path so a picker tap here is how it comes back.
+    upsertAccountRow({ key: canonicalKey, type });
+  };
+
+  const handleSaveCardLoan = () => {
+    if (!canonicalKey) return;
+    let creditLimitPaise: number | null = null;
+    if (creditLimitInput.trim()) {
+      const parsed = parseRupeesToPaise(creditLimitInput);
+      if (parsed == null || parsed <= 0) {
+        setCardError('Enter a valid credit limit');
+        return;
+      }
+      creditLimitPaise = parsed;
+    }
+    const parsedDay = parseStatementDayInput(statementDayInput);
+    if (!parsedDay.ok) {
+      setCardError('Enter a day from 1 to 28');
+      return;
+    }
+    setCardError(null);
+    upsertAccountRow({ key: canonicalKey, creditLimitPaise, statementDay: parsedDay.value });
+  };
+
+  const handleRemove = () => {
+    if (!canonicalKey) return;
+    if (!confirmRemove) {
+      setConfirmRemove(true);
+      return;
+    }
+    removeAccountRow(canonicalKey);
+    router.back();
+  };
+
+  const signedAmountText = (tx: (typeof history)[number]): string => {
+    if (stealth) return '•••••';
+    if (isTransfer(tx)) return formatPaise(tx.amountPaise);
+    return tx.isIncome ? formatPaise(tx.amountPaise, true) : formatPaise(-tx.amountPaise);
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <View style={styles.header}>
+        <PressableScale
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={12}
+          style={[styles.backBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+        >
+          <ArrowLeft size={18} color={theme.ink} />
+        </PressableScale>
+        <Text numberOfLines={1} accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
+          {label}
+        </Text>
+      </View>
+
+      {!canonicalKey ? (
+        <View style={styles.content}>
+          <Text style={[Type.body, { color: theme.ink2 }]}>This account link is invalid.</Text>
+        </View>
+      ) : (
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
+          contentContainerStyle={styles.content}
+        >
+          <View style={[styles.balanceCard, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}>
+            <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+              Balance{mask ? ` · ••${mask}` : ''}
+            </Text>
+            <Text
+              accessible
+              accessibilityLabel={
+                balancePaise == null
+                  ? 'Balance not reported'
+                  : stealth
+                    ? 'Balance hidden'
+                    : `Balance ${formatPaise(balancePaise)}`
+              }
+              style={[styles.balanceValue, { color: theme.ink }]}
+            >
+              {balancePaise == null ? '—' : money(balancePaise)}
+            </Text>
+            <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+              {latestSnapshotMs != null
+                ? `As of ${relativeTime(latestSnapshotMs)}`
+                : 'No balance reported yet'}
+            </Text>
+          </View>
+
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+              Account type
+            </Text>
+            <View accessibilityRole="radiogroup" accessibilityLabel="Account type" style={styles.chipRow}>
+              {TYPE_OPTIONS.map((option) => {
+                const selected = selectedType === option.value;
+                return (
+                  <PressableScale
+                    key={option.value}
+                    onPress={() => handleTypeChange(option.value)}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected, checked: selected }}
+                    accessibilityLabel={option.label}
+                    hitSlop={4}
+                    style={[
+                      styles.chip,
+                      {
+                        borderColor: selected ? theme.accentBorder : theme.hairline,
+                        backgroundColor: selected ? theme.accentTint : theme.surface2,
+                      },
+                    ]}
+                  >
+                    <Text style={[Type.rowTitle, { color: selected ? theme.accent : theme.ink2 }]}>
+                      {option.label}
+                    </Text>
+                  </PressableScale>
+                );
+              })}
+            </View>
+            {isDetected ? (
+              <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                Detected from your transactions. Choose a type — we won&apos;t guess it.
+              </Text>
+            ) : null}
+          </View>
+
+          {isCardLoan ? (
+            <View
+              style={[
+                styles.cardSection,
+                { backgroundColor: theme.surface1, borderColor: theme.hairline },
+              ]}
+            >
+              <View style={styles.field}>
+                <Text style={[Type.rowTitle, { color: theme.ink }]}>Credit limit (₹)</Text>
+                <TextInput
+                  value={creditLimitInput}
+                  onChangeText={(text) => {
+                    setCreditLimitInput(text);
+                    setCardError(null);
+                  }}
+                  placeholder="₹0"
+                  placeholderTextColor={theme.ink3}
+                  accessibilityLabel="Credit limit in rupees"
+                  returnKeyType="done"
+                  keyboardType="decimal-pad"
+                  style={[
+                    styles.input,
+                    { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink },
+                  ]}
+                />
+              </View>
+
+              <View style={styles.field}>
+                <Text style={[Type.rowTitle, { color: theme.ink }]}>Statement day</Text>
+                <View style={styles.chipRow}>
+                  {STATEMENT_PRESETS.map((preset) => {
+                    const selected = statementDayInput.trim() === String(preset.day);
+                    return (
+                      <PressableScale
+                        key={preset.day}
+                        onPress={() => {
+                          setStatementDayInput(String(preset.day));
+                          setCardError(null);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected }}
+                        accessibilityLabel={`Statement day ${preset.label}`}
+                        hitSlop={4}
+                        style={[
+                          styles.chip,
+                          {
+                            borderColor: selected ? theme.accentBorder : theme.hairline,
+                            backgroundColor: selected ? theme.accentTint : theme.surface2,
+                          },
+                        ]}
+                      >
+                        <Text style={[Type.rowTitle, { color: selected ? theme.accent : theme.ink2 }]}>
+                          {preset.label}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                  <TextInput
+                    value={statementDayInput}
+                    onChangeText={(text) => {
+                      setStatementDayInput(text.replace(/[^0-9]/g, '').slice(0, 2));
+                      setCardError(null);
+                    }}
+                    placeholder="Other day"
+                    placeholderTextColor={theme.ink3}
+                    accessibilityLabel="Other statement day"
+                    returnKeyType="done"
+                    keyboardType="number-pad"
+                    style={[
+                      styles.dayInput,
+                      { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink },
+                    ]}
+                  />
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>Day of the month, 1 to 28.</Text>
+              </View>
+
+              {cardError ? (
+                <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.spendOver }]}>
+                  {cardError}
+                </Text>
+              ) : null}
+
+              <PressableScale
+                onPress={handleSaveCardLoan}
+                accessibilityRole="button"
+                accessibilityLabel="Save credit limit and statement day"
+                hitSlop={0}
+                style={[styles.saveBtn, { backgroundColor: theme.accent }]}
+              >
+                <Text style={[styles.saveBtnText, { color: theme.accentInk }]}>Save</Text>
+              </PressableScale>
+            </View>
+          ) : null}
+
+          <View style={styles.section}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+              History
+            </Text>
+            {history.length === 0 ? (
+              <Text style={[Type.body, { color: theme.ink2 }]}>
+                No transactions for this account yet.
+              </Text>
+            ) : (
+              <View
+                style={[
+                  styles.historyCard,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                {history.map((tx, idx) => {
+                  const transfer = isTransfer(tx);
+                  const merchantLabel =
+                    tx.merchant || (transfer ? 'Transfer' : 'Transaction');
+                  return (
+                    <View
+                      key={tx.id}
+                      accessible
+                      accessibilityLabel={`${merchantLabel}, ${HISTORY_DATE_FMT.format(new Date(tx.timestampMs))}${
+                        transfer ? ', transfer' : ''
+                      }, ${stealth ? 'amount hidden' : signedAmountText(tx)}`}
+                      style={[styles.historyRow, idx > 0 ? styles.historyRowSpaced : null]}
+                    >
+                      <View style={[styles.historyTile, { backgroundColor: theme.surface2 }]}>
+                        {transfer ? (
+                          <ArrowsLeftRight size={18} color={theme.ink2} />
+                        ) : (
+                          <Text style={[styles.historyTileText, { color: theme.accent }]}>
+                            {merchantLabel.trim().charAt(0).toUpperCase() || '?'}
+                          </Text>
+                        )}
+                      </View>
+                      <View style={styles.flex}>
+                        <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                          {merchantLabel}
+                        </Text>
+                        <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                          {HISTORY_DATE_FMT.format(new Date(tx.timestampMs))}
+                          {transfer ? ' · Transfer' : ''}
+                        </Text>
+                      </View>
+                      <Text
+                        style={[
+                          Type.amount,
+                          {
+                            color: transfer
+                              ? theme.ink2
+                              : tx.isIncome
+                                ? theme.income
+                                : theme.ink,
+                          },
+                        ]}
+                      >
+                        {signedAmountText(tx)}
+                      </Text>
+                    </View>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+
+          {row ? (
+            <View style={styles.section}>
+              <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                Removing this account removes only its saved details. Its transactions stay in
+                your ledger.
+              </Text>
+              <PressableScale
+                onPress={handleRemove}
+                accessibilityRole="button"
+                accessibilityLabel={confirmRemove ? 'Tap again to remove this account' : 'Remove account'}
+                hitSlop={0}
+                style={[
+                  styles.removeBtn,
+                  confirmRemove
+                    ? { backgroundColor: theme.spendOver, borderColor: theme.spendOver }
+                    : { backgroundColor: theme.surface1, borderColor: theme.spendOver },
+                ]}
+              >
+                <Trash size={16} color={confirmRemove ? theme.spendOverInk : theme.spendOver} />
+                <Text
+                  style={[
+                    Type.rowTitle,
+                    { color: confirmRemove ? theme.spendOverInk : theme.spendOver },
+                  ]}
+                >
+                  {confirmRemove ? 'Tap again to remove' : 'Remove account'}
+                </Text>
+              </PressableScale>
+            </View>
+          ) : null}
+        </ScrollView>
+      )}
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[4],
+    paddingHorizontal: Space[5],
+    paddingTop: Space[3],
+    paddingBottom: Space[4],
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[5] },
+  balanceCard: {
+    borderWidth: 1,
+    borderRadius: Radius.xl,
+    padding: Space[5],
+    gap: Space[2],
+  },
+  balanceValue: { fontSize: 34, fontFamily: AlloFont.bold, letterSpacing: -0.8 },
+  section: { gap: Space[3] },
+  sectionTitle: { textTransform: 'uppercase' },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Space[2] },
+  chip: {
+    minHeight: 44,
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[4],
+    paddingVertical: Space[2],
+  },
+  cardSection: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    gap: Space[4],
+  },
+  field: { gap: Space[2] },
+  input: {
+    minHeight: 52,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: Space[4],
+    fontSize: 16,
+  },
+  dayInput: {
+    minWidth: 104,
+    minHeight: 44,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: Space[4],
+    fontSize: 16,
+  },
+  saveBtn: {
+    minHeight: 48,
+    borderRadius: Radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: Space[5],
+  },
+  saveBtnText: { fontSize: 15, fontFamily: AlloFont.bold },
+  historyCard: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    gap: Space[3],
+  },
+  historyRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
+  historyRowSpaced: { marginTop: Space[1] },
+  historyTile: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  historyTileText: { fontSize: 16, fontFamily: AlloFont.bold },
+  flex: { flex: 1 },
+  removeBtn: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: Space[2],
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[5],
+  },
+});

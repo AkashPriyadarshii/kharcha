@@ -2,10 +2,10 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Bank, TrendUp, Warning } from 'phosphor-react-native';
+import { ArrowLeft, Bank, Plus, TrendUp, Warning } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore, type AccountRow } from '../src/store/useKharchaStore';
+import { useKharchaStore, type AccountRow, type AccountType } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { derivedBalancesByAccount } from '../src/utils/accountBalance';
 import { accountKeyFor, parseAccountKey } from '../src/utils/accountKey';
@@ -60,6 +60,28 @@ function resolveAccountDisplay(key: string, row: AccountRow | undefined): Accoun
   return { label: 'Account', mask: '', hasBank: false };
 }
 
+/**
+ * Type badge copy: an unknown type is never guessed, so it reads as the
+ * action the user still owes ('Add type', accent-tinted, tap opens the
+ * detail picker). 'Detected' (paired chip, inferred + unknown only) says
+ * where the row came from — found in transaction history — without
+ * claiming what kind of account it is.
+ */
+function typeBadgeLabel(type: AccountType): string {
+  switch (type) {
+    case 'bank':
+      return 'Bank';
+    case 'card':
+      return 'Card';
+    case 'loan':
+      return 'Loan';
+    case 'wallet':
+      return 'Wallet';
+    default:
+      return 'Add type';
+  }
+}
+
 function discrepancyLabel(key: string, row: AccountRow | undefined): string {
   const display = resolveAccountDisplay(key, row);
   if (display.mask) return `${display.label} ••${display.mask}`;
@@ -79,37 +101,90 @@ export default function AccountsScreen() {
     () => new Map(accountRows.map((row) => [row.key, row])),
     [accountRows],
   );
-  const { accounts, totalBalancePaise } = useMemo(() => {
-    const derived = derivedBalancesByAccount(transactions, nowMs);
-    const latestMsByKey = new Map<string, number>();
+
+  // Derived truth is unchanged: totals still sum the derived-balance map
+  // (last stated snapshot walked forward), never the slice rows, and the
+  // slice is only the typed identity layer joined onto those balances.
+  const derivedBalances = useMemo(
+    () => derivedBalancesByAccount(transactions, nowMs),
+    [transactions, nowMs],
+  );
+  const totalBalancePaise = useMemo(
+    () => [...derivedBalances.values()].reduce((sum, value) => sum + value, 0),
+    [derivedBalances],
+  );
+  const latestMsByKey = useMemo(() => {
+    const latest = new Map<string, number>();
     for (const tx of transactions) {
       if (tx.isDeleted || tx.balancePaise == null) continue;
       const key = accountKeyFor({ bank: tx.bankName, mask: tx.accountMask });
       if (!key) continue;
-      const prev = latestMsByKey.get(key);
-      if (prev === undefined || tx.timestampMs >= prev) latestMsByKey.set(key, tx.timestampMs);
+      const prev = latest.get(key);
+      if (prev === undefined || tx.timestampMs >= prev) latest.set(key, tx.timestampMs);
     }
-    const list = [...derived.entries()].map(([key, balancePaise]) => {
-      const display = resolveAccountDisplay(key, accountRowsByKey.get(key));
-      return {
-        key,
-        bankName: display.label,
-        accountMask: display.mask ? display.mask : null,
-        balancePaise,
-        timestampMs: latestMsByKey.get(key) ?? nowMs,
-      };
+    return latest;
+  }, [transactions]);
+
+  // Manage list rows come from the accounts slice only (backfill on
+  // hydrate makes an empty slice rare), active first, then bankName.
+  const sortedRows = useMemo(() => {
+    const withDisplay = accountRows.map((row) => ({
+      row,
+      display: resolveAccountDisplay(row.key, row),
+    }));
+    withDisplay.sort((a, b) => {
+      if (a.row.active !== b.row.active) return a.row.active ? -1 : 1;
+      return a.display.label.localeCompare(b.display.label) || a.row.key.localeCompare(b.row.key);
     });
-    list.sort((a, b) => b.balancePaise - a.balancePaise);
-    return {
-      accounts: list,
-      totalBalancePaise: list.reduce((sum, a) => sum + a.balancePaise, 0),
-    };
-  }, [transactions, nowMs, accountRowsByKey]);
+    return withDisplay;
+  }, [accountRows]);
 
   // Liabilities (cards/loans owed) aren't modelled yet, so net worth currently
   // equals the bank-account total.
   const netWorthPaise = totalBalancePaise;
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
+
+  const openDetail = (key: string) => {
+    // Keys carry '|' (and '%25'/'%7C' escapes in the bank segment);
+    // encode so the segment survives routing intact. The detail screen
+    // canonicalizes whatever arrives back via parseAccountKey.
+    router.push(`/account/${encodeURIComponent(key)}` as Parameters<typeof router.push>[0]);
+  };
+
+  const discrepancyBanner =
+    balanceDiscrepancies.length > 0 ? (
+      <View
+        accessible
+        accessibilityLabel={`Balance mismatch, ${balanceDiscrepancies.length} ${
+          balanceDiscrepancies.length === 1 ? 'discrepancy' : 'discrepancies'
+        }`}
+        style={[styles.mismatchCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+      >
+        <View style={styles.mismatchHeader}>
+          <Warning size={18} color={theme.warn} weight="bold" />
+          <Text style={[Type.rowTitle, { color: theme.ink }]}>
+            Balance mismatch · {balanceDiscrepancies.length}
+          </Text>
+        </View>
+        {balanceDiscrepancies.slice(0, 3).map((d, idx) => (
+          <View key={`disc-${idx}-${d.atMs}-${d.key}`} style={styles.mismatchRow}>
+            <Text numberOfLines={1} style={[Type.rowSub, styles.flex, { color: theme.ink2 }]}>
+              {discrepancyLabel(d.key, accountRowsByKey.get(d.key))}
+            </Text>
+            <Text style={[Type.amount, { color: theme.warn }]}>
+              {stealth ? '••••' : formatPaise(d.deltaPaise, true)}
+            </Text>
+          </View>
+        ))}
+        {balanceDiscrepancies.length > 3 ? (
+          <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+            +{balanceDiscrepancies.length - 3} more
+          </Text>
+        ) : null}
+      </View>
+    ) : null;
+
+  const hasDerived = derivedBalances.size > 0;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
@@ -126,122 +201,157 @@ export default function AccountsScreen() {
         <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
           Accounts
         </Text>
+        <PressableScale
+          onPress={() => router.push('/account-add' as Parameters<typeof router.push>[0])}
+          accessibilityRole="button"
+          accessibilityLabel="Add account"
+          hitSlop={12}
+          style={[styles.backBtn, { backgroundColor: theme.accent, borderColor: theme.accent }]}
+        >
+          <Plus size={18} color={theme.accentInk} />
+        </PressableScale>
       </View>
 
-      {accounts.length === 0 ? (
-        <ExpressiveEmptyState
-          theme={theme}
-          icon={<Bank size={36} color={theme.ink3} weight="duotone" />}
-          title="No bank accounts yet"
-          subtitle="Balances appear here once a transaction records one."
-        />
+      {sortedRows.length === 0 ? (
+        <View style={styles.emptyWrap}>
+          {discrepancyBanner}
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<Bank size={36} color={theme.ink3} weight="duotone" />}
+            title="No accounts yet"
+            subtitle="Accounts found in your transactions appear here. Add one yourself to get started."
+            actionLabel="Add account"
+            onAction={() => router.push('/account-add' as Parameters<typeof router.push>[0])}
+          />
+        </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          <View style={[styles.totalCard, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}>
-            <Bank size={22} color={theme.ink} weight="duotone" />
-            <Text style={[styles.totalLabel, { color: theme.ink2 }]}>In your accounts</Text>
-            <Text
-              accessible
-              accessibilityLabel={stealth ? 'Total balance hidden' : `In your accounts ${formatPaise(totalBalancePaise)}`}
-              style={[styles.totalValue, { color: theme.ink }]}
-            >
-              {money(totalBalancePaise)}
-            </Text>
-          </View>
-
-          <View style={[styles.netWorthRow, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <View style={[styles.netWorthIcon, { backgroundColor: theme.surface2 }]}>
-              <TrendUp size={20} color={theme.accent} />
-            </View>
-            <View style={styles.flex}>
-              <Text style={[Type.rowTitle, { color: theme.ink }]}>Net worth</Text>
-              <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-                What you own minus what you owe
-              </Text>
-            </View>
-            <Text
-              accessible
-              accessibilityLabel={stealth ? 'Net worth hidden' : `Net worth ${formatPaise(netWorthPaise)}`}
-              style={[Type.amount, { color: theme.ink }]}
-            >
-              {money(netWorthPaise)}
-            </Text>
-          </View>
-
-          {balanceDiscrepancies.length > 0 ? (
-            <View
-              accessible
-              accessibilityLabel={`Balance mismatch, ${balanceDiscrepancies.length} ${
-                balanceDiscrepancies.length === 1 ? 'discrepancy' : 'discrepancies'
-              }`}
-              style={[styles.mismatchCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
-            >
-              <View style={styles.mismatchHeader}>
-                <Warning size={18} color={theme.warn} weight="bold" />
-                <Text style={[Type.rowTitle, { color: theme.ink }]}>
-                  Balance mismatch · {balanceDiscrepancies.length}
+          {hasDerived ? (
+            <>
+              <View style={[styles.totalCard, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}>
+                <Bank size={22} color={theme.ink} weight="duotone" />
+                <Text style={[styles.totalLabel, { color: theme.ink2 }]}>In your accounts</Text>
+                <Text
+                  accessible
+                  accessibilityLabel={stealth ? 'Total balance hidden' : `In your accounts ${formatPaise(totalBalancePaise)}`}
+                  style={[styles.totalValue, { color: theme.ink }]}
+                >
+                  {money(totalBalancePaise)}
                 </Text>
               </View>
-              {balanceDiscrepancies.slice(0, 3).map((d, idx) => (
-                <View key={`disc-${idx}-${d.atMs}-${d.key}`} style={styles.mismatchRow}>
-                  <Text numberOfLines={1} style={[Type.rowSub, styles.flex, { color: theme.ink2 }]}>
-                    {discrepancyLabel(d.key, accountRowsByKey.get(d.key))}
-                  </Text>
-                  <Text style={[Type.amount, { color: theme.warn }]}>
-                    {stealth ? '••••' : formatPaise(d.deltaPaise, true)}
-                  </Text>
-                </View>
-              ))}
-              {balanceDiscrepancies.length > 3 ? (
-                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-                  +{balanceDiscrepancies.length - 3} more
-                </Text>
-              ) : null}
-            </View>
-          ) : null}
 
-          <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
-            Bank Accounts
-          </Text>
-
-          <View>
-            {accounts.map((account, idx) => (
-              <View
-                key={account.key}
-                accessible
-                accessibilityLabel={`${account.bankName} ${
-                  account.accountMask ? `ending ${account.accountMask}` : 'wallet'
-                }, balance ${stealth ? 'hidden' : formatPaise(account.balancePaise)}, ${relativeTime(account.timestampMs)}`}
-                style={[
-                  styles.accountRow,
-                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                  idx > 0 ? styles.accountRowSpaced : null,
-                ]}
-              >
-                <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
-                  <Text style={[styles.tileText, { color: theme.accent }]}>
-                    {initialOf(account.bankName)}
-                  </Text>
+              <View style={[styles.netWorthRow, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                <View style={[styles.netWorthIcon, { backgroundColor: theme.surface2 }]}>
+                  <TrendUp size={20} color={theme.accent} />
                 </View>
                 <View style={styles.flex}>
-                  <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
-                    {account.bankName}
-                  </Text>
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Net worth</Text>
                   <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-                    {account.accountMask ? `••${account.accountMask}` : 'Wallet'} ·{' '}
-                    {relativeTime(account.timestampMs)}
+                    What you own minus what you owe
                   </Text>
                 </View>
                 <Text
-                  style={[
-                    Type.amount,
-                    { color: account.balancePaise < 0 ? theme.spendOver : theme.ink },
-                  ]}
+                  accessible
+                  accessibilityLabel={stealth ? 'Net worth hidden' : `Net worth ${formatPaise(netWorthPaise)}`}
+                  style={[Type.amount, { color: theme.ink }]}
                 >
-                  {money(account.balancePaise)}
+                  {money(netWorthPaise)}
                 </Text>
               </View>
-            ))}
+            </>
+          ) : null}
+
+          {discrepancyBanner}
+
+          <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+            Accounts
+          </Text>
+
+          <View>
+            {sortedRows.map(({ row, display }, idx) => {
+              const balancePaise = derivedBalances.get(row.key);
+              const latestMs = latestMsByKey.get(row.key);
+              const typeLabel = typeBadgeLabel(row.type);
+              const isUnknown = row.type === 'unknown';
+              const isDetected = row.inferred && isUnknown;
+              const subParts = [
+                display.mask ? `••${display.mask}` : null,
+                latestMs != null ? relativeTime(latestMs) : null,
+              ].filter((part): part is string => part != null);
+              return (
+                <PressableScale
+                  key={row.key}
+                  onPress={() => openDetail(row.key)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${display.label}${
+                    display.mask ? ` ending ${display.mask}` : ''
+                  }, ${typeLabel}${isDetected ? ', detected from your transactions' : ''}, balance ${
+                    balancePaise == null ? 'not reported' : stealth ? 'hidden' : formatPaise(balancePaise)
+                  }${latestMs != null ? `, ${relativeTime(latestMs)}` : ''}. Tap for details.`}
+                  hitSlop={0}
+                  style={[
+                    styles.accountRow,
+                    { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    idx > 0 ? styles.accountRowSpaced : null,
+                    !row.active ? styles.accountRowInactive : null,
+                  ]}
+                >
+                  <View style={[styles.tile, { backgroundColor: theme.surface2 }]}>
+                    <Text style={[styles.tileText, { color: theme.accent }]}>
+                      {initialOf(display.label)}
+                    </Text>
+                  </View>
+                  <View style={styles.flex}>
+                    <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                      {display.label}
+                    </Text>
+                    <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                      {subParts.length > 0 ? subParts.join(' · ') : 'No activity yet'}
+                    </Text>
+                    <View style={styles.badgeRow}>
+                      <View
+                        style={[
+                          styles.badge,
+                          isUnknown
+                            ? { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }
+                            : { backgroundColor: theme.surface2, borderColor: theme.hairline },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            Type.badge,
+                            { color: isUnknown ? theme.accent : theme.ink2 },
+                          ]}
+                        >
+                          {typeLabel}
+                        </Text>
+                      </View>
+                      {isDetected ? (
+                        <View
+                          style={[
+                            styles.badge,
+                            { backgroundColor: theme.surface2, borderColor: theme.hairline },
+                          ]}
+                        >
+                          <Text style={[Type.badge, { color: theme.ink2 }]}>Detected</Text>
+                        </View>
+                      ) : null}
+                    </View>
+                  </View>
+                  <Text
+                    style={[
+                      Type.amount,
+                      {
+                        color:
+                          balancePaise != null && balancePaise < 0 ? theme.spendOver : theme.ink,
+                      },
+                    ]}
+                  >
+                    {balancePaise == null ? '—' : money(balancePaise)}
+                  </Text>
+                </PressableScale>
+              );
+            })}
           </View>
         </ScrollView>
       )}
@@ -267,7 +377,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  emptyWrap: { paddingHorizontal: Space[5], gap: Space[4] },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   totalCard: {
     borderWidth: 1,
@@ -311,6 +422,7 @@ const styles = StyleSheet.create({
     padding: Space[4],
   },
   accountRowSpaced: { marginTop: Space[3] },
+  accountRowInactive: { opacity: 0.55 },
   tile: {
     width: 44,
     height: 44,
@@ -319,4 +431,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tileText: { fontSize: 18, fontFamily: AlloFont.bold },
+  badgeRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Space[2], marginTop: Space[2] },
+  badge: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[2],
+    paddingVertical: 2,
+  },
 });
