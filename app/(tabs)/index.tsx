@@ -364,6 +364,18 @@ export default function PulseScreen() {
         </PressableScale>
 
         {wallets.length > 0 ? (
+          <>
+            <View style={styles.listHead}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Bank Accounts</Text>
+              <PressableScale
+                onPress={() => router.push('/accounts')}
+                accessibilityRole="button"
+                accessibilityLabel="Manage bank accounts"
+                hitSlop={14}
+              >
+                <Text style={[styles.seeAll, { color: theme.accent }]}>Manage ›</Text>
+              </PressableScale>
+            </View>
           <FlatList
             horizontal
             overScrollMode="never"
@@ -394,6 +406,7 @@ export default function PulseScreen() {
               </View>
             )}
           />
+          </>
         ) : null}
 
         {reviewCount > 0 ? (
