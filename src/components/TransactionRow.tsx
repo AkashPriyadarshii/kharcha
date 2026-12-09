@@ -360,7 +360,8 @@ export const TransactionRow = React.memo(function TransactionRow({
   return (
     <Swipeable
       ref={swipeRef}
-      friction={2}
+      friction={1}
+      overshootFriction={8}
       leftThreshold={48}
       rightThreshold={48}
       // Require deliberate horizontal intent before the swipe activates, so
