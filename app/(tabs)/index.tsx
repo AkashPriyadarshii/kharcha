@@ -18,9 +18,10 @@ import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { TransactionRow } from '../../src/components/TransactionRow';
 import { WavyMeter } from '../../src/components/WavyMeter';
-import { useKharchaStore } from '../../src/store/useKharchaStore';
+import { useKharchaStore, type AccountRow } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { parseAccountKey } from '../../src/utils/accountKey';
 import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
 import { budgetBarColor } from '../../src/utils/colorLerp';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
@@ -35,6 +36,37 @@ type ActiveSheet =
   | { kind: 'edit'; tx: KharchaTransaction }
   | null;
 
+/** Title-case each word's first letter, leaving the rest untouched (canonical banks are lowercase; acronyms on a row survive). */
+function prettifyBankName(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+interface AccountDisplay {
+  label: string;
+  mask: string;
+  hasBank: boolean;
+}
+
+/**
+ * One display-identity path for a canonical account key: the typed
+ * accounts-slice row matched by key wins, else the parsed key's bank
+ * prettified. Mask-only keys show a type fallback ('Card' for card rows,
+ * else 'Account'); unparseable keys never render raw.
+ */
+function resolveAccountDisplay(key: string, row: AccountRow | undefined): AccountDisplay {
+  const parsed = parseAccountKey(key);
+  const bankRaw = row?.bankName?.trim() || parsed?.bank || '';
+  const mask = row?.accountMask?.trim() || parsed?.mask || '';
+  if (bankRaw) return { label: prettifyBankName(bankRaw), mask, hasBank: true };
+  if (mask) return { label: row?.type === 'card' ? 'Card' : 'Account', mask, hasBank: false };
+  return { label: 'Account', mask: '', hasBank: false };
+}
+
 export default function PulseScreen() {
   const insets = useSafeAreaInsets();
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -43,6 +75,7 @@ export default function PulseScreen() {
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
   const transactions = useKharchaStore((s) => s.transactions);
   const trackedBills = useKharchaStore((s) => s.trackedBills);
+  const accountRows = useKharchaStore((s) => s.accounts);
   const onboardingDismissed = useKharchaStore((s) => s.onboardingDismissed);
   const homeBannerDismissedForPeriod = useKharchaStore((s) => s.homeBannerDismissedForPeriod);
   const dismissHomeBanner = useKharchaStore((s) => s.dismissHomeBanner);
@@ -148,14 +181,16 @@ export default function PulseScreen() {
       if (rec.length < 6) rec.push(t);
     }
     const balances = derivedBalancesByAccount(transactions, nowMs);
-    const wallets = [...balances.entries()].map(
-      ([key, bal]) => {
-        const sep = key.lastIndexOf('|');
-        const bank = sep >= 0 ? key.slice(0, sep) : key;
-        const maskRaw = sep >= 0 ? key.slice(sep + 1) : '';
-        return { bank, mask: maskRaw ? `••${maskRaw}` : 'Wallet', bal };
-      }
-    );
+    const accountRowByKey = new Map(accountRows.map((row) => [row.key, row]));
+    const wallets = [...balances.entries()].map(([key, bal]) => {
+      const display = resolveAccountDisplay(key, accountRowByKey.get(key));
+      return {
+        key,
+        bank: display.label,
+        mask: display.mask ? `••${display.mask}` : 'Wallet',
+        bal,
+      };
+    });
     const derivedTotalPaise =
       balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
     return {
@@ -167,7 +202,7 @@ export default function PulseScreen() {
       wallets,
       derivedTotalPaise,
     };
-  }, [transactions, nowMs]);
+  }, [transactions, nowMs, accountRows]);
 
   const {
     remaining,
@@ -539,7 +574,7 @@ export default function PulseScreen() {
             horizontal
             overScrollMode="never"
             data={wallets}
-            keyExtractor={(item) => `${item.bank}-${item.mask}`}
+            keyExtractor={(item) => item.key}
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.walletStrip}
             renderItem={({ item }) => (

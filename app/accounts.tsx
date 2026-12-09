@@ -5,9 +5,10 @@ import { router } from 'expo-router';
 import { ArrowLeft, Bank, TrendUp, Warning } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore } from '../src/store/useKharchaStore';
+import { useKharchaStore, type AccountRow } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { derivedBalancesByAccount } from '../src/utils/accountBalance';
+import { accountKeyFor, parseAccountKey } from '../src/utils/accountKey';
 import { formatPaise } from '../src/utils/money';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
@@ -28,40 +29,72 @@ function initialOf(bankName: string): string {
   return bankName.trim().charAt(0).toUpperCase() || '?';
 }
 
-function discrepancyLabel(key: string): string {
-  const sep = key.indexOf('|');
-  const bank = (sep >= 0 ? key.slice(0, sep) : key).trim();
-  const mask = sep >= 0 ? key.slice(sep + 1).trim() : '';
-  if (!bank) return 'Wallet';
-  return mask ? `${bank} ••${mask}` : `${bank} Wallet`;
+/** Title-case each word's first letter, leaving the rest untouched (canonical banks are lowercase; acronyms on a row survive). */
+function prettifyBankName(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+interface AccountDisplay {
+  label: string;
+  mask: string;
+  hasBank: boolean;
+}
+
+/**
+ * One display-identity path for a canonical account key: the typed
+ * accounts-slice row matched by key wins, else the parsed key's bank
+ * prettified. Mask-only keys show a type fallback ('Card' for card rows,
+ * else 'Account'); unparseable keys never render raw.
+ */
+function resolveAccountDisplay(key: string, row: AccountRow | undefined): AccountDisplay {
+  const parsed = parseAccountKey(key);
+  const bankRaw = row?.bankName?.trim() || parsed?.bank || '';
+  const mask = row?.accountMask?.trim() || parsed?.mask || '';
+  if (bankRaw) return { label: prettifyBankName(bankRaw), mask, hasBank: true };
+  if (mask) return { label: row?.type === 'card' ? 'Card' : 'Account', mask, hasBank: false };
+  return { label: 'Account', mask: '', hasBank: false };
+}
+
+function discrepancyLabel(key: string, row: AccountRow | undefined): string {
+  const display = resolveAccountDisplay(key, row);
+  if (display.mask) return `${display.label} ••${display.mask}`;
+  return display.hasBank ? `${display.label} Wallet` : 'Wallet';
 }
 
 export default function AccountsScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const accountRows = useKharchaStore((s) => s.accounts);
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
   const theme = Palette[themeMode];
 
   const [nowMs] = useState(() => Date.now());
+  const accountRowsByKey = useMemo(
+    () => new Map(accountRows.map((row) => [row.key, row])),
+    [accountRows],
+  );
   const { accounts, totalBalancePaise } = useMemo(() => {
     const derived = derivedBalancesByAccount(transactions, nowMs);
     const latestMsByKey = new Map<string, number>();
     for (const tx of transactions) {
-      if (tx.isDeleted) continue;
-      const bankName = tx.bankName?.trim() ?? '';
-      if (!bankName || tx.balancePaise == null) continue;
-      const key = `${bankName}|${tx.accountMask?.trim() ?? ''}`;
+      if (tx.isDeleted || tx.balancePaise == null) continue;
+      const key = accountKeyFor({ bank: tx.bankName, mask: tx.accountMask });
+      if (!key) continue;
       const prev = latestMsByKey.get(key);
       if (prev === undefined || tx.timestampMs >= prev) latestMsByKey.set(key, tx.timestampMs);
     }
     const list = [...derived.entries()].map(([key, balancePaise]) => {
-      const sep = key.lastIndexOf('|');
-      const bankName = sep >= 0 ? key.slice(0, sep) : key;
-      const maskRaw = sep >= 0 ? key.slice(sep + 1) : '';
+      const display = resolveAccountDisplay(key, accountRowsByKey.get(key));
       return {
-        bankName,
-        accountMask: maskRaw ? maskRaw : null,
+        key,
+        bankName: display.label,
+        accountMask: display.mask ? display.mask : null,
         balancePaise,
         timestampMs: latestMsByKey.get(key) ?? nowMs,
       };
@@ -71,7 +104,7 @@ export default function AccountsScreen() {
       accounts: list,
       totalBalancePaise: list.reduce((sum, a) => sum + a.balancePaise, 0),
     };
-  }, [transactions, nowMs]);
+  }, [transactions, nowMs, accountRowsByKey]);
 
   // Liabilities (cards/loans owed) aren't modelled yet, so net worth currently
   // equals the bank-account total.
@@ -152,7 +185,7 @@ export default function AccountsScreen() {
               {balanceDiscrepancies.slice(0, 3).map((d, idx) => (
                 <View key={`disc-${idx}-${d.atMs}-${d.key}`} style={styles.mismatchRow}>
                   <Text numberOfLines={1} style={[Type.rowSub, styles.flex, { color: theme.ink2 }]}>
-                    {discrepancyLabel(d.key)}
+                    {discrepancyLabel(d.key, accountRowsByKey.get(d.key))}
                   </Text>
                   <Text style={[Type.amount, { color: theme.warn }]}>
                     {stealth ? '••••' : formatPaise(d.deltaPaise, true)}
@@ -174,7 +207,7 @@ export default function AccountsScreen() {
           <View>
             {accounts.map((account, idx) => (
               <View
-                key={`${account.bankName}-${account.accountMask ?? ''}`}
+                key={account.key}
                 accessible
                 accessibilityLabel={`${account.bankName} ${
                   account.accountMask ? `ending ${account.accountMask}` : 'wallet'
