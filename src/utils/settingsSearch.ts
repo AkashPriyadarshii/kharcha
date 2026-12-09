@@ -195,6 +195,20 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: { type: 'route', route: '/accounts' },
   },
   {
+    id: 'categories',
+    title: 'Categories',
+    keywords: ['categories', 'custom category', 'hide category', 'show category', 'add category'],
+    section: 'Accounts & categories',
+    action: { type: 'route', route: '/categories' },
+  },
+  {
+    id: 'learned-categories',
+    title: 'Learned categories',
+    keywords: ['learned', 'merchant', 'forget merchant', 'remembered category', 'auto category'],
+    section: 'Accounts & categories',
+    action: { type: 'route', route: '/learned-categories' },
+  },
+  {
     id: 'period-reviews',
     title: 'Period reviews',
     keywords: ['review', 'month', 'week', 'year', 'compare', 'delta'],
