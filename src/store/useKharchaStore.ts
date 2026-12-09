@@ -114,6 +114,30 @@ function sanitizeHiddenCategoryIds(raw: unknown): string[] {
   return out;
 }
 
+function computeDiscrepancies(txs: StoreTransaction[]): BalanceDiscrepancy[] {
+  return findBalanceDiscrepancies(txs);
+}
+
+/**
+ * Rebuilds the registry from BUILTIN + customs with hidden flags applied
+ * (mirrors hydrateSettings). A dimension absent from the patch preserves the
+ * current value, so a hidden-only or customs-only backup never wipes the other.
+ */
+function buildRestoredCategories(
+  current: CategoryEntry[],
+  patch: { customCategories?: CategoryEntry[]; hiddenCategoryIds?: string[] },
+): CategoryEntry[] | undefined {
+  if (patch.customCategories === undefined && patch.hiddenCategoryIds === undefined) return undefined;
+  const customs = patch.customCategories ?? current.filter((e) => !e.system);
+  const hiddenIds = new Set(
+    patch.hiddenCategoryIds ?? current.filter((e) => e.hidden).map((e) => e.id),
+  );
+  return [
+    ...BUILTIN_CATEGORIES.map((e) => ({ ...e, hidden: hiddenIds.has(e.id) })),
+    ...customs.map((e) => ({ ...e, hidden: hiddenIds.has(e.id) })),
+  ];
+}
+
 function persistSettings(
   state: PersistedSettings & { settingsHydrated: boolean; categories: CategoryEntry[] },
 ): Promise<void> {
@@ -438,7 +462,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (hydratePromise) return hydratePromise;
     hydratePromise = (async () => {
       if (!KharchaEngine.isNativeAvailable()) {
-        set({ hydrated: true, balanceDiscrepancies: findBalanceDiscrepancies(get().transactions) });
+        set({ hydrated: true, balanceDiscrepancies: computeDiscrepancies(get().transactions) });
         return;
       }
       try {
@@ -457,7 +481,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           recurring: subs,
           hydrated: true,
           errorMsg: null,
-          balanceDiscrepancies: findBalanceDiscrepancies(withLearned),
+          balanceDiscrepancies: computeDiscrepancies(withLearned),
         });
       } catch (err) {
         set({
@@ -500,7 +524,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           contentHash: '0',
           isDeleted: false,
         };
-        return { transactions: [tx, ...s.transactions], errorMsg: null };
+        const next = [tx, ...s.transactions];
+        return { transactions: next, balanceDiscrepancies: computeDiscrepancies(next), errorMsg: null };
       });
     } catch (err) {
       manualTxDeduper.release(dedupeKey);
@@ -539,7 +564,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           contentHash: '0',
           isDeleted: false,
         }));
-        return { transactions: [...rows, ...s.transactions], errorMsg: null };
+        const next = [...rows, ...s.transactions];
+        return { transactions: next, balanceDiscrepancies: computeDiscrepancies(next), errorMsg: null };
       });
     } catch (err) {
       set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transactions' });
@@ -564,10 +590,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (nextMerchantCategories !== prevMerchantCategories) {
       markSettingDirty('merchantCategories', get().settingsHydrated);
     }
-    set((s) => ({
-      userEditedIds: nextEditedIds,
-      merchantCategories: nextMerchantCategories,
-      transactions: s.transactions.map((t) =>
+    set((s) => {
+      const next = s.transactions.map((t) =>
         t.id === id
           ? {
               ...t,
@@ -579,13 +603,24 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
               ...(nextIsIncome !== undefined ? { isIncome: nextIsIncome } : {}),
             }
           : t
-      ),
-    }));
+      );
+      return {
+        userEditedIds: nextEditedIds,
+        merchantCategories: nextMerchantCategories,
+        transactions: next,
+        balanceDiscrepancies: computeDiscrepancies(next),
+      };
+    });
     try {
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
       persistSettings(get());
     } catch (err) {
-      set({ transactions: prev, userEditedIds: prevEditedIds, merchantCategories: prevMerchantCategories });
+      set({
+        transactions: prev,
+        userEditedIds: prevEditedIds,
+        merchantCategories: prevMerchantCategories,
+        balanceDiscrepancies: computeDiscrepancies(prev),
+      });
       throw err;
     }
   },
@@ -595,8 +630,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!target) return;
     set((s) => {
       const nextStack = [...s.deletedStack, target];
+      const next = s.transactions.filter((t) => t.id !== id);
       return {
-        transactions: s.transactions.filter((t) => t.id !== id),
+        transactions: next,
+        balanceDiscrepancies: computeDiscrepancies(next),
         deletedStack: nextStack,
         lastDeleted: target,
       };
@@ -607,10 +644,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       set((s) => {
         const nextStack = s.deletedStack.filter((t) => t.id !== id);
         const alreadyPresent = s.transactions.some((t) => t.id === id);
+        const next = alreadyPresent
+          ? s.transactions
+          : [target, ...s.transactions].sort((a, b) => b.timestampMs - a.timestampMs);
         return {
-          transactions: alreadyPresent
-            ? s.transactions
-            : [target, ...s.transactions].sort((a, b) => b.timestampMs - a.timestampMs),
+          transactions: next,
+          balanceDiscrepancies: computeDiscrepancies(next),
           deletedStack: nextStack,
           lastDeleted: nextStack[nextStack.length - 1] ?? null,
         };
@@ -626,10 +665,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     set((s) => {
       const nextStack = s.deletedStack.slice(0, -1);
       const alreadyPresent = s.transactions.some((t) => t.id === target.id);
+      const next = alreadyPresent
+        ? s.transactions
+        : [target, ...s.transactions].sort((a, b) => b.timestampMs - a.timestampMs);
       return {
-        transactions: alreadyPresent
-          ? s.transactions
-          : [target, ...s.transactions].sort((a, b) => b.timestampMs - a.timestampMs),
+        transactions: next,
+        balanceDiscrepancies: computeDiscrepancies(next),
         deletedStack: nextStack,
         lastDeleted: nextStack[nextStack.length - 1] ?? null,
       };
@@ -638,12 +679,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       try {
         await KharchaEngine.restoreTransaction(target.id);
       } catch (err) {
-        set((s) => ({
-          transactions: s.transactions.filter((t) => t.id !== target.id),
-          deletedStack: [...s.deletedStack, target],
-          lastDeleted: target,
-          errorMsg: err instanceof Error ? err.message : 'Failed to restore transaction',
-        }));
+        set((s) => {
+          const next = s.transactions.filter((t) => t.id !== target.id);
+          return {
+            transactions: next,
+            balanceDiscrepancies: computeDiscrepancies(next),
+            deletedStack: [...s.deletedStack, target],
+            lastDeleted: target,
+            errorMsg: err instanceof Error ? err.message : 'Failed to restore transaction',
+          };
+        });
         throw err;
       }
     }
@@ -685,6 +730,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         stealth: s.stealth,
         hapticsEnabled: s.hapticsEnabled,
         merchantCategories: s.merchantCategories,
+        customCategories: s.categories.filter((e) => !e.system),
+        hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
         transactions: s.transactions,
       })
     );
@@ -707,6 +754,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       themeMode?: unknown;
       stealth?: unknown;
       hapticsEnabled?: unknown;
+      customCategories?: unknown;
+      hiddenCategoryIds?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -729,10 +778,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       stealth: s.stealth,
       hapticsEnabled: s.hapticsEnabled,
     });
+    const { customCategories, hiddenCategoryIds, ...restPatch } = settingsPatch;
+    const restoredCategories = buildRestoredCategories(s.categories, { customCategories, hiddenCategoryIds });
+    const categoriesPatch = restoredCategories ? { categories: restoredCategories } : {};
     if (KharchaEngine.isNativeAvailable()) {
       await KharchaEngine.replaceTransactions(validTxs);
       set({
-        ...settingsPatch,
+        ...restPatch,
+        ...categoriesPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
@@ -740,14 +793,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       });
       await get().hydrate();
     } else {
+      const nextTxs = validTxs.filter((t) => !t.isDeleted);
       set({
-        transactions: validTxs.filter((t) => !t.isDeleted),
-        ...settingsPatch,
+        transactions: nextTxs,
+        ...restPatch,
+        ...categoriesPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
         errorMsg: null,
-        balanceDiscrepancies: findBalanceDiscrepancies(validTxs.filter((t) => !t.isDeleted)),
+        balanceDiscrepancies: computeDiscrepancies(nextTxs),
       });
     }
     persistSettings(get());

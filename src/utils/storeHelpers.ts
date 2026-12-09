@@ -1,6 +1,11 @@
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeMerchantCategoryMap, type MerchantCategoryMap } from './merchantCategory.ts';
+import {
+  BUILTIN_CATEGORIES,
+  slugifyCategoryId,
+  type CategoryEntry,
+} from './categoryRegistry.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -24,6 +29,8 @@ export interface BackupSettingsSnapshot {
   stealth: boolean;
   hapticsEnabled: boolean;
   merchantCategories?: MerchantCategoryMap;
+  customCategories?: CategoryEntry[];
+  hiddenCategoryIds?: string[];
 }
 
 export function buildBackupPayload(
@@ -38,6 +45,8 @@ export function buildBackupPayload(
     stealth: snapshot.stealth,
     hapticsEnabled: snapshot.hapticsEnabled,
     ...(snapshot.merchantCategories ? { merchantCategories: snapshot.merchantCategories } : {}),
+    ...(snapshot.customCategories?.length ? { customCategories: snapshot.customCategories } : {}),
+    ...(snapshot.hiddenCategoryIds?.length ? { hiddenCategoryIds: snapshot.hiddenCategoryIds } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -53,6 +62,56 @@ export function sanitizeCategoryLimits(raw: unknown): Record<string, number> | n
   return clean;
 }
 
+/** Mirrors the store's persisted-settings sanitizer; caps at 200, drops system/dup entries. */
+function sanitizeBackupCustomCategories(raw: unknown): CategoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const takenIds = new Set(BUILTIN_CATEGORIES.map((e) => e.id));
+  const takenNames = new Set(BUILTIN_CATEGORIES.map((e) => e.name.trim().toLowerCase()));
+  const out: CategoryEntry[] = [];
+  for (const item of raw) {
+    if (out.length >= 200) break;
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    if (e.system === true) continue;
+    const name = typeof e.name === 'string' ? e.name.trim() : '';
+    if (!name || name.length > 80) continue;
+    if (takenNames.has(name.toLowerCase())) continue;
+    const rawId = typeof e.id === 'string' ? e.id.trim() : '';
+    const id = rawId || slugifyCategoryId(name);
+    if (takenIds.has(id)) continue;
+    takenIds.add(id);
+    takenNames.add(name.toLowerCase());
+    out.push({
+      id,
+      name,
+      parentId: typeof e.parentId === 'string' && e.parentId.trim() ? e.parentId : null,
+      system: false,
+      hidden: false,
+      sortOrder:
+        typeof e.sortOrder === 'number' && Number.isFinite(e.sortOrder)
+          ? Math.round(e.sortOrder)
+          : BUILTIN_CATEGORIES.length + out.length,
+    });
+  }
+  return out;
+}
+
+/** Mirrors the store's persisted-settings sanitizer; caps at 500, drops dup ids. */
+function sanitizeBackupHiddenCategoryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== 'string') continue;
+    const id = v.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 500) break;
+  }
+  return out;
+}
+
 export function extractBackupSettingsPatch(
   parsed: {
     monthlyLimitPaise?: unknown;
@@ -61,6 +120,8 @@ export function extractBackupSettingsPatch(
     stealth?: unknown;
     hapticsEnabled?: unknown;
     merchantCategories?: unknown;
+    customCategories?: unknown;
+    hiddenCategoryIds?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -89,6 +150,16 @@ export function extractBackupSettingsPatch(
   };
   const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
   if (cleanMap) patch.merchantCategories = cleanMap;
+  // Only surface sanitized category data when a non-empty result survives, so
+  // older backups (no such fields) fall back to current settings untouched.
+  if (Array.isArray(parsed.customCategories)) {
+    const cleanCustoms = sanitizeBackupCustomCategories(parsed.customCategories);
+    if (cleanCustoms.length > 0) patch.customCategories = cleanCustoms;
+  }
+  if (Array.isArray(parsed.hiddenCategoryIds)) {
+    const cleanHidden = sanitizeBackupHiddenCategoryIds(parsed.hiddenCategoryIds);
+    if (cleanHidden.length > 0) patch.hiddenCategoryIds = cleanHidden;
+  }
   return patch;
 }
 
