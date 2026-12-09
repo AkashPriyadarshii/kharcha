@@ -10,6 +10,7 @@ import type { RecurringSubscription } from '../../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
+import { MonthBars } from '../../src/components/MonthBars';
 import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
@@ -19,6 +20,7 @@ import { computeConsistencyScore } from '../../src/utils/consistency';
 import { computeMonthForecast } from '../../src/utils/forecast';
 import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils/recurringCommitments';
 import { computeSavingsRate } from '../../src/utils/savingsRate';
+import { buildMonthlySeries } from '../../src/utils/periodSeries';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -127,6 +129,11 @@ export default function InsightsScreen() {
       usual !== null && usual > 0 && liquidPaise > 0 ? Math.floor((liquidPaise / usual) * 10) / 10 : null;
     return { forecast, savings, liquidPaise, runwayMonths };
   }, [transactions, nowMs]);
+
+  const monthlySeries = useMemo(
+    () => buildMonthlySeries(transactions, nowMs, 6),
+    [transactions, nowMs],
+  );
 
   const commitments = useMemo(
     () => computeRecurringCommitments(visibleRecurring, nowMs),
@@ -553,6 +560,8 @@ export default function InsightsScreen() {
           </View>
         ) : null}
 
+        <MonthBars series={monthlySeries} />
+
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -599,7 +608,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
