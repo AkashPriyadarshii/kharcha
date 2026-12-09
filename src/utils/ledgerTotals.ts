@@ -1,25 +1,24 @@
-export interface TotalsTransaction {
+export interface TotalableTransaction {
+  category: string;
   amountPaise: number;
   isIncome: boolean;
-  category: string;
   isDeleted?: boolean;
+  deleted?: boolean;
 }
 
-/**
- * Sums an already-filtered transaction list.
- * Spent = non-income, not Transfer, not deleted.
- * Income = income, not Transfer, not deleted.
- * Count is the input length (deleted/Transfer rows still counted as rows).
- */
-export function computeFilteredTotals(txs: readonly TotalsTransaction[]): {
+export interface FilteredTotals {
   spentPaise: number;
   incomePaise: number;
   count: number;
-} {
+}
+
+/** Money totals for an already-filtered list: Transfers and deleted rows count toward neither side. */
+export function computeFilteredTotals(txs: readonly TotalableTransaction[]): FilteredTotals {
   let spentPaise = 0;
   let incomePaise = 0;
   for (const t of txs) {
-    if (t.isDeleted || t.category === 'Transfer') continue;
+    if (t.isDeleted || t.deleted) continue;
+    if (t.category === 'Transfer') continue;
     if (t.isIncome) incomePaise += t.amountPaise;
     else spentPaise += t.amountPaise;
   }

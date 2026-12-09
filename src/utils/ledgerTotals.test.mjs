@@ -2,46 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeFilteredTotals } from './ledgerTotals.ts';
 
-const tx = (overrides) => ({
+const tx = (over) => ({
+  id: 1,
+  merchant: 'M',
+  category: 'Food',
   amountPaise: 10000,
   isIncome: false,
-  category: 'Food',
-  isDeleted: false,
-  ...overrides,
+  ...over,
 });
 
-test('computeFilteredTotals: mixed spent and income sum separately', () => {
-  const result = computeFilteredTotals([
-    tx({ amountPaise: 45000, category: 'Food' }),
-    tx({ amountPaise: 5000, category: 'Transport' }),
-    tx({ amountPaise: 5000000, isIncome: true, category: 'Income' }),
+test('computeFilteredTotals: mixed spent and income sums', () => {
+  const totals = computeFilteredTotals([
+    tx({ id: 1, amountPaise: 45000 }),
+    tx({ id: 2, amountPaise: 5000, category: 'Groceries' }),
+    tx({ id: 3, amountPaise: 5000000, isIncome: true, category: 'Income' }),
   ]);
-  assert.deepEqual(result, { spentPaise: 50000, incomePaise: 5000000, count: 3 });
+  assert.deepEqual(totals, { spentPaise: 50000, incomePaise: 5000000, count: 3 });
 });
 
-test('computeFilteredTotals: Transfer rows excluded from both spent and income', () => {
-  const result = computeFilteredTotals([
-    tx({ amountPaise: 120000, category: 'Transfer' }),
-    tx({ amountPaise: 80000, isIncome: true, category: 'Transfer' }),
-    tx({ amountPaise: 10000, category: 'Food' }),
+test('computeFilteredTotals: Transfer excluded from both spent and income', () => {
+  const totals = computeFilteredTotals([
+    tx({ id: 1, amountPaise: 120000, category: 'Transfer' }),
+    tx({ id: 2, amountPaise: 90000, category: 'Transfer', isIncome: true }),
+    tx({ id: 3, amountPaise: 10000 }),
   ]);
-  assert.deepEqual(result, { spentPaise: 10000, incomePaise: 0, count: 3 });
+  assert.deepEqual(totals, { spentPaise: 10000, incomePaise: 0, count: 3 });
 });
 
-test('computeFilteredTotals: deleted rows excluded from money totals', () => {
-  const result = computeFilteredTotals([
-    tx({ amountPaise: 45000, isDeleted: true }),
-    tx({ amountPaise: 5000000, isIncome: true, isDeleted: true }),
-    tx({ amountPaise: 5000 }),
+test('computeFilteredTotals: deleted excluded from money totals', () => {
+  const totals = computeFilteredTotals([
+    tx({ id: 1, amountPaise: 45000, isDeleted: true }),
+    tx({ id: 2, amountPaise: 200000, isIncome: true, isDeleted: true }),
+    tx({ id: 3, amountPaise: 5000 }),
   ]);
-  assert.deepEqual(result, { spentPaise: 5000, incomePaise: 0, count: 3 });
+  assert.deepEqual(totals, { spentPaise: 5000, incomePaise: 0, count: 3 });
 });
 
-test('computeFilteredTotals: empty list yields zeros', () => {
+test('computeFilteredTotals: empty input is all zeros', () => {
   assert.deepEqual(computeFilteredTotals([]), { spentPaise: 0, incomePaise: 0, count: 0 });
-});
-
-test('computeFilteredTotals: rows without isDeleted count as live', () => {
-  const result = computeFilteredTotals([{ amountPaise: 2500, isIncome: false, category: 'Other' }]);
-  assert.deepEqual(result, { spentPaise: 2500, incomePaise: 0, count: 1 });
 });

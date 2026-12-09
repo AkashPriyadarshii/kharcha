@@ -59,9 +59,9 @@ export default function LedgerScreen() {
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
-  const [filtersVisible, setFiltersVisible] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [filtersVisible, setFiltersVisible] = useState(false);
   const [showChipScrollHint, setShowChipScrollHint] = useState(false);
   const chipsLayoutWidthRef = useRef(0);
   const chipsContentWidthRef = useRef(0);
@@ -339,21 +339,11 @@ export default function LedgerScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Open filters"
                 style={[
-                  styles.filtersBtn,
-                  {
-                    backgroundColor:
-                      activeFilter !== 'all' || activeCategory !== null
-                        ? theme.accentTint
-                        : theme.surface1,
-                    borderColor:
-                      activeFilter !== 'all' || activeCategory !== null
-                        ? theme.accentBorder
-                        : theme.hairline,
-                  },
+                  styles.exportBtn,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
                 ]}
               >
-                <FunnelSimple size={14} color={theme.ink2} weight="bold" />
-                <Text style={[styles.chipText, { color: theme.ink2 }]}>Filters</Text>
+                <FunnelSimple size={16} color={theme.ink2} weight="bold" />
               </PressableScale>
               <PressableScale
                 hitSlop={6}
@@ -500,6 +490,7 @@ export default function LedgerScreen() {
         onClose={() => setFiltersVisible(false)}
         activeFilter={activeFilter}
         activeCategory={activeCategory}
+        transactions={transactions}
         onApply={(filterId, category) => {
           setActiveFilter(filterId);
           setActiveCategory(category);
@@ -508,7 +499,6 @@ export default function LedgerScreen() {
             category: category ?? undefined,
           });
         }}
-        transactions={transactions}
       />
       <Modal
         visible={confirmBatchDelete && selectedIds.size > 0}
@@ -607,7 +597,6 @@ const styles = StyleSheet.create({
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   sortBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
-  filtersBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
