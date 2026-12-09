@@ -82,6 +82,14 @@ export default function PulseScreen() {
                 !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
               ),
             1600
+          ),
+          // Native toggle fallback fires at ~1500ms and binding can land after it.
+          setTimeout(
+            () =>
+              setListenerBound(
+                !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
+              ),
+            2600
           )
         );
       }

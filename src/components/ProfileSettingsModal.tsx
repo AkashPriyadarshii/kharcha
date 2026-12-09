@@ -215,7 +215,9 @@ const [listenerBound, setListenerBound] = useState(false);
         // Binding completes asynchronously; re-read after the native retry window.
         boundTimers.push(
           setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 600),
-          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600)
+          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600),
+          // Native toggle fallback fires at ~1500ms and binding can land after it.
+          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 2600)
         );
       }
     };
@@ -330,6 +332,8 @@ const [listenerBound, setListenerBound] = useState(false);
         message: csv,
         title: 'kharcha-export.csv',
       });
+      // Note: Android resolves sharedAction when the chooser launches, so this
+      // timestamp means "export initiated" there; iOS reports completion.
       if (csvResult.action === Share.sharedAction) {
         markBackupExported();
       }
@@ -346,6 +350,7 @@ const [listenerBound, setListenerBound] = useState(false);
         message: json,
         title: 'kharcha-backup.json',
       });
+      // See CSV handler: sharedAction is "chooser launched" on Android.
       if (jsonResult.action === Share.sharedAction) {
         markBackupExported();
       }

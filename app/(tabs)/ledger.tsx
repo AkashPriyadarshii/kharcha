@@ -90,14 +90,14 @@ export default function LedgerScreen() {
 
   // Route-param sync via render adjustment (React docs pattern) instead of
   // effects: applies exactly when a param value changes between renders.
-  const [prevFilterParam, setPrevFilterParam] = useState(filter);
+  const [prevFilterParam, setPrevFilterParam] = useState<string | undefined>(undefined);
   if (filter !== prevFilterParam) {
     setPrevFilterParam(filter);
     if (filter && FILTERS.some((f) => f.id === filter)) {
       setActiveFilter(filter as LedgerFilterId);
     }
   }
-  const [prevCategoryParam, setPrevCategoryParam] = useState(category);
+  const [prevCategoryParam, setPrevCategoryParam] = useState<string | undefined>(undefined);
   if (category !== prevCategoryParam) {
     setPrevCategoryParam(category);
     if (category) {
@@ -105,7 +105,7 @@ export default function LedgerScreen() {
       setQuery('');
     }
   }
-  const [prevQParam, setPrevQParam] = useState(q);
+  const [prevQParam, setPrevQParam] = useState<string | undefined>(undefined);
   if (q !== prevQParam) {
     setPrevQParam(q);
     if (q) {

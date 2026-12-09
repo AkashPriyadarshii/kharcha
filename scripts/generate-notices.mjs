@@ -22,6 +22,31 @@ function licenseLabel(pkg) {
   return 'SEE PACKAGE';
 }
 
+// Packages that ship no LICENSE file in the npm tarball: verified upstream text.
+const FALLBACK_LICENSE_TEXT = {
+  'expo-router': `The MIT License (MIT)
+
+Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`,
+};
+
 function licenseText(pkgDir) {
   const candidates = readdirSync(pkgDir).filter((f) =>
     /^licen[cs]e(\.(txt|md))?$/i.test(f)
@@ -38,13 +63,17 @@ function main() {
     const pkgDir = join(rootDir, 'node_modules', name);
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
     const label = licenseLabel(pkg);
+    const text = licenseText(pkgDir) || FALLBACK_LICENSE_TEXT[name] || '';
+    if (!text) {
+      throw new Error(
+        `No license text found for ${name} and no fallback registered. Add verified upstream text to FALLBACK_LICENSE_TEXT in scripts/generate-notices.mjs.`
+      );
+    }
     return {
       name,
       version: typeof pkg.version === 'string' ? pkg.version : '',
       license: label,
-      text:
-        licenseText(pkgDir) ||
-        `License: ${label}. Full license text is distributed with the ${name} package.`,
+      text,
     };
   });
   const content =

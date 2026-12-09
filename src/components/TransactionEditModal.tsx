@@ -49,10 +49,11 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
-  const [merchant, setMerchant] = useState('');
-  const [category, setCategory] = useState('Other');
-  const [isIncome, setIsIncome] = useState(false);
-  const [note, setNote] = useState('');
+  // Lazy-init from tx: Pulse mounts this editor with tx already set.
+  const [merchant, setMerchant] = useState(() => tx?.merchant ?? '');
+  const [category, setCategory] = useState(() => tx?.category || 'Other');
+  const [isIncome, setIsIncome] = useState(() => tx?.isIncome ?? false);
+  const [note, setNote] = useState(() => tx?.note ?? '');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -91,7 +92,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   }, [transactions, category]);
 
   // Render adjustment: re-seed the form whenever the edited transaction changes.
-  const [prevTx, setPrevTx] = useState(tx);
+  const [prevTx, setPrevTx] = useState<typeof tx>(null);
   if (tx !== prevTx) {
     setPrevTx(tx);
     if (tx) {

@@ -45,7 +45,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(() => String(Math.round(monthlyLimitPaise / 100)));
   const amountInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const focusTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);

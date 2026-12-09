@@ -21,6 +21,12 @@ body:
         2.
     validations:
       required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics (auto-filled by the app — please do not edit)
+      description: "Version, device, capture status, and ledger size bucket. Contains no financial data."
+      render: text
   - type: markdown
     attributes:
       value: |

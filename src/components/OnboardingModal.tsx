@@ -94,7 +94,9 @@ export function OnboardingModal({ visible, onClose }: Props) {
         // Binding completes asynchronously; re-read after the native retry window.
         boundTimers.push(
           setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 600),
-          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600)
+          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600),
+          // Native toggle fallback fires at ~1500ms and binding can land after it.
+          setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 2600)
         );
       }
     };

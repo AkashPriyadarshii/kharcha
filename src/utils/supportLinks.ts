@@ -20,10 +20,12 @@ export function buildPrefilledBody(diagnosticsText: string): string {
 }
 
 export function buildIssueUrl(versionLabel: string, diagnosticsText: string): string {
+  // GitHub issue forms prefill by field id: `diagnostics` maps to the
+  // diagnostics textarea in .github/ISSUE_TEMPLATE/bug_report.yml.
   const params = new URLSearchParams({
     template: 'bug_report.yml',
     title: `Bug: ${versionLabel}`,
-    body: buildPrefilledBody(diagnosticsText),
+    diagnostics: diagnosticsText,
   });
   const url = `${REPO_URL}/issues/new?${params.toString()}`;
   if (url.length > MAX_REPORT_URL_LENGTH) {
@@ -33,11 +35,10 @@ export function buildIssueUrl(versionLabel: string, diagnosticsText: string): st
 }
 
 export function buildMailto(versionLabel: string, diagnosticsText: string): string {
-  const params = new URLSearchParams({
-    subject: `${versionLabel} — <one-line summary>`,
-    body: buildPrefilledBody(diagnosticsText),
-  });
-  const url = `mailto:${SUPPORT_EMAIL}?${params.toString()}`;
+  // RFC 6068: mailto query values use %20 for spaces, not URLSearchParams' '+'.
+  const subject = encodeURIComponent(`${versionLabel} — <one-line summary>`);
+  const body = encodeURIComponent(buildPrefilledBody(diagnosticsText));
+  const url = `mailto:${SUPPORT_EMAIL}?subject=${subject}&body=${body}`;
   if (url.length > MAX_REPORT_URL_LENGTH) {
     throw new Error('Report is too long to open in a mail app');
   }

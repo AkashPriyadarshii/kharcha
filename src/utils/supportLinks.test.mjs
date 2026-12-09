@@ -36,6 +36,8 @@ test('buildIssueUrl targets bug_report template with encoded params', () => {
   assert.ok(url.startsWith('https://github.com/AkashPriyadarshii/kharcha/issues/new?'));
   assert.ok(url.includes('template=bug_report.yml'));
   assert.ok(url.includes('title=Bug%3A+Kharcha+1.0.1+%282%29'));
+  assert.ok(url.includes('diagnostics='));
+  assert.ok(url.includes('Xiaomi+22111317PI'));
   assert.ok(url.length < MAX_REPORT_URL_LENGTH);
   assert.ok(!url.includes('labels='));
 });
@@ -43,7 +45,8 @@ test('buildIssueUrl targets bug_report template with encoded params', () => {
 test('buildMailto addresses support email with subject template', () => {
   const url = buildMailto(LABEL, TEXT);
   assert.ok(url.startsWith('mailto:aakashpriyadarshii@gmail.com?'));
-  assert.ok(url.includes('subject=Kharcha+1.0.1+%282%29'));
+  assert.ok(url.includes('subject=Kharcha%201.0.1'));
+  assert.ok(!url.includes('subject=Kharcha+'));
 });
 
 test('buildIssueUrl throws instead of exceeding length guard', () => {
