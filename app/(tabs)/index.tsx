@@ -17,6 +17,7 @@ import { HomeShortcutTiles } from '../../src/components/HomeShortcutTiles';
 import { OnboardingModal } from '../../src/components/OnboardingModal';
 import { PressableScale } from '../../src/components/PressableScale';
 import { RollingCurrencyText } from '../../src/components/RollingCurrencyText';
+import { SafeToSpendSheet } from '../../src/components/SafeToSpendSheet';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { TransactionRow } from '../../src/components/TransactionRow';
@@ -30,7 +31,12 @@ import { budgetBarColor } from '../../src/utils/colorLerp';
 import { samePointLastMonthDelta } from '../../src/utils/homeDelta';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
-import { computeSafeToSpendLite } from '../../src/utils/safeToSpend';
+import {
+  computeSafeToSpendBreakdown,
+  computeSafeToSpendLite,
+  type SafeToSpendAccountLineInput,
+  type SafeToSpendBillLineInput,
+} from '../../src/utils/safeToSpend';
 import { isUnsortedTx } from '../../src/utils/unsorted';
 
 type ActiveSheet =
@@ -104,6 +110,7 @@ export default function PulseScreen() {
   const [showQuickAdd, setShowQuickAdd] = useState(false);
   const [showMore, setShowMore] = useState(false);
   const [showEditHome, setShowEditHome] = useState(false);
+  const [showSafeSheet, setShowSafeSheet] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -168,7 +175,7 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
-  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise } = useMemo(() => {
+  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise, accountLines } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const dayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -199,8 +206,51 @@ export default function PulseScreen() {
         bal,
       };
     });
-    const derivedTotalPaise =
-      balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
+    // Safe-to-spend account lines from the same balances map the wallets
+    // strip reads. Card/loan and deactivated accounts are excluded with a
+    // named reason (net-worth partition honesty: a liability balance is
+    // not spendable money) and stay out of derivedTotalPaise below, so
+    // the included lines sum exactly to the oracle's balance input.
+    // Unknown/untyped rows stay included: backfill defaults every
+    // history account to 'unknown', so excluding them would hide the
+    // pill for anyone who never typed their accounts.
+    const accountLineLabel = (key: string, row: AccountRow | undefined): string => {
+      const display = resolveAccountDisplay(key, row);
+      return display.mask ? `${display.label} ••${display.mask}` : display.label;
+    };
+    const liabilityReason = (row: AccountRow | undefined): string | null =>
+      row && !row.active
+        ? 'Account deactivated'
+        : row?.type === 'card'
+          ? 'Card account — not spendable balance'
+          : row?.type === 'loan'
+            ? 'Loan account — not spendable balance'
+            : null;
+    const accountLines: SafeToSpendAccountLineInput[] = [];
+    let includedTotalPaise = 0;
+    let includedCount = 0;
+    for (const [key, bal] of balances.entries()) {
+      const row = accountRowByKey.get(key);
+      const reason = liabilityReason(row);
+      const label = accountLineLabel(key, row);
+      if (reason) {
+        accountLines.push({ label, derivedBalancePaise: bal, included: false, excludeReason: reason });
+      } else {
+        accountLines.push({ label, derivedBalancePaise: bal, included: true });
+        includedTotalPaise += bal;
+        includedCount += 1;
+      }
+    }
+    for (const row of accountRows) {
+      if (!row.active || balances.has(row.key)) continue;
+      accountLines.push({
+        label: accountLineLabel(row.key, row),
+        derivedBalancePaise: null,
+        included: false,
+        excludeReason: liabilityReason(row) ?? 'No balance reported',
+      });
+    }
+    const derivedTotalPaise = includedCount === 0 ? null : includedTotalPaise;
     return {
       spend: sp,
       spentToday: spToday,
@@ -209,6 +259,7 @@ export default function PulseScreen() {
       recent: rec,
       wallets,
       derivedTotalPaise,
+      accountLines,
     };
   }, [transactions, nowMs, accountRows]);
 
@@ -238,18 +289,30 @@ export default function PulseScreen() {
     [transactions, nowMs],
   );
 
-  const safeToSpend = useMemo(() => {
+  // One breakdown input object feeds both the lite oracle (pill) and
+  // the itemised breakdown (sheet), so the two surfaces agree by
+  // construction. Bill lines are collected per occurrence from the same
+  // occurrencesBetween window that sums billsDuePaise.
+  const { safeToSpend, safeToSpendBreakdown } = useMemo(() => {
     const nowDate = new Date(nowMs);
     const monthStartMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1).getTime();
     const monthEndExclusiveMs = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).getTime();
 
     let billsDuePaise = 0;
+    const billLines: SafeToSpendBillLineInput[] = [];
     for (const bill of trackedBills) {
       if (!bill.active || isBillEnded(bill)) continue;
       const occurrences = occurrencesBetween(bill, nowMs + 1, monthEndExclusiveMs - 1).filter(
         (dueMs) => dueMs > nowMs && dueMs < monthEndExclusiveMs,
       );
       billsDuePaise += bill.amountPaise * occurrences.length;
+      for (const dueMs of occurrences) {
+        billLines.push({
+          label: bill.merchant.trim() ? bill.merchant : 'Bill',
+          amountPaise: bill.amountPaise,
+          dueMs,
+        });
+      }
     }
 
     const limitedEntries = Object.entries(categoryLimitsPaise).filter(
@@ -278,8 +341,18 @@ export default function PulseScreen() {
       monthlyLimitRemainingPaise = totalLimitPaise - monthSpendOnLimitedCategories;
     }
 
-    return computeSafeToSpendLite({ derivedTotalPaise, billsDuePaise, monthlyLimitRemainingPaise });
-  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, nowMs]);
+    const breakdownInput = {
+      derivedTotalPaise,
+      billsDuePaise,
+      monthlyLimitRemainingPaise,
+      accountLines,
+      billLines,
+    };
+    return {
+      safeToSpend: computeSafeToSpendLite(breakdownInput),
+      safeToSpendBreakdown: computeSafeToSpendBreakdown(breakdownInput),
+    };
+  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, nowMs, accountLines]);
 
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
@@ -454,7 +527,7 @@ export default function PulseScreen() {
               <PressableScale
                 onPress={() => {
                   Haptics.selectionAsync();
-                  router.push('/plan');
+                  setShowSafeSheet(true);
                 }}
                 accessibilityRole="button"
                 accessibilityLabel={
@@ -462,7 +535,7 @@ export default function PulseScreen() {
                     ? 'Safe to spend hidden in stealth mode'
                     : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
                 }
-                accessibilityHint="Open plan"
+                accessibilityHint="Tap for breakdown"
                 style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
               >
                 <Text style={[styles.safePillText, { color: theme.ink2 }]}>
@@ -801,6 +874,15 @@ export default function PulseScreen() {
       {sheet?.kind === 'budget' ? (
         <BudgetLimitModal visible onClose={closeSheet} />
       ) : null}
+      <SafeToSpendSheet
+        visible={showSafeSheet && safeToSpendBreakdown != null}
+        breakdown={safeToSpendBreakdown}
+        onClose={() => setShowSafeSheet(false)}
+        onViewBills={() => {
+          setShowSafeSheet(false);
+          router.push('/plan');
+        }}
+      />
       {sheet?.kind === 'onboarding' ? (
         <OnboardingModal visible onClose={closeOnboarding} />
       ) : null}

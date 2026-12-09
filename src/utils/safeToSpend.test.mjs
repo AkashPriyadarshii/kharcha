@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { computeSafeToSpendLite } from './safeToSpend.ts';
+import { computeSafeToSpendBreakdown, computeSafeToSpendLite } from './safeToSpend.ts';
 
 const MAX = Number.MAX_SAFE_INTEGER;
 const MIN = Number.MIN_SAFE_INTEGER;
@@ -274,4 +274,181 @@ test('pure oracle: frozen input is never mutated and repeated calls agree', () =
   assert.deepEqual(first, { amountPaise: 5000, cappedBy: 'limit', partial: false });
   assert.deepEqual(computeSafeToSpendLite(input), first);
   assert.equal(input.billsDuePaise, 3000);
+});
+
+test('breakdown oracle fields equal lite oracle across fixtures, and null stays null', () => {
+  const fixtures = [
+    { derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: null },
+    { derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 5000 },
+    { derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 7000 },
+    { derivedTotalPaise: 1000, billsDuePaise: 1500, monthlyLimitRemainingPaise: null },
+    { derivedTotalPaise: -500, billsDuePaise: 100, monthlyLimitRemainingPaise: -100 },
+    { derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: -1 },
+    { derivedTotalPaise: 0, billsDuePaise: 0, monthlyLimitRemainingPaise: 0 },
+    { derivedTotalPaise: 5000, billsDuePaise: null, monthlyLimitRemainingPaise: 2000 },
+    { derivedTotalPaise: 5000, billsDuePaise: -100, monthlyLimitRemainingPaise: null },
+    { derivedTotalPaise: 5000, billsDuePaise: 1000, monthlyLimitRemainingPaise: Number.NaN },
+    { derivedTotalPaise: 5000, billsDuePaise: 10.5, monthlyLimitRemainingPaise: 99.5 },
+    { derivedTotalPaise: MAX, billsDuePaise: 1, monthlyLimitRemainingPaise: null },
+  ];
+  for (const input of fixtures) {
+    const lite = computeSafeToSpendLite(input);
+    const breakdown = computeSafeToSpendBreakdown(input);
+    assert.notEqual(breakdown, null);
+    assert.equal(breakdown.amountPaise, lite.amountPaise);
+    assert.equal(breakdown.cappedBy, lite.cappedBy);
+    assert.equal(breakdown.partial, lite.partial);
+    const total = breakdown.lines[breakdown.lines.length - 1];
+    assert.deepEqual(total, { kind: 'total', label: 'Safe to spend', amountPaise: lite.amountPaise });
+  }
+  for (const input of [
+    { derivedTotalPaise: null, billsDuePaise: 0, monthlyLimitRemainingPaise: null },
+    { derivedTotalPaise: MIN, billsDuePaise: 1, monthlyLimitRemainingPaise: null },
+    { derivedTotalPaise: Number.NaN, billsDuePaise: 0, monthlyLimitRemainingPaise: null },
+    null,
+    undefined,
+  ]) {
+    assert.equal(computeSafeToSpendLite(input), null);
+    assert.equal(computeSafeToSpendBreakdown(input), null);
+  }
+});
+
+test('breakdown lines: accounts in input order, bills sorted by dueMs, then cap, then total', () => {
+  const jan5 = new Date(2026, 0, 5, 12).getTime();
+  const jan10 = new Date(2026, 0, 10, 12).getTime();
+  const breakdown = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 11000,
+    billsDuePaise: 6000,
+    monthlyLimitRemainingPaise: 4000,
+    accountLines: [
+      { label: 'Bank A ••1234', derivedBalancePaise: 8000, included: true },
+      { label: 'Card B ••9999', derivedBalancePaise: -3000, included: false, excludeReason: 'Card account — not spendable balance' },
+      { label: 'Wallet C', derivedBalancePaise: 6000, included: true },
+      { label: 'Bank D', derivedBalancePaise: null, included: false, excludeReason: 'No balance reported' },
+    ],
+    billLines: [
+      { label: 'Rent', amountPaise: 4000, dueMs: jan10 },
+      { label: 'Power', amountPaise: 2000, dueMs: jan5 },
+    ],
+  });
+  assert.deepEqual(
+    breakdown.lines.map((l) => l.kind),
+    ['account', 'account', 'account', 'account', 'bill', 'bill', 'cap', 'total'],
+  );
+  assert.deepEqual(breakdown.lines[0], { kind: 'account', label: 'Bank A ••1234', amountPaise: 8000 });
+  // Excluded lines keep their derived value, named with the reason.
+  assert.deepEqual(breakdown.lines[1], {
+    kind: 'account',
+    label: 'Card B ••9999',
+    amountPaise: -3000,
+    note: 'Card account — not spendable balance',
+  });
+  assert.deepEqual(breakdown.lines[2], { kind: 'account', label: 'Wallet C', amountPaise: 6000 });
+  assert.deepEqual(breakdown.lines[3], {
+    kind: 'account',
+    label: 'Bank D',
+    amountPaise: null,
+    note: 'No balance reported',
+  });
+  assert.deepEqual(breakdown.lines[4], { kind: 'bill', label: 'Power', amountPaise: 2000, note: '5 Jan' });
+  assert.deepEqual(breakdown.lines[5], { kind: 'bill', label: 'Rent', amountPaise: 4000, note: '10 Jan' });
+  // base = 11000 - 6000 = 5000, limit 4000 binds.
+  assert.deepEqual(breakdown.lines[6], {
+    kind: 'cap',
+    label: 'Monthly limit remaining',
+    amountPaise: 4000,
+    note: 'Caps safe to spend',
+  });
+  assert.deepEqual(breakdown.lines[7], { kind: 'total', label: 'Safe to spend', amountPaise: 4000 });
+});
+
+test('breakdown cap line: not binding, equal, negative, absent and invalid limits', () => {
+  const capOf = (input) => computeSafeToSpendBreakdown(input).lines.find((l) => l.kind === 'cap');
+  // Limit above base: contribution is the base, does not cap.
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 9000 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 7000, note: 'Does not cap safe to spend' },
+  );
+  // Limit exactly base: strict < in the oracle, so does not cap.
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: 10000, billsDuePaise: 3000, monthlyLimitRemainingPaise: 7000 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 7000, note: 'Does not cap safe to spend' },
+  );
+  // Negative remaining (overspent budget): contribution clamps to the oracle 0, caps.
+  assert.deepEqual(
+    capOf({ derivedTotalPaise: 10000, billsDuePaise: 0, monthlyLimitRemainingPaise: -250 }),
+    { kind: 'cap', label: 'Monthly limit remaining', amountPaise: 0, note: 'Caps safe to spend' },
+  );
+  // No limit set: no cap line at all.
+  assert.equal(
+    capOf({ derivedTotalPaise: 10000, billsDuePaise: 0, monthlyLimitRemainingPaise: null }),
+    undefined,
+  );
+  // Invalid limit is treated as unset by the oracle, so no cap line.
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, 99.5]) {
+    assert.equal(
+      capOf({ derivedTotalPaise: 10000, billsDuePaise: 1000, monthlyLimitRemainingPaise: bad }),
+      undefined,
+    );
+  }
+});
+
+test('breakdown is backward compatible: lite-only input yields just the total line', () => {
+  const breakdown = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 10000,
+    billsDuePaise: 3000,
+    monthlyLimitRemainingPaise: null,
+  });
+  assert.deepEqual(breakdown.lines, [{ kind: 'total', label: 'Safe to spend', amountPaise: 7000 }]);
+  assert.deepEqual(
+    { amountPaise: breakdown.amountPaise, cappedBy: breakdown.cappedBy, partial: breakdown.partial },
+    { amountPaise: 7000, cappedBy: 'bills', partial: false },
+  );
+});
+
+test('breakdown tolerates malformed detail entries without inventing lines', () => {
+  const breakdown = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 5000,
+    billsDuePaise: 1000,
+    monthlyLimitRemainingPaise: null,
+    accountLines: [
+      null,
+      'junk',
+      { label: 'Bank A', derivedBalancePaise: 5000, included: true },
+      { derivedBalancePaise: 100, included: false },
+    ],
+    billLines: [
+      { label: 'Broken', amountPaise: Number.NaN, dueMs: 1000 },
+      { label: 'Rent', amountPaise: 1000, dueMs: new Date(2026, 0, 5, 12).getTime() },
+      null,
+    ],
+  });
+  assert.deepEqual(
+    breakdown.lines.map((l) => l.kind),
+    ['account', 'account', 'bill', 'total'],
+  );
+  assert.deepEqual(breakdown.lines[1], { kind: 'account', label: 'Account', amountPaise: 100, note: 'Not counted' });
+  assert.equal(breakdown.lines[2].label, 'Rent');
+});
+
+test('breakdown never mutates frozen input detail arrays', () => {
+  const billLines = Object.freeze([
+    { label: 'Rent', amountPaise: 4000, dueMs: new Date(2026, 0, 10, 12).getTime() },
+    { label: 'Power', amountPaise: 2000, dueMs: new Date(2026, 0, 5, 12).getTime() },
+  ]);
+  const accountLines = Object.freeze([
+    { label: 'Bank A', derivedBalancePaise: 11000, included: true },
+  ]);
+  const input = Object.freeze({
+    derivedTotalPaise: 11000,
+    billsDuePaise: 6000,
+    monthlyLimitRemainingPaise: null,
+    accountLines,
+    billLines,
+  });
+  const breakdown = computeSafeToSpendBreakdown(input);
+  assert.equal(breakdown.lines[1].label, 'Power');
+  assert.equal(billLines[0].label, 'Rent');
+  assert.equal(accountLines.length, 1);
+  assert.deepEqual(computeSafeToSpendBreakdown(input), breakdown);
 });

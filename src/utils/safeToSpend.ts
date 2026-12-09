@@ -93,3 +93,121 @@ export function computeSafeToSpendLite(input: SafeToSpendLiteInput): SafeToSpend
   }
   return { amountPaise: positiveZero(base), cappedBy: 'balance', partial };
 }
+
+// --- Itemised breakdown (sheet) -------------------------------------------
+// Optional detail rides alongside the same scalar inputs the lite oracle
+// reads. The breakdown never re-derives the headline: it delegates to
+// computeSafeToSpendLite on the identical input, so pill and sheet agree
+// by construction. Lines only explain that number.
+
+export interface SafeToSpendAccountLineInput {
+  label: string;
+  derivedBalancePaise: number | null;
+  included: boolean;
+  excludeReason?: string;
+}
+
+export interface SafeToSpendBillLineInput {
+  label: string;
+  amountPaise: number;
+  dueMs: number;
+}
+
+export interface SafeToSpendBreakdownInput extends SafeToSpendLiteInput {
+  accountLines?: SafeToSpendAccountLineInput[];
+  billLines?: SafeToSpendBillLineInput[];
+}
+
+export interface SafeToSpendBreakdownLine {
+  kind: 'account' | 'bill' | 'cap' | 'total';
+  label: string;
+  amountPaise: number | null;
+  note?: string;
+}
+
+export type SafeToSpendBreakdown = SafeToSpendLite & { lines: SafeToSpendBreakdownLine[] };
+
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+
+function lineLabel(value: unknown, fallback: string): string {
+  return typeof value === 'string' && value.trim() ? value : fallback;
+}
+
+/**
+ * Itemises the lite oracle result over the same input. Returns null
+ * exactly when the lite oracle does. Line order is deterministic:
+ * account lines in input order, bill lines by dueMs ascending, the
+ * monthly-limit cap line when a valid limit is set, then the total.
+ * Inputs are never mutated.
+ */
+export function computeSafeToSpendBreakdown(
+  input: SafeToSpendBreakdownInput,
+): SafeToSpendBreakdown | null {
+  const lite = computeSafeToSpendLite(input);
+  if (!lite) return null;
+
+  const lines: SafeToSpendBreakdownLine[] = [];
+
+  if (Array.isArray(input.accountLines)) {
+    for (const entry of input.accountLines) {
+      if (!entry || typeof entry !== 'object') continue;
+      const derived = isSafePaise(entry.derivedBalancePaise) ? entry.derivedBalancePaise : null;
+      const label = lineLabel(entry.label, 'Account');
+      if (entry.included === true) {
+        lines.push({ kind: 'account', label, amountPaise: derived });
+      } else {
+        const reason =
+          typeof entry.excludeReason === 'string' && entry.excludeReason.trim()
+            ? entry.excludeReason
+            : 'Not counted';
+        lines.push({ kind: 'account', label, amountPaise: derived, note: reason });
+      }
+    }
+  }
+
+  if (Array.isArray(input.billLines)) {
+    const valid = input.billLines.filter(
+      (entry): entry is SafeToSpendBillLineInput =>
+        !!entry &&
+        typeof entry === 'object' &&
+        isSafePaise(entry.amountPaise) &&
+        typeof entry.dueMs === 'number' &&
+        Number.isFinite(entry.dueMs),
+    );
+    // Copy before sorting: the caller's array (possibly frozen) is untouched.
+    const sorted = [...valid].sort((a, b) => a.dueMs - b.dueMs);
+    for (const entry of sorted) {
+      lines.push({
+        kind: 'bill',
+        label: lineLabel(entry.label, 'Bill'),
+        amountPaise: positiveZero(entry.amountPaise),
+        note: SHORT_DATE_FMT.format(new Date(entry.dueMs)),
+      });
+    }
+  }
+
+  // Cap line mirrors the oracle's limit handling: only a valid
+  // safe-integer remaining limit exists (null/invalid = unset, no cap
+  // line). Amount is the limit's contribution, min(base, remaining)
+  // clamped at 0 exactly like the oracle clamps spendable; the note
+  // names whether the limit is the binding constraint.
+  const limit = isSafePaise(input.monthlyLimitRemainingPaise)
+    ? input.monthlyLimitRemainingPaise
+    : null;
+  if (limit !== null) {
+    const billsDue =
+      isSafePaise(input.billsDuePaise) && input.billsDuePaise >= 0 ? input.billsDuePaise : 0;
+    const base = (input.derivedTotalPaise as number) - billsDue;
+    const contribution = Math.min(base, limit);
+    lines.push({
+      kind: 'cap',
+      label: 'Monthly limit remaining',
+      amountPaise: contribution > 0 ? contribution : 0,
+      note: lite.cappedBy === 'limit' ? 'Caps safe to spend' : 'Does not cap safe to spend',
+    });
+  }
+
+  lines.push({ kind: 'total', label: 'Safe to spend', amountPaise: lite.amountPaise });
+
+  return { ...lite, lines };
+}
