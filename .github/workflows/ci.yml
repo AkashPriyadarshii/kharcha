@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    # Parallel matrix: wall-clock = slowest single task, not the sum.
+    name: ${{ matrix.task }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: typecheck
+            run: npm run typecheck
+          - task: tests
+            run: npm test
+          - task: lint
+            run: npx expo lint
+          # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: ${{ matrix.task }}
+        run: ${{ matrix.run }}

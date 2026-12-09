@@ -1,0 +1,94 @@
+name: Android
+
+on:
+  pull_request:
+    paths:
+      - "android/**"
+      - "modules/kharcha-engine/**"
+      - "app.json"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+  schedule:
+    # Nightly 18:00 UTC = 23:30 IST: full debug APK even when no PR touches native code.
+    - cron: "0 18 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    name: Kotlin compile + debug APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Cache SDK packages: NDK alone is ~800MB of download per cold run.
+      - name: Cache Android SDK packages
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/licenses
+          key: ${{ runner.os }}-android-sdk-37-${{ hashFiles('.github/workflows/android.yml') }}
+      # Runner image ships the SDK; sdkmanager is NOT on PATH (lives in
+      # cmdline-tools). android-actions/setup-android@v3 also fails on current
+      # images, so call sdkmanager by full path.
+      - name: Install SDK packages (compileSdk 37, NDK 27.1.12297006)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          # API 37 ships as android-37.0 (minor scheme); AGP looks up android-37,
+          # so symlink the bare name below.
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+      - name: Symlink android-37 -> android-37.0 for AGP
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      - run: npm ci
+      # android/ is gitignored (generated): clean checkouts must prebuild first.
+      - name: Generate Android project (CNG)
+        run: npx expo prebuild --platform android --no-install
+      - name: Compile native module + process manifest (PR gate)
+        working-directory: android
+        run: ./gradlew :kharcha-engine:compileDebugKotlin :app:processDebugMainManifest -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Build debug APK (manual/nightly only)
+        if: github.event_name != 'pull_request'
+        working-directory: android
+        run: ./gradlew :app:assembleDebug -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - name: Upload debug APK
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: kharcha-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

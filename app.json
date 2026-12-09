@@ -67,7 +67,8 @@
             "./assets/fonts/Allo-ExtraBold.otf"
           ]
         }
-      ]
+      ],
+      "./plugins/withReleaseSigning"
     ],
     "experiments": {
       "typedRoutes": true

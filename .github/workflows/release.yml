@@ -1,0 +1,157 @@
+name: Release
+
+# Signed sideload APK attached to a GitHub Release.
+# Trigger: push a version tag (vX.Y.Z) or dispatch manually from a tag ref.
+# Required secrets (Settings -> Secrets and variables -> Actions):
+#   KHARCHA_KEYSTORE_BASE64  - base64-encoded release keystore (.jks)
+#   KHARCHA_KEYSTORE_PASSWORD
+#   KHARCHA_KEY_ALIAS
+#   KHARCHA_KEY_PASSWORD
+# The build job fails fast until the keystore secret exists.
+# Build and publish are separate jobs: the signing keystore exists only in
+# the build job (decoded late, after npm ci + prebuild); the publish job
+# holds the write token but never sees the keystore. Checkout credentials
+# are not persisted, so install/prebuild code cannot push to this repo.
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Signed APK
+    # Only tag refs may build with the release keystore (tag push or manual
+    # dispatch from a tag). Branch dispatches never touch signing secrets.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Require release keystore secret
+        env:
+          KHARCHA_KEYSTORE_BASE64: ${{ secrets.KHARCHA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KHARCHA_KEYSTORE_BASE64" ]; then
+            echo "::error::KHARCHA_KEYSTORE_BASE64 secret is missing. Add the release keystore (base64) plus KHARCHA_KEYSTORE_PASSWORD, KHARCHA_KEY_ALIAS, KHARCHA_KEY_PASSWORD in repo Secrets, then re-run."
+            exit 1
+          fi
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      # Cache SDK packages: NDK alone is ~800MB of download per cold run.
+      - name: Cache Android SDK packages
+        id: sdk-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /usr/local/lib/android/sdk/platforms/android-37.0
+            /usr/local/lib/android/sdk/build-tools/37.0.0
+            /usr/local/lib/android/sdk/ndk/27.1.12297006
+            /usr/local/lib/android/sdk/licenses
+          key: ${{ runner.os }}-android-sdk-37-${{ hashFiles('.github/workflows/release.yml') }}
+      # Runner image ships the SDK; sdkmanager is NOT on PATH (lives in
+      # cmdline-tools). android-actions/setup-android@v3 also fails on current
+      # images, so call sdkmanager by full path.
+      - name: Install SDK packages (compileSdk 37, NDK 27.1.12297006)
+        if: steps.sdk-cache.outputs.cache-hit != 'true'
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/cmdline-tools/16.0/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses >/dev/null || true
+          # API 37 ships as android-37.0 (minor scheme); AGP looks up android-37,
+          # so symlink the bare name below.
+          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;27.1.12297006"
+      - name: Symlink android-37 -> android-37.0 for AGP
+        run: |
+          export ANDROID_HOME="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
+          ln -sfn "$ANDROID_HOME/platforms/android-37.0" "$ANDROID_HOME/platforms/android-37"
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties', 'package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+      - run: npm ci
+      # android/ is gitignored (generated): clean checkouts must prebuild first.
+      # The withReleaseSigning config plugin injects the env-based signing
+      # config into the generated project; the guard verifies it landed.
+      - name: Generate Android project (CNG)
+        run: npx expo prebuild --platform android --no-install
+      - name: Require env-based signing config in generated project
+        run: |
+          if ! grep -q "KHARCHA_KEYSTORE_PATH" android/app/build.gradle; then
+            echo "::error::Generated android/app/build.gradle has no KHARCHA_KEYSTORE_PATH signing config. Is plugins/withReleaseSigning registered in app.json?"
+            exit 1
+          fi
+      # Decode as late as possible: dependency installs and prebuild above
+      # ran without access to the keystore.
+      - name: Decode release keystore
+        env:
+          KHARCHA_KEYSTORE_BASE64: ${{ secrets.KHARCHA_KEYSTORE_BASE64 }}
+        run: |
+          echo "$KHARCHA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/kharcha-release.keystore"
+          echo "KHARCHA_KEYSTORE_PATH=$RUNNER_TEMP/kharcha-release.keystore" >> "$GITHUB_ENV"
+      - name: Build signed release APK (arm64-v8a)
+        working-directory: android
+        env:
+          KHARCHA_KEYSTORE_PASSWORD: ${{ secrets.KHARCHA_KEYSTORE_PASSWORD }}
+          KHARCHA_KEY_ALIAS: ${{ secrets.KHARCHA_KEY_ALIAS }}
+          KHARCHA_KEY_PASSWORD: ${{ secrets.KHARCHA_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kharcha-release-apk
+          path: android/app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: GitHub Release
+    needs: build
+    # Only tag refs may publish. Manual dispatch from a branch builds the APK
+    # artifact but never attaches it to a release.
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kharcha-release-apk
+      - name: Validate release tag
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Ref '$TAG_NAME' is not a vX.Y.Z release tag; refusing to publish."
+            exit 1
+          fi
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          APK=$(ls *.apk | head -n 1)
+          # Match the README download URL: kharcha-vX.Y.Z-arm64-v8a.apk
+          RENAMED="kharcha-${TAG_NAME}-arm64-v8a.apk"
+          mv "$APK" "$RENAMED"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --clobber
+          else
+            gh release create "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
+          fi
