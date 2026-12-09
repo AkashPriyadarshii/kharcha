@@ -2,8 +2,10 @@ package expo.modules.kharchaengine
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
@@ -71,7 +73,18 @@ class KharchaEngineModule : Module() {
             if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
                 return@AsyncFunction 0
             }
-            var inserted = 0
+            // Native scan record: written at start, completed at end. If a
+            // "running" scan started < 10 min ago owns the gate, skip here.
+            val scanDb = KharchaDb.getInstance(ctx).writableDatabase
+            val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
+                ?: return@AsyncFunction 0
+            var inserted = 0L
+            var examined = 0L
+            var failed = 0L
+            // KharchaCapturePipeline.ingest returns only StoredTransaction?/null,
+            // so parsed vs duplicate vs unrecognized cannot be separated from
+            // this loop; those counts are recorded 0 (not tracked by the
+            // current pipeline API), never inferred here.
             try {
                 ctx.contentResolver.query(
                     Telephony.Sms.Inbox.CONTENT_URI,
@@ -81,18 +94,47 @@ class KharchaEngineModule : Module() {
                     "${Telephony.Sms.DATE} DESC"
                 )?.use { c ->
                     while (c.moveToNext()) {
-                        val sender = c.getString(0) ?: ""
-                        val body = c.getString(1) ?: ""
-                        val dateMs = c.getLong(2)
-                        if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs, isRealtime = false) != null) {
-                            inserted += 1
+                        examined += 1
+                        try {
+                            val sender = c.getString(0) ?: ""
+                            val body = c.getString(1) ?: ""
+                            val dateMs = c.getLong(2)
+                            if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs, isRealtime = false) != null) {
+                                inserted += 1
+                            }
+                        } catch (_: Exception) {
+                            failed += 1
                         }
                     }
                 }
             } catch (_: SecurityException) {
+                ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
                 return@AsyncFunction 0
             }
+            ScanRecords.recordScanEnd(scanDb, scanId, "done", examined, 0L, inserted, 0L, failed)
             inserted
+        }
+
+        AsyncFunction("getLatestScanRecord") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            ScanRecords.latestScanRecord(KharchaDb.getInstance(ctx).writableDatabase)?.toMap()
+        }
+
+        AsyncFunction("getScanHistory") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            ScanRecords.scanHistory(
+                KharchaDb.getInstance(ctx).writableDatabase,
+                limit.coerceIn(1L, 50L).toInt()
+            ).map { it.toMap() }
+        }
+
+        AsyncFunction("getCaptureHealth") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            val powerManager = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            mapOf(
+                "listenerRunning" to KharchaNotificationListenerService.isBound(),
+                "batteryExempt" to (powerManager?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false)
+            )
         }
 
         AsyncFunction("getTransactions") {

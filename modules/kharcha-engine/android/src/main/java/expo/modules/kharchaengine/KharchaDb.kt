@@ -44,7 +44,7 @@ data class StoredTransaction(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 3) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 4) {
 
     private val writeLock = Any()
 
@@ -92,6 +92,23 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         // Unique for real capture hashes; '0'/'' are manual-entry placeholders
         // (many legitimate manual rows share them), so they are exempt.
         db.execSQL("CREATE UNIQUE INDEX idx_tx_hash ON transactions(content_hash) WHERE content_hash <> '0' AND content_hash <> ''")
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS scan_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                started_ms INTEGER NOT NULL,
+                ended_ms INTEGER,
+                status TEXT NOT NULL,
+                examined INTEGER NOT NULL DEFAULT 0,
+                parsed INTEGER NOT NULL DEFAULT 0,
+                saved INTEGER NOT NULL DEFAULT 0,
+                duplicates INTEGER NOT NULL DEFAULT 0,
+                failed INTEGER NOT NULL DEFAULT 0,
+                window_start_ms INTEGER,
+                window_end_ms INTEGER
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -122,6 +139,26 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             } finally {
                 if (ownTransaction) db.endTransaction()
             }
+        }
+        if (oldVersion < 4) {
+            // v3 -> v4: additive scan_records table only; existing tables untouched.
+            db.execSQL(
+                """
+                CREATE TABLE IF NOT EXISTS scan_records (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    started_ms INTEGER NOT NULL,
+                    ended_ms INTEGER,
+                    status TEXT NOT NULL,
+                    examined INTEGER NOT NULL DEFAULT 0,
+                    parsed INTEGER NOT NULL DEFAULT 0,
+                    saved INTEGER NOT NULL DEFAULT 0,
+                    duplicates INTEGER NOT NULL DEFAULT 0,
+                    failed INTEGER NOT NULL DEFAULT 0,
+                    window_start_ms INTEGER,
+                    window_end_ms INTEGER
+                )
+                """.trimIndent()
+            )
         }
     }
 

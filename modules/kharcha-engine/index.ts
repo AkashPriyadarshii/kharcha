@@ -43,6 +43,25 @@ export interface DebtSettlement {
   amountPaise: number;
 }
 
+export interface ScanRecord {
+  id: number;
+  startedMs: number;
+  endedMs: number | null;
+  status: string;
+  examined: number;
+  parsed: number;
+  saved: number;
+  duplicates: number;
+  failed: number;
+  windowStartMs: number | null;
+  windowEndMs: number | null;
+}
+
+export interface CaptureHealth {
+  listenerRunning: boolean;
+  batteryExempt: boolean;
+}
+
 export interface ManualTransactionInput {
   amountPaise: number;
   merchant: string;
@@ -63,6 +82,9 @@ interface NativeKharchaEngine {
   openNotificationListenerSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   drainSmsInbox(sinceMs: number): Promise<number>;
+  getLatestScanRecord(): Promise<ScanRecord | null>;
+  getScanHistory(limit: number): Promise<ScanRecord[]>;
+  getCaptureHealth(): Promise<CaptureHealth | null>;
   getTransactions(): Promise<KharchaTransaction[]>;
   updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
   softDeleteTransaction(id: number): Promise<void>;
@@ -111,6 +133,18 @@ export const KharchaEngine = {
   async drainSmsInbox(sinceMs: number): Promise<number> {
     if (!Native) return 0;
     return Native.drainSmsInbox(sinceMs);
+  },
+  async getLatestScanRecord(): Promise<ScanRecord | null> {
+    if (!Native) return null;
+    return Native.getLatestScanRecord();
+  },
+  async getScanHistory(limit: number): Promise<ScanRecord[]> {
+    if (!Native) return [];
+    return Native.getScanHistory(limit);
+  },
+  async getCaptureHealth(): Promise<CaptureHealth | null> {
+    if (!Native) return null;
+    return Native.getCaptureHealth();
   },
   async getTransactions(): Promise<KharchaTransaction[]> {
     if (!Native) return [];
