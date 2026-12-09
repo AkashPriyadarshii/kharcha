@@ -14,9 +14,21 @@ concurrency:
 
 jobs:
   checks:
-    name: Typecheck, test, notices, lint
+    # Parallel matrix: wall-clock = slowest single task, not the sum.
+    name: ${{ matrix.task }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - task: typecheck
+            run: npm run typecheck
+          - task: tests
+            run: npm test
+          - task: lint
+            run: npx expo lint
+          # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,10 +36,5 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - name: Typecheck
-        run: npm run typecheck
-      - name: Unit tests
-        run: npm test
-      # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
-      - name: Lint (blocking)
-        run: npx expo lint
+      - name: ${{ matrix.task }}
+        run: ${{ matrix.run }}

@@ -18,6 +18,8 @@
 - Release lane stays red/fail-fast until the owner adds secrets `KHARCHA_KEYSTORE_BASE64`, `KHARCHA_KEYSTORE_PASSWORD`, `KHARCHA_KEY_ALIAS`, `KHARCHA_KEY_PASSWORD` (keystore creation is the existing open `STATE.md` item). Never commit the keystore or `keystore.properties`.
 - Lint blocking means the CI PR itself will show a red lint check until the 28 findings are fixed — accepted explicitly.
 
+Speed layer: CI checks run as a parallel matrix (typecheck/tests/lint concurrently); Android SDK packages (platform 37.0, build-tools 37.0.0, NDK 27.1.12297006) are cached via `actions/cache` so cold runs don't re-download ~800MB of NDK. API 37 installs as `android-37.0`; workflows symlink `android-37 -> android-37.0` because AGP looks up the bare hash string. `android/` is gitignored, so Android/release jobs run `npx expo prebuild` on the clean checkout first.
+
 ## Verification
 
 - YAML parses locally (`python yaml.safe_load` on all 3 files).
