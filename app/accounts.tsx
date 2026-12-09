@@ -2,10 +2,16 @@ import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft, Bank, Plus, TrendUp, Warning } from 'phosphor-react-native';
+import { ArrowLeft, ArrowsLeftRight, Bank, Plus, TrendUp, Warning, X } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
+import { MergeAccountsSheet } from '../src/components/MergeAccountsSheet';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore, type AccountRow, type AccountType } from '../src/store/useKharchaStore';
+import {
+  useKharchaStore,
+  type AccountRow,
+  type AccountType,
+  type LastMergeUndo,
+} from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { derivedBalancesByAccount } from '../src/utils/accountBalance';
 import { accountKeyFor, parseAccountKey } from '../src/utils/accountKey';
@@ -94,7 +100,16 @@ export default function AccountsScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const accountRows = useKharchaStore((s) => s.accounts);
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
+  const lastMergeUndo = useKharchaStore((s) => s.lastMergeUndo);
+  const undoLastMerge = useKharchaStore((s) => s.undoLastMerge);
   const theme = Palette[themeMode];
+
+  const [mergeVisible, setMergeVisible] = useState(false);
+  // The exact payload the user dismissed with X; a later merge produces
+  // a new payload object, so its banner shows again.
+  const [dismissedUndo, setDismissedUndo] = useState<LastMergeUndo | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
 
   const [nowMs] = useState(() => Date.now());
   const accountRowsByKey = useMemo(
@@ -184,6 +199,75 @@ export default function AccountsScreen() {
       </View>
     ) : null;
 
+  const handleUndoMerge = async () => {
+    if (!lastMergeUndo || undoBusy) return;
+    setUndoBusy(true);
+    setUndoError(null);
+    try {
+      // The store keeps the payload on failure (rollback), so the banner
+      // stays up for a retry; on success it clears lastMergeUndo and the
+      // banner disappears. The accounts list derives from the store, so
+      // no manual refresh is needed either way.
+      const ok = await undoLastMerge();
+      if (!ok) setUndoError('Undo failed. Try again.');
+    } catch {
+      setUndoError('Undo failed. Try again.');
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  // Session-only merge undo: driven purely by the store payload, so it
+  // also appears when returning to this screen after a merge done
+  // elsewhere in the session. The shared UndoToast only covers deletes,
+  // hence this inline banner.
+  const showMergeUndo = lastMergeUndo !== null && lastMergeUndo !== dismissedUndo;
+  const mergeUndoBanner =
+    showMergeUndo && lastMergeUndo ? (
+      <View
+        accessible
+        accessibilityLabel={`Accounts merged, ${lastMergeUndo.changedCount} transactions moved. Undo available this session only.`}
+        style={[styles.mergeUndoCard, { backgroundColor: theme.surface2, borderColor: theme.hairlineStrong }]}
+      >
+        <View style={styles.flex}>
+          <Text style={[Type.rowTitle, { color: theme.ink }]}>Accounts merged</Text>
+          <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+            {lastMergeUndo.changedCount} moved · Undo available this session only
+          </Text>
+          {undoError ? (
+            <Text accessibilityLiveRegion="polite" style={[Type.rowSub, styles.undoError, { color: theme.warn }]}>
+              {undoError}
+            </Text>
+          ) : null}
+        </View>
+        <PressableScale
+          disabled={undoBusy}
+          onPress={() => void handleUndoMerge()}
+          accessibilityRole="button"
+          accessibilityLabel="Undo merge"
+          accessibilityState={{ disabled: undoBusy }}
+          hitSlop={12}
+          style={styles.mergeUndoBtn}
+        >
+          <Text style={[styles.undoText, { color: theme.accent }]}>{undoBusy ? 'Undoing…' : 'Undo'}</Text>
+        </PressableScale>
+        <PressableScale
+          disabled={undoBusy}
+          onPress={() => {
+            setDismissedUndo(lastMergeUndo);
+            setUndoError(null);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss undo"
+          accessibilityState={{ disabled: undoBusy }}
+          hitSlop={8}
+          style={styles.mergeUndoDismiss}
+        >
+          <X size={16} color={theme.ink2} />
+        </PressableScale>
+      </View>
+    ) : null;
+
   const hasDerived = derivedBalances.size > 0;
 
   return (
@@ -215,6 +299,7 @@ export default function AccountsScreen() {
       {sortedRows.length === 0 ? (
         <View style={styles.emptyWrap}>
           {discrepancyBanner}
+          {mergeUndoBanner}
           <ExpressiveEmptyState
             theme={theme}
             icon={<Bank size={36} color={theme.ink3} weight="duotone" />}
@@ -263,9 +348,35 @@ export default function AccountsScreen() {
 
           {discrepancyBanner}
 
+          {mergeUndoBanner}
+
           <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
             Accounts
           </Text>
+
+          {/* Merge entry: the header already mirrors back/title/net-worth/
+              add as icon buttons, so a labelled row above the list is the
+              discoverable home for this text action. Needs 2+ accounts. */}
+          {sortedRows.length >= 2 ? (
+            <PressableScale
+              onPress={() => setMergeVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Merge accounts"
+              accessibilityHint="Move transactions from one account to another"
+              hitSlop={0}
+              style={[styles.mergeEntry, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+            >
+              <View style={[styles.netWorthIcon, { backgroundColor: theme.surface2 }]}>
+                <ArrowsLeftRight size={20} color={theme.accent} />
+              </View>
+              <View style={styles.flex}>
+                <Text style={[Type.rowTitle, { color: theme.ink }]}>Merge accounts</Text>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  Move transactions from one account to another
+                </Text>
+              </View>
+            </PressableScale>
+          ) : null}
 
           <View>
             {sortedRows.map(({ row, display }, idx) => {
@@ -355,6 +466,16 @@ export default function AccountsScreen() {
           </View>
         </ScrollView>
       )}
+
+      <MergeAccountsSheet
+        visible={mergeVisible}
+        accounts={accountRows}
+        onClose={() => setMergeVisible(false)}
+        onMerged={() => {
+          setDismissedUndo(null);
+          setUndoError(null);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -411,6 +532,31 @@ const styles = StyleSheet.create({
     gap: Space[2],
   },
   mismatchHeader: { flexDirection: 'row', alignItems: 'center', gap: Space[2] },
+  mergeUndoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+  },
+  mergeUndoBtn: { paddingHorizontal: Space[2], paddingVertical: Space[2] },
+  mergeUndoDismiss: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  undoText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
+  undoError: { marginTop: Space[1] },
+  mergeEntry: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[4],
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+  },
   mismatchRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
   sectionTitle: { marginTop: Space[2], textTransform: 'uppercase' },
   accountRow: {
