@@ -30,6 +30,7 @@ import { buildMonthlySeries } from '../../src/utils/periodSeries';
 import { buildCategoryBreakdown } from '../../src/utils/breakdown';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
+import { buildPaydayTimeline, type PaydayTimelineBillLike, type PaydayTimelineCardLike } from '../../src/utils/paydayTimeline';
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
 import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
 import { effectiveBudgets, insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
@@ -66,6 +67,16 @@ function localDateKey(ms: number): string {
 // internal whitespace (mirrors insightFacts' internal normaliser).
 function normalizeMerchantName(merchant: string): string {
   return merchant.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+/** Title-case each word's first letter, leaving the rest untouched (mirrors prettifyBankName in accounts.tsx). */
+function prettifyBankName(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
 }
 
 // Local Monday 00:00 of the week containing ms. Mirrors mondayStartMs in
@@ -404,14 +415,31 @@ export default function InsightsScreen() {
     return balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
   }, [transactions, nowMs]);
 
-  const paydayCommitments = useMemo<PaydayCommitmentLike[]>(() => {
-    const fromSubs = visibleRecurring.map((sub) => ({
+  // ONE combined obligations memo feeds both payday surfaces: the
+  // projection commitments and the 45-day timeline bills are two
+  // projections of the same `bills` array, so the dues subtracted in
+  // the projection and the bill rows in the timeline can never
+  // disagree (one obligations input, no duplicated dedupe math).
+  const paydayObligations = useMemo<{
+    commitments: PaydayCommitmentLike[];
+    bills: PaydayTimelineBillLike[];
+  }>(() => {
+    // RecurringSubscription carries `merchant` directly (no name
+    // field), so the timeline like maps merchant -> merchant,
+    // nextExpectedMs -> nextDueMs, lastTimestampMs -> lastPaidMs,
+    // occurrences -> paymentsMade, totalPayments null (the detector is
+    // open-ended), active true, plus a caller-chosen id for
+    // timeline-event identity and sort tie-breaks.
+    const fromSubs: PaydayTimelineBillLike[] = visibleRecurring.map((sub, idx) => ({
+      id: `sub:${sub.merchant}-${sub.amountPaise}-${sub.cadence}-${idx}`,
+      merchant: sub.merchant,
       amountPaise: sub.amountPaise,
       cadence: sub.cadence,
       nextDueMs: sub.nextExpectedMs,
       lastPaidMs: sub.lastTimestampMs,
       paymentsMade: sub.occurrences,
       totalPayments: null,
+      active: true,
     }));
     // Dedupe tradeoff: a tracked bill matching a detected subscription
     // on normalized merchant AND equal amount AND due within 3 days is
@@ -422,7 +450,7 @@ export default function InsightsScreen() {
     // bill on a payday projection. Ended bills contribute zero inside
     // the projection util, so they are not pre-filtered here.
     const threeDaysMs = 3 * 86_400_000;
-    const fromBills: PaydayCommitmentLike[] = [];
+    const fromBills: PaydayTimelineBillLike[] = [];
     for (const bill of trackedBills) {
       if (!bill.active) continue;
       const merchant = normalizeMerchantName(bill.merchant);
@@ -433,17 +461,49 @@ export default function InsightsScreen() {
           Math.abs(bill.nextDueMs - sub.nextExpectedMs) <= threeDaysMs,
       );
       if (duplicate) continue;
-      fromBills.push({
-        amountPaise: bill.amountPaise,
-        cadence: bill.cadence,
-        nextDueMs: bill.nextDueMs,
-        lastPaidMs: bill.lastPaidMs,
-        paymentsMade: bill.paymentsMade,
-        totalPayments: bill.totalPayments,
-      });
+      // A tracked bill satisfies the timeline like directly (id,
+      // merchant, cadence, counts all present); its extra schedule
+      // fields (fundingAccountKey, note) are ignored by both utils.
+      fromBills.push(bill);
     }
-    return [...fromSubs, ...fromBills];
+    const bills = [...fromSubs, ...fromBills];
+    const commitments: PaydayCommitmentLike[] = bills.map((b) => ({
+      amountPaise: b.amountPaise,
+      cadence: b.cadence,
+      nextDueMs: b.nextDueMs,
+      lastPaidMs: b.lastPaidMs,
+      paymentsMade: b.paymentsMade,
+      totalPayments: b.totalPayments,
+    }));
+    return { commitments, bills };
   }, [visibleRecurring, trackedBills]);
+
+  const paydayCommitments = useMemo(
+    () => paydayObligations.commitments,
+    [paydayObligations],
+  );
+
+  // 45-day timeline cards: active card rows only. The label is the
+  // prettified bank name plus the masked digits ('••1234'), falling
+  // back to 'Card' when the row carries neither; a null statementDay
+  // simply yields no close for that card inside the util.
+  const paydayTimelineCards = useMemo<PaydayTimelineCardLike[]>(
+    () =>
+      accounts
+        .filter((a) => a.type === 'card' && a.active)
+        .map((a) => {
+          const bank = prettifyBankName(a.bankName);
+          const mask = a.accountMask.trim();
+          const label = mask ? `${bank || 'Card'} ••${mask}` : bank || 'Card';
+          return { key: a.key, label, statementDay: a.statementDay, active: a.active };
+        }),
+    [accounts],
+  );
+
+  const paydayTimeline = useMemo(
+    () => buildPaydayTimeline({ bills: paydayObligations.bills, cards: paydayTimelineCards, nowMs }),
+    [paydayObligations.bills, paydayTimelineCards, nowMs],
+  );
 
   const priceFlagByMerchant = useMemo(() => {
     const flags = detectPriceChanges(
@@ -929,7 +989,7 @@ export default function InsightsScreen() {
           </View>
         ) : null}
 
-        <PaydayCard derivedTotalPaise={paydayDerivedTotalPaise} commitments={paydayCommitments} nowMs={nowMs} />
+        <PaydayCard derivedTotalPaise={paydayDerivedTotalPaise} commitments={paydayCommitments} nowMs={nowMs} timeline={paydayTimeline} />
 
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
@@ -977,7 +1037,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, nowMs]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

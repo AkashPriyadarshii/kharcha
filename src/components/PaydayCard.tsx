@@ -4,22 +4,32 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Type } from '../theme/tokens';
 import { formatPaise } from '../utils/money';
 import { projectMonthEndBalance, type PaydayCommitmentLike } from '../utils/paydayProjection';
+import type { PaydayTimelineEvent } from '../utils/paydayTimeline';
 
 export interface PaydayCardProps {
   derivedTotalPaise: number | null;
   commitments: PaydayCommitmentLike[];
   nowMs: number;
+  timeline?: PaydayTimelineEvent[];
 }
 
 const STEALTH_MASK = '••••';
+const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
+const TIMELINE_PREVIEW_COUNT = 6;
 
 /**
  * Month-end projection (lite): derived balance minus dated commitment
  * dues strictly after now inside the current month. The store holds no
  * dated income events yet, so none are booked. A null projection (no
  * balance truth) renders nothing — never a guessed ₹0.
+ *
+ * The optional 45-day timeline (built by the caller from the same
+ * combined obligations as the projection dues) renders below the
+ * subline: first 6 events, bill rows with their amount, card-statement
+ * rows with text only ('Statement closes' — no invented settlement).
+ * An empty timeline renders no section at all.
  */
-export function PaydayCard({ derivedTotalPaise, commitments, nowMs }: PaydayCardProps) {
+export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [] }: PaydayCardProps) {
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
   const theme = Palette[themeMode];
@@ -33,6 +43,8 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs }: PaydayCard
 
   const masked = (paise: number) => (stealth ? STEALTH_MASK : formatPaise(paise));
   const { projectedPaise, duesPaise, partial, occurrenceCount } = projection;
+  const timelineEvents = timeline;
+  const timelineOverflow = timelineEvents.length - TIMELINE_PREVIEW_COUNT;
   const estSuffix = partial ? ' · est.' : '';
   const paymentLabel = occurrenceCount === 1 ? 'payment' : 'payments';
   const subline =
@@ -44,7 +56,8 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs }: PaydayCard
     (duesPaise > 0
       ? `, after ${stealth ? 'hidden amount' : formatPaise(duesPaise)} bills due, ${occurrenceCount} ${paymentLabel}`
       : ', no bills due before month-end') +
-    (partial ? ', estimate' : '');
+    (partial ? ', estimate' : '') +
+    (timelineEvents.length > 0 ? `, ${timelineEvents.length} upcoming in next 45 days` : '');
 
   return (
     <View
@@ -66,6 +79,42 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs }: PaydayCard
         {masked(projectedPaise)}
       </Text>
       <Text style={[Type.rowSub, { color: theme.ink3 }]}>{subline}</Text>
+      {timelineEvents.length > 0 ? (
+        <View style={styles.timeline}>
+          <View style={[styles.timelineDivider, { backgroundColor: theme.hairline }]} />
+          {timelineEvents.slice(0, TIMELINE_PREVIEW_COUNT).map((event, idx) => (
+            <View
+              key={`${event.kind}-${event.sourceId}-${event.dateMs}-${idx}`}
+              style={styles.timelineRow}
+            >
+              <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                {SHORT_DATE_FMT.format(new Date(event.dateMs))}
+              </Text>
+              <Text
+                numberOfLines={1}
+                ellipsizeMode="middle"
+                style={[Type.rowSub, { color: theme.ink2, flexShrink: 1 }]}
+              >
+                {event.label}
+              </Text>
+              {event.kind === 'bill' ? (
+                <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink }]}>
+                  {masked(event.amountPaise)}
+                </Text>
+              ) : (
+                <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink3 }]}>
+                  Statement closes
+                </Text>
+              )}
+            </View>
+          ))}
+          {timelineOverflow > 0 ? (
+            <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+              +{timelineOverflow} more in next 45 days
+            </Text>
+          ) : null}
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -90,5 +139,18 @@ const styles = StyleSheet.create({
     letterSpacing: -0.5,
     fontVariant: ['tabular-nums'],
     marginBottom: 4,
+  },
+  timeline: {
+    marginTop: 12,
+  },
+  timelineDivider: {
+    height: StyleSheet.hairlineWidth,
+    marginBottom: 10,
+  },
+  timelineRow: {
+    flexDirection: 'row',
+    alignItems: 'baseline',
+    gap: 10,
+    marginBottom: 6,
   },
 });
