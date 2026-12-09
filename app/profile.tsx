@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
 import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
@@ -13,6 +13,24 @@ import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/t
 import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/utils/settingsSearch';
 
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
+
+// Deep-link anchors for ?sectionId=..., canonical kebab ids measured from
+// real layout (never guessed offsets): identity card -> 'identity'; the
+// Appearance block nested inside it -> 'appearance' (its onLayout y is
+// relative to the identity card, so scroll adds the identity base);
+// Alerts title -> 'alerts'; Progress title -> 'progress'; each registry
+// group -> kebab(section label), i.e. capture / preferences / data / about
+// / accounts-categories / planning (the ids settingsSearch emits).
+const toSectionAnchorId = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+// Breathing room above the landed section; offsets already include each
+// section title's own top margin inside its wrapper.
+const DEEP_LINK_SCROLL_MARGIN = Space[3];
 
 const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
   { value: 'light', label: 'Light', description: 'Always light' },
@@ -65,8 +83,60 @@ export default function ProfileScreen() {
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
 
+  const params = useLocalSearchParams<{ sectionId?: string }>();
+  // Route params are untrusted boundary input: only a real string
+  // normalizes to an anchor id; anything else (absent, array at runtime)
+  // degrades to the ordinary no-param open at the top.
+  const requestedSectionId =
+    typeof params.sectionId === 'string' ? toSectionAnchorId(params.sectionId) : '';
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const sectionOffsetsRef = useRef<Map<string, number>>(new Map());
+  const attemptedSectionRef = useRef('');
+  const registerSectionOffset = (id: string, y: number) => {
+    sectionOffsetsRef.current.set(id, y);
+  };
+
   const results = useMemo(() => searchSettings(SETTINGS_REGISTRY, query), [query]);
   const isSearching = query.trim().length > 0;
+
+  // Deep-link scroll, once per distinct sectionId, after layout settles
+  // (double rAF: first frame lays out, second fires onLayout). Precedence:
+  // an active search wins — the scroll is forfeited for that param value
+  // (marked attempted, so clearing the search never yanks the scroll) and
+  // unknown/unmeasured ids simply stay at the top. No-param opens never
+  // reach this effect, so their behaviour is unchanged.
+  useEffect(() => {
+    if (!requestedSectionId) return;
+    if (attemptedSectionRef.current === requestedSectionId) return;
+    if (isSearching) {
+      attemptedSectionRef.current = requestedSectionId;
+      return;
+    }
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        attemptedSectionRef.current = requestedSectionId;
+        const offsets = sectionOffsetsRef.current;
+        const localOffset = offsets.get(requestedSectionId);
+        if (localOffset === undefined) return;
+        // 'appearance' is nested in the identity card: its measured y is
+        // relative to that card, so add the card's content offset. If the
+        // base was never measured, skip rather than land in the wrong place.
+        const identityBase =
+          requestedSectionId === 'appearance' ? offsets.get('identity') : undefined;
+        if (requestedSectionId === 'appearance' && identityBase === undefined) return;
+        const offset = (identityBase ?? 0) + localOffset;
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, offset - DEEP_LINK_SCROLL_MARGIN),
+          animated: false,
+        });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outerFrame);
+      if (innerFrame) cancelAnimationFrame(innerFrame);
+    };
+  }, [requestedSectionId, isSearching]);
 
   const grouped = useMemo(
     () =>
@@ -130,6 +200,7 @@ export default function ProfileScreen() {
       </View>
 
       <ScrollView
+        ref={scrollViewRef}
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={styles.content}
@@ -177,6 +248,7 @@ export default function ProfileScreen() {
 
         {!isSearching ? (
           <View
+            onLayout={(e) => registerSectionOffset('identity', e.nativeEvent.layout.y)}
             style={[
               styles.groupCard,
               styles.identityCard,
@@ -259,7 +331,10 @@ export default function ProfileScreen() {
             </PressableScale>
 
             <View style={[styles.divider, styles.identityDivider, { backgroundColor: theme.hairline }]} />
-            <View style={styles.themeWrap}>
+            <View
+              onLayout={(e) => registerSectionOffset('appearance', e.nativeEvent.layout.y)}
+              style={styles.themeWrap}
+            >
               <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
                 Appearance
               </Text>
@@ -305,7 +380,11 @@ export default function ProfileScreen() {
 
         {!isSearching ? (
           <>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('alerts', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
               Alerts
             </Text>
             <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -351,7 +430,11 @@ export default function ProfileScreen() {
               })}
             </View>
 
-            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('progress', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
               Progress
             </Text>
             <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -383,7 +466,12 @@ export default function ProfileScreen() {
           </View>
         ) : (
           grouped.map((group) => (
-            <View key={group.section}>
+            <View
+              key={group.section}
+              onLayout={(e) =>
+                registerSectionOffset(toSectionAnchorId(group.section), e.nativeEvent.layout.y)
+              }
+            >
               <Text
                 accessibilityRole="header"
                 style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
