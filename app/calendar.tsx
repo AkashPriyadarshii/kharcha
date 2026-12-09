@@ -105,13 +105,13 @@ export default function SpendingCalendarScreen() {
               {Array.from({ length: 7 }, (_, col) => {
                 const idx = week * 7 + col - leadingBlanks;
                 const cell = totals.days[idx];
-                if (!cell) return <View key={col} style={styles.cellSpacer} />;
+                if (!cell) return <View key={`blank-${week}-${col}`} style={styles.cellSpacer} />;
                 const level = spendIntensity(cell.spentPaise, totals.maxSpentPaise);
                 const isToday = isCurrentMonth && cell.day === today.getDate();
                 const isSelected = selectedDay === cell.day;
                 return (
                   <Pressable
-                    key={cell.day}
+                    key={`day-${cell.day}`}
                     onPress={() => {
                       if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
                       setSelectedDay((prev) => (prev === cell.day ? null : cell.day));
