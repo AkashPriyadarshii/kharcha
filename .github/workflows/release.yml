@@ -22,6 +22,9 @@ on:
 jobs:
   build:
     name: Signed APK
+    # Only tag refs may build with the release keystore (tag push or manual
+    # dispatch from a tag). Branch dispatches never touch signing secrets.
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -144,8 +147,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           APK=$(ls *.apk | head -n 1)
+          # Match the README download URL: kharcha-vX.Y.Z-arm64-v8a.apk
+          RENAMED="kharcha-${TAG_NAME}-arm64-v8a.apk"
+          mv "$APK" "$RENAMED"
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$APK" --repo "$GH_REPO" --clobber
+            gh release upload "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG_NAME" "$APK" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
           fi

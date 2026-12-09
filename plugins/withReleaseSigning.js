@@ -20,9 +20,28 @@ function applyReleaseSigning(contents) {
   if (contents.includes('KHARCHA_KEYSTORE_PATH')) {
     return contents;
   }
-  // 1) Assign the signing config inside the release buildType first,
-  //    so the signingConfigs insertion below cannot be matched here.
-  let out = contents.replace(/(\n[ \t]*release\s*\{)/, `$1${RELEASE_SIGNING_LINE}`);
+  let out = contents;
+  // 1) Fix the release buildType first (before the signingConfigs block below
+  //    adds another `release {`). The Expo template sets
+  //    `signingConfig signingConfigs.debug` there; a later assignment in
+  //    Groovy wins, so replace that line instead of inserting above it.
+  const buildTypesIdx = out.indexOf('buildTypes');
+  const releaseMatch =
+    buildTypesIdx >= 0 ? /\n[ \t]*release\s*\{/.exec(out.slice(buildTypesIdx)) : null;
+  if (releaseMatch) {
+    const releaseStart = buildTypesIdx + releaseMatch.index;
+    const debugSigningText = 'signingConfig signingConfigs.debug';
+    const debugSigningIdx = out.indexOf(debugSigningText, releaseStart);
+    if (debugSigningIdx >= 0) {
+      out =
+        out.slice(0, debugSigningIdx) +
+        RELEASE_SIGNING_LINE.trim() +
+        out.slice(debugSigningIdx + debugSigningText.length);
+    } else {
+      const insertAt = releaseStart + releaseMatch[0].length;
+      out = out.slice(0, insertAt) + RELEASE_SIGNING_LINE + out.slice(insertAt);
+    }
+  }
   // 2) Declare the release signing config next to the debug one.
   out = out.replace(/signingConfigs\s*\{/, (match) => `${match}${SIGNING_BLOCK}`);
   return out;
