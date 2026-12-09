@@ -3,13 +3,16 @@ import { Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-nati
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, Copy, FunnelSimple, Plus, Trash } from 'phosphor-react-native';
+import * as Clipboard from 'expo-clipboard';
+import { ArrowLeft, Copy, DownloadSimple, FunnelSimple, Play, Plus, Trash, UploadSimple, X } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
-import { useKharchaStore, type StoredRule } from '../src/store/useKharchaStore';
+import { RuleImportSheet } from '../src/components/RuleImportSheet';
+import { useKharchaStore, type LastRuleApplyUndo, type StoredRule } from '../src/store/useKharchaStore';
 import { useResolvedThemeMode } from '../src/theme/resolution';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { FIELD_SPECS, type RuleCondition, type RuleField } from '../src/utils/ruleEngine';
+import { applyRulesToPast, serializeRulesExport } from '../src/utils/ruleApplyPast';
 import { formatPaise } from '../src/utils/money';
 
 /**
@@ -125,6 +128,10 @@ export default function RulesScreen() {
   const toggleRule = useKharchaStore((s) => s.toggleRule);
   const duplicateRule = useKharchaStore((s) => s.duplicateRule);
   const deleteRule = useKharchaStore((s) => s.deleteRule);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const applyRulesToAll = useKharchaStore((s) => s.applyRulesToAll);
+  const undoRuleApply = useKharchaStore((s) => s.undoRuleApply);
+  const lastRuleApplyUndo = useKharchaStore((s) => s.lastRuleApplyUndo);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const themePreference = useKharchaStore((s) => s.themePreference);
@@ -134,6 +141,22 @@ export default function RulesScreen() {
   // Two-tap delete arms exactly one row (GoalEditSheet pattern): the first
   // tap turns that row's button into 'Tap again to delete', the second deletes.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  // Apply-to-past (H4b): two-tap arm like delete — the first tap reveals
+  // the exact preview counts, the confirm tap commits through the store.
+  // The preview is the same pure transform the store commits, recomputed
+  // live whenever rules or transactions move, so the counts shown can
+  // never lag the data behind the confirm button.
+  const [applyArmed, setApplyArmed] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [applyError, setApplyError] = useState<string | null>(null);
+  const [statusText, setStatusText] = useState<string | null>(null);
+  const [importVisible, setImportVisible] = useState(false);
+  const [dismissedUndo, setDismissedUndo] = useState<LastRuleApplyUndo | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+
+  const preview = useMemo(() => applyRulesToPast(rules, transactions), [rules, transactions]);
 
   // Engine order, mirrored exactly from applyRules in ruleEngine.ts:
   // priority asc, then createdAtMs desc (newest wins), then id asc.
@@ -186,6 +209,120 @@ export default function RulesScreen() {
     }
   };
 
+  const handleArmApply = () => {
+    if (applyBusy) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setApplyError(null);
+    setStatusText(null);
+    setApplyArmed(true);
+  };
+
+  const handleApplyRules = async () => {
+    if (applyBusy) return;
+    setApplyBusy(true);
+    setApplyError(null);
+    setStatusText(null);
+    try {
+      const result = await applyRulesToAll();
+      setApplyArmed(false);
+      if (result.changedCount === 0) {
+        setStatusText(
+          `Nothing to change · ${result.blockedCount} blocked by rules (kept as-is)`,
+        );
+      } else {
+        // The store now holds the undo payload; clear any dismissal so
+        // the success banner (driven by lastRuleApplyUndo) shows fresh.
+        setDismissedUndo(null);
+        if (hapticsEnabled && Platform.OS !== 'web') {
+          void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+        }
+      }
+    } catch {
+      setApplyArmed(false);
+      setApplyError('Apply failed. Nothing was changed. Try again.');
+    } finally {
+      setApplyBusy(false);
+    }
+  };
+
+  const handleUndoRuleApply = async () => {
+    if (!lastRuleApplyUndo || undoBusy) return;
+    setUndoBusy(true);
+    setUndoError(null);
+    try {
+      // The store keeps the payload on failure (rollback), so the banner
+      // stays up for a retry; on success it clears lastRuleApplyUndo and
+      // the banner disappears.
+      const ok = await undoRuleApply();
+      if (!ok) setUndoError('Undo failed. Try again.');
+    } catch {
+      setUndoError('Undo failed. Try again.');
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleExport = async () => {
+    setApplyError(null);
+    try {
+      await Clipboard.setStringAsync(serializeRulesExport(rules));
+      if (hapticsEnabled) Haptics.selectionAsync();
+      setStatusText('Copied');
+    } catch {
+      setApplyError('Copy failed. Try again.');
+    }
+  };
+
+  // Session-only apply undo, mirroring the accounts merge banner: driven
+  // purely by the store payload, dismissible for this session view only.
+  const showRuleUndo = lastRuleApplyUndo !== null && lastRuleApplyUndo !== dismissedUndo;
+  const ruleUndoBanner =
+    showRuleUndo && lastRuleApplyUndo ? (
+      <View
+        accessible
+        accessibilityLabel={`Rules applied to ${lastRuleApplyUndo.changedCount} transactions. Undo available this session only.`}
+        style={[styles.ruleUndoCard, { backgroundColor: theme.surface2, borderColor: theme.hairlineStrong }]}
+      >
+        <View style={styles.flex}>
+          <Text style={[Type.rowTitle, { color: theme.ink }]}>Rules applied</Text>
+          <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+            {lastRuleApplyUndo.changedCount} changed · {lastRuleApplyUndo.blockedCount} blocked
+            (kept as-is) · Undo available this session only
+          </Text>
+          {undoError ? (
+            <Text accessibilityLiveRegion="polite" style={[Type.rowSub, styles.undoError, { color: theme.warn }]}>
+              {undoError}
+            </Text>
+          ) : null}
+        </View>
+        <PressableScale
+          disabled={undoBusy}
+          onPress={() => void handleUndoRuleApply()}
+          accessibilityRole="button"
+          accessibilityLabel="Undo rule apply"
+          accessibilityState={{ disabled: undoBusy }}
+          hitSlop={12}
+          style={styles.ruleUndoBtn}
+        >
+          <Text style={[styles.undoText, { color: theme.accent }]}>{undoBusy ? 'Undoing…' : 'Undo'}</Text>
+        </PressableScale>
+        <PressableScale
+          disabled={undoBusy}
+          onPress={() => {
+            setDismissedUndo(lastRuleApplyUndo);
+            setUndoError(null);
+          }}
+          accessibilityRole="button"
+          accessibilityLabel="Dismiss undo"
+          accessibilityState={{ disabled: undoBusy }}
+          hitSlop={8}
+          style={styles.ruleUndoDismiss}
+        >
+          <X size={16} color={theme.ink2} />
+        </PressableScale>
+      </View>
+    ) : null;
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
       <View style={styles.header}>
@@ -210,6 +347,109 @@ export default function RulesScreen() {
         >
           <Plus size={18} color={theme.accentInk} />
         </PressableScale>
+      </View>
+
+      <View style={styles.actionsWrap}>
+        <View style={styles.actionRow}>
+          <PressableScale
+            disabled={applyBusy}
+            onPress={handleArmApply}
+            accessibilityRole="button"
+            accessibilityLabel="Apply rules to existing transactions"
+            accessibilityHint="Shows how many transactions will change before applying"
+            accessibilityState={{ disabled: applyBusy }}
+            hitSlop={0}
+            style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+          >
+            <Play size={15} color={theme.ink} />
+            <Text style={[styles.actionText, { color: theme.ink }]}>Apply to existing</Text>
+          </PressableScale>
+          <PressableScale
+            onPress={() => void handleExport()}
+            accessibilityRole="button"
+            accessibilityLabel="Export rules"
+            accessibilityHint="Copies all rules as JSON to the clipboard"
+            hitSlop={0}
+            style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+          >
+            <DownloadSimple size={15} color={theme.ink} />
+            <Text style={[styles.actionText, { color: theme.ink }]}>Export</Text>
+          </PressableScale>
+          <PressableScale
+            onPress={() => {
+              setStatusText(null);
+              setImportVisible(true);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Import rules"
+            accessibilityHint="Paste rules JSON to add rules"
+            hitSlop={0}
+            style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+          >
+            <UploadSimple size={15} color={theme.ink} />
+            <Text style={[styles.actionText, { color: theme.ink }]}>Import</Text>
+          </PressableScale>
+        </View>
+
+        {applyArmed ? (
+          <View style={styles.confirmRow}>
+            <Text accessibilityLiveRegion="polite" style={[Type.body, styles.flex, { color: theme.ink2 }]}>
+              {preview.changedCount} transactions will change · {preview.blockedCount} blocked by
+              rules (kept as-is)
+            </Text>
+            <PressableScale
+              disabled={applyBusy || preview.changedCount === 0}
+              onPress={() => void handleApplyRules()}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm apply rules to existing transactions"
+              accessibilityState={{ disabled: applyBusy || preview.changedCount === 0 }}
+              hitSlop={8}
+              style={[
+                styles.confirmBtn,
+                {
+                  backgroundColor:
+                    applyBusy || preview.changedCount === 0 ? theme.surface3 : theme.accent,
+                  borderColor:
+                    applyBusy || preview.changedCount === 0 ? theme.surface3 : theme.accent,
+                },
+              ]}
+            >
+              <Text
+                style={[
+                  styles.confirmText,
+                  { color: applyBusy || preview.changedCount === 0 ? theme.ink2 : theme.accentInk },
+                ]}
+              >
+                {applyBusy ? 'Applying…' : 'Apply'}
+              </Text>
+            </PressableScale>
+            <PressableScale
+              disabled={applyBusy}
+              onPress={() => setApplyArmed(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel apply"
+              accessibilityState={{ disabled: applyBusy }}
+              hitSlop={8}
+              style={[styles.confirmBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+            >
+              <Text style={[styles.confirmText, { color: theme.ink }]}>Cancel</Text>
+            </PressableScale>
+          </View>
+        ) : null}
+
+        {applyError ? (
+          <Text accessibilityLiveRegion="polite" style={[Type.meta, styles.errorText, { color: theme.warn }]}>
+            {applyError}
+          </Text>
+        ) : null}
+
+        {statusText ? (
+          <Text accessibilityLiveRegion="polite" style={[Type.meta, styles.statusText, { color: theme.ink2 }]}>
+            {statusText}
+          </Text>
+        ) : null}
+
+        {ruleUndoBanner}
       </View>
 
       {sortedRules.length === 0 ? (
@@ -332,6 +572,14 @@ export default function RulesScreen() {
           })}
         </ScrollView>
       )}
+
+      <RuleImportSheet
+        visible={importVisible}
+        onClose={() => setImportVisible(false)}
+        onImported={(added, skipped) => {
+          setStatusText(`Imported ${added} rule${added === 1 ? '' : 's'} (${skipped} skipped)`);
+        }}
+      />
     </SafeAreaView>
   );
 }
@@ -355,6 +603,35 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  actionsWrap: { paddingHorizontal: Space[5], paddingBottom: Space[3], gap: Space[2] },
+  confirmRow: { flexDirection: 'row', alignItems: 'center', gap: Space[2] },
+  confirmBtn: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[2],
+  },
+  confirmText: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 17 },
+  statusText: { marginTop: Space[1] },
+  errorText: { marginTop: Space[1] },
+  ruleUndoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    marginTop: Space[2],
+  },
+  ruleUndoBtn: { paddingHorizontal: Space[2], paddingVertical: Space[2] },
+  ruleUndoDismiss: {
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  undoText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
+  undoError: { marginTop: Space[1] },
   emptyWrap: { paddingHorizontal: Space[5], gap: Space[4] },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[3] },
   flex: { flex: 1 },

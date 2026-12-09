@@ -66,6 +66,7 @@ import {
   validateRule,
   type SmartRule,
 } from '../utils/ruleEngine';
+import { applyRulesToPast } from '../utils/ruleApplyPast';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
@@ -192,6 +193,22 @@ export interface LastMergeUndo {
   fromKey: string;
   toKey: string;
   changedCount: number;
+}
+
+/**
+ * Session-only undo payload for apply-rules-to-past (Batch 7, H4b), the
+ * direct analogue of LastMergeUndo: single-level, lost on app kill, and
+ * deliberately absent from PersistedSettings, persistSettings,
+ * hydrateSettings and every backup payload. `snapshot` is the exact
+ * pre-apply transactions array reference (applyRulesToPast never mutates
+ * its inputs and returns a new array), so restoring it is an exact undo.
+ * blockedCount rides along for the success banner; blocked rows were
+ * never rewritten, so they need no restore work.
+ */
+export interface LastRuleApplyUndo {
+  snapshot: StoreTransaction[];
+  changedCount: number;
+  blockedCount: number;
 }
 
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
@@ -552,6 +569,8 @@ interface KharchaState {
   lastDeleted: StoreTransaction | null;
   /** Session-only single-level merge undo; see LastMergeUndo. Never persisted. */
   lastMergeUndo: LastMergeUndo | null;
+  /** Session-only single-level rule-apply undo; see LastRuleApplyUndo. Never persisted. */
+  lastRuleApplyUndo: LastRuleApplyUndo | null;
   errorMsg: string | null;
   toggleTheme: () => void;
   setThemeMode: (mode: ThemeMode) => void;
@@ -621,6 +640,7 @@ interface KharchaState {
   toggleRule: (id: string, enabled: boolean) => boolean;
   duplicateRule: (id: string) => string;
   bumpRuleUsage: (id: string) => void;
+  importRules: (rules: SmartRule[]) => { added: number; skipped: number };
   upsertBudget: (input: {
     category: string;
     kind: BudgetKind;
@@ -648,6 +668,8 @@ interface KharchaState {
   ) => { affectedCount: number; targetKey: string | null } | null;
   mergeAccounts: (fromKey: string, to: AccountMergeTarget) => Promise<{ changedCount: number }>;
   undoLastMerge: () => Promise<boolean>;
+  applyRulesToAll: () => Promise<{ changedCount: number; blockedCount: number }>;
+  undoRuleApply: () => Promise<boolean>;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -708,6 +730,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   deletedStack: [],
   lastDeleted: null,
   lastMergeUndo: null,
+  lastRuleApplyUndo: null,
   errorMsg: null,
 
   toggleTheme: () => {
@@ -1269,6 +1292,51 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  // Batch import (H4b): the pure parser already validated and deduped
+  // within the file, but this is the store boundary, so every rule is
+  // re-validated here before it can enter the slice. Imported rules are
+  // never system (an exported system template re-enters as a deletable
+  // user rule) and never overwrite an existing id: collisions with the
+  // store or with an earlier accepted row in this batch regenerate the
+  // id via nextRuleId. The 100-row cap is on the TOTAL slice, matching
+  // addRule/duplicateRule. One set + one persist for the whole batch.
+  importRules: (rules) => {
+    const current = get().rules;
+    const nowMs = Date.now();
+    const nextRules: StoredRule[] = [...current];
+    const seenIds = new Set(current.map((r) => r.id));
+    let added = 0;
+    let skipped = 0;
+    for (const raw of rules) {
+      if (nextRules.length >= 100) {
+        skipped += 1;
+        continue;
+      }
+      const res = validateRule({ ...raw, system: false });
+      if (!res.ok) {
+        skipped += 1;
+        continue;
+      }
+      let rule = res.rule;
+      if (seenIds.has(rule.id)) {
+        const reId = validateRule({ ...rule, id: nextRuleId(nextRules, nowMs) });
+        if (!reId.ok) {
+          skipped += 1;
+          continue;
+        }
+        rule = reId.rule;
+      }
+      seenIds.add(rule.id);
+      nextRules.push({ ...rule, usageCount: 0 });
+      added += 1;
+    }
+    if (added === 0) return { added: 0, skipped };
+    markSettingDirty('rules', get().settingsHydrated);
+    set({ rules: nextRules });
+    persistSettings(get());
+    return { added, skipped };
+  },
+
   upsertBudget: (input) => {
     const state = get();
     // Migration made real on first write: when only legacy limits exist,
@@ -1557,6 +1625,74 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         lastDeleted: state.lastDeleted,
         balanceDiscrepancies: computeDiscrepancies(state.transactions),
         lastMergeUndo: undo,
+      });
+      return false;
+    }
+    return true;
+  },
+
+  // Apply-to-past commit (H4b), mirroring mergeAccounts: the pure
+  // transform (applyRulesToPast) computes the whole result before any
+  // write — blocked rows stay byte-identical refs, deleted rows are
+  // skipped by the util and ride along untouched in deletedStack. A
+  // zero-change apply writes nothing and leaves any prior undo payload
+  // intact. Otherwise ONE replaceTransactions commits, and failure
+  // rolls the in-memory state back to the exact pre-image and restores
+  // the previous undo payload before rethrowing.
+  applyRulesToAll: async () => {
+    const state = get();
+    const result = applyRulesToPast(state.rules, state.transactions);
+    if (result.changedCount === 0) {
+      return { changedCount: 0, blockedCount: result.blockedCount };
+    }
+    const prevUndo = state.lastRuleApplyUndo;
+    const preImage = state.transactions;
+    set({
+      transactions: result.txs,
+      balanceDiscrepancies: computeDiscrepancies(result.txs),
+      lastRuleApplyUndo: {
+        snapshot: preImage,
+        changedCount: result.changedCount,
+        blockedCount: result.blockedCount,
+      },
+    });
+    try {
+      await KharchaEngine.replaceTransactions([...result.txs, ...state.deletedStack]);
+      persistSettings(get());
+    } catch (err) {
+      set({
+        transactions: preImage,
+        balanceDiscrepancies: computeDiscrepancies(preImage),
+        lastRuleApplyUndo: prevUndo,
+      });
+      throw err;
+    }
+    return { changedCount: result.changedCount, blockedCount: result.blockedCount };
+  },
+
+  undoRuleApply: async () => {
+    const undo = get().lastRuleApplyUndo;
+    if (!undo) return false;
+    const state = get();
+    // deletedStack was untouched by the apply, so the CURRENT stack is
+    // the right payload companion (unlike merge, which snapshots its
+    // re-keyed deleted rows). Edits made after the apply are discarded —
+    // this is an immediate, single-level undo of the exact pre-image.
+    set({
+      transactions: undo.snapshot,
+      balanceDiscrepancies: computeDiscrepancies(undo.snapshot),
+      lastRuleApplyUndo: null,
+    });
+    try {
+      await KharchaEngine.replaceTransactions([...undo.snapshot, ...get().deletedStack]);
+      persistSettings(get());
+    } catch {
+      // Roll back and keep the payload: the undo did not happen and the
+      // caller may retry it.
+      set({
+        transactions: state.transactions,
+        balanceDiscrepancies: computeDiscrepancies(state.transactions),
+        lastRuleApplyUndo: undo,
       });
       return false;
     }
@@ -2188,6 +2324,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // A restore replaces every transaction; a retained merge undo
         // would resurrect the pre-restore array on undoLastMerge.
         lastMergeUndo: null,
+        lastRuleApplyUndo: null,
         errorMsg: null,
       });
       await get().hydrate();
@@ -2202,6 +2339,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         deletedStack: [],
         lastDeleted: null,
         lastMergeUndo: null,
+        lastRuleApplyUndo: null,
         errorMsg: null,
         balanceDiscrepancies: computeDiscrepancies(nextTxs),
       });
@@ -2231,6 +2369,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       deletedStack: [],
       lastDeleted: null,
       lastMergeUndo: null,
+      lastRuleApplyUndo: null,
       errorMsg: null,
       biometricEnabled: false,
       profileName: '',
