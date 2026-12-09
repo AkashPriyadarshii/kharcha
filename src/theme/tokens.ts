@@ -2,7 +2,8 @@ import { AlloFont, MonoFont, alloType, bodyType, monoType } from './typography';
 
 export { AlloFont, MonoFont, alloType, bodyType, monoType };
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type ResolvedThemeMode = 'light' | 'dark';
 
 export const Palette = {
   dark: {
@@ -71,7 +72,16 @@ export const Palette = {
   },
 } as const;
 
-export type ThemeTokens = (typeof Palette)[ThemeMode];
+/** Resolves a user preference against the OS color scheme; null scheme -> light. */
+export function resolveThemeMode(
+  mode: ThemeMode,
+  scheme: 'light' | 'dark' | null | undefined,
+): ResolvedThemeMode {
+  if (mode === 'system') return scheme === 'dark' ? 'dark' : 'light';
+  return mode;
+}
+
+export type ThemeTokens = (typeof Palette)[ResolvedThemeMode];
 
 export const Radius = {
   sm: 10,

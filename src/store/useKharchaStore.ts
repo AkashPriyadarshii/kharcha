@@ -7,7 +7,7 @@ import {
   type ManualTransactionInput,
   type RecurringSubscription,
 } from '../../modules/kharcha-engine';
-import type { ThemeMode } from '../theme/tokens';
+import { resolveThemeMode, type ResolvedThemeMode, type ThemeMode } from '../theme/tokens';
 import { disableBiometricLock } from '../utils/biometric';
 import { createSubmissionDeduper } from '../utils/dedupe';
 import {
@@ -21,6 +21,7 @@ import {
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
+  sanitizeThemeMode,
   sanitizeTrackedBills,
   sanitizeGoals,
   sanitizeChallenges,
@@ -313,13 +314,17 @@ function buildRestoredCategories(
 }
 
 function persistSettings(
-  state: PersistedSettings & { settingsHydrated: boolean; categories: CategoryEntry[] },
+  state: PersistedSettings & {
+    settingsHydrated: boolean;
+    categories: CategoryEntry[];
+    themePreference: ThemeMode;
+  },
 ): Promise<void> {
   if (!state.settingsHydrated) return Promise.resolve();
   const payload: PersistedSettings = {
     monthlyLimitPaise: state.monthlyLimitPaise,
     categoryLimitsPaise: state.categoryLimitsPaise,
-    themeMode: state.themeMode,
+    themeMode: state.themePreference,
     stealth: state.stealth,
     onboardingDismissed: state.onboardingDismissed,
     hapticsEnabled: state.hapticsEnabled,
@@ -396,7 +401,10 @@ const SEED_TRANSACTIONS: KharchaTransaction[] = [
 ];
 
 interface KharchaState {
-  themeMode: ThemeMode;
+  /** Resolved light/dark actually rendered; existing Palette[themeMode] sites read this. */
+  themeMode: ResolvedThemeMode;
+  /** User preference incl. 'system'; persisted and backed up as themeMode. */
+  themePreference: ThemeMode;
   stealth: boolean;
   onboardingDismissed: boolean;
   hapticsEnabled: boolean;
@@ -425,6 +433,7 @@ interface KharchaState {
   lastDeleted: StoreTransaction | null;
   errorMsg: string | null;
   toggleTheme: () => void;
+  setThemeMode: (mode: ThemeMode) => void;
   toggleStealth: () => void;
   setOnboardingDismissed: (v: boolean) => void;
   toggleHaptics: () => void;
@@ -517,8 +526,12 @@ interface KharchaState {
   wipeAllData: () => Promise<void>;
 }
 
+const initialThemeMode: ResolvedThemeMode =
+  Appearance.getColorScheme() === 'light' ? 'light' : 'dark';
+
 export const useKharchaStore = create<KharchaState>((set, get) => ({
-  themeMode: Appearance.getColorScheme() === 'light' ? 'light' : 'dark',
+  themeMode: initialThemeMode,
+  themePreference: initialThemeMode,
   stealth: false,
   onboardingDismissed: false,
   hapticsEnabled: true,
@@ -553,7 +566,19 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
 
   toggleTheme: () => {
     markSettingDirty('themeMode', get().settingsHydrated);
-    set((s) => ({ themeMode: s.themeMode === 'dark' ? 'light' : 'dark' }));
+    set((s) => {
+      const next: ResolvedThemeMode = s.themeMode === 'dark' ? 'light' : 'dark';
+      return { themeMode: next, themePreference: next };
+    });
+    persistSettings(get());
+  },
+  setThemeMode: (mode) => {
+    const preference = sanitizeThemeMode(mode) ?? get().themePreference;
+    markSettingDirty('themeMode', get().settingsHydrated);
+    set({
+      themePreference: preference,
+      themeMode: resolveThemeMode(preference, Appearance.getColorScheme()),
+    });
     persistSettings(get());
   },
   toggleStealth: () => {
@@ -1120,8 +1145,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           }
           patch.categoryLimitsPaise = clean;
         }
-        if (!dirtySettingKeys.has('themeMode') && (parsed.themeMode === 'dark' || parsed.themeMode === 'light')) {
-          patch.themeMode = parsed.themeMode;
+        const storedThemeMode = sanitizeThemeMode(parsed.themeMode);
+        if (!dirtySettingKeys.has('themeMode') && storedThemeMode !== null) {
+          patch.themePreference = storedThemeMode;
+          patch.themeMode = resolveThemeMode(storedThemeMode, Appearance.getColorScheme());
         }
         if (!dirtySettingKeys.has('stealth') && typeof parsed.stealth === 'boolean') {
           patch.stealth = parsed.stealth;
@@ -1515,7 +1542,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       buildBackupPayload({
         monthlyLimitPaise: s.monthlyLimitPaise,
         categoryLimitsPaise: s.categoryLimitsPaise,
-        themeMode: s.themeMode,
+        themeMode: s.themePreference,
         stealth: s.stealth,
         hapticsEnabled: s.hapticsEnabled,
         merchantCategories: s.merchantCategories,
@@ -1579,7 +1606,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const settingsPatch = extractBackupSettingsPatch(parsed, {
       monthlyLimitPaise: s.monthlyLimitPaise,
       categoryLimitsPaise: s.categoryLimitsPaise,
-      themeMode: s.themeMode,
+      themeMode: s.themePreference,
       stealth: s.stealth,
       hapticsEnabled: s.hapticsEnabled,
       profileName: s.profileName,
@@ -1593,13 +1620,22 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
-    const { customCategories, hiddenCategoryIds, ...restPatch } = settingsPatch;
+    const { customCategories, hiddenCategoryIds, themeMode: restoredThemePreference, ...restPatch } =
+      settingsPatch;
+    const themePatch: Partial<KharchaState> =
+      restoredThemePreference !== undefined
+        ? {
+            themePreference: restoredThemePreference,
+            themeMode: resolveThemeMode(restoredThemePreference, Appearance.getColorScheme()),
+          }
+        : {};
     const restoredCategories = buildRestoredCategories(s.categories, { customCategories, hiddenCategoryIds });
     const categoriesPatch = restoredCategories ? { categories: restoredCategories } : {};
     if (KharchaEngine.isNativeAvailable()) {
       await KharchaEngine.replaceTransactions(validTxs);
       set({
         ...restPatch,
+        ...themePatch,
         ...categoriesPatch,
         userEditedIds: [],
         deletedStack: [],
@@ -1612,6 +1648,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       set({
         transactions: nextTxs,
         ...restPatch,
+        ...themePatch,
         ...categoriesPatch,
         userEditedIds: [],
         deletedStack: [],
@@ -1668,3 +1705,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
   },
 }));
+
+// Live system-follow: flipping the OS scheme while preference is 'system'
+// updates the resolved themeMode, which re-renders every subscriber.
+if (typeof Appearance.addChangeListener === 'function') {
+  Appearance.addChangeListener(({ colorScheme }) => {
+    const s = useKharchaStore.getState();
+    if (s.themePreference !== 'system') return;
+    const resolved = resolveThemeMode('system', colorScheme);
+    if (s.themeMode !== resolved) {
+      useKharchaStore.setState({ themeMode: resolved });
+    }
+  });
+}

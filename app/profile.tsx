@@ -8,10 +8,17 @@ import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
 import { PressableScale } from '../src/components/PressableScale';
 import { ProfileSettingsModal } from '../src/components/ProfileSettingsModal';
 import { useKharchaStore } from '../src/store/useKharchaStore';
-import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
+import { useResolvedThemeMode } from '../src/theme/resolution';
+import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/theme/tokens';
 import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/utils/settingsSearch';
 
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
+
+const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
+  { value: 'light', label: 'Light', description: 'Always light' },
+  { value: 'dark', label: 'Dark', description: 'Always dark' },
+  { value: 'system', label: 'System', description: 'Match your device' },
+];
 
 const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
   { label: '5 sec', ms: 0 },
@@ -32,13 +39,15 @@ function nearestLockPresetIndex(ms: number): number {
 }
 
 export default function ProfileScreen() {
-  const themeMode = useKharchaStore((s) => s.themeMode);
+  const themePreference = useKharchaStore((s) => s.themePreference);
+  const setThemeMode = useKharchaStore((s) => s.setThemeMode);
+  const resolvedThemeMode = useResolvedThemeMode(themePreference);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const profileName = useKharchaStore((s) => s.profileName);
   const lockTimeoutMs = useKharchaStore((s) => s.lockTimeoutMs);
   const setProfileName = useKharchaStore((s) => s.setProfileName);
   const setLockTimeoutMs = useKharchaStore((s) => s.setLockTimeoutMs);
-  const theme = Palette[themeMode];
+  const theme = Palette[resolvedThemeMode];
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [budgetVisible, setBudgetVisible] = useState(false);
@@ -236,6 +245,49 @@ export default function ProfileScreen() {
               <Text style={[Type.rowSub, styles.lockValue, { color: theme.ink2 }]}>{lockPresetLabel}</Text>
               <CaretRight size={15} color={theme.ink3} weight="bold" />
             </PressableScale>
+
+            <View style={[styles.divider, styles.identityDivider, { backgroundColor: theme.hairline }]} />
+            <View style={styles.themeWrap}>
+              <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                Appearance
+              </Text>
+              <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={styles.themeOptions}>
+                {THEME_OPTIONS.map((option) => {
+                  const selected = themePreference === option.value;
+                  const description =
+                    option.value === 'system'
+                      ? `Match your device, currently ${resolvedThemeMode}`
+                      : option.description;
+                  return (
+                    <PressableScale
+                      key={option.value}
+                      onPress={() => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        setThemeMode(option.value);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, checked: selected }}
+                      accessibilityLabel={`${option.label}. ${description}`}
+                      accessibilityHint={selected ? 'Selected' : undefined}
+                      hitSlop={0}
+                      containerStyle={styles.themeOptionWrap}
+                      style={[
+                        styles.themeOption,
+                        {
+                          borderColor: selected ? theme.accent : theme.hairline,
+                          backgroundColor: selected ? theme.accentTint : theme.surface2,
+                        },
+                      ]}
+                    >
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                      <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                        {description}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            </View>
           </View>
         ) : null}
 
@@ -388,6 +440,20 @@ const styles = StyleSheet.create({
   identityName: { flex: 1, fontSize: 18, fontFamily: AlloFont.bold, letterSpacing: -0.3 },
   identityDivider: { marginLeft: Space[4] },
   lockValue: { marginRight: Space[2] },
+  themeWrap: { paddingHorizontal: Space[4], paddingVertical: Space[3], gap: Space[2] },
+  themeOptions: { flexDirection: 'row', gap: Space[2] },
+  themeOptionWrap: { flex: 1 },
+  themeOption: {
+    flex: 1,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    minHeight: 56,
+    paddingVertical: Space[2],
+    paddingHorizontal: Space[2],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeOptionDesc: { textAlign: 'center' },
   nameEditRow: {
     flexDirection: 'row',
     alignItems: 'center',

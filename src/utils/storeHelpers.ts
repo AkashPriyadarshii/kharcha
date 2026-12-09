@@ -38,6 +38,10 @@ export function sanitizeLockTimeoutMs(raw: unknown): number | null {
   return Math.min(LOCK_TIMEOUT_MAX_MS, Math.max(0, raw));
 }
 
+export function sanitizeThemeMode(raw: unknown): ThemeMode | null {
+  return raw === 'light' || raw === 'dark' || raw === 'system' ? raw : null;
+}
+
 export function sanitizeHomeBannerDismissedForPeriod(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   return raw.trim().slice(0, 40);
@@ -559,8 +563,7 @@ export function extractBackupSettingsPatch(
   const cleanCategoryLimits = sanitizeCategoryLimits(parsed.categoryLimitsPaise);
   const categoryLimitsPaise = cleanCategoryLimits ?? current.categoryLimitsPaise;
 
-  const themeMode: ThemeMode =
-    parsed.themeMode === 'dark' || parsed.themeMode === 'light' ? parsed.themeMode : current.themeMode;
+  const themeMode: ThemeMode = sanitizeThemeMode(parsed.themeMode) ?? current.themeMode;
 
   const stealth = typeof parsed.stealth === 'boolean' ? parsed.stealth : current.stealth;
 
