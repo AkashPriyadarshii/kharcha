@@ -1,0 +1,77 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as XLSX from 'xlsx';
+import { xlsxArrayBufferToCsvText } from './statementXlsx.ts';
+import { parseStatementCsv } from './statementTable.ts';
+
+function buildXlsx(sheets) {
+  const wb = XLSX.utils.book_new();
+  for (const [name, aoa] of sheets) {
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), name);
+  }
+  return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+}
+
+test('xlsx round-trips through parseStatementCsv identical to its CSV twin', () => {
+  const aoa = [
+    ['Date', 'Description', 'Debit', 'Credit', 'Balance'],
+    ['01/02/2026', 'Tea, coffee, cake', '1,234.50', '', '9,876.50'],
+    ['02/02/2026', 'Say "hi" shop', '', '2,50,000.00', '2,59,876.50'],
+    ['03/02/2026', 'Numeric cell', 250.5, '', '2,59,626.00'],
+  ];
+  const csvTwin = [
+    'Date,Description,Debit,Credit,Balance',
+    '01/02/2026,"Tea, coffee, cake","1,234.50",,"9,876.50"',
+    '02/02/2026,"Say ""hi"" shop",,"2,50,000.00","2,59,876.50"',
+    '03/02/2026,Numeric cell,250.5,,"2,59,626.00"',
+  ].join('\n');
+
+  const buf = buildXlsx([['Statement', aoa]]);
+  for (const input of [buf, new Uint8Array(buf)]) {
+    const result = xlsxArrayBufferToCsvText(input);
+    assert.equal(result.error, undefined);
+    assert.equal(result.sheetName, 'Statement');
+    // sheet_to_csv quoting surfaces here: comma fields arrive quoted.
+    assert.match(result.csvText, /"Tea, coffee, cake"/);
+    assert.match(result.csvText, /"1,234\.50"/);
+    assert.deepEqual(parseStatementCsv(result.csvText), parseStatementCsv(csvTwin));
+  }
+
+  const parsed = parseStatementCsv(xlsxArrayBufferToCsvText(buf).csvText);
+  assert.equal(parsed.rows[0].description, 'Tea, coffee, cake');
+  assert.equal(parsed.rows[0].debitPaise, 123450);
+  assert.equal(parsed.rows[0].balancePaise, 987650);
+  assert.equal(parsed.rows[1].description, 'Say "hi" shop');
+  assert.equal(parsed.rows[1].creditPaise, 25000000);
+  assert.deepEqual(parsed.rows.map((r) => r.signedPaise), [-123450, 25000000, -25050]);
+});
+
+test('multi-sheet workbook converts the first sheet only', () => {
+  const buf = buildXlsx([
+    ['First', [['Date', 'Description', 'Debit'], ['01/02/2026', 'From first', '10.00']]],
+    ['Second', [['Date', 'Description', 'Debit'], ['02/02/2026', 'From second', '99.00']]],
+  ]);
+  const result = xlsxArrayBufferToCsvText(buf);
+  assert.equal(result.sheetName, 'First');
+  const parsed = parseStatementCsv(result.csvText);
+  assert.deepEqual(parsed.rows.map((r) => r.description), ['From first']);
+  assert.equal(parsed.rows[0].debitPaise, 1000);
+});
+
+test('empty workbook -> no-sheet error, no throw', () => {
+  // A workbook whose only sheet has no rows (SheetJS cannot write a
+  // zero-sheet workbook, so a blank sheet is the empty-workbook fixture).
+  const blankSheet = buildXlsx([['Empty', []]]);
+  assert.deepEqual(xlsxArrayBufferToCsvText(blankSheet), { error: 'no-sheet' });
+  assert.deepEqual(xlsxArrayBufferToCsvText(new ArrayBuffer(0)), { error: 'no-sheet' });
+});
+
+test('garbage bytes -> unreadable error, no throw', () => {
+  // Truncated ZIP signature: SheetJS throws where a real XLSX parse starts.
+  const garbage = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x42, 0x13, 0x37]);
+  let result;
+  assert.doesNotThrow(() => {
+    result = xlsxArrayBufferToCsvText(garbage);
+  });
+  assert.deepEqual(result, { error: 'unreadable' });
+});

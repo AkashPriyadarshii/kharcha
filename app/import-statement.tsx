@@ -16,6 +16,7 @@ import {
   type DraftTx,
   type StatementPreviewEntry,
 } from '../src/utils/statementPreview';
+import { xlsxArrayBufferToCsvText } from '../src/utils/statementXlsx';
 import type { ManualTransactionInput } from '../modules/kharcha-engine';
 
 const STEALTH_MASK = '••••';
@@ -43,6 +44,24 @@ function verdictLabel(entry: StatementPreviewEntry): string {
   return DUPLICATE_LABELS[entry.verdict] ?? 'Duplicate';
 }
 
+const PDF_GUIDANCE =
+  "PDF statements aren't supported yet — export a CSV from your bank app instead, then import it here.";
+
+function pickedFileKind(asset: { name: string; mimeType?: string }): 'pdf' | 'spreadsheet' | 'csv' {
+  const mime = (asset.mimeType ?? '').toLowerCase();
+  const name = asset.name.toLowerCase();
+  if (mime === 'application/pdf' || name.endsWith('.pdf')) return 'pdf';
+  if (
+    mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' ||
+    mime === 'application/vnd.ms-excel' ||
+    name.endsWith('.xlsx') ||
+    name.endsWith('.xls')
+  ) {
+    return 'spreadsheet';
+  }
+  return 'csv';
+}
+
 interface DisplayRow {
   entry: StatementPreviewEntry;
   sourceRow: StatementRow | null;
@@ -60,6 +79,7 @@ export default function ImportStatementScreen() {
   const [fileName, setFileName] = useState('');
   const [picking, setPicking] = useState(false);
   const [pickError, setPickError] = useState<string | null>(null);
+  const [showPdfGuidance, setShowPdfGuidance] = useState(false);
   const [bankNameInput, setBankNameInput] = useState('');
   const [accountMaskInput, setAccountMaskInput] = useState('');
   const [unticked, setUnticked] = useState<number[]>([]);
@@ -76,16 +96,53 @@ export default function ImportStatementScreen() {
     if (picking) return;
     setPicking(true);
     setPickError(null);
+    setShowPdfGuidance(false);
     try {
       const result = await DocumentPicker.getDocumentAsync({
-        type: ['text/csv', 'text/comma-separated-values', 'text/plain'],
+        type: [
+          'text/csv',
+          'text/comma-separated-values',
+          'text/plain',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+          'application/vnd.ms-excel',
+          'application/pdf',
+        ],
         copyToCacheDirectory: true,
         multiple: false,
       });
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) return;
-      const text = await new File(asset.uri).text();
+      const kind = pickedFileKind(asset);
+      if (kind === 'pdf') {
+        // Honest unsupported: never read or fake-parse a PDF.
+        setParsed(null);
+        setFileName(asset.name);
+        setUnticked([]);
+        setDone(null);
+        setCommitError(null);
+        setCommitNotice(null);
+        setShowPdfGuidance(true);
+        return;
+      }
+      let text: string;
+      if (kind === 'spreadsheet') {
+        // SDK 58 File.arrayBuffer() (Blob API): binary read for XLSX.read.
+        const buf = await new File(asset.uri).arrayBuffer();
+        const converted = xlsxArrayBufferToCsvText(buf);
+        if ('error' in converted) {
+          setParsed(null);
+          setPickError(
+            converted.error === 'no-sheet'
+              ? 'That spreadsheet has no readable sheet. Try the sheet with your statement rows, or export a CSV instead.'
+              : 'That spreadsheet could not be read. It may be corrupt or password-protected — export a CSV instead.',
+          );
+          return;
+        }
+        text = converted.csvText;
+      } else {
+        text = await new File(asset.uri).text();
+      }
       const next = parseStatementCsv(text);
       setParsed(next);
       setNowMs(Date.now());
@@ -280,13 +337,13 @@ export default function ImportStatementScreen() {
               onPress={() => void onPick()}
               disabled={picking}
               accessibilityRole="button"
-              accessibilityLabel={parsed ? 'Choose a different CSV file' : 'Choose CSV file'}
+              accessibilityLabel={parsed ? 'Choose a different file' : 'Choose statement file'}
               accessibilityState={{ disabled: picking }}
               hitSlop={8}
               style={[styles.primaryBtn, { backgroundColor: theme.accent, opacity: picking ? 0.5 : 1 }]}
             >
               <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                {picking ? 'Reading file…' : parsed ? 'Choose a different file' : 'Choose CSV file'}
+                {picking ? 'Reading file…' : parsed ? 'Choose a different file' : 'Choose statement file'}
               </Text>
             </PressableScale>
             {fileName ? <Text style={[Type.rowSub, { color: theme.ink2 }]}>{fileName}</Text> : null}
@@ -302,6 +359,20 @@ export default function ImportStatementScreen() {
                   <Text style={[Type.rowTitle, { color: theme.ink }]}>Couldn&apos;t read that file</Text>
                 </View>
                 <Text style={[Type.rowSub, { color: theme.ink2 }]}>{pickError}</Text>
+              </View>
+            ) : null}
+
+            {showPdfGuidance ? (
+              <View
+                accessible
+                accessibilityLabel={PDF_GUIDANCE}
+                style={[styles.errorCard, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
+              >
+                <View style={styles.errorHeader}>
+                  <Warning size={18} color={theme.warn} weight="bold" />
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>PDF not supported yet</Text>
+                </View>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>{PDF_GUIDANCE}</Text>
               </View>
             ) : null}
 
