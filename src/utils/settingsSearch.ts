@@ -57,6 +57,20 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     section: 'Capture',
     action: { type: 'route', route: '/settings-tracking' },
   },
+  {
+    id: 'unrecognized-messages',
+    title: 'Unrecognized messages',
+    keywords: ['unrecognized', 'inbox', 'missed', 'sms'],
+    section: 'Capture',
+    action: { type: 'route', route: '/unrecognized' },
+  },
+  {
+    id: 'smart-rules',
+    title: 'Smart rules',
+    keywords: ['rules', 'automation'],
+    section: 'Capture',
+    action: { type: 'route', route: '/rules' },
+  },
   // Preferences (modal group: PREFERENCES)
   {
     id: 'monthly-budget',

@@ -1209,14 +1209,17 @@ const [listenerBound, setListenerBound] = useState(false);
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
                   {'\n\n'}• Notifications &amp; SMS: Notification Listener and optional 30-day SMS
-                  scan only parse bank/UPI payment alerts locally. Personal messages are ignored.
+                  scan parse bank/UPI payment alerts locally. Messages the parser can’t recognise
+                  are kept — newest 200, on this device only — in your Unrecognized messages inbox
+                  until you teach or dismiss them; OTPs are never kept. Recognised transactions
+                  store structured fields only (amount, merchant, category), never the message text.
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric
                   authentication.
                   {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, open
                   an external link, or send a report you start yourself. Reports carry only
                   version, device and capture status — never amounts, merchants or message
-                  contents. You can erase everything anytime via Wipe Local Data.
+                  contents. You can erase everything anytime via Wipe Local Data — inbox messages included.
                 </Text>
                 <PressableScale
                   onPress={() => {

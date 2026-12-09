@@ -79,6 +79,8 @@ function RootLayoutNav() {
             <Stack.Screen name="settings-sms-checkup" options={{ headerShown: false }} />
             <Stack.Screen name="settings-tracking" options={{ headerShown: false }} />
             <Stack.Screen name="achievements" options={{ headerShown: false }} />
+            <Stack.Screen name="unrecognized" options={{ headerShown: false }} />
+            <Stack.Screen name="rules" options={{ headerShown: false }} />
           </Stack>
           <UndoToast />
           <BiometricGate />
