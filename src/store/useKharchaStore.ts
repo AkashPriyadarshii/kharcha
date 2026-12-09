@@ -23,6 +23,16 @@ import {
   sanitizeMerchantCategoryMap,
   type MerchantCategoryMap,
 } from '../utils/merchantCategory';
+import {
+  BUILTIN_CATEGORIES,
+  ensureCustomCategory,
+  slugifyCategoryId,
+  type CategoryEntry,
+} from '../utils/categoryRegistry';
+import {
+  findBalanceDiscrepancies,
+  type BalanceDiscrepancy,
+} from '../utils/balanceDiscrepancy';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
@@ -50,9 +60,63 @@ interface PersistedSettings {
   lastBackupAtMs: number | null;
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
+  // Optional on read: settings written before the registry existed lack these.
+  customCategories?: CategoryEntry[];
+  hiddenCategoryIds?: string[];
 }
 
-function persistSettings(state: PersistedSettings & { settingsHydrated: boolean }): Promise<void> {
+/** Validate persisted custom entries; drops system entries, dup ids/names, bad shapes. */
+function sanitizeCustomCategories(raw: unknown): CategoryEntry[] {
+  if (!Array.isArray(raw)) return [];
+  const takenIds = new Set(BUILTIN_CATEGORIES.map((e) => e.id));
+  const takenNames = new Set(BUILTIN_CATEGORIES.map((e) => e.name.trim().toLowerCase()));
+  const out: CategoryEntry[] = [];
+  for (const item of raw) {
+    if (out.length >= 200) break;
+    if (!item || typeof item !== 'object') continue;
+    const e = item as Record<string, unknown>;
+    if (e.system === true) continue;
+    const name = typeof e.name === 'string' ? e.name.trim() : '';
+    if (!name || name.length > 80) continue;
+    if (takenNames.has(name.toLowerCase())) continue;
+    const rawId = typeof e.id === 'string' ? e.id.trim() : '';
+    const id = rawId || slugifyCategoryId(name);
+    if (takenIds.has(id)) continue;
+    takenIds.add(id);
+    takenNames.add(name.toLowerCase());
+    out.push({
+      id,
+      name,
+      parentId: typeof e.parentId === 'string' && e.parentId.trim() ? e.parentId : null,
+      system: false,
+      hidden: false,
+      sortOrder:
+        typeof e.sortOrder === 'number' && Number.isFinite(e.sortOrder)
+          ? Math.round(e.sortOrder)
+          : BUILTIN_CATEGORIES.length + out.length,
+    });
+  }
+  return out;
+}
+
+function sanitizeHiddenCategoryIds(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const v of raw) {
+    if (typeof v !== 'string') continue;
+    const id = v.trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    out.push(id);
+    if (out.length >= 500) break;
+  }
+  return out;
+}
+
+function persistSettings(
+  state: PersistedSettings & { settingsHydrated: boolean; categories: CategoryEntry[] },
+): Promise<void> {
   if (!state.settingsHydrated) return Promise.resolve();
   const payload: PersistedSettings = {
     monthlyLimitPaise: state.monthlyLimitPaise,
@@ -66,6 +130,8 @@ function persistSettings(state: PersistedSettings & { settingsHydrated: boolean 
     lastBackupAtMs: state.lastBackupAtMs,
     userEditedIds: state.userEditedIds,
     merchantCategories: state.merchantCategories,
+    customCategories: state.categories.filter((e) => !e.system),
+    hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -135,6 +201,8 @@ interface KharchaState {
   categoryLimitsPaise: Record<string, number>;
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
+  categories: CategoryEntry[];
+  balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
   hydrated: boolean;
@@ -149,6 +217,9 @@ interface KharchaState {
   setBiometricEnabled: (v: boolean) => void;
   setMonthlyLimit: (paise: number) => void;
   setCategoryLimit: (category: string, limitPaise: number | null) => void;
+  addCustomCategory: (name: string) => string | null;
+  setCategoryHidden: (id: string, hidden: boolean) => void;
+  forgetMerchantCategory: (key: string) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -177,6 +248,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   categoryLimitsPaise: {},
   userEditedIds: [],
   merchantCategories: {},
+  categories: BUILTIN_CATEGORIES,
+  balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
     ? []
@@ -228,6 +301,39 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       next[category] = Math.round(limitPaise);
     }
     set({ categoryLimitsPaise: next });
+    persistSettings(get());
+  },
+  addCustomCategory: (name) => {
+    const trimmed = name.trim();
+    if (!trimmed) return null;
+    const current = get().categories;
+    const next = ensureCustomCategory(current, name);
+    if (next === current) {
+      return current.find((e) => e.name.trim().toLowerCase() === trimmed.toLowerCase())?.id ?? null;
+    }
+    markSettingDirty('customCategories', get().settingsHydrated);
+    set({ categories: next });
+    persistSettings(get());
+    return next[next.length - 1]?.id ?? null;
+  },
+  setCategoryHidden: (id, hidden) => {
+    const target = get().categories.find((e) => e.id === id);
+    if (!target || target.hidden === hidden) return;
+    markSettingDirty('hiddenCategoryIds', get().settingsHydrated);
+    if (!target.system) markSettingDirty('customCategories', get().settingsHydrated);
+    set((s) => ({
+      categories: s.categories.map((e) => (e.id === id ? { ...e, hidden } : e)),
+    }));
+    persistSettings(get());
+  },
+  forgetMerchantCategory: (key) => {
+    if (!Object.prototype.hasOwnProperty.call(get().merchantCategories, key)) return;
+    markSettingDirty('merchantCategories', get().settingsHydrated);
+    set((s) => {
+      const next = { ...s.merchantCategories };
+      delete next[key];
+      return { merchantCategories: next };
+    });
     persistSettings(get());
   },
 
@@ -298,6 +404,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
           if (cleanMap) patch.merchantCategories = cleanMap;
         }
+        // Either field dirty means an in-memory registry edit predates hydration; keep it whole.
+        if (!dirtySettingKeys.has('customCategories') && !dirtySettingKeys.has('hiddenCategoryIds')) {
+          const hiddenIds = new Set(sanitizeHiddenCategoryIds(parsed.hiddenCategoryIds));
+          patch.categories = [
+            ...BUILTIN_CATEGORIES.map((e) => ({ ...e, hidden: hiddenIds.has(e.id) })),
+            ...sanitizeCustomCategories(parsed.customCategories).map((e) => ({
+              ...e,
+              hidden: hiddenIds.has(e.id),
+            })),
+          ];
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
@@ -321,7 +438,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (hydratePromise) return hydratePromise;
     hydratePromise = (async () => {
       if (!KharchaEngine.isNativeAvailable()) {
-        set({ hydrated: true });
+        set({ hydrated: true, balanceDiscrepancies: findBalanceDiscrepancies(get().transactions) });
         return;
       }
       try {
@@ -335,12 +452,19 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         );
         const { unique } = dedupeTransactions(annotated);
         const withLearned = applyLearnedCategories(unique, get().merchantCategories);
-        set({ transactions: withLearned, recurring: subs, hydrated: true, errorMsg: null });
+        set({
+          transactions: withLearned,
+          recurring: subs,
+          hydrated: true,
+          errorMsg: null,
+          balanceDiscrepancies: findBalanceDiscrepancies(withLearned),
+        });
       } catch (err) {
         set({
           transactions: [],
           recurring: [],
           hydrated: true,
+          balanceDiscrepancies: [],
           errorMsg: err instanceof Error ? err.message : 'Failed to load transactions',
         });
       }
@@ -623,6 +747,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         deletedStack: [],
         lastDeleted: null,
         errorMsg: null,
+        balanceDiscrepancies: findBalanceDiscrepancies(validTxs.filter((t) => !t.isDeleted)),
       });
     }
     persistSettings(get());
@@ -652,6 +777,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastBackupAtMs: null,
       userEditedIds: [],
       merchantCategories: {},
+      categories: BUILTIN_CATEGORIES,
+      balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},
       stealth: false,
