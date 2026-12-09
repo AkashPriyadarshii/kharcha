@@ -67,7 +67,7 @@ export default function InsightsScreen() {
   const visibleRecurring = useMemo(
     () =>
       recurring.filter(
-        (sub) => !dismissedRecurringKeys.has(`${sub.merchant}-${sub.amountPaise}-${sub.cadence}`)
+        (sub) => !dismissedRecurringKeys.has(`${sub.merchant}-${sub.cadence}`)
       ),
     [recurring, dismissedRecurringKeys]
   );
@@ -484,7 +484,7 @@ export default function InsightsScreen() {
 
   const renderItem = useCallback(
     ({ item: sub, index }: { item: RecurringSubscription; index: number }) => {
-      const subKey = `${sub.merchant}-${sub.amountPaise}-${sub.cadence}`;
+      const subKey = `${sub.merchant}-${sub.cadence}`;
       return (
         <PressableScale
           hitSlop={0}

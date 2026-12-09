@@ -17,6 +17,12 @@ import {
   nextFallbackIdBase,
 } from '../utils/storeHelpers';
 import { dedupeTransactions } from '../utils/txDedupe';
+import {
+  applyLearnedCategories,
+  learnCategory,
+  sanitizeMerchantCategoryMap,
+  type MerchantCategoryMap,
+} from '../utils/merchantCategory';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
 
@@ -43,6 +49,7 @@ interface PersistedSettings {
   lastSmsSyncMs: number | null;
   lastBackupAtMs: number | null;
   userEditedIds: number[];
+  merchantCategories: MerchantCategoryMap;
 }
 
 function persistSettings(state: PersistedSettings & { settingsHydrated: boolean }): Promise<void> {
@@ -58,6 +65,7 @@ function persistSettings(state: PersistedSettings & { settingsHydrated: boolean 
     lastSmsSyncMs: state.lastSmsSyncMs,
     lastBackupAtMs: state.lastBackupAtMs,
     userEditedIds: state.userEditedIds,
+    merchantCategories: state.merchantCategories,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -126,6 +134,7 @@ interface KharchaState {
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
   userEditedIds: number[];
+  merchantCategories: MerchantCategoryMap;
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
   hydrated: boolean;
@@ -167,6 +176,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   monthlyLimitPaise: 3_000_000,
   categoryLimitsPaise: {},
   userEditedIds: [],
+  merchantCategories: {},
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
     ? []
@@ -284,6 +294,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
             (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
           );
         }
+        if (!dirtySettingKeys.has('merchantCategories')) {
+          const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
+          if (cleanMap) patch.merchantCategories = cleanMap;
+        }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
         set({ ...patch, settingsHydrated: true });
@@ -320,7 +334,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           editedSet.has(tx.id) ? { ...tx, userEdited: true } : tx
         );
         const { unique } = dedupeTransactions(annotated);
-        set({ transactions: unique, recurring: subs, hydrated: true, errorMsg: null });
+        const withLearned = applyLearnedCategories(unique, get().merchantCategories);
+        set({ transactions: withLearned, recurring: subs, hydrated: true, errorMsg: null });
       } catch (err) {
         set({
           transactions: [],
@@ -411,11 +426,23 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   updateTx: async (id, merchant, category, note, opts) => {
     const prev = get().transactions;
     const prevEditedIds = get().userEditedIds;
+    const prevMerchantCategories = get().merchantCategories;
     const nextIsIncome = opts?.isIncome;
     const nextEditedIds = prevEditedIds.includes(id) ? prevEditedIds : [...prevEditedIds, id];
+    const currentTx = prev.find((t) => t.id === id);
+    const nextMerchantCategories = learnCategory(
+      prevMerchantCategories,
+      merchant,
+      category,
+      nextIsIncome ?? currentTx?.isIncome ?? false,
+    );
     markSettingDirty('userEditedIds', get().settingsHydrated);
+    if (nextMerchantCategories !== prevMerchantCategories) {
+      markSettingDirty('merchantCategories', get().settingsHydrated);
+    }
     set((s) => ({
       userEditedIds: nextEditedIds,
+      merchantCategories: nextMerchantCategories,
       transactions: s.transactions.map((t) =>
         t.id === id
           ? {
@@ -434,7 +461,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
       persistSettings(get());
     } catch (err) {
-      set({ transactions: prev, userEditedIds: prevEditedIds });
+      set({ transactions: prev, userEditedIds: prevEditedIds, merchantCategories: prevMerchantCategories });
       throw err;
     }
   },
@@ -533,6 +560,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         themeMode: s.themeMode,
         stealth: s.stealth,
         hapticsEnabled: s.hapticsEnabled,
+        merchantCategories: s.merchantCategories,
         transactions: s.transactions,
       })
     );
@@ -559,12 +587,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
     }
+    // Forward-tolerant: unknown fields are ignored everywhere, and malformed
+    // rows are skipped instead of rejecting the whole backup (a newer-app
+    // backup restored into this build must not brick on one new field).
     const validTxs: KharchaTransaction[] = [];
     for (const item of parsed.transactions) {
-      if (!isValidTransaction(item)) {
-        throw new Error('Invalid backup JSON: malformed transaction entry');
-      }
-      validTxs.push(item);
+      if (isValidTransaction(item)) validTxs.push(item);
+    }
+    if (validTxs.length === 0) {
+      throw new Error('Invalid backup JSON: no valid transaction entries');
     }
     const s = get();
     const settingsPatch = extractBackupSettingsPatch(parsed, {
@@ -620,6 +651,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastSmsSyncMs: null,
       lastBackupAtMs: null,
       userEditedIds: [],
+      merchantCategories: {},
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},
       stealth: false,

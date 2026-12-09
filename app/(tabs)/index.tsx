@@ -125,7 +125,7 @@ export default function PulseScreen() {
     let spToday = 0;
     let inc = 0;
     let rev = 0;
-    const walletMap = new Map<string, { bank: string; mask: string; bal: number }>();
+    const walletMap = new Map<string, { bank: string; mask: string; bal: number; ts: number }>();
     const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
       if (t.timestampMs >= monthStartMs) {
@@ -139,11 +139,13 @@ export default function PulseScreen() {
       if (rec.length < 6) rec.push(t);
       if (t.balancePaise != null && t.bankName) {
         const key = `${t.bankName}-${t.accountMask ?? ''}`;
-        if (!walletMap.has(key)) {
+        const prevWallet = walletMap.get(key);
+        if (!prevWallet || t.timestampMs >= prevWallet.ts) {
           walletMap.set(key, {
             bank: t.bankName,
             mask: t.accountMask ? `••${t.accountMask}` : 'Wallet',
             bal: t.balancePaise,
+            ts: t.timestampMs,
           });
         }
       }
@@ -154,7 +156,7 @@ export default function PulseScreen() {
       income: inc,
       reviewCount: rev,
       recent: rec,
-      wallets: [...walletMap.values()],
+      wallets: [...walletMap.values()].map(({ bank, mask, bal }) => ({ bank, mask, bal })),
     };
   }, [transactions, nowMs]);
 

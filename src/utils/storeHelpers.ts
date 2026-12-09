@@ -1,5 +1,6 @@
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import type { ThemeMode } from '../theme/tokens';
+import { sanitizeMerchantCategoryMap, type MerchantCategoryMap } from './merchantCategory.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -22,6 +23,7 @@ export interface BackupSettingsSnapshot {
   themeMode: ThemeMode;
   stealth: boolean;
   hapticsEnabled: boolean;
+  merchantCategories?: MerchantCategoryMap;
 }
 
 export function buildBackupPayload(
@@ -35,6 +37,7 @@ export function buildBackupPayload(
     themeMode: snapshot.themeMode,
     stealth: snapshot.stealth,
     hapticsEnabled: snapshot.hapticsEnabled,
+    ...(snapshot.merchantCategories ? { merchantCategories: snapshot.merchantCategories } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -57,6 +60,7 @@ export function extractBackupSettingsPatch(
     themeMode?: unknown;
     stealth?: unknown;
     hapticsEnabled?: unknown;
+    merchantCategories?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -76,13 +80,16 @@ export function extractBackupSettingsPatch(
   const hapticsEnabled =
     typeof parsed.hapticsEnabled === 'boolean' ? parsed.hapticsEnabled : current.hapticsEnabled;
 
-  return {
+  const patch: BackupSettingsSnapshot = {
     monthlyLimitPaise,
     categoryLimitsPaise,
     themeMode,
     stealth,
     hapticsEnabled,
   };
+  const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
+  if (cleanMap) patch.merchantCategories = cleanMap;
+  return patch;
 }
 
 /**
