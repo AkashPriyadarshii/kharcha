@@ -174,6 +174,15 @@ export function OnboardingModal({ visible, onClose }: Props) {
       KharchaEngine.rebindNotificationListener();
       setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 600);
       setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600);
+      // Recovery failing must not trap the user: after the final retry read,
+      // fall back to opening system settings so access can be toggled manually.
+      setTimeout(() => {
+        const boundNow = KharchaEngine.isNotificationListenerBound();
+        setListenerBound(boundNow);
+        if (!boundNow) {
+          KharchaEngine.openNotificationListenerSettings();
+        }
+      }, 2600);
       return;
     }
     KharchaEngine.openNotificationListenerSettings();
