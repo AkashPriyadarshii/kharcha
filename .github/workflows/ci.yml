@@ -31,6 +31,8 @@ jobs:
           # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@v4
         with:
           node-version: 22
