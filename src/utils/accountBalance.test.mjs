@@ -74,6 +74,16 @@ test('deriveBalanceAsOf skips Transfer, deleted and non-positive amounts', () =>
   assert.equal(deriveBalanceAsOf(txs, 'Bank A|1234', 4000), 8000);
 });
 
+test('deriveBalanceAsOf skips TRANSFER paymentMethod rows even when category is Other (legacy rows)', () => {
+  const txs = [
+    tx({ timestampMs: 1000, balancePaise: 10000, amountPaise: 0 }),
+    tx({ timestampMs: 2000, amountPaise: 4000, isIncome: false, category: 'Other', paymentMethod: 'TRANSFER' }),
+    tx({ timestampMs: 2100, amountPaise: 4000, isIncome: true, category: 'Other', paymentMethod: 'TRANSFER' }),
+    tx({ timestampMs: 4000, amountPaise: 2000, isIncome: false }),
+  ];
+  assert.equal(deriveBalanceAsOf(txs, 'Bank A|1234', 4000), 8000);
+});
+
 test('deriveBalanceAsOf uses the latest anchor at or before asOf, not the final snapshot', () => {
   const txs = [
     tx({ timestampMs: 1000, balancePaise: 10000, amountPaise: 0 }),

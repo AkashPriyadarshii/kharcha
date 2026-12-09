@@ -29,6 +29,15 @@ test('computeFilteredTotals: Transfer excluded from both spent and income', () =
   assert.deepEqual(totals, { spentPaise: 10000, incomePaise: 0, count: 3 });
 });
 
+test('computeFilteredTotals: TRANSFER paymentMethod excluded even when category is Other (legacy rows)', () => {
+  const totals = computeFilteredTotals([
+    tx({ id: 1, amountPaise: 120000, category: 'Other', paymentMethod: 'TRANSFER' }),
+    tx({ id: 2, amountPaise: 90000, category: 'Other', paymentMethod: 'TRANSFER', isIncome: true }),
+    tx({ id: 3, amountPaise: 10000 }),
+  ]);
+  assert.deepEqual(totals, { spentPaise: 10000, incomePaise: 0, count: 3 });
+});
+
 test('computeFilteredTotals: deleted excluded from money totals', () => {
   const totals = computeFilteredTotals([
     tx({ id: 1, amountPaise: 45000, isDeleted: true }),

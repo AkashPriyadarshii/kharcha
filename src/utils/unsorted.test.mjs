@@ -31,6 +31,11 @@ test('unsorted: excludes income, Transfer, deleted, and categorized clean expens
   assert.equal(isUnsortedTx(tx({ category: 'Food' })), false);
 });
 
+test('unsorted: TRANSFER paymentMethod excluded even when category is Other (legacy rows)', () => {
+  assert.equal(isUnsortedTx(tx({ category: 'Other', paymentMethod: 'TRANSFER' })), false);
+  assert.equal(isUnsortedTx(tx({ category: 'Other', needsReview: true, paymentMethod: 'TRANSFER' })), false);
+});
+
 test('unsorted: selectUnsortedQueue filters and sorts oldest first', () => {
   const queue = selectUnsortedQueue([
     tx({ id: 3, timestampMs: 3000 }),

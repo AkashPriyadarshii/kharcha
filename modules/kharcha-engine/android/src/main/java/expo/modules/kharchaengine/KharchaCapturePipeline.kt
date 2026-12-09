@@ -218,7 +218,15 @@ object KharchaCapturePipeline {
             is CaptureDecision.Insert -> {
                 val ruleMatch = applySmartRules(hit.payment.merchant, BUILTIN_RULES)
                 val merchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
-                val category = if (hit.payment.isIncome) "Income" else (ruleMatch?.category ?: "Other")
+                // Own-transfer legs must store category "Transfer": JS spend /
+                // income filters key on it, so a rule category (or "Other")
+                // would count both legs as real money movement.
+                val isTransfer = hit.payment.paymentMethod?.trim()?.equals("TRANSFER", ignoreCase = true) == true
+                val category = when {
+                    isTransfer -> "Transfer"
+                    hit.payment.isIncome -> "Income"
+                    else -> ruleMatch?.category ?: "Other"
+                }
                 val row = StoredTransaction(
                     id = 0L,
                     amountPaise = hit.payment.amountPaise,

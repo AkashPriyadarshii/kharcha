@@ -4,6 +4,7 @@ export interface TotalableTransaction {
   isIncome: boolean;
   isDeleted?: boolean;
   deleted?: boolean;
+  paymentMethod?: string | null;
 }
 
 export interface FilteredTotals {
@@ -18,7 +19,7 @@ export function computeFilteredTotals(txs: readonly TotalableTransaction[]): Fil
   let incomePaise = 0;
   for (const t of txs) {
     if (t.isDeleted || t.deleted) continue;
-    if (t.category === 'Transfer') continue;
+    if (t.category === 'Transfer' || t.paymentMethod === 'TRANSFER') continue;
     if (t.isIncome) incomePaise += t.amountPaise;
     else spentPaise += t.amountPaise;
   }

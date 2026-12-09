@@ -4,6 +4,7 @@ export interface SpendingCalendarTx {
   category: string;
   timestampMs: number;
   isDeleted?: boolean;
+  paymentMethod?: string | null;
 }
 
 export interface DailyTotal {
@@ -36,7 +37,7 @@ export function computeDailyTotals(
   let maxSpentPaise = 0;
 
   for (const tx of txs) {
-    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer') continue;
+    if (tx.isIncome || tx.isDeleted || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
     if (!Number.isFinite(tx.amountPaise) || tx.amountPaise <= 0) continue;
     if (!Number.isFinite(tx.timestampMs)) continue;
     if (tx.timestampMs < startMs || tx.timestampMs >= endMs) continue;

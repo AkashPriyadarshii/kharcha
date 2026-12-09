@@ -32,6 +32,26 @@ test('due-this-month expands weekly cadence and clamps monthly 31st anchor', () 
   assert.equal(c.dueThisMonthPaise, weekly.reduce((s, o) => s + o.amountPaise, 0) + 5000);
 });
 
+test('phantom dues: weekly anchor 2023-12-04 roll-forward past 60-step cap emits nothing at 2026-12-09', () => {
+  const c = computeRecurringCommitments(
+    [{ merchant: 'OldWeekly', amountPaise: 1000, cadence: 'Weekly', nextExpectedMs: d(2023, 11, 4) }],
+    d(2026, 11, 9),
+  );
+  assert.equal(c.dueThisMonthPaise, 0);
+  assert.equal(c.occurrences.filter((o) => o.merchant === 'OldWeekly').length, 0);
+  assert.equal(c.nextDueMs, null);
+});
+
+test('phantom dues: monthly anchor from 2016 roll-forward past 60-step cap emits nothing at 2026-12-09', () => {
+  const c = computeRecurringCommitments(
+    [{ merchant: 'OldMonthly', amountPaise: 5000, cadence: 'Monthly', nextExpectedMs: d(2016, 0, 15) }],
+    d(2026, 11, 9),
+  );
+  assert.equal(c.dueThisMonthPaise, 0);
+  assert.equal(c.occurrences.filter((o) => o.merchant === 'OldMonthly').length, 0);
+  assert.equal(c.nextDueMs, null);
+});
+
 test('price change: >5% drift inside 0.5x-2x band flags; tiny drift and wild jumps do not', () => {
   const tx = (merchant, paise, ms) => ({ merchant, amountPaise: paise, isIncome: false, timestampMs: ms });
   const txs = [

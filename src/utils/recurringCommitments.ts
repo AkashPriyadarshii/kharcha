@@ -93,6 +93,8 @@ export function computeRecurringCommitments(
       steps += 1;
       due = advance(sub.nextExpectedMs, sub.cadence, steps);
     }
+    // Cap exhausted while still in the past: never emit phantom past dues.
+    if (due < todayStart) continue;
     let guard = 0;
     while (due <= end && guard < 40) {
       occurrences.push({ merchant: sub.merchant, amountPaise: amount, dueMs: due });

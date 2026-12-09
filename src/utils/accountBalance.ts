@@ -13,6 +13,7 @@ export interface BalanceTxLike {
   bankName?: string | null;
   accountMask?: string | null;
   balancePaise?: number | null;
+  paymentMethod?: string | null;
 }
 
 /** `${trimmedBank}|${trimmedMask ?? ''}`, or null when bank is missing/blank. */
@@ -31,7 +32,8 @@ export function accountKeyOf(tx: BalanceTxLike): string | null {
  */
 export function signedEffectPaise(tx: BalanceTxLike): number {
   if (tx.isDeleted) return 0;
-  if (tx.category === 'Transfer') return 0;
+  // TRANSFER catches legacy rows stored before the native category override.
+  if (tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') return 0;
   const amount = tx.amountPaise ?? 0;
   if (!Number.isFinite(amount) || amount <= 0) return 0;
   return tx.isIncome ? amount : -amount;

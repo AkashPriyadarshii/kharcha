@@ -38,6 +38,16 @@ test('spendingCalendar: excludes income, Transfer, deleted, and other months', (
   assert.equal(r.maxSpentPaise, 10000);
 });
 
+test('spendingCalendar: TRANSFER paymentMethod excluded even when category is Other (legacy rows)', () => {
+  const r = computeDailyTotals(
+    [tx(3, 10000), tx(3, 88800, { category: 'Other', paymentMethod: 'TRANSFER' })],
+    2026,
+    11,
+  );
+  assert.equal(r.days[2].spentPaise, 10000);
+  assert.equal(r.maxSpentPaise, 10000);
+});
+
 test('spendingCalendar: leap Feb length 29, non-leap 28', () => {
   assert.equal(computeDailyTotals([], 2024, 1).days.length, 29);
   assert.equal(computeDailyTotals([], 2026, 1).days.length, 28);
