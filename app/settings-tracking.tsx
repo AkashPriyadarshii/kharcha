@@ -2,8 +2,9 @@ import React, { useCallback, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
-import { ArrowLeft, CheckCircle, Warning } from 'phosphor-react-native';
+import { ArrowLeft, CaretRight, CheckCircle, Warning } from 'phosphor-react-native';
 import { PressableScale } from '../src/components/PressableScale';
+import { TrackedAppsDialog } from '../src/components/TrackedAppsDialog';
 import { KharchaEngine, type CaptureHealth, type ScanRecord } from '../modules/kharcha-engine';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type, type ThemeTokens } from '../src/theme/tokens';
@@ -76,6 +77,7 @@ export default function CaptureStatusScreen() {
   const [error, setError] = useState<string | null>(null);
   const [health, setHealth] = useState<CaptureHealth | null>(null);
   const [latest, setLatest] = useState<ScanRecord | null>(null);
+  const [trackedAppsVisible, setTrackedAppsVisible] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -199,6 +201,22 @@ export default function CaptureStatusScreen() {
             <Text style={[Type.rowTitle, { color: theme.ink }]}>{summary}</Text>
           </View>
 
+          <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <PressableScale
+              onPress={() => setTrackedAppsVisible(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Tracked apps. How payment alerts are picked up. Tap for details."
+              hitSlop={8}
+              style={styles.trackedRow}
+            >
+              <View style={styles.trackedText}>
+                <Text style={[Type.rowTitle, { color: theme.ink }]}>Tracked apps</Text>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>How payment alerts are picked up</Text>
+              </View>
+              <CaretRight size={15} color={theme.ink3} weight="bold" />
+            </PressableScale>
+          </View>
+
           <PressableScale
             onPress={() => router.push(CHECKUP_ROUTE as Parameters<typeof router.push>[0])}
             accessibilityRole="button"
@@ -210,6 +228,8 @@ export default function CaptureStatusScreen() {
           </PressableScale>
         </ScrollView>
       )}
+
+      <TrackedAppsDialog visible={trackedAppsVisible} onClose={() => setTrackedAppsVisible(false)} />
     </SafeAreaView>
   );
 }
@@ -263,4 +283,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   checkupBtnText: { fontSize: 15, fontFamily: AlloFont.bold, letterSpacing: -0.2 },
+  trackedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    minHeight: 44,
+  },
+  trackedText: { flex: 1, gap: Space[1] },
 });
