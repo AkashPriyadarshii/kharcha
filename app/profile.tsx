@@ -1,13 +1,13 @@
 import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, CaretRight, MagnifyingGlass, X } from 'phosphor-react-native';
+import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
 import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
 import { PressableScale } from '../src/components/PressableScale';
 import { ProfileSettingsModal } from '../src/components/ProfileSettingsModal';
-import { useKharchaStore } from '../src/store/useKharchaStore';
+import { useKharchaStore, type ConsciencePrefs } from '../src/store/useKharchaStore';
 import { useResolvedThemeMode } from '../src/theme/resolution';
 import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/theme/tokens';
 import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/utils/settingsSearch';
@@ -26,6 +26,15 @@ const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
   { label: '5 min', ms: 300_000 },
   { label: '15 min', ms: 900_000 },
   { label: '30 min', ms: 1_800_000 },
+];
+
+// Alerts section rows, wired to setConsciencePref. Weekly-spike ships
+// OFF by default behind this explicit opt-in (see DEFAULT_CONSCIENCE_PREFS
+// in storeHelpers); burst and late-night ship on.
+const CONSCIENCE_TOGGLE_ROWS: { key: keyof ConsciencePrefs; title: string; helper: string }[] = [
+  { key: 'burst', title: 'Burst alerts', helper: 'Several purchases in a short burst' },
+  { key: 'lateNight', title: 'Late-night alerts', helper: 'Spending between 11pm and 5am' },
+  { key: 'weeklySpike', title: 'Weekly spike alerts', helper: 'Off by default — only for unusual weeks' },
 ];
 
 function nearestLockPresetIndex(ms: number): number {
@@ -47,6 +56,8 @@ export default function ProfileScreen() {
   const lockTimeoutMs = useKharchaStore((s) => s.lockTimeoutMs);
   const setProfileName = useKharchaStore((s) => s.setProfileName);
   const setLockTimeoutMs = useKharchaStore((s) => s.setLockTimeoutMs);
+  const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
+  const setConsciencePref = useKharchaStore((s) => s.setConsciencePref);
   const theme = Palette[resolvedThemeMode];
   const [query, setQuery] = useState('');
   const [settingsVisible, setSettingsVisible] = useState(false);
@@ -76,6 +87,7 @@ export default function ProfileScreen() {
     }
   };
 
+  const switchThumbColor = resolvedThemeMode === 'dark' ? theme.ink : theme.surface1;
   const avatarInitial = profileName.trim().charAt(0).toUpperCase() || 'K';
   const lockPresetIndex = nearestLockPresetIndex(lockTimeoutMs);
   const lockPresetLabel = LOCK_TIMEOUT_PRESETS[lockPresetIndex].label;
@@ -291,6 +303,80 @@ export default function ProfileScreen() {
           </View>
         ) : null}
 
+        {!isSearching ? (
+          <>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+              Alerts
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              {CONSCIENCE_TOGGLE_ROWS.map((row, index) => {
+                const checked = consciencePrefs[row.key];
+                return (
+                  <View key={row.key}>
+                    {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.hairline }]} /> : null}
+                    <PressableScale
+                      onPress={() => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        setConsciencePref(row.key, !checked);
+                      }}
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={row.title}
+                      hitSlop={0}
+                      style={styles.row}
+                    >
+                      <View style={styles.toggleTextWrap}>
+                        <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                          {row.title}
+                        </Text>
+                        <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink3 }]}>
+                          {row.helper}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={checked}
+                        onValueChange={(value) => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setConsciencePref(row.key, value);
+                        }}
+                        pointerEvents="none"
+                        importantForAccessibility="no-hide-descendants"
+                        accessibilityLabel={row.title}
+                        trackColor={{ false: theme.surface3, true: theme.accent }}
+                        thumbColor={switchThumbColor}
+                      />
+                    </PressableScale>
+                  </View>
+                );
+              })}
+            </View>
+
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+              Progress
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              <PressableScale
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  router.push('/achievements');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Achievements"
+                hitSlop={0}
+                style={styles.row}
+              >
+                <View style={styles.rowLeft}>
+                  <Trophy size={18} color={theme.ink2} weight="regular" />
+                  <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                    Achievements
+                  </Text>
+                </View>
+                <CaretRight size={15} color={theme.ink3} weight="bold" />
+              </PressableScale>
+            </View>
+          </>
+        ) : null}
+
         {results.length === 0 ? (
           <View style={styles.emptyWrap}>
             <Text style={[Type.body, { color: theme.ink2 }]}>No settings match</Text>
@@ -478,4 +564,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   nameEditBtnText: { fontSize: 14, fontFamily: AlloFont.semiBold },
+  toggleTextWrap: { flex: 1, paddingRight: Space[2], gap: 2 },
+  rowLeft: { flexDirection: 'row', alignItems: 'center', gap: Space[3], flex: 1 },
 });

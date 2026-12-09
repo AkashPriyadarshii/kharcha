@@ -29,6 +29,8 @@ import { buildCategoryBreakdown } from '../../src/utils/breakdown';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
+import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
+import { insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const DISMISSED_RECURRING_STORAGE_KEY = 'kharcha.dismissedRecurringKeys.v1';
@@ -39,6 +41,33 @@ const PERIOD_OPTIONS: { key: PeriodFilter; label: string; days: number }[] = [
   { key: '30d', label: 'Month', days: 30 },
   { key: '1y', label: 'Year', days: 365 },
 ];
+
+// Product choice: a burst is >= 4 counted purchases inside one hour
+// (detector minimum is 2; 4/hour reads as a burst, not normal shopping).
+const BURST_DETECTOR_OPTS: { minCount: number; windowMs: number } = { minCount: 4, windowMs: 60 * 60 * 1000 };
+
+interface InsightFactRow {
+  reactKey: string;
+  label: string;
+  dismissKey: string;
+}
+
+// Local YYYY-MM-DD of ms — the late-night dismissal id, so dismissing
+// tonight's nag never hides tomorrow's (a new day is a new key).
+function localDateKey(ms: number): string {
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+
+// Local Monday 00:00 of the week containing ms. Mirrors mondayStartMs in
+// conscience.ts (the weekly-spike detector's own current-week start), so
+// the dismissal id tracks the detector's week exactly.
+function mondayStartMs(ms: number): number {
+  const d = new Date(ms);
+  const backToMonday = (d.getDay() + 6) % 7;
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - backToMonday).getTime();
+}
 
 function suggestedBudgetRupees(
   txs: { amountPaise: number; isIncome: boolean; category: string; timestampMs: number; isDeleted?: boolean }[],
@@ -74,6 +103,9 @@ export default function InsightsScreen() {
   const trackedBills = useKharchaStore((s) => s.trackedBills);
   const accounts = useKharchaStore((s) => s.accounts);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
+  const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
+  const insightDismissals = useKharchaStore((s) => s.insightDismissals);
+  const dismissInsight = useKharchaStore((s) => s.dismissInsight);
   const setCategoryLimit = useKharchaStore((s) => s.setCategoryLimit);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
@@ -172,44 +204,140 @@ export default function InsightsScreen() {
     return { rows: breakdown.rows, totalPaise: breakdown.totalPaise, txsByCategory };
   }, [transactions, nowMs]);
 
-  // Insight facts (show-only this slice): dismissal persistence is deferred
-  // to a store slice — no dismiss controls here, and no ephemeral fake.
-  // Severity order in the facts card below: bills-due (dated obligation) >
-  // card-use > spike > large-tx. The card-usage detector is arithmetic-only;
-  // this caller is what filters rows to type === 'card', joining each card
-  // row to its derived balance (null when the key is absent from the map).
-  const insightFacts = useMemo(
-    () => {
-      const derivedByAccount = derivedBalancesByAccount(transactions, nowMs);
-      // Boundary adaptation: store ids are numeric, InsightTxLike ids are strings.
-      const insightTxs = transactions.map((t) => ({
-        id: String(t.id),
-        merchant: t.merchant,
-        amountPaise: t.amountPaise,
-        isIncome: t.isIncome,
-        category: t.category,
-        timestampMs: t.timestampMs,
-        isDeleted: t.isDeleted,
-      }));
-      return {
-        spikes: detectCategorySpikes(insightTxs, nowMs),
-        largeTxs: detectLargeTransactions(insightTxs, nowMs),
-        billsDue: detectBillsDueFacts(trackedBills, nowMs),
-        cards: detectCardUseFacts(
-          accounts
-            .filter((a) => a.type === 'card')
-            .map((a) => ({
-              key: a.key,
-              bankName: a.bankName,
-              mask: a.accountMask,
-              creditLimitPaise: a.creditLimitPaise,
-              derivedBalancePaise: derivedByAccount.get(a.key) ?? null,
-            })),
+  // Worth-noting facts, in severity order: bills-due (dated obligation) >
+  // card-use > burst > late-night > weekly-spike > spike > large-tx.
+  // Conscience detectors sit below the money-obligation facts. A detector
+  // whose pref is off never runs at all (no wasted work, no fact).
+  //
+  // Dismissal is severity-bucketed via insightDismissalKey(kind, id, bucket)
+  // so dismissing a warning never hides a bigger later one:
+  // - spike / weekly-spike: bucket = floor(pctOver / 25) — dismissing a
+  //   spike at pctOver 62 (bucket 2) re-alerts at 75+ (bucket 3).
+  // - card-use: bucket = floor(utilizationPct / 10).
+  // - large-tx: bucket = multiple (already floored by the detector).
+  // - bills-due: bucket 0, id carries dueMs so the next occurrence is a
+  //   fresh key.
+  // - burst: bucket 0, id = window start; late-night: bucket 0, id = the
+  //   local day of the latest spend — each occurrence dismisses separately.
+  // The card-usage detector is arithmetic-only; this caller filters rows
+  // to type === 'card', joining each card row to its derived balance
+  // (null when the key is absent from the map).
+  const insightFactRows = useMemo<InsightFactRow[]>(() => {
+    const derivedByAccount = derivedBalancesByAccount(transactions, nowMs);
+    // Boundary adaptation: store ids are numeric, InsightTxLike ids are strings.
+    const insightTxs = transactions.map((t) => ({
+      id: String(t.id),
+      merchant: t.merchant,
+      amountPaise: t.amountPaise,
+      isIncome: t.isIncome,
+      category: t.category,
+      timestampMs: t.timestampMs,
+      isDeleted: t.isDeleted,
+    }));
+    // ConscienceTxLike additionally reads paymentMethod (TRANSFER rows are
+    // not counted spend); every other field mirrors the mapping above.
+    const conscienceTxs = transactions.map((t) => ({
+      merchant: t.merchant,
+      amountPaise: t.amountPaise,
+      isIncome: t.isIncome,
+      category: t.category,
+      paymentMethod: t.paymentMethod,
+      timestampMs: t.timestampMs,
+      isDeleted: t.isDeleted,
+    }));
+
+    const burst = consciencePrefs.burst
+      ? detectSpendingBurst(conscienceTxs, nowMs, BURST_DETECTOR_OPTS)
+      : null;
+    const lateNight = consciencePrefs.lateNight
+      ? detectLateNightSpend(conscienceTxs, nowMs)
+      : null;
+    const weeklySpike = consciencePrefs.weeklySpike
+      ? detectWeeklySpike(conscienceTxs, nowMs)
+      : null;
+
+    const amt = (paise: number) => (stealth ? '••••' : formatPaise(paise));
+    const rows: InsightFactRow[] = [];
+    const pushRow = (dismissKey: string, label: string, reactKey: string) => {
+      if (!isInsightDismissed(insightDismissals, dismissKey)) {
+        rows.push({ reactKey, label, dismissKey });
+      }
+    };
+
+    for (const f of detectBillsDueFacts(trackedBills, nowMs)) {
+      const label = `${f.merchant} bill ${amt(f.amountPaise)} due ${SHORT_DATE_FMT.format(new Date(f.dueMs))}`;
+      pushRow(
+        insightDismissalKey('bills-due', `${f.billId}:${f.dueMs}`, 0),
+        label,
+        `bill-${f.billId}-${f.dueMs}`,
+      );
+    }
+    for (const f of detectCardUseFacts(
+      accounts
+        .filter((a) => a.type === 'card')
+        .map((a) => ({
+          key: a.key,
+          bankName: a.bankName,
+          mask: a.accountMask,
+          creditLimitPaise: a.creditLimitPaise,
+          derivedBalancePaise: derivedByAccount.get(a.key) ?? null,
+        })),
+    )) {
+      pushRow(
+        insightDismissalKey('card-use', f.key, Math.floor(f.utilizationPctFloored / 10)),
+        `${f.label} is at ${f.utilizationPctFloored}% of its credit limit`,
+        `card-${f.key}`,
+      );
+    }
+    if (burst) {
+      pushRow(
+        insightDismissalKey('burst', String(burst.windowStartMs), 0),
+        `Several purchases in a short burst · ${burst.count} purchases · ${amt(burst.totalPaise)}`,
+        `burst-${burst.windowStartMs}`,
+      );
+    }
+    if (lateNight) {
+      pushRow(
+        insightDismissalKey('late-night', localDateKey(lateNight.latestMs), 0),
+        `Late-night spending · ${lateNight.count} purchases · ${amt(lateNight.totalPaise)}`,
+        `late-night-${localDateKey(lateNight.latestMs)}`,
+      );
+    }
+    if (weeklySpike) {
+      pushRow(
+        insightDismissalKey(
+          'weekly-spike',
+          String(mondayStartMs(nowMs)),
+          Math.floor(weeklySpike.pctOver / 25),
         ),
-      };
-    },
-    [transactions, trackedBills, accounts, nowMs],
-  );
+        `Spending this week is ${weeklySpike.pctOver}% higher than usual · ${amt(weeklySpike.excessPaise)} more`,
+        `weekly-spike-${mondayStartMs(nowMs)}`,
+      );
+    }
+    for (const f of detectCategorySpikes(insightTxs, nowMs)) {
+      pushRow(
+        insightDismissalKey('spike', f.category, Math.floor(f.pctOver / 25)),
+        `${f.category} spending is ${f.pctOver}% higher than usual · ${amt(f.excessPaise)} more`,
+        `spike-${f.category}`,
+      );
+    }
+    detectLargeTransactions(insightTxs, nowMs)
+      .slice(0, 3)
+      .forEach((f, idx) => {
+        const merchant = f.merchant.trim();
+        const label = merchant
+          ? `Unusually large ${amt(f.amountPaise)} at ${merchant}`
+          : `Unusually large ${amt(f.amountPaise)}`;
+        const largeId = f.txId ?? (merchant ? `${merchant}-${f.amountPaise}` : f.category);
+        pushRow(
+          insightDismissalKey('large-tx', largeId, f.multiple),
+          label,
+          `large-${f.txId ?? `${merchant}-${f.amountPaise}-${idx}`}`,
+        );
+      });
+
+    return rows;
+  }, [transactions, trackedBills, accounts, nowMs, consciencePrefs, insightDismissals, stealth]);
 
   const detailTransactions = useMemo(
     () =>
@@ -699,47 +827,31 @@ export default function InsightsScreen() {
           onSelectOthers={handleSelectOthers}
         />
 
-        {insightFacts.billsDue.length + insightFacts.cards.length + insightFacts.spikes.length + insightFacts.largeTxs.length > 0 ? (
+        {insightFactRows.length > 0 ? (
           <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
             <View style={styles.cardHead}>
               <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Worth noting</Text>
             </View>
             <View style={{ gap: 10 }}>
-              {insightFacts.billsDue.map((f) => {
-                const label = `${f.merchant} bill ${stealth ? '••••' : formatPaise(f.amountPaise)} due ${SHORT_DATE_FMT.format(new Date(f.dueMs))}`;
-                return (
-                  <View key={`bill-${f.billId}`} accessible accessibilityLabel={label}>
-                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
+              {insightFactRows.map((row) => (
+                <View key={row.reactKey} style={styles.factRow}>
+                  <View accessible accessibilityLabel={row.label} style={styles.factTextWrap}>
+                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{row.label}</Text>
                   </View>
-                );
-              })}
-              {insightFacts.cards.map((f) => {
-                const label = `${f.label} is at ${f.utilizationPctFloored}% of its credit limit`;
-                return (
-                  <View key={`card-${f.key}`} accessible accessibilityLabel={label}>
-                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
-                  </View>
-                );
-              })}
-              {insightFacts.spikes.map((f) => {
-                const label = `${f.category} spending is ${f.pctOver}% higher than usual · ${stealth ? '••••' : formatPaise(f.excessPaise)} more`;
-                return (
-                  <View key={`spike-${f.category}`} accessible accessibilityLabel={label}>
-                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
-                  </View>
-                );
-              })}
-              {insightFacts.largeTxs.slice(0, 3).map((f, idx) => {
-                const merchant = f.merchant.trim();
-                const label = merchant
-                  ? `Unusually large ${stealth ? '••••' : formatPaise(f.amountPaise)} at ${merchant}`
-                  : `Unusually large ${stealth ? '••••' : formatPaise(f.amountPaise)}`;
-                return (
-                  <View key={`large-${f.txId ?? `${merchant}-${f.amountPaise}-${idx}`}`} accessible accessibilityLabel={label}>
-                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{label}</Text>
-                  </View>
-                );
-              })}
+                  <PressableScale
+                    hitSlop={6}
+                    onPress={() => {
+                      Haptics.selectionAsync().catch(() => {});
+                      dismissInsight(row.dismissKey);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Dismiss"
+                    style={styles.dismissBtn}
+                  >
+                    <X size={14} weight="bold" color={theme.ink3} />
+                  </PressableScale>
+                </View>
+              ))}
             </View>
           </View>
         ) : null}
@@ -792,7 +904,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFacts, paydayDerivedTotalPaise, paydayCommitments, nowMs]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, nowMs]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -1035,6 +1147,8 @@ const styles = StyleSheet.create({
   subRow: { minHeight: 44, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   subInfo: { flex: 1 },
   dismissBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  factRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  factTextWrap: { flex: 1 },
   emptyCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   emptyTitle: { fontSize: 14, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   emptySub: { fontSize: 12 },
