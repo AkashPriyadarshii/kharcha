@@ -28,6 +28,7 @@ import { Backspace, CheckCircle, X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import type { TrackedBill } from '../utils/billSchedule';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { formatPaise, parseRupeesToPaise } from '../utils/money';
 import {
@@ -47,6 +48,41 @@ const NUMPAD_ROWS = [
 ] as const;
 
 type NumpadKey = (typeof NUMPAD_ROWS)[number][number];
+
+/** Local superset of the shared manual modes: subscription books no transaction. */
+type EntryMode = ManualEntryMode | 'subscription';
+
+const SEGMENT_MODES: readonly { key: EntryMode; label: string }[] = [
+  ...MANUAL_ENTRY_MODES,
+  { key: 'subscription', label: 'Subscription' },
+];
+
+const SUBSCRIPTION_CADENCES: TrackedBill['cadence'][] = ['Weekly', 'Monthly', 'Yearly'];
+const DAY_MS = 86_400_000;
+
+/** First due date for a new bill: one clamped cadence step from creation (mirrors BillEditSheet). */
+function firstDueMs(cadence: TrackedBill['cadence'], fromMs: number): number {
+  const anchor = new Date(fromMs);
+  if (cadence === 'Weekly') return fromMs + 7 * DAY_MS;
+  if (cadence === 'Yearly') {
+    const year = anchor.getFullYear() + 1;
+    const lastDay = new Date(year, anchor.getMonth() + 1, 0).getDate();
+    return new Date(
+      year,
+      anchor.getMonth(),
+      Math.min(anchor.getDate(), lastDay),
+      anchor.getHours(), anchor.getMinutes(), anchor.getSeconds(), anchor.getMilliseconds(),
+    ).getTime();
+  }
+  const target = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  return new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    Math.min(anchor.getDate(), lastDay),
+    anchor.getHours(), anchor.getMinutes(), anchor.getSeconds(), anchor.getMilliseconds(),
+  ).getTime();
+}
 
 const MERCHANT_CATEGORY_RULES: readonly { category: string; pattern: RegExp }[] = [
   {
@@ -102,6 +138,7 @@ interface Props {
 export function AddExpenseModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
+  const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
   const transactions = useKharchaStore((s) => s.transactions);
   const categories = useKharchaStore((s) => s.categories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -109,7 +146,9 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
 
-  const [mode, setMode] = useState<ManualEntryMode>('expense');
+  const [mode, setMode] = useState<EntryMode>('expense');
+  const [subCadence, setSubCadence] = useState<TrackedBill['cadence']>('Monthly');
+  const [subTotalPayments, setSubTotalPayments] = useState('');
   const [amount, setAmount] = useState('');
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState<string>('Food');
@@ -149,6 +188,8 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     setPrevVisible(visible);
     if (visible) {
       setMode('expense');
+      setSubCadence('Monthly');
+      setSubTotalPayments('');
       setAmount('');
       setMerchant('');
       setCategory('Food');
@@ -206,7 +247,11 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     transform: [{ translateY: translateY.get() }],
   }));
 
-  const modeConfig = resolveManualEntryConfig(mode, category);
+  const isSubscription = mode === 'subscription';
+  const baseModeConfig = resolveManualEntryConfig(isSubscription ? 'expense' : mode, category);
+  const modeConfig = isSubscription
+    ? { ...baseModeConfig, title: 'Add Subscription', submitLabel: 'Add Subscription' }
+    : baseModeConfig;
 
   const triggerSelectionHaptic = () => {
     if (hapticsEnabled && Platform.OS !== 'web') {
@@ -220,9 +265,11 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     }
   };
 
-  const handleModeChange = (nextMode: ManualEntryMode) => {
+  const handleModeChange = (nextMode: EntryMode) => {
     triggerSelectionHaptic();
     setMode(nextMode);
+    setError(null);
+    if (nextMode === 'subscription') return;
     const next = resolveManualEntryConfig(nextMode, category);
     setCategory(next.category);
     setCategoryTouched(nextMode !== 'expense');
@@ -266,7 +313,16 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   }, [transactions, category]);
 
   const parsedPaise = parseRupeesToPaise(amount);
-  const canSave = parsedPaise != null && parsedPaise > 0 && !saving && !loggedLabel;
+  const trimmedMerchant = merchant.trim();
+  const subMerchantValid = trimmedMerchant.length >= 1 && trimmedMerchant.length <= 60;
+  const trimmedSubTotal = subTotalPayments.trim();
+  const parsedSubTotal = /^\d+$/.test(trimmedSubTotal) ? Number(trimmedSubTotal) : null;
+  const subTotalValid =
+    trimmedSubTotal === '' ||
+    (parsedSubTotal !== null && Number.isSafeInteger(parsedSubTotal) && parsedSubTotal > 0);
+  const amountSaveable = parsedPaise != null && parsedPaise > 0 && !saving && !loggedLabel;
+  const canSave =
+    amountSaveable && (!isSubscription || (subMerchantValid && subTotalValid));
 
   const handleNumpadPress = (key: NumpadKey) => {
     if (saving || loggedLabel) return;
@@ -303,7 +359,50 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     setAmount('');
   };
 
+  const handleSaveSubscription = () => {
+    if (!parsedPaise || parsedPaise <= 0 || saving || loggedLabel) return;
+    if (!subMerchantValid) {
+      setError('Enter a merchant for this subscription');
+      return;
+    }
+    if (!subTotalValid) {
+      setError('Total payments must be a whole number above zero, or blank');
+      return;
+    }
+    setSaving(true);
+    setError(null);
+    try {
+      const trimmedNote = note.trim();
+      addTrackedBill({
+        merchant: trimmedMerchant,
+        amountPaise: parsedPaise,
+        cadence: subCadence,
+        nextDueMs: firstDueMs(subCadence, Date.now()),
+        totalPayments: trimmedSubTotal === '' ? null : parsedSubTotal,
+        note: trimmedNote ? trimmedNote : null,
+      });
+      Keyboard.dismiss();
+      if (hapticsEnabled && Platform.OS !== 'web') {
+        void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
+      }
+      setLoggedLabel(`Subscription added · ${formatPaise(parsedPaise)}`);
+      clearCloseTimer();
+      closeTimerRef.current = setTimeout(() => {
+        closeTimerRef.current = null;
+        handleClose();
+      }, 1100);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to add subscription');
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSave = async () => {
+    if (isSubscription) {
+      handleSaveSubscription();
+      return;
+    }
     if (!parsedPaise || parsedPaise <= 0 || saving || loggedLabel) return;
     setSaving(true);
     setError(null);
@@ -396,7 +495,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 { backgroundColor: theme.surface1, borderColor: theme.hairline },
               ]}
             >
-              {MANUAL_ENTRY_MODES.map((item) => {
+              {SEGMENT_MODES.map((item) => {
                 const selected = mode === item.key;
                 return (
                   <PressableScale
@@ -550,7 +649,61 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 ]}
               />
 
-              {mode !== 'transfer' ? (
+              {isSubscription ? (
+                <>
+                  <Text style={[styles.label, { color: theme.ink2 }]}>Repeats</Text>
+                  <View style={styles.chips}>
+                    {SUBSCRIPTION_CADENCES.map((option) => {
+                      const selected = subCadence === option;
+                      return (
+                        <PressableScale
+                          key={option}
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            setSubCadence(option);
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Repeat ${option.toLowerCase()}`}
+                          accessibilityState={{ selected }}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: selected ? theme.accent : theme.surface3,
+                              borderColor: selected ? theme.accent : theme.hairline,
+                            },
+                          ]}
+                        >
+                          <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
+                            {option}
+                          </Text>
+                        </PressableScale>
+                      );
+                    })}
+                  </View>
+
+                  <Text style={[styles.label, { color: theme.ink2 }]}>Total payments (optional)</Text>
+                  <TextInput
+                    value={subTotalPayments}
+                    onChangeText={setSubTotalPayments}
+                    placeholder="Leave blank for open-ended"
+                    placeholderTextColor={theme.ink3}
+                    keyboardType="number-pad"
+                    maxLength={6}
+                    accessibilityLabel="Total payments, blank for open-ended"
+                    style={[
+                      styles.input,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
+                    ]}
+                  />
+                  {!subTotalValid ? (
+                    <Text accessibilityLiveRegion="polite" style={[styles.errorText, { color: theme.warn }]}>
+                      Enter a whole number above zero, or leave blank
+                    </Text>
+                  ) : null}
+                </>
+              ) : null}
+
+              {mode !== 'transfer' && !isSubscription ? (
                 <>
                   <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
                   <ScrollView overScrollMode="never"
@@ -590,7 +743,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               ) : null}
 
               <Text style={[styles.label, { color: theme.ink2 }]}>Note</Text>
-              {recentNotes.length > 0 ? (
+              {recentNotes.length > 0 && !isSubscription ? (
                 <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -669,7 +822,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                   disabled={!canSave}
                   onPress={handleSave}
                   accessibilityRole="button"
-                  accessibilityLabel="Save expense"
+                  accessibilityLabel={isSubscription ? 'Add subscription' : 'Save expense'}
                   accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
                   accessibilityState={{ disabled: !canSave, busy: saving }}
                   style={[
