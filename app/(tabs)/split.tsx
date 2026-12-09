@@ -51,18 +51,10 @@ export default function SplitScreen() {
     { id: 'p-2', name: '', netRupees: '' },
   ]);
 
-  // Render adjustment: reset payment state ONLY on structural changes
-  // (person added/removed). Value edits (typing a name/amount) must not
-  // un-mark logged settlements — that allowed logging the same settlement
-  // twice. Settlement keys embed debtor/creditor/amount, so an edited
-  // settlement naturally gets a fresh key while untouched ones stay logged.
-  const balanceIds = balances.map((b) => b.id).join('|');
-  const [prevBalanceIds, setPrevBalanceIds] = useState(balanceIds);
-  if (balanceIds !== prevBalanceIds) {
-    setPrevBalanceIds(balanceIds);
-    setLoggedKeys({});
-    setUpiError(null);
-  }
+  // loggedKeys are keyed by participant IDs + amount (see settle rows) and
+  // are deliberately NEVER cleared mid-session: clearing on structural
+  // changes (add/remove/clear) or value edits un-marked already-logged
+  // settlements and allowed duplicate manual transactions.
 
   const billPaise = parseRupeesToPaise(billRupees) ?? 0;
   const peopleCount = Math.max(1, Math.min(20, Math.trunc(Number(peopleInput)) || 1));
@@ -80,12 +72,18 @@ export default function SplitScreen() {
     [transactions],
   );
 
-  const { settlements, sumPaise, hasNonZero } = useMemo(() => {
+  const { settlements, sumPaise, hasNonZero, idByName } = useMemo(() => {
     const prepared = prepareBalancesForSettlement(balances, parseSignedRupeesToPaise);
+    const ids = new Map<string, string>();
+    balances.forEach((b, idx) => {
+      const key = b.name.trim() || `Person ${idx + 1}`;
+      if (!ids.has(key)) ids.set(key, b.id);
+    });
     return {
       settlements: KharchaEngine.simplifyDebts(prepared.parsed),
       sumPaise: prepared.sumPaise,
       hasNonZero: prepared.hasNonZero,
+      idByName: ids,
     };
   }, [balances]);
 
@@ -291,6 +289,7 @@ export default function SplitScreen() {
                 Settle Up
               </Text>
               <PressableScale
+                disabled={Boolean(loggingKey)}
                 onPress={() => setBalances([createBalanceRow(), createBalanceRow()])}
                 accessibilityRole="button"
                 accessibilityLabel="Clear participants"
@@ -305,6 +304,7 @@ export default function SplitScreen() {
               return (
               <View key={b.id} style={styles.debtRow}>
                 <TextInput
+                  editable={!loggingKey}
                   value={b.name}
                   onChangeText={(val) => {
                     setBalances((prev) =>
@@ -346,6 +346,7 @@ export default function SplitScreen() {
                   </Text>
                 </PressableScale>
                 <TextInput
+                  editable={!loggingKey}
                   value={b.netRupees}
                   onChangeText={(val) => {
                     setBalances((prev) =>
@@ -361,6 +362,7 @@ export default function SplitScreen() {
                 />
                 {balances.length > 2 ? (
                   <PressableScale
+                    disabled={Boolean(loggingKey)}
                     onPress={() => setBalances((prev) => prev.filter((item) => item.id !== b.id))}
                     accessibilityRole="button"
                     accessibilityLabel={`Remove participant ${idx + 1}`}
@@ -375,6 +377,7 @@ export default function SplitScreen() {
             })}
 
             <PressableScale
+              disabled={Boolean(loggingKey)}
               onPress={() => setBalances((prev) => [...prev, createBalanceRow()])}
               accessibilityRole="button"
               accessibilityLabel="Add person"
@@ -418,7 +421,7 @@ export default function SplitScreen() {
                 </View>
               ) : (
                 settlements.map((s, idx) => {
-                  const rowKey = `${idx}:${s.debtor}:${s.creditor}:${s.amountPaise}`;
+                  const rowKey = `${idByName.get(s.debtor) ?? s.debtor}->${idByName.get(s.creditor) ?? s.creditor}:${s.amountPaise}`;
                   const isLogged = Boolean(loggedKeys[rowKey]);
                   const isLogging = loggingKey === rowKey;
                   return (
@@ -547,7 +550,7 @@ const styles = StyleSheet.create({
   countBox: { width: 140 },
   stepperRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   stepperBtn: { width: 44, height: 44, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  stepperText: { fontSize: 18, fontFamily: AlloFont.bold },
+  stepperText: { fontSize: 18, fontFamily: AlloFont.bold, lineHeight: 22 },
   stepperInput: { flex: 1, textAlign: 'center', paddingHorizontal: 4 },
   presetRow: { flexDirection: 'row', gap: 4, marginTop: 6 },
   presetChip: { minHeight: 40, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },

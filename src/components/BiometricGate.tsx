@@ -298,6 +298,7 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontSize: 15,
     fontFamily: AlloFont.bold,
+    lineHeight: 19,
   },
   secondaryBtn: {
     width: '100%',

@@ -183,7 +183,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
               <View>
                 <View style={[styles.grabber, { backgroundColor: theme.hairlineStrong }]} />
                 <View style={styles.header}>
-                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}>
+                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}>
                     Monthly Budget
                   </Text>
                   <PressableScale

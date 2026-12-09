@@ -760,6 +760,7 @@ const styles = StyleSheet.create({
   primaryBtnText: {
     fontSize: 15,
     fontFamily: AlloFont.bold,
+    lineHeight: 19,
   },
   footerRow: {
     flexDirection: 'row',
@@ -818,5 +819,6 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 15,
     fontFamily: AlloFont.bold,
+    lineHeight: 19,
   },
 });

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   type AccessibilityActionEvent,
   Platform,
@@ -145,10 +145,13 @@ export const TransactionRow = React.memo(function TransactionRow({
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
+  const endedRef = useRef(false);
+  const [panelOpen, setPanelOpen] = useState(false);
   const closeRef = useRef<() => void>(() => {});
 
   const closeSwipe = useCallback(() => {
     isOpenRef.current = false;
+    setPanelOpen(false);
     translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
     if (activeCloseSwipe === closeRef.current) {
       activeCloseSwipe = null;
@@ -159,12 +162,13 @@ export const TransactionRow = React.memo(function TransactionRow({
   useEffect(() => {
     translateX.set(0);
     isOpenRef.current = false;
+    setPanelOpen(false);
     return () => {
       if (activeCloseSwipe === closeRef.current) {
         activeCloseSwipe = null;
       }
     };
-  }, [tx.id, translateX]);
+  }, [tx.id, selected, translateX]);
 
   const handlePress = useCallback(() => {
     if (isOpenRef.current) {
@@ -257,6 +261,7 @@ export const TransactionRow = React.memo(function TransactionRow({
     }
     activeCloseSwipe = closeRef.current;
     isOpenRef.current = true;
+    setPanelOpen(true);
     if (hapticsEnabled && Platform.OS !== 'web') {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
@@ -269,9 +274,10 @@ export const TransactionRow = React.memo(function TransactionRow({
   const swipeGesture = React.useMemo(
     () =>
       Gesture.Pan()
-        .activeOffsetX([-14, 14])
+        .activeOffsetX([onDelete ? -14 : -100000, hasLeftAction ? 14 : 100000])
         .failOffsetY([-12, 12])
         .onBegin(() => {
+          endedRef.current = false;
           startX.set(translateX.get());
         })
         .onUpdate((e) => {
@@ -293,12 +299,27 @@ export const TransactionRow = React.memo(function TransactionRow({
           translateX.set(tx);
         })
         .onEnd((e) => {
+          endedRef.current = true;
           const tx = translateX.get();
           const projected = tx + e.velocityX * 0.12;
-          if (onDelete && (tx <= FULL_FLICK_DELETE_OFFSET || projected <= FULL_FLICK_DELETE_OFFSET)) {
+          if (onDelete && (tx <= FULL_FLICK_DELETE_OFFSET || (tx <= -160 && projected <= FULL_FLICK_DELETE_OFFSET))) {
             scheduleOnRN(handleFullFlickDelete);
             return;
           }
+          if (tx < -OPEN_THRESHOLD && onDelete) {
+            translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(handleSwipeOpened);
+          } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
+            translateX.set(withSpring(OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(handleSwipeOpened);
+          } else {
+            translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+            scheduleOnRN(closeSwipe);
+          }
+        })
+        .onFinalize(() => {
+          if (endedRef.current) return;
+          const tx = translateX.get();
           if (tx < -OPEN_THRESHOLD && onDelete) {
             translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
             scheduleOnRN(handleSwipeOpened);
@@ -428,10 +449,22 @@ export const TransactionRow = React.memo(function TransactionRow({
   return (
     <View style={styles.swipeContainer}>
       {hasLeftAction ? (
-        <Animated.View style={[styles.leftPanelWrap, leftPanelStyle]}>{renderLeftActions()}</Animated.View>
+        <Animated.View
+          style={[styles.leftPanelWrap, leftPanelStyle]}
+          pointerEvents={panelOpen ? 'auto' : 'none'}
+          accessibilityElementsHidden={!panelOpen}
+          importantForAccessibility={panelOpen ? 'auto' : 'no-hide-descendants'}
+        >
+          {renderLeftActions()}
+        </Animated.View>
       ) : null}
       {onDelete ? (
-        <Animated.View style={[styles.rightPanelWrap, rightPanelStyle]}>
+        <Animated.View
+          style={[styles.rightPanelWrap, rightPanelStyle]}
+          pointerEvents={panelOpen ? 'auto' : 'none'}
+          accessibilityElementsHidden={!panelOpen}
+          importantForAccessibility={panelOpen ? 'auto' : 'no-hide-descendants'}
+        >
           <Pressable
             onPress={handleDeletePress}
             accessibilityRole="button"
@@ -518,7 +551,7 @@ const styles = StyleSheet.create({
   deleteAction: {
     justifyContent: 'center',
     alignItems: 'center',
-    paddingHorizontal: 20,
+    paddingHorizontal: 10,
   },
   deleteActionText: {
     fontSize: 13,

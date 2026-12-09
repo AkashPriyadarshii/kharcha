@@ -170,6 +170,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [showUnrecognizedSms, setShowUnrecognizedSms] = useState(false);
   const translateY = useSharedValue(0);
+  const closingSv = useSharedValue(false);
   const sheetHeight = useSharedValue(400);
 
   // Render adjustment: reset all transient sheet state on the rising edge.
@@ -205,6 +206,7 @@ const [listenerBound, setListenerBound] = useState(false);
       cancelAnimation(translateY);
       return;
     }
+    closingSv.set(false);
     if (reduced) {
       translateY.set(0);
     } else {
@@ -246,10 +248,11 @@ const [listenerBound, setListenerBound] = useState(false);
       sub.remove();
       boundTimers.forEach(clearTimeout);
     };
-  }, [visible, reduced, translateY, sheetHeight]);
+  }, [visible, reduced, translateY, sheetHeight, closingSv]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
+      closingSv.set(false);
       cancelAnimation(translateY);
     })
     .onUpdate((e) => {
@@ -280,6 +283,7 @@ const [listenerBound, setListenerBound] = useState(false);
           translateY.set(sheetHeight.get());
           scheduleOnRN(onClose);
         } else {
+          closingSv.set(true);
           translateY.set(
             withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
               if (done) scheduleOnRN(onClose);
@@ -459,7 +463,7 @@ const [listenerBound, setListenerBound] = useState(false);
   // Hardware Back / backdrop / X must dismiss only the top inner dialog,
   // and never close the sheet while a destructive commit is in flight.
   const handleCloseSheet = () => {
-    if (restoring || wiping || csvBusy) return;
+    if (restoring || wiping || csvBusy || biometricBusy || closingSv.get()) return;
     if (confirmRestore) {
       handleCancelRestore();
       return;
@@ -484,6 +488,7 @@ const [listenerBound, setListenerBound] = useState(false);
       onClose();
       return;
     }
+    closingSv.set(true);
     translateY.set(
       withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
         if (done) scheduleOnRN(onClose);
@@ -569,7 +574,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={styles.header}>
                   <Text
                     accessibilityRole="header"
-                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
+                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
                   >
                     Settings
                   </Text>
@@ -718,7 +723,8 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: themeMode === 'dark' }}
                   accessibilityLabel="Toggle dark appearance"
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
@@ -745,6 +751,7 @@ const [listenerBound, setListenerBound] = useState(false);
                         toggleTheme();
                       }}
                       pointerEvents="none"
+                      importantForAccessibility="no-hide-descendants"
                       accessibilityLabel="Dark appearance"
                       trackColor={{ false: theme.surface3, true: theme.accent }}
                       thumbColor={switchThumbColor}
@@ -755,7 +762,8 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: stealth }}
                   accessibilityLabel="Toggle stealth mode"
                   onPress={() => toggleStealth()}
                   style={styles.row}
@@ -775,6 +783,7 @@ const [listenerBound, setListenerBound] = useState(false);
                       toggleStealth();
                     }}
                     pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Stealth Mode"
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
@@ -784,7 +793,8 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="switch"
+                  accessibilityState={{ checked: hapticsEnabled }}
                   accessibilityLabel="Toggle haptic feedback"
                   onPress={() => toggleHaptics()}
                   style={styles.row}
@@ -800,6 +810,7 @@ const [listenerBound, setListenerBound] = useState(false);
                       toggleHaptics();
                     }}
                     pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Haptic Feedback"
                     trackColor={{ false: theme.surface3, true: theme.accent }}
                     thumbColor={switchThumbColor}
@@ -809,9 +820,9 @@ const [listenerBound, setListenerBound] = useState(false);
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
                 <Pressable
-                  accessibilityRole="button"
+                  accessibilityRole="switch"
                   accessibilityLabel="Toggle biometric app lock"
-                  accessibilityState={{ disabled: biometricBusy, busy: biometricBusy }}
+                  accessibilityState={{ checked: biometricEnabled, disabled: biometricBusy, busy: biometricBusy }}
                   disabled={biometricBusy}
                   onPress={() => handleToggleBiometric(!biometricEnabled)}
                   style={styles.row}
@@ -825,6 +836,7 @@ const [listenerBound, setListenerBound] = useState(false);
                     disabled={biometricBusy}
                     onValueChange={handleToggleBiometric}
                     pointerEvents="none"
+                    importantForAccessibility="no-hide-descendants"
                     accessibilityLabel="Biometric App Lock"
                     accessibilityState={{ disabled: biometricBusy, busy: biometricBusy }}
                     trackColor={{ false: theme.surface3, true: theme.accent }}
