@@ -12,6 +12,7 @@ import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState'
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { MonthBars } from '../../src/components/MonthBars';
+import { PaydayCard } from '../../src/components/PaydayCard';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { WhereItWentList } from '../../src/components/WhereItWentList';
 import { WavyMeter } from '../../src/components/WavyMeter';
@@ -26,6 +27,7 @@ import { computeSavingsRate } from '../../src/utils/savingsRate';
 import { buildMonthlySeries } from '../../src/utils/periodSeries';
 import { buildCategoryBreakdown } from '../../src/utils/breakdown';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
@@ -243,6 +245,29 @@ export default function InsightsScreen() {
   const commitments = useMemo(
     () => computeRecurringCommitments(visibleRecurring, nowMs),
     [visibleRecurring, nowMs],
+  );
+
+  // Month-end projection inputs (lite): derived total mirrors the Pulse
+  // pill (empty balance map -> null, never 0); commitments adapt the
+  // visible recurring subscriptions. No dated income events exist in
+  // the store yet, so the util books dues only. Invalid adapted rows
+  // are skipped and flagged partial inside the util.
+  const paydayDerivedTotalPaise = useMemo(() => {
+    const balances = derivedBalancesByAccount(transactions, nowMs);
+    return balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
+  }, [transactions, nowMs]);
+
+  const paydayCommitments = useMemo<PaydayCommitmentLike[]>(
+    () =>
+      visibleRecurring.map((sub) => ({
+        amountPaise: sub.amountPaise,
+        cadence: sub.cadence,
+        nextDueMs: sub.nextExpectedMs,
+        lastPaidMs: sub.lastTimestampMs,
+        paymentsMade: sub.occurrences,
+        totalPayments: null,
+      })),
+    [visibleRecurring],
   );
 
   const priceFlagByMerchant = useMemo(() => {
@@ -719,6 +744,8 @@ export default function InsightsScreen() {
           </View>
         ) : null}
 
+        <PaydayCard derivedTotalPaise={paydayDerivedTotalPaise} commitments={paydayCommitments} nowMs={nowMs} />
+
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
@@ -765,7 +792,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFacts]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFacts, paydayDerivedTotalPaise, paydayCommitments, nowMs]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
