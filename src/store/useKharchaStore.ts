@@ -17,7 +17,9 @@ import {
   nextFallbackIdBase,
   sanitizeLockTimeoutMs,
   sanitizeProfileName,
+  sanitizeTrackedBills,
 } from '../utils/storeHelpers';
+import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
   applyLearnedCategories,
@@ -43,6 +45,7 @@ const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
 let persistQueue: Promise<void> = Promise.resolve();
 const dirtySettingKeys = new Set<keyof PersistedSettings>();
+let trackedBillIdCounter = 0;
 
 function markSettingDirty(key: keyof PersistedSettings, settingsHydrated: boolean): void {
   if (!settingsHydrated) {
@@ -67,6 +70,42 @@ interface PersistedSettings {
   // Optional on read: settings written before the registry existed lack these.
   customCategories?: CategoryEntry[];
   hiddenCategoryIds?: string[];
+  // Optional on read: settings written before tracked bills existed lack this.
+  trackedBills?: TrackedBill[];
+}
+
+/** One clamped cadence step from an anchor; fallback when the schedule cap is hit. */
+function advanceOneCadenceStep(anchorMs: number, cadence: TrackedBill['cadence']): number {
+  const anchor = new Date(anchorMs);
+  if (cadence === 'Weekly') return anchorMs + 7 * DAY_MS;
+  if (cadence === 'Yearly') {
+    const year = anchor.getFullYear() + 1;
+    const lastDay = new Date(year, anchor.getMonth() + 1, 0).getDate();
+    return new Date(
+      year,
+      anchor.getMonth(),
+      Math.min(anchor.getDate(), lastDay),
+      anchor.getHours(), anchor.getMinutes(), anchor.getSeconds(), anchor.getMilliseconds(),
+    ).getTime();
+  }
+  const target = new Date(anchor.getFullYear(), anchor.getMonth() + 1, 1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  return new Date(
+    target.getFullYear(),
+    target.getMonth(),
+    Math.min(anchor.getDate(), lastDay),
+    anchor.getHours(), anchor.getMinutes(), anchor.getSeconds(), anchor.getMilliseconds(),
+  ).getTime();
+}
+
+/**
+ * Next occurrence strictly after both the current due date and the payment
+ * time, so an on-time or early mark-paid always advances one cycle and a
+ * late mark-paid rolls forward to the first future occurrence.
+ */
+function nextBillDueAfterPaid(bill: TrackedBill, paidMs: number): number {
+  const fromMs = Math.max(paidMs, bill.nextDueMs) + 1;
+  return nextDueAfter(bill, fromMs) ?? advanceOneCadenceStep(Math.max(bill.nextDueMs, paidMs), bill.cadence);
 }
 
 /** Validate persisted custom entries; drops system entries, dup ids/names, bad shapes. */
@@ -162,6 +201,7 @@ function persistSettings(
     merchantCategories: state.merchantCategories,
     customCategories: state.categories.filter((e) => !e.system),
     hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
+    trackedBills: state.trackedBills,
   };
   persistQueue = persistQueue
     .catch(() => {})
@@ -234,6 +274,7 @@ interface KharchaState {
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
   categories: CategoryEntry[];
+  trackedBills: TrackedBill[];
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
   recurring: RecurringSubscription[];
@@ -254,6 +295,22 @@ interface KharchaState {
   addCustomCategory: (name: string) => string | null;
   setCategoryHidden: (id: string, hidden: boolean) => void;
   forgetMerchantCategory: (key: string) => void;
+  addTrackedBill: (input: {
+    merchant: string;
+    amountPaise: number;
+    cadence: TrackedBill['cadence'];
+    nextDueMs: number;
+    totalPayments?: number | null;
+    fundingAccountKey?: string | null;
+    note?: string | null;
+  }) => string;
+  updateTrackedBill: (
+    id: string,
+    patch: Partial<Pick<TrackedBill, 'merchant' | 'amountPaise' | 'cadence' | 'nextDueMs' | 'totalPayments' | 'active' | 'note' | 'fundingAccountKey'>>,
+  ) => void;
+  deleteTrackedBill: (id: string) => void;
+  markBillPaid: (id: string, paidMs: number) => void;
+  skipBillOccurrence: (id: string) => void;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -285,6 +342,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   userEditedIds: [],
   merchantCategories: {},
   categories: BUILTIN_CATEGORIES,
+  trackedBills: [],
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
   recurring: KharchaEngine.isNativeAvailable()
@@ -383,6 +441,90 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     persistSettings(get());
   },
 
+  addTrackedBill: (input) => {
+    const current = get().trackedBills;
+    if (current.length >= 200) return '';
+    const nowMs = Date.now();
+    trackedBillIdCounter += 1;
+    const seqPart = trackedBillIdCounter.toString(36).padStart(2, '0');
+    const randPart = Math.floor(Math.random() * 36 ** 4).toString(36).padStart(4, '0');
+    let id = `bill-${nowMs}-${seqPart}${randPart}`;
+    let guard = 0;
+    while (current.some((b) => b.id === id) && guard < 10) {
+      guard += 1;
+      id = `bill-${nowMs}-${seqPart}${randPart}-${guard}`;
+    }
+    const candidate: TrackedBill = {
+      id,
+      merchant: input.merchant,
+      amountPaise: input.amountPaise,
+      cadence: input.cadence,
+      nextDueMs: input.nextDueMs,
+      lastPaidMs: null,
+      paymentsMade: 0,
+      totalPayments: input.totalPayments ?? null,
+      fundingAccountKey: input.fundingAccountKey ?? null,
+      active: true,
+      note: input.note ?? null,
+    };
+    const [clean] = sanitizeTrackedBills([candidate]);
+    if (!clean) return '';
+    markSettingDirty('trackedBills', get().settingsHydrated);
+    set({ trackedBills: [...current, clean] });
+    persistSettings(get());
+    return clean.id;
+  },
+
+  updateTrackedBill: (id, patch) => {
+    const current = get().trackedBills;
+    const existing = current.find((b) => b.id === id);
+    if (!existing) return;
+    const [clean] = sanitizeTrackedBills([{ ...existing, ...patch }]);
+    if (!clean) return;
+    markSettingDirty('trackedBills', get().settingsHydrated);
+    set({ trackedBills: current.map((b) => (b.id === id ? clean : b)) });
+    persistSettings(get());
+  },
+
+  deleteTrackedBill: (id) => {
+    const current = get().trackedBills;
+    if (!current.some((b) => b.id === id)) return;
+    markSettingDirty('trackedBills', get().settingsHydrated);
+    set({ trackedBills: current.filter((b) => b.id !== id) });
+    persistSettings(get());
+  },
+
+  markBillPaid: (id, paidMs) => {
+    if (!Number.isFinite(paidMs) || paidMs <= 0) return;
+    const bill = get().trackedBills.find((b) => b.id === id);
+    if (!bill || !bill.active || isBillEnded(bill)) return;
+    const paymentsMade = bill.paymentsMade + 1;
+    const ended = bill.totalPayments !== null && paymentsMade >= bill.totalPayments;
+    const updated: TrackedBill = {
+      ...bill,
+      paymentsMade,
+      lastPaidMs: Math.round(paidMs),
+      nextDueMs: nextBillDueAfterPaid(bill, paidMs),
+      active: ended ? false : bill.active,
+    };
+    const [clean] = sanitizeTrackedBills([updated]);
+    if (!clean) return;
+    markSettingDirty('trackedBills', get().settingsHydrated);
+    set((s) => ({ trackedBills: s.trackedBills.map((b) => (b.id === id ? clean : b)) }));
+    persistSettings(get());
+  },
+
+  skipBillOccurrence: (id) => {
+    const bill = get().trackedBills.find((b) => b.id === id);
+    if (!bill || !bill.active || isBillEnded(bill)) return;
+    const nextDueMs = nextDueAfter(bill, bill.nextDueMs + 1) ?? advanceOneCadenceStep(bill.nextDueMs, bill.cadence);
+    const [clean] = sanitizeTrackedBills([{ ...bill, nextDueMs }]);
+    if (!clean) return;
+    markSettingDirty('trackedBills', get().settingsHydrated);
+    set((s) => ({ trackedBills: s.trackedBills.map((b) => (b.id === id ? clean : b)) }));
+    persistSettings(get());
+  },
+
   hydrateSettings: async () => {
     try {
       const raw = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
@@ -470,6 +612,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
               hidden: hiddenIds.has(e.id),
             })),
           ];
+        }
+        // Optional-tolerant: settings written before tracked bills existed
+        // lack this key and hydrate to the default empty list untouched.
+        if (!dirtySettingKeys.has('trackedBills') && Array.isArray(parsed.trackedBills)) {
+          patch.trackedBills = sanitizeTrackedBills(parsed.trackedBills);
         }
         const hadDirty = dirtySettingKeys.size > 0;
         dirtySettingKeys.clear();
@@ -766,6 +913,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
         profileName: s.profileName,
         lockTimeoutMs: s.lockTimeoutMs,
+        trackedBills: s.trackedBills,
         transactions: s.transactions,
       })
     );
@@ -792,6 +940,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hiddenCategoryIds?: unknown;
       profileName?: unknown;
       lockTimeoutMs?: unknown;
+      trackedBills?: unknown;
     } | null;
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.transactions)) {
       throw new Error('Invalid backup JSON: missing transactions array');
@@ -815,6 +964,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hapticsEnabled: s.hapticsEnabled,
       profileName: s.profileName,
       lockTimeoutMs: s.lockTimeoutMs,
+      trackedBills: s.trackedBills,
     });
     // Categories are rebuilt (buildRestoredCategories); profile fields are flat
     // state fields carried in restPatch only when the backup has them.
@@ -875,6 +1025,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       userEditedIds: [],
       merchantCategories: {},
       categories: BUILTIN_CATEGORIES,
+      trackedBills: [],
       balanceDiscrepancies: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},

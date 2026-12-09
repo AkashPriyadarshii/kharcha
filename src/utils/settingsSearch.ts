@@ -223,6 +223,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: { type: 'route', route: '/calendar' },
   },
   {
+    id: 'plan',
+    title: 'Plan',
+    keywords: ['bills', 'budgets', 'goals'],
+    section: 'Planning',
+    action: { type: 'route', route: '/plan' },
+  },
+  {
     id: 'split',
     title: 'Split',
     keywords: ['split bill', 'share', 'friends', 'settle', 'group expense'],

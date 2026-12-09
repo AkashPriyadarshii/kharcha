@@ -6,6 +6,7 @@ import {
   slugifyCategoryId,
   type CategoryEntry,
 } from './categoryRegistry.ts';
+import type { TrackedBill } from './billSchedule.ts';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -46,6 +47,60 @@ export interface BackupSettingsSnapshot {
   hiddenCategoryIds?: string[];
   profileName?: string;
   lockTimeoutMs?: number;
+  trackedBills?: TrackedBill[];
+}
+
+/**
+ * Mirrors the planned billSchedule TrackedBill shape. Boundary sanitizer for
+ * persisted settings and backup payloads: drops invalid rows, caps at 200
+ * bills, merchant 1-60 chars, amount safe-int > 0, cadence enum, finite
+ * timestamps. A bill whose paymentsMade reaches totalPayments is ended.
+ */
+export function sanitizeTrackedBills(raw: unknown): TrackedBill[] {
+  if (!Array.isArray(raw)) return [];
+  const seenIds = new Set<string>();
+  const out: TrackedBill[] = [];
+  for (const item of raw) {
+    if (out.length >= 200) break;
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    const id = typeof b.id === 'string' ? b.id.trim() : '';
+    if (!id || id.length > 80 || seenIds.has(id)) continue;
+    const merchant = typeof b.merchant === 'string' ? b.merchant.trim() : '';
+    if (!merchant || merchant.length > 60) continue;
+    if (typeof b.amountPaise !== 'number' || !Number.isSafeInteger(b.amountPaise) || b.amountPaise <= 0) continue;
+    if (b.cadence !== 'Weekly' && b.cadence !== 'Monthly' && b.cadence !== 'Yearly') continue;
+    if (typeof b.nextDueMs !== 'number' || !Number.isFinite(b.nextDueMs) || b.nextDueMs <= 0) continue;
+    seenIds.add(id);
+    const paymentsMade =
+      typeof b.paymentsMade === 'number' && Number.isSafeInteger(b.paymentsMade) && b.paymentsMade >= 0
+        ? b.paymentsMade
+        : 0;
+    const totalPayments =
+      typeof b.totalPayments === 'number' && Number.isSafeInteger(b.totalPayments) && b.totalPayments > 0
+        ? b.totalPayments
+        : null;
+    const ended = totalPayments !== null && paymentsMade >= totalPayments;
+    const fundingRaw = typeof b.fundingAccountKey === 'string' ? b.fundingAccountKey.trim() : '';
+    const noteRaw = typeof b.note === 'string' ? b.note.trim() : '';
+    out.push({
+      id,
+      merchant,
+      amountPaise: b.amountPaise,
+      cadence: b.cadence,
+      nextDueMs: Math.round(b.nextDueMs),
+      lastPaidMs:
+        typeof b.lastPaidMs === 'number' && Number.isFinite(b.lastPaidMs) && b.lastPaidMs > 0
+          ? Math.round(b.lastPaidMs)
+          : null,
+      paymentsMade,
+      totalPayments,
+      fundingAccountKey: fundingRaw ? fundingRaw.slice(0, 120) : null,
+      active: ended ? false : typeof b.active === 'boolean' ? b.active : true,
+      note: noteRaw ? noteRaw.slice(0, 200) : null,
+    });
+  }
+  return out;
 }
 
 export function buildBackupPayload(
@@ -53,6 +108,7 @@ export function buildBackupPayload(
 ) {
   const profileName = sanitizeProfileName(snapshot.profileName);
   const lockTimeoutMs = sanitizeLockTimeoutMs(snapshot.lockTimeoutMs);
+  const cleanBills = sanitizeTrackedBills(snapshot.trackedBills);
   return {
     version: 1,
     exportedAt: new Date().toISOString(),
@@ -66,6 +122,7 @@ export function buildBackupPayload(
     ...(snapshot.hiddenCategoryIds?.length ? { hiddenCategoryIds: snapshot.hiddenCategoryIds } : {}),
     ...(profileName ? { profileName } : {}),
     ...(lockTimeoutMs !== null && lockTimeoutMs > 0 ? { lockTimeoutMs } : {}),
+    ...(cleanBills.length ? { trackedBills: cleanBills } : {}),
     transactions: snapshot.transactions,
   };
 }
@@ -143,6 +200,7 @@ export function extractBackupSettingsPatch(
     hiddenCategoryIds?: unknown;
     profileName?: unknown;
     lockTimeoutMs?: unknown;
+    trackedBills?: unknown;
   },
   current: BackupSettingsSnapshot
 ): BackupSettingsSnapshot {
@@ -187,6 +245,12 @@ export function extractBackupSettingsPatch(
   if (profileName !== null) patch.profileName = profileName;
   const lockTimeoutMs = sanitizeLockTimeoutMs(parsed.lockTimeoutMs);
   if (lockTimeoutMs !== null) patch.lockTimeoutMs = lockTimeoutMs;
+  // Bills surface only when a non-empty sanitized result survives, so older
+  // backups (no such field) leave this device's tracked bills untouched.
+  if (Array.isArray(parsed.trackedBills)) {
+    const cleanBills = sanitizeTrackedBills(parsed.trackedBills);
+    if (cleanBills.length > 0) patch.trackedBills = cleanBills;
+  }
   return patch;
 }
 
