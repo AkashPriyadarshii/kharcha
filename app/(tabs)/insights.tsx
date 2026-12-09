@@ -572,6 +572,15 @@ export default function InsightsScreen() {
           <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 8 }]}>
             {consistency.activeDays} of {consistency.windowDays} days logged
           </Text>
+          <PressableScale
+            onPress={() => router.push('/calendar')}
+            accessibilityRole="button"
+            accessibilityLabel="Open spending calendar"
+            hitSlop={6}
+            style={{ marginTop: 10, alignSelf: 'flex-start' }}
+          >
+            <Text style={[styles.subLabel, { color: theme.accent }]}>Spending calendar ›</Text>
+          </PressableScale>
         </View>
 
         <View style={styles.sectionHead}>
@@ -579,6 +588,14 @@ export default function InsightsScreen() {
           <Text style={[styles.subLabel, { color: theme.ink3 }]}>
             {`${visibleRecurring.length} active${commitments.monthlyEquivalentPaise > 0 ? ` · ${stealth ? '••••' : formatPaise(commitments.monthlyEquivalentPaise)}/mo` : ''}`}
           </Text>
+          <PressableScale
+            hitSlop={6}
+            onPress={() => router.push('/reviews')}
+            accessibilityRole="button"
+            accessibilityLabel="Open period reviews"
+          >
+            <Text style={[styles.subLabel, { color: theme.accent }]}>Reviews</Text>
+          </PressableScale>
         </View>
       </>
     );

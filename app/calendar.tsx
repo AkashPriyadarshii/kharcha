@@ -1,0 +1,210 @@
+import React, { useMemo, useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { router } from 'expo-router';
+import * as Haptics from 'expo-haptics';
+import { ArrowLeft, CaretLeft, CaretRight } from 'phosphor-react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useKharchaStore } from '../src/store/useKharchaStore';
+import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
+import { formatPaise } from '../src/utils/money';
+import { computeDailyTotals, spendIntensity } from '../src/utils/spendingCalendar';
+
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+const MONTH_FMT = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' });
+const DAY_FMT = new Intl.DateTimeFormat('en-IN', { weekday: 'short', day: 'numeric', month: 'short' });
+
+export default function SpendingCalendarScreen() {
+  const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const theme = Palette[themeMode];
+
+  const today = useMemo(() => new Date(), []);
+  const [cursor, setCursor] = useState(() => ({ year: today.getFullYear(), month: today.getMonth() }));
+  const [selectedDay, setSelectedDay] = useState<number | null>(null);
+
+  const totals = useMemo(
+    () => computeDailyTotals(transactions, cursor.year, cursor.month),
+    [transactions, cursor.year, cursor.month],
+  );
+
+  const isCurrentMonth = cursor.year === today.getFullYear() && cursor.month === today.getMonth();
+  const leadingBlanks = new Date(cursor.year, cursor.month, 1).getDay();
+
+  const shiftMonth = (delta: number) => {
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+    const next = new Date(cursor.year, cursor.month + delta, 1);
+    setCursor({ year: next.getFullYear(), month: next.getMonth() });
+    setSelectedDay(null);
+  };
+
+  const levelColor = (level: 0 | 1 | 2 | 3): string => {
+    if (level === 0) return theme.surface2;
+    const base = theme.ringColors[0];
+    if (level === 1) return `${base}38`;
+    if (level === 2) return `${base}80`;
+    return base;
+  };
+
+  const selected = selectedDay !== null ? totals.days[selectedDay - 1] : undefined;
+  const selectedDate = selectedDay !== null ? new Date(cursor.year, cursor.month, selectedDay) : null;
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <View style={styles.container}>
+        <View style={styles.header}>
+          <Pressable
+            onPress={() => router.back()}
+            accessibilityRole="button"
+            accessibilityLabel="Go back"
+            hitSlop={8}
+            style={styles.iconBtn}
+          >
+            <ArrowLeft size={22} weight="bold" color={theme.ink} />
+          </Pressable>
+          <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
+            Spending calendar
+          </Text>
+        </View>
+
+        <View style={styles.monthNav}>
+          <Pressable
+            onPress={() => shiftMonth(-1)}
+            accessibilityRole="button"
+            accessibilityLabel="Previous month"
+            hitSlop={8}
+            style={styles.iconBtn}
+          >
+            <CaretLeft size={20} weight="bold" color={theme.ink} />
+          </Pressable>
+          <Text accessibilityRole="header" style={[styles.monthLabel, { color: theme.ink }]}>
+            {MONTH_FMT.format(new Date(cursor.year, cursor.month, 1))}
+          </Text>
+          <Pressable
+            onPress={() => shiftMonth(1)}
+            accessibilityRole="button"
+            accessibilityLabel="Next month"
+            hitSlop={8}
+            style={styles.iconBtn}
+          >
+            <CaretRight size={20} weight="bold" color={theme.ink} />
+          </Pressable>
+        </View>
+
+        <View style={styles.grid}>
+          <View style={styles.row}>
+            {WEEKDAYS.map((d) => (
+              <Text key={d} style={[styles.weekday, { color: theme.ink3 }]}>
+                {d}
+              </Text>
+            ))}
+          </View>
+          {Array.from({ length: Math.ceil((leadingBlanks + totals.days.length) / 7) }, (_, week) => (
+            <View key={week} style={styles.row}>
+              {Array.from({ length: 7 }, (_, col) => {
+                const idx = week * 7 + col - leadingBlanks;
+                const cell = totals.days[idx];
+                if (!cell) return <View key={col} style={styles.cellSpacer} />;
+                const level = spendIntensity(cell.spentPaise, totals.maxSpentPaise);
+                const isToday = isCurrentMonth && cell.day === today.getDate();
+                const isSelected = selectedDay === cell.day;
+                return (
+                  <Pressable
+                    key={cell.day}
+                    onPress={() => {
+                      if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+                      setSelectedDay((prev) => (prev === cell.day ? null : cell.day));
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`${DAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}`}
+                    accessibilityState={{ selected: isSelected }}
+                    style={[
+                      styles.cell,
+                      {
+                        backgroundColor: levelColor(level),
+                        borderColor: isToday ? theme.accent : isSelected ? theme.ink : 'transparent',
+                        borderWidth: isToday || isSelected ? 2 : 0,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.dayText,
+                        { color: level === 3 ? theme.accentInk : theme.ink },
+                      ]}
+                    >
+                      {cell.day}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.detail} accessibilityLiveRegion="polite">
+          {selected && selectedDate ? (
+            <Text style={[Type.body, { color: theme.ink }]}>
+              {DAY_FMT.format(selectedDate)}
+              {' · '}
+              {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
+            </Text>
+          ) : (
+            <Text style={[Type.body, { color: theme.ink3 }]}>Tap a day to see its spend</Text>
+          )}
+        </View>
+
+        <View
+          style={styles.legend}
+          accessibilityLabel="Spent less to spent more"
+          accessibilityElementsHidden
+          importantForAccessibility="no-hide-descendants"
+        >
+          <Text style={[styles.legendText, { color: theme.ink2 }]}>Spent less</Text>
+          {([1, 2, 3] as const).map((level) => (
+            <View key={level} style={[styles.legendDot, { backgroundColor: levelColor(level) }]} />
+          ))}
+          <Text style={[styles.legendText, { color: theme.ink2 }]}>Spent more</Text>
+        </View>
+      </View>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  container: { flex: 1, paddingHorizontal: Space[5], paddingTop: Space[4] },
+  header: { flexDirection: 'row', alignItems: 'center', gap: 6, marginBottom: Space[5] },
+  title: { fontSize: 24, fontFamily: AlloFont.bold, letterSpacing: -0.4 },
+  iconBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  monthNav: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Space[4],
+  },
+  monthLabel: { fontSize: 18, fontFamily: AlloFont.bold },
+  grid: { gap: 6 },
+  row: { flexDirection: 'row', gap: 6 },
+  weekday: {
+    flex: 1,
+    textAlign: 'center',
+    fontSize: 13,
+    fontFamily: AlloFont.medium,
+    paddingVertical: 4,
+  },
+  cell: {
+    flex: 1,
+    aspectRatio: 1,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  cellSpacer: { flex: 1, aspectRatio: 1 },
+  dayText: { fontSize: 16, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  detail: { minHeight: 24, marginTop: Space[4], justifyContent: 'center' },
+  legend: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Space[3] },
+  legendText: { fontSize: 13, fontFamily: AlloFont.medium },
+  legendDot: { width: 12, height: 12, borderRadius: Radius.pill },
+});
