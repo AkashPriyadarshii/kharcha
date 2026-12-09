@@ -1613,6 +1613,7 @@ const styles = StyleSheet.create({
   },
   restoreBtnText: {
     fontSize: 13,
+    lineHeight: 18,
     fontFamily: AlloFont.bold,
   },
   wipeDialogWrap: {
@@ -1678,9 +1679,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: Radius.pill,
     paddingVertical: Space[3],
+    paddingHorizontal: Space[4],
+    minHeight: 44,
   },
   wipeActionText: {
     fontSize: 14,
+    // Explicit lineHeight: Allo-Bold metrics measure ~0 height at 14px on
+    // Android 17, clipping button labels inside the pill.
+    lineHeight: 20,
     fontFamily: AlloFont.bold,
   },
 });

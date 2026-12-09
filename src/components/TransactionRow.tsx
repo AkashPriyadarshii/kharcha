@@ -363,6 +363,11 @@ export const TransactionRow = React.memo(function TransactionRow({
       friction={2}
       leftThreshold={48}
       rightThreshold={48}
+      // Require deliberate horizontal intent before the swipe activates, so
+      // slow vertical scroll drags starting on a row go to the list instead
+      // of being captured (and snapped back) by the swipe gesture.
+      dragOffsetFromLeft={35}
+      dragOffsetFromRight={-35}
       renderLeftActions={hasLeftAction ? renderLeftActions : undefined}
       renderRightActions={onDelete ? renderRightActions : undefined}
       onSwipeableWillOpen={handleSwipeWillOpen}
