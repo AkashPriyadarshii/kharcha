@@ -28,6 +28,16 @@ class KharchaEngineModule : Module() {
             NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
         }
 
+        Function("isNotificationListenerBound") {
+            KharchaNotificationListenerService.isBound()
+        }
+
+        Function("rebindNotificationListener") {
+            val ctx = appContext.reactContext ?: return@Function null
+            KharchaNotificationListenerService.recoverListener(ctx)
+            null
+        }
+
         Function("openNotificationListenerSettings") {
             val ctx = appContext.reactContext ?: return@Function null
             val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {

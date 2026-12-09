@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Linking, Platform, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useLocalSearchParams } from 'expo-router';
@@ -34,22 +34,30 @@ export default function SplitScreen() {
   const [upiError, setUpiError] = useState<string | null>(null);
   const params = useLocalSearchParams<{ amount?: string; merchant?: string }>();
 
-  useEffect(() => {
+  // Render adjustment: apply navigation prefill when the params change.
+  // Tracker starts empty so the mount-time prefill also applies.
+  const prefillKey = `${params.amount ?? ''}|${params.merchant ?? ''}`;
+  const [prevPrefillKey, setPrevPrefillKey] = useState('');
+  if (prefillKey !== prevPrefillKey) {
+    setPrevPrefillKey(prefillKey);
     const prefill = parseSplitPrefillParams(params);
     if (prefill) {
       setBillRupees(prefill.billRupees);
       setMode(prefill.mode);
     }
-  }, [params.amount, params.merchant]);
+  }
   const [balances, setBalances] = useState([
     { id: 'p-1', name: '', netRupees: '' },
     { id: 'p-2', name: '', netRupees: '' },
   ]);
 
-  useEffect(() => {
+  // Render adjustment: reset payment state whenever balances change.
+  const [prevBalances, setPrevBalances] = useState(balances);
+  if (balances !== prevBalances) {
+    setPrevBalances(balances);
     setLoggedKeys({});
     setUpiError(null);
-  }, [balances]);
+  }
 
   const billPaise = parseRupeesToPaise(billRupees) ?? 0;
   const peopleCount = Math.max(1, Math.min(20, Math.trunc(Number(peopleInput)) || 1));
@@ -248,7 +256,7 @@ export default function SplitScreen() {
                 ]}
               >
                 <Text style={[styles.warnText, { color: theme.ink2 }]}>
-                  Enter a total bill amount to see each person's share.
+                  Enter a total bill amount to see each person&apos;s share.
                 </Text>
               </View>
             ) : (
@@ -370,7 +378,7 @@ export default function SplitScreen() {
 
             {settlements.length > 0 ? (
               <Text style={[styles.vpaNote, { color: theme.ink3 }]}>
-                Optional: add each payee's UPI ID (VPA) below if your UPI app requires it to prefill payments.
+                Optional: add each payee&apos;s UPI ID (VPA) below if your UPI app requires it to prefill payments.
               </Text>
             ) : null}
 

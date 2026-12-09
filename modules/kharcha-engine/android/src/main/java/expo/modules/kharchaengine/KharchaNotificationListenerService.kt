@@ -2,13 +2,18 @@ package expo.modules.kharchaengine
 
 import android.app.Notification
 import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Telephony
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
 import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
@@ -30,14 +35,103 @@ class KharchaNotificationListenerService : NotificationListenerService() {
             "in.amazon.mShop.android.shopping",
             "com.dreamplug.androidapp",
             "com.sbi.lotusintouch",
+            "com.sbi.upi",
             "com.csam.icici.bank.imobile",
-            "com.snapwork.hdfc"
+            "com.snapwork.hdfc",
+            "com.hdfcbank.payzapp",
+            "com.naviapp",
+            "money.jupiter",
+            "com.epifi.paisa",
+            "indwin.c3.shareapp",
+            "in.gokiwi.kiwitpap",
+            "com.axis.mobile",
+            "com.upi.axispay",
+            "com.kotak.bank.mobile",
+            "com.kotak811mobilebankingapp.instantsavingsupiscanandpayrecharge",
+            "com.idfcfirstbank.optimus",
+            "com.tatadigital.tcp",
+            "money.super.payments"
         )
+
+        @Volatile
+        private var bound: Boolean = false
+
+        fun isBound(): Boolean = bound
+
+        internal fun setBound(value: Boolean) {
+            bound = value
+        }
+
+        fun listenerComponentName(ctx: Context): ComponentName =
+            ComponentName(ctx, KharchaNotificationListenerService::class.java)
+
+        fun isListenerEnabled(ctx: Context): Boolean =
+            NotificationManagerCompat.getEnabledListenerPackages(ctx).contains(ctx.packageName)
+
+        fun requestListenerRebind(ctx: Context) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                NotificationListenerService.requestRebind(listenerComponentName(ctx))
+            }
+        }
+
+        fun toggleListenerComponent(ctx: Context) {
+            val component = listenerComponentName(ctx)
+            val pm = ctx.packageManager
+            runCatching {
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_DISABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+                pm.setComponentEnabledSetting(
+                    component,
+                    PackageManager.COMPONENT_ENABLED_STATE_ENABLED,
+                    PackageManager.DONT_KILL_APP
+                )
+            }.onFailure { e ->
+                Log.e(TAG, "Component toggle rebind failed", e)
+            }
+        }
+
+        /**
+         * Recovery ladder for OEMs that unbind the listener after updates,
+         * swipe-from-recents, or reboot: requestRebind first, then the
+         * component-toggle fallback when the system ignores the rebind.
+         * [immediateToggle] is used at boot, where a delayed check may
+         * never run because the process can be killed after onReceive.
+         */
+        private val mainHandler = Handler(Looper.getMainLooper())
+
+        @Volatile
+        private var recoveryCtx: Context? = null
+
+        private val toggleCheck = Runnable {
+            val appCtx = recoveryCtx
+            if (appCtx != null && !bound && isListenerEnabled(appCtx)) {
+                toggleListenerComponent(appCtx)
+            }
+        }
+
+        fun recoverListener(ctx: Context, immediateToggle: Boolean = false) {
+            if (bound || !isListenerEnabled(ctx)) return
+            requestListenerRebind(ctx)
+            if (immediateToggle) {
+                toggleListenerComponent(ctx)
+            } else {
+                // Dedupe: repeated foreground calls replace the pending check
+                // instead of stacking toggles. Application context avoids leaking
+                // the caller's (React) context beyond the delay.
+                recoveryCtx = ctx.applicationContext
+                mainHandler.removeCallbacks(toggleCheck)
+                mainHandler.postDelayed(toggleCheck, 1500L)
+            }
+        }
     }
 
     private val hideLock = Any()
 
     override fun onListenerConnected() {
+        setBound(true)
         super.onListenerConnected()
         KharchaCapturePipeline.setOnCapturedListener {
             executor.execute { rescanActive() }
@@ -46,6 +140,7 @@ class KharchaNotificationListenerService : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
+        setBound(false)
         KharchaCapturePipeline.setOnCapturedListener(null)
         super.onListenerDisconnected()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {

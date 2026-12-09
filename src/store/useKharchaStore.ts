@@ -41,6 +41,7 @@ interface PersistedSettings {
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
   lastSmsSyncMs: number | null;
+  lastBackupAtMs: number | null;
   userEditedIds: number[];
 }
 
@@ -55,6 +56,7 @@ function persistSettings(state: PersistedSettings & { settingsHydrated: boolean 
     hapticsEnabled: state.hapticsEnabled,
     biometricEnabled: state.biometricEnabled,
     lastSmsSyncMs: state.lastSmsSyncMs,
+    lastBackupAtMs: state.lastBackupAtMs,
     userEditedIds: state.userEditedIds,
   };
   persistQueue = persistQueue
@@ -120,6 +122,7 @@ interface KharchaState {
   hapticsEnabled: boolean;
   biometricEnabled: boolean;
   lastSmsSyncMs: number | null;
+  lastBackupAtMs: number | null;
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
   userEditedIds: number[];
@@ -148,6 +151,7 @@ interface KharchaState {
   clearError: () => void;
   drainSms: () => Promise<number>;
   exportJsonBackup: () => string;
+  markBackupExported: () => void;
   restoreFromJson: (raw: string) => Promise<number>;
   wipeAllData: () => Promise<void>;
 }
@@ -159,6 +163,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   hapticsEnabled: true,
   biometricEnabled: false,
   lastSmsSyncMs: null,
+  lastBackupAtMs: null,
   monthlyLimitPaise: 3_000_000,
   categoryLimitsPaise: {},
   userEditedIds: [],
@@ -265,6 +270,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           parsed.lastSmsSyncMs > 0
         ) {
           patch.lastSmsSyncMs = parsed.lastSmsSyncMs;
+        }
+        if (
+          !dirtySettingKeys.has('lastBackupAtMs') &&
+          typeof parsed.lastBackupAtMs === 'number' &&
+          Number.isFinite(parsed.lastBackupAtMs) &&
+          parsed.lastBackupAtMs > 0
+        ) {
+          patch.lastBackupAtMs = parsed.lastBackupAtMs;
         }
         if (!dirtySettingKeys.has('userEditedIds') && Array.isArray(parsed.userEditedIds)) {
           patch.userEditedIds = parsed.userEditedIds.filter(
@@ -490,8 +503,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
 
   drainSms: async () => {
     if (Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
-      const status = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_SMS);
-      if (status !== PermissionsAndroid.RESULTS.GRANTED) {
+      // READ_SMS powers the inbox drain; RECEIVE_SMS powers the realtime
+      // KharchaSmsReceiver. Requesting one does not grant the other.
+      const results = await PermissionsAndroid.requestMultiple([
+        PermissionsAndroid.PERMISSIONS.READ_SMS,
+        PermissionsAndroid.PERMISSIONS.RECEIVE_SMS,
+      ]);
+      if (
+        results[PermissionsAndroid.PERMISSIONS.READ_SMS] !== PermissionsAndroid.RESULTS.GRANTED
+      ) {
         return 0;
       }
     }
@@ -516,6 +536,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         transactions: s.transactions,
       })
     );
+  },
+
+  // Device-local only: intentionally excluded from extractBackupSettingsPatch
+  // so a restore never overwrites this device's last-export time.
+  markBackupExported: () => {
+    set({ lastBackupAtMs: Date.now() });
+    persistSettings(get());
   },
 
   restoreFromJson: async (raw) => {
@@ -591,6 +618,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       errorMsg: null,
       biometricEnabled: false,
       lastSmsSyncMs: null,
+      lastBackupAtMs: null,
       userEditedIds: [],
       monthlyLimitPaise: 3_000_000,
       categoryLimitsPaise: {},

@@ -58,6 +58,8 @@ export interface ManualTransactionInput {
 interface NativeKharchaEngine {
   isAvailable(): boolean;
   isNotificationListenerEnabled(): boolean;
+  isNotificationListenerBound(): boolean;
+  rebindNotificationListener(): void;
   openNotificationListenerSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   drainSmsInbox(sinceMs: number): Promise<number>;
@@ -92,6 +94,12 @@ export const KharchaEngine = {
   },
   isNotificationListenerEnabled(): boolean {
     return Native ? Native.isNotificationListenerEnabled() : false;
+  },
+  isNotificationListenerBound(): boolean {
+    return Native ? Native.isNotificationListenerBound() : false;
+  },
+  rebindNotificationListener(): void {
+    Native?.rebindNotificationListener();
   },
   openNotificationListenerSettings(): void {
     Native?.openNotificationListenerSettings();

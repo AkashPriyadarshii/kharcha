@@ -189,7 +189,15 @@ export default function InsightsScreen() {
     const radius = 42;
     const circ = 2 * Math.PI * radius;
     const activePeriodLabel = PERIOD_OPTIONS.find((p) => p.key === period)?.label ?? 'Month';
-    let offset = 0;
+    const donutSegments = displayCategories.reduce<
+      { cat: string; amt: number; dash: number; offset: number }[]
+    >((acc, [cat, amt]) => {
+      const frac = grandTotal > 0 ? amt / grandTotal : 0;
+      const dash = frac * circ;
+      const prev = acc[acc.length - 1];
+      const segOffset = prev ? prev.offset + prev.dash : 0;
+      return [...acc, { cat, amt, dash, offset: segOffset }];
+    }, []);
 
     return (
       <>
@@ -243,11 +251,7 @@ export default function InsightsScreen() {
               <View style={styles.donutWrap}>
                 <Svg width={116} height={116} viewBox="0 0 116 116" accessibilityLabel="Spend breakdown chart">
                   <Circle cx={58} cy={58} r={radius} fill="none" stroke={theme.surface2} strokeWidth={11} />
-                  {displayCategories.map(([cat, amt], idx) => {
-                    const frac = grandTotal > 0 ? amt / grandTotal : 0;
-                    const dash = frac * circ;
-                    const currentOffset = offset;
-                    offset += dash;
+                  {donutSegments.map(({ cat, dash, offset: currentOffset }, idx) => {
                     const isSelected = selectedCategory === cat;
                     const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
                     return (
@@ -431,7 +435,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit]);
 
   const handleScanSms = useCallback(async () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);

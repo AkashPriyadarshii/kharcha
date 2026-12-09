@@ -1,12 +1,15 @@
 {
   "name": "kharcha-rn",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "main": "expo-router/entry",
   "dependencies": {
     "@react-native-async-storage/async-storage": "2.2.0",
     "@shopify/flash-list": "~2.3.2",
     "expo": "~58.1.1",
+    "expo-application": "~58.1.2",
+    "expo-clipboard": "~58.0.4",
     "expo-constants": "~58.0.16",
+    "expo-device": "~58.0.5",
     "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
     "expo-linking": "~58.0.17",
@@ -43,7 +46,8 @@
     "web": "expo start --web",
     "test": "node --test src/utils/*.test.mjs src/theme/*.test.mjs",
     "typecheck": "tsc --noEmit",
-    "lint": "npx expo lint"
+    "lint": "npx expo lint",
+    "notices": "node scripts/generate-notices.mjs"
   },
   "private": true
 }

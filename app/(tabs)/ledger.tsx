@@ -45,7 +45,9 @@ export default function LedgerScreen() {
   const chipsLayoutWidthRef = useRef(0);
   const chipsContentWidthRef = useRef(0);
   const selectedIdsRef = useRef(selectedIds);
-  selectedIdsRef.current = selectedIds;
+  useEffect(() => {
+    selectedIdsRef.current = selectedIds;
+  }, [selectedIds]);
 
   const toggleSelection = useCallback((id: number) => {
     setSelectedIds((prev) => {
@@ -86,42 +88,44 @@ export default function LedgerScreen() {
     [enterSelectionMode]
   );
 
-  useEffect(() => {
+  // Route-param sync via render adjustment (React docs pattern) instead of
+  // effects: applies exactly when a param value changes between renders.
+  const [prevFilterParam, setPrevFilterParam] = useState(filter);
+  if (filter !== prevFilterParam) {
+    setPrevFilterParam(filter);
     if (filter && FILTERS.some((f) => f.id === filter)) {
       setActiveFilter(filter as LedgerFilterId);
     }
-  }, [filter]);
-
-  useEffect(() => {
+  }
+  const [prevCategoryParam, setPrevCategoryParam] = useState(category);
+  if (category !== prevCategoryParam) {
+    setPrevCategoryParam(category);
     if (category) {
       setActiveCategory(category);
       setQuery('');
     }
-  }, [category]);
-
-  useEffect(() => {
+  }
+  const [prevQParam, setPrevQParam] = useState(q);
+  if (q !== prevQParam) {
+    setPrevQParam(q);
     if (q) {
       setQuery(q);
       setActiveCategory(null);
     }
-  }, [q]);
+  }
 
   const filtered = useMemo(
     () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
     [transactions, deferredQuery, activeFilter, activeCategory]
   );
-  const filteredLengthRef = useRef(filtered.length);
-  filteredLengthRef.current = filtered.length;
-
-  useEffect(() => {
+  const [prevFiltered, setPrevFiltered] = useState(filtered);
+  if (filtered !== prevFiltered) {
+    setPrevFiltered(filtered);
     setSelectedIds((prev) => reconcileSelectedIds(prev, filtered));
-  }, [filtered]);
-
-  useEffect(() => {
-    if (selectedIds.size === 0 && confirmBatchDelete) {
-      setConfirmBatchDelete(false);
-    }
-  }, [selectedIds.size, confirmBatchDelete]);
+  }
+  if (selectedIds.size === 0 && confirmBatchDelete) {
+    setConfirmBatchDelete(false);
+  }
 
   const updateChipScrollHint = useCallback((scrollX = 0) => {
     const canScrollMore = chipsContentWidthRef.current - chipsLayoutWidthRef.current - scrollX > 12;
@@ -132,8 +136,8 @@ export default function LedgerScreen() {
 
   const renderItem = useCallback(
     ({ item, index }: { item: KharchaTransaction; index: number }) => {
-      const isSelected = selectedIdsRef.current.has(item.id);
-      const isLast = index === filteredLengthRef.current - 1;
+      const isSelected = selectedIds.has(item.id);
+      const isLast = index === filtered.length - 1;
       return (
         <View
           style={[
@@ -165,7 +169,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress]
+    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, selectedIds, filtered.length]
   );
 
   const listBottomPad = Math.max(insets.bottom, 10) + 96 + (selectedIds.size > 0 ? 72 : 0);

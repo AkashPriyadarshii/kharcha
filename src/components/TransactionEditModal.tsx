@@ -90,6 +90,21 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     return out;
   }, [transactions, category]);
 
+  // Render adjustment: re-seed the form whenever the edited transaction changes.
+  const [prevTx, setPrevTx] = useState(tx);
+  if (tx !== prevTx) {
+    setPrevTx(tx);
+    if (tx) {
+      setMerchant(tx.merchant);
+      setCategory(tx.category || 'Other');
+      setIsIncome(tx.isIncome);
+      setNote(tx.note ?? '');
+      setSaving(false);
+      setConfirmDelete(false);
+      setError(null);
+    }
+  }
+
   useEffect(() => {
     if (!tx) {
       cancelAnimation(translateY);
@@ -101,13 +116,6 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    setMerchant(tx.merchant);
-    setCategory(tx.category || 'Other');
-    setIsIncome(tx.isIncome);
-    setNote(tx.note ?? '');
-    setSaving(false);
-    setConfirmDelete(false);
-    setError(null);
   }, [tx, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
