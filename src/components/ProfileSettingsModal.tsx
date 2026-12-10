@@ -1293,12 +1293,13 @@ const [listenerBound, setListenerBound] = useState(false);
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric
                   authentication.
-                  {'\n'}• Backups &amp; exports: Excerpts above ride along only in JSON backups you
-                  export yourself (plain or encrypted). Parsed card-bill details (issuer, total,
+                  {'\n'}• Backups &amp; exports: Excerpts above are included only in backup files you
+                  export yourself — plain or encrypted JSON backup files (which you may share via
+                  the system sheet yourself). Parsed card-bill details (issuer, total,
                   minimum due, due date, card mask) are stored only on this device, are NOT
                   included in any backup, carry no message excerpt, and are deleted when you
                   wipe local data.
-                  Excerpts are excluded from CSV and share exports.
+                  Excerpts are excluded from CSV exports and share-card/share-text exports.
                   {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, open
                   an external link, or send a report you start yourself. Reports carry only
                   version, device and capture status — never amounts, merchants or message
