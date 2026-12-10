@@ -760,6 +760,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_capture(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_parse_capture_outcome(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_captures(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_sender_trust_class(
@@ -811,6 +813,8 @@ internal object UniffiLib {
     external fun uniffi_kharcha_core_fn_func_parse_amount(`text`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_parse_capture(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_parse_capture_outcome(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_parse_captures(`items`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -979,6 +983,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_parse_capture() and 0xFFFF) != 7882) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_parse_capture_outcome() and 0xFFFF) != 15880) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_parse_captures() and 0xFFFF) != 47514) {
@@ -1181,6 +1188,29 @@ public object FfiConverterLong: FfiConverter<Long, Long> {
 /**
  * @suppress
  */
+public object FfiConverterDouble: FfiConverter<Double, Double> {
+    override fun lift(value: Double): Double {
+        return value
+    }
+
+    override fun read(buf: ByteBuffer): Double {
+        return buf.getDouble()
+    }
+
+    override fun lower(value: Double): Double {
+        return value
+    }
+
+    override fun allocationSize(value: Double) = 8UL
+
+    override fun write(value: Double, buf: ByteBuffer) {
+        buf.putDouble(value)
+    }
+}
+
+/**
+ * @suppress
+ */
 public object FfiConverterBoolean: FfiConverter<Boolean, Byte> {
     override fun lift(value: Byte): Boolean {
         return value.toInt() != 0
@@ -1348,6 +1378,65 @@ public object FfiConverterTypeCaptureInput: FfiConverterRustBuffer<CaptureInput>
 
 
 /**
+ * Card-bill figures (§2): label-anchored total/minimum due, due date as
+ * UTC-midnight epoch ms, card/account mask digits, and bank name when
+ * anchored in the text (or a known bank token in the sender id). Every
+ * field stays `None` when its anchor is absent or invalid.
+ */
+data class CardBillExtract (
+    var `totalDuePaise`: kotlin.Long?
+    , 
+    var `minDuePaise`: kotlin.Long?
+    , 
+    var `dueMs`: kotlin.Long?
+    , 
+    var `accountMask`: kotlin.String?
+    , 
+    var `bankName`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeCardBillExtract: FfiConverterRustBuffer<CardBillExtract> {
+    override fun read(buf: ByteBuffer): CardBillExtract {
+        return CardBillExtract(
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalLong.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: CardBillExtract) = (
+            FfiConverterOptionalLong.allocationSize(value.`totalDuePaise`) +
+            FfiConverterOptionalLong.allocationSize(value.`minDuePaise`) +
+            FfiConverterOptionalLong.allocationSize(value.`dueMs`) +
+            FfiConverterOptionalString.allocationSize(value.`accountMask`) +
+            FfiConverterOptionalString.allocationSize(value.`bankName`)
+    )
+
+    override fun write(value: CardBillExtract, buf: ByteBuffer) {
+            FfiConverterOptionalLong.write(value.`totalDuePaise`, buf)
+            FfiConverterOptionalLong.write(value.`minDuePaise`, buf)
+            FfiConverterOptionalLong.write(value.`dueMs`, buf)
+            FfiConverterOptionalString.write(value.`accountMask`, buf)
+            FfiConverterOptionalString.write(value.`bankName`, buf)
+    }
+}
+
+
+
+/**
  * A simplified debt transfer from debtor to creditor.
  */
 data class DebtSettlement (
@@ -1456,6 +1545,99 @@ public object FfiConverterTypeExistingRow: FfiConverterRustBuffer<ExistingRow> {
             FfiConverterLong.write(value.`txnMs`, buf)
             FfiConverterBoolean.write(value.`isDeleted`, buf)
             FfiConverterOptionalULong.write(value.`contentHash`, buf)
+    }
+}
+
+
+
+/**
+ * Structured outcome of one capture. `kind` is a closed set:
+ * `debit` | `credit` | `card_bill` | `upcoming` | `financial_unparsed` |
+ * `non_financial`. `payment` is `Some` only for `debit`/`credit`;
+ * `card_bill` fields are populated by the §2 anchored extraction
+ * (`parser::extract_card_bill`) on the `card_bill` branch only;
+ * `evidence_snippet` is `Some` only when `payment` is `Some` (§1c).
+ */
+data class ParseOutcome (
+    var `kind`: kotlin.String
+    , 
+    var `payment`: ParsedTransaction?
+    , 
+    var `cardBill`: CardBillExtract?
+    , 
+    /**
+     * Rule-certainty tier in 0..=1, NOT a probability. Booked formula:
+     * 1.0 −0.15 `contextual_amount` −0.20 `fallback_merchant`
+     * −0.25 `uncorroborated` (the parser's `needs_review` trio; each term
+     * emits its code). Non-booked tiers: `card_bill`/`upcoming` 0.85
+     * (marker matched, nothing booked), `financial_unparsed` 0.5,
+     * `non_financial` 1.0 (a reject rule fired). Compat (booked only):
+     * `needsReview == confidence < 0.85 || review_reasons≠∅` — exact,
+     * because booked `review_reasons` are precisely the trio driving
+     * `needs_review`. Informational codes in `info_reasons` carry no
+     * deduction and never feed the compat formula.
+     */
+    var `confidence`: kotlin.Double
+    , 
+    /**
+     * Closed review codes. Booked: only the trio above. Non-booked: the
+     * classification code (`bill_notice`, `prospective_refund`,
+     * `upcoming_notice`, `unparsed_financial`, `non_transaction`,
+     * `non_financial`, `oversize`, `promotional_sender`).
+     */
+    var `reviewReasons`: List<kotlin.String>
+    , 
+    /**
+     * Informational codes with no confidence deduction and no review
+     * flag: `bounce_charge_only`, `secret_context`.
+     */
+    var `infoReasons`: List<kotlin.String>
+    , 
+    var `evidenceSnippet`: kotlin.String?
+    
+){
+    
+
+    
+
+    
+    companion object
+}
+
+/**
+ * @suppress
+ */
+public object FfiConverterTypeParseOutcome: FfiConverterRustBuffer<ParseOutcome> {
+    override fun read(buf: ByteBuffer): ParseOutcome {
+        return ParseOutcome(
+            FfiConverterString.read(buf),
+            FfiConverterOptionalTypeParsedTransaction.read(buf),
+            FfiConverterOptionalTypeCardBillExtract.read(buf),
+            FfiConverterDouble.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterSequenceString.read(buf),
+            FfiConverterOptionalString.read(buf),
+        )
+    }
+
+    override fun allocationSize(value: ParseOutcome) = (
+            FfiConverterString.allocationSize(value.`kind`) +
+            FfiConverterOptionalTypeParsedTransaction.allocationSize(value.`payment`) +
+            FfiConverterOptionalTypeCardBillExtract.allocationSize(value.`cardBill`) +
+            FfiConverterDouble.allocationSize(value.`confidence`) +
+            FfiConverterSequenceString.allocationSize(value.`reviewReasons`) +
+            FfiConverterSequenceString.allocationSize(value.`infoReasons`) +
+            FfiConverterOptionalString.allocationSize(value.`evidenceSnippet`)
+    )
+
+    override fun write(value: ParseOutcome, buf: ByteBuffer) {
+            FfiConverterString.write(value.`kind`, buf)
+            FfiConverterOptionalTypeParsedTransaction.write(value.`payment`, buf)
+            FfiConverterOptionalTypeCardBillExtract.write(value.`cardBill`, buf)
+            FfiConverterDouble.write(value.`confidence`, buf)
+            FfiConverterSequenceString.write(value.`reviewReasons`, buf)
+            FfiConverterSequenceString.write(value.`infoReasons`, buf)
+            FfiConverterOptionalString.write(value.`evidenceSnippet`, buf)
     }
 }
 
@@ -2403,6 +2585,38 @@ public object FfiConverterOptionalString: FfiConverterRustBuffer<kotlin.String?>
 /**
  * @suppress
  */
+public object FfiConverterOptionalTypeCardBillExtract: FfiConverterRustBuffer<CardBillExtract?> {
+    override fun read(buf: ByteBuffer): CardBillExtract? {
+        if (buf.get().toInt() == 0) {
+            return null
+        }
+        return FfiConverterTypeCardBillExtract.read(buf)
+    }
+
+    override fun allocationSize(value: CardBillExtract?): ULong {
+        if (value == null) {
+            return 1UL
+        } else {
+            return 1UL + FfiConverterTypeCardBillExtract.allocationSize(value)
+        }
+    }
+
+    override fun write(value: CardBillExtract?, buf: ByteBuffer) {
+        if (value == null) {
+            buf.put(0)
+        } else {
+            buf.put(1)
+            FfiConverterTypeCardBillExtract.write(value, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterOptionalTypeParsedTransaction: FfiConverterRustBuffer<ParsedTransaction?> {
     override fun read(buf: ByteBuffer): ParsedTransaction? {
         if (buf.get().toInt() == 0) {
@@ -2517,6 +2731,34 @@ public object FfiConverterSequenceLong: FfiConverterRustBuffer<List<kotlin.Long>
         buf.putInt(value.size)
         value.iterator().forEach {
             FfiConverterLong.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
+public object FfiConverterSequenceString: FfiConverterRustBuffer<List<kotlin.String>> {
+    override fun read(buf: ByteBuffer): List<kotlin.String> {
+        val len = buf.getInt()
+        return List<kotlin.String>(len) {
+            FfiConverterString.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<kotlin.String>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterString.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<kotlin.String>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterString.write(it, buf)
         }
     }
 }
@@ -2954,6 +3196,24 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
             return FfiConverterOptionalTypeParsedTransaction.lift(
     uniffiRustCall() { _status ->
     UniffiLib.uniffi_kharcha_core_fn_func_parse_capture(
+    
+        
+        FfiConverterString.lower(`smsBody`),
+        FfiConverterString.lower(`sender`),
+        FfiConverterLong.lower(`timestampMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Structured outcome for one capture (K2-2): closed kind + confidence +
+         * reason codes + optional evidence snippet. `payment` matches
+         * `parse_capture` exactly; the legacy exports stay behavior-identical.
+         */ fun `parseCaptureOutcome`(`smsBody`: kotlin.String, `sender`: kotlin.String, `timestampMs`: kotlin.Long): ParseOutcome {
+            return FfiConverterTypeParseOutcome.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_parse_capture_outcome(
     
         
         FfiConverterString.lower(`smsBody`),
