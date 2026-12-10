@@ -1142,11 +1142,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // its exact pre-image ref and the error rethrows — after a successful
   // commit the old name exists nowhere. Ids are stable, so hidden flags
   // and parentId links are untouched. Builtins are never renameable and
-  // renaming onto any other VISIBLE entry's name (case-insensitive) is
-  // rejected. Collision rules for name-keyed maps that may still hold a
-  // hidden/orphan entry under the new name: limits keep the EXISTING
-  // newName value and drop the old (never summed); budgets keep the
-  // existing newName row and drop the old row.
+  // renaming onto any other registry entry's name (case-insensitive) is
+  // rejected, including hidden entries. For orphaned data under the new
+  // name, limits keep the existing newName value and drop the old (never
+  // summed); budgets keep the existing newName row and drop the old row.
   renameCustomCategory: async (id, newNameRaw) => {
     const state = get();
     const entry = state.categories.find((e) => e.id === id);
@@ -1156,7 +1155,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!newName || newName === oldName) return false;
     const newLower = newName.toLowerCase();
     const collision = state.categories.some(
-      (e) => e.id !== id && !e.hidden && e.name.trim().toLowerCase() === newLower,
+      (e) => e.id !== id && e.name.trim().toLowerCase() === newLower,
     );
     if (collision) return false;
 

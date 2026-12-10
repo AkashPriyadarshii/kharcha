@@ -89,10 +89,7 @@ export function CategoryEditSheet({ visible, onClose, mode, entry }: Props) {
   const normalizedName = normalizeEditName(name);
   const isDuplicate = isEdit
     ? categories.some(
-        (e) =>
-          e.id !== liveEntry.id &&
-          !e.hidden &&
-          e.name.trim().toLowerCase() === normalizedName.toLowerCase(),
+        (e) => e.id !== liveEntry.id && e.name.trim().toLowerCase() === normalizedName.toLowerCase(),
       )
     : categories.some((e) => e.name.trim().toLowerCase() === trimmed.toLowerCase() && trimmed.length > 0);
   const nameChanged = isEdit && normalizedName !== liveEntry.name;
