@@ -59,6 +59,22 @@ test('filterTransactions: filters by category/method/review chips', () => {
   assert.deepEqual(filterTransactions(SAMPLE, '', 'review').map((t) => t.id), [3]);
 });
 
+test('filterTransactions: unsorted uses isUnsortedTx (Other clean + needsReview), review unchanged', () => {
+  const base = { merchant: 'Store', amountPaise: 10000, paymentMethod: 'UPI', timestampMs: 1000 };
+  const txs = [
+    { ...base, id: 1, category: 'Other', isIncome: false, needsReview: false },
+    { ...base, id: 2, category: 'Food', isIncome: false, needsReview: true },
+    { ...base, id: 3, category: 'Other', isIncome: false, needsReview: true },
+    { ...base, id: 4, category: 'Food', isIncome: false, needsReview: false },
+    { ...base, id: 5, category: 'Other', isIncome: true, needsReview: false },
+    { ...base, id: 6, category: 'Other', isIncome: false, needsReview: false, paymentMethod: 'TRANSFER' },
+    { ...base, id: 7, category: 'Transfer', isIncome: false, needsReview: true },
+    { ...base, id: 8, category: 'Other', isIncome: false, needsReview: false, isDeleted: true },
+  ];
+  assert.deepEqual(filterTransactions(txs, '', 'unsorted').map((t) => t.id), [1, 2, 3]);
+  assert.deepEqual(filterTransactions(txs, '', 'review').map((t) => t.id), [2, 3, 7]);
+});
+
 test('filterTransactions: multi-token search matches merchant, note, upiRef, and amount', () => {
   assert.deepEqual(filterTransactions(SAMPLE, 'swiggy #office', 'all').map((t) => t.id), [1]);
   assert.deepEqual(filterTransactions(SAMPLE, '999888', 'all').map((t) => t.id), [3]);

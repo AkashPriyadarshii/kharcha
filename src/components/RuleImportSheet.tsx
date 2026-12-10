@@ -86,7 +86,7 @@ export function RuleImportSheet({ visible, onClose, onImported }: Props) {
     try {
       const result = importRules(parsed.rules);
       fireHaptic('success');
-      onImported(result.added, result.skipped);
+      onImported(result.added, result.skipped + parsed.skipped);
       onClose();
     } catch (err) {
       fireHaptic('error');

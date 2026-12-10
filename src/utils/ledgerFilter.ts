@@ -1,4 +1,6 @@
-export type LedgerFilterId = 'all' | 'debit' | 'income' | 'transfer' | 'rupay' | 'lite' | 'review';
+import { isUnsortedTx } from './unsorted.ts';
+
+export type LedgerFilterId = 'all' | 'debit' | 'income' | 'transfer' | 'rupay' | 'lite' | 'review' | 'unsorted';
 
 export type LedgerSortKey = 'newest' | 'oldest' | 'amountDesc' | 'amountAsc' | 'name';
 
@@ -10,6 +12,8 @@ export interface FilterableTransaction {
   isIncome: boolean;
   paymentMethod?: string | null;
   needsReview?: boolean;
+  isDeleted?: boolean;
+  timestampMs?: number;
   note?: string | null;
   upiRef?: string | null;
 }
@@ -30,6 +34,7 @@ export function filterTransactions<T extends FilterableTransaction>(
     if (activeFilter === 'rupay' && t.paymentMethod !== 'RUPAY_CC') return false;
     if (activeFilter === 'lite' && t.paymentMethod !== 'UPI_LITE') return false;
     if (activeFilter === 'review' && !t.needsReview) return false;
+    if (activeFilter === 'unsorted' && !isUnsortedTx({ ...t, timestampMs: t.timestampMs ?? 0 })) return false;
     if (tokens.length === 0) return true;
     const amt = (t.amountPaise / 100).toString();
     const hay = `${t.merchant} ${t.category} ${t.note ?? ''} ${t.upiRef ?? ''} ${amt}`.toLowerCase();

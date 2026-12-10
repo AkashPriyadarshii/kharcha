@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextDueAfter, occurrencesBetween, isBillEnded } from './billSchedule.ts';
+import { nextDueAfter, occurrencesBetween, isBillEnded, recurrenceAnchorMs } from './billSchedule.ts';
 
 const d = (y, m, day) => new Date(y, m, day, 12, 0, 0).getTime();
 const DAY = 86_400_000;
@@ -92,10 +92,25 @@ test('occurrencesBetween stops at the final unpaid installment', () => {
   assert.deepEqual(occurrencesBetween(b, finalDue + 1, afterSchedule), []);
 });
 
-test('nextDueAfter returns null past the 400-step cap', () => {
+test('finite stored-anchor bill stops at its final installment in a later window', () => {
+  // Anchor Jan31, first installment paid (nextDue Feb28, 2 remaining of 3):
+  // the final occurrences are Feb28 and Mar31 — nothing after them, and no
+  // next due once the window starts past Mar31.
+  const b = bill({ anchorMs: d(2026, 0, 31), nextDueMs: d(2026, 1, 28), totalPayments: 3, paymentsMade: 1 });
+  assert.deepEqual(occurrencesBetween(b, d(2026, 1, 1), d(2026, 5, 30)), [d(2026, 1, 28), d(2026, 2, 31)]);
+  assert.deepEqual(occurrencesBetween(b, d(2026, 2, 31) + 1, d(2026, 5, 30)), []);
+  assert.equal(nextDueAfter(b, d(2026, 2, 31) + 1), null);
+});
+
+test('search starts near the requested window, not the anchor (far-future window still resolves)', () => {
+  // Anchor 2020 -> Jan 2035 is ~782 weekly steps, past the old absolute
+  // 400-step-from-anchor cap that hid restored old-anchor bills. The cap
+  // now bounds steps forward from the window start.
   const b = bill({ cadence: 'Weekly', nextDueMs: d(2020, 0, 6) });
-  assert.equal(nextDueAfter(b, d(2035, 0, 1)), null);
-  assert.deepEqual(occurrencesBetween(b, d(2035, 0, 1), d(2035, 1, 1)), []);
+  const from = d(2035, 0, 1);
+  const next = nextDueAfter(b, from);
+  assert.ok(next !== null && next >= from && next < from + 7 * DAY);
+  assert.ok(occurrencesBetween(b, from, d(2035, 1, 1)).length > 0);
 });
 
 test('isBillEnded is true only when payments made reaches a set total', () => {
@@ -110,6 +125,23 @@ test('an ended bill has no next due and no occurrences', () => {
   const b = bill({ totalPayments: 2, paymentsMade: 2 });
   assert.equal(nextDueAfter(b, d(2025, 0, 1)), null);
   assert.deepEqual(occurrencesBetween(b, d(2026, 0, 1), d(2026, 11, 31)), []);
+});
+
+test('stored anchor survives a clamped advance: Feb28 nextDue still yields Mar31', () => {
+  // After the Jan31 occurrence is paid/skipped, nextDueMs holds the
+  // clamped Feb28; the immutable anchor must restore Mar31 (not Mar28).
+  const b = bill({ nextDueMs: d(2026, 1, 28), anchorMs: d(2026, 0, 31) });
+  assert.equal(recurrenceAnchorMs(b), d(2026, 0, 31));
+  assert.equal(nextDueAfter(b, d(2026, 1, 28) + 1), d(2026, 2, 31));
+  assert.deepEqual(occurrencesBetween(b, d(2026, 2, 1), d(2026, 3, 30)), [d(2026, 2, 31), d(2026, 3, 30)]);
+});
+
+test('absent or invalid anchor falls back to nextDueMs', () => {
+  assert.equal(recurrenceAnchorMs(bill()), d(2026, 0, 31));
+  assert.equal(recurrenceAnchorMs(bill({ anchorMs: null })), d(2026, 0, 31));
+  assert.equal(recurrenceAnchorMs(bill({ anchorMs: 0 })), d(2026, 0, 31));
+  assert.equal(recurrenceAnchorMs(bill({ anchorMs: Number.NaN })), d(2026, 0, 31));
+  assert.equal(nextDueAfter(bill({ anchorMs: -5 }), d(2026, 2, 1)), d(2026, 2, 31));
 });
 
 test('schedule functions are pure: frozen bill input is never mutated', () => {

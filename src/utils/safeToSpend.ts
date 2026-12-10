@@ -172,7 +172,8 @@ export function computeSafeToSpendBreakdown(
         typeof entry === 'object' &&
         isSafePaise(entry.amountPaise) &&
         typeof entry.dueMs === 'number' &&
-        Number.isFinite(entry.dueMs),
+        Number.isFinite(entry.dueMs) &&
+        !Number.isNaN(new Date(entry.dueMs).getTime()),
     );
     // Copy before sorting: the caller's array (possibly frozen) is untouched.
     const sorted = [...valid].sort((a, b) => a.dueMs - b.dueMs);

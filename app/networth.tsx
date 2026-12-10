@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, TrendUp, Warning } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
@@ -55,7 +55,22 @@ export default function NetWorthScreen() {
   const accountRows = useKharchaStore((s) => s.accounts);
   const theme = Palette[themeMode];
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // Refresh the balance cutoff when the ledger changes or this screen
+  // regains focus, so a snapshot arriving while the screen stays mounted
+  // (foreground hydration) is not excluded by the mount-time cutoff.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+    }, []),
+  );
 
   const derivedBalances = useMemo(
     () => derivedBalancesByAccount(transactions, nowMs),

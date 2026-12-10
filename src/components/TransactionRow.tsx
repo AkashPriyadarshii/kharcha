@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   type AccessibilityActionEvent,
   Platform,
@@ -49,7 +49,11 @@ import {
   resolveMerchantLabel,
 } from '../utils/merchantDisplay';
 import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
-import { formatPaise } from '../utils/money';
+import {
+  formatPaise,
+  getNumberGroupingConfig,
+  subscribeNumberGroupingConfig,
+} from '../utils/money';
 
 type CategoryVisual = {
   Icon: React.ComponentType<IconProps>;
@@ -146,6 +150,14 @@ export const TransactionRow = React.memo(function TransactionRow({
   // The resolver reads live state, so its stable identity alone would not
   // refresh memoized rows when an alias is learned; subscribe to the map.
   useKharchaStore((s) => s.merchantAliases);
+  // Grouping is module state, not a prop/store field on this row; subscribing
+  // here makes the memoized row re-render (bypassing memo props) when the
+  // preference flips, and the value feeds formatPaise below.
+  const numberGrouping = useSyncExternalStore(
+    subscribeNumberGroupingConfig,
+    getNumberGroupingConfig,
+    getNumberGroupingConfig,
+  );
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
@@ -367,8 +379,8 @@ export const TransactionRow = React.memo(function TransactionRow({
   const priceText = stealth
     ? '••••'
     : tx.isIncome
-      ? `+${formatPaise(tx.amountPaise)}`
-      : formatPaise(tx.amountPaise);
+      ? `+${formatPaise(tx.amountPaise, false, numberGrouping)}`
+      : formatPaise(tx.amountPaise, false, numberGrouping);
 
   const rowContent = (
     <PressableScale

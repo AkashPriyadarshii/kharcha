@@ -493,6 +493,22 @@ test('breakdown tolerates malformed detail entries without inventing lines', () 
   assert.equal(breakdown.lines[2].label, 'Rent');
 });
 
+test('breakdown omits bill lines whose dueMs cannot be formatted as a Date, keeps valid siblings', () => {
+  const validMs = new Date(2026, 0, 5, 12).getTime();
+  const breakdown = computeSafeToSpendBreakdown({
+    derivedTotalPaise: 10000,
+    billsDuePaise: 1000,
+    monthlyLimitRemainingPaise: null,
+    billLines: [
+      { label: 'OutOfRange', amountPaise: 500, dueMs: 8640000000000001 },
+      { label: 'Rent', amountPaise: 1000, dueMs: validMs },
+    ],
+  });
+  assert.notEqual(breakdown, null);
+  const bills = breakdown.lines.filter((l) => l.kind === 'bill');
+  assert.deepEqual(bills.map((l) => l.label), ['Rent']);
+});
+
 test('breakdown never mutates frozen input detail arrays', () => {
   const billLines = Object.freeze([
     { label: 'Rent', amountPaise: 4000, dueMs: new Date(2026, 0, 10, 12).getTime() },

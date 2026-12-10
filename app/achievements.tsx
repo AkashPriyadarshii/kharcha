@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -141,7 +141,17 @@ export default function AchievementsScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const theme = Palette[themeMode];
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // Advance the cutoff when transaction history changes (hydrate/foreground
+  // drain) so newly loaded rows count; the detector still excludes rows
+  // dated after this fresh nowMs.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
 
   const unlockById = useMemo(
     () =>

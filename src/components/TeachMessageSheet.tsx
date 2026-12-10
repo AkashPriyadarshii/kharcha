@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
@@ -9,7 +9,12 @@ import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { visibleCategories } from '../utils/categoryRegistry';
-import { isPlaceholderMerchant, learnCategory, learnedCategoryFor } from '../utils/merchantCategory';
+import {
+  isPlaceholderMerchant,
+  learnCategory,
+  learnedCategoryFor,
+  merchantCategoryKey,
+} from '../utils/merchantCategory';
 import { PressableScale } from './PressableScale';
 
 function timestampTextOf(ms: number, dateFormat: DateFormatPref): string {
@@ -44,11 +49,19 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
   const [createRule, setCreateRule] = useState(false);
   const [ruleNote, setRuleNote] = useState<string | null>(null);
 
+  // Bumped synchronously in the render-phase reset below on every open for
+  // a new item, so an async completion from an earlier draft cannot touch
+  // the newer draft's state or close it — even if it resumes after the new
+  // item commits but before any passive effect would flush.
+  const draftSessionRef = useRef(0);
+
   // Render adjustment: draft resets each time the sheet opens for a new item.
   const [prevOpen, setPrevOpen] = useState<{ visible: boolean; id: number | null }>({ visible: false, id: null });
   if (visible !== prevOpen.visible || (visible && item?.id !== prevOpen.id)) {
     setPrevOpen({ visible, id: item?.id ?? null });
     if (visible) {
+      // eslint-disable-next-line react-hooks/refs -- intentional render-phase bump, with the draft reset above
+      draftSessionRef.current += 1;
       const sender = item?.sender ?? '';
       setSelected(sender ? learnedCategoryFor(useKharchaStore.getState().merchantCategories, sender, false) : null);
       setBusy(false);
@@ -86,6 +99,8 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
     setBusy(true);
     setError(null);
     setRuleNote(null);
+    const session = draftSessionRef.current;
+    const isCurrentDraft = () => draftSessionRef.current === session;
     const state = useKharchaStore.getState();
     const prevMap = state.merchantCategories;
     // Existing learned-map writer (merchantCategory.ts learnCategory, the same
@@ -97,10 +112,25 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
     try {
       await KharchaEngine.setUnrecognizedStatus(item.id, 'taught');
     } catch {
-      useKharchaStore.setState({ merchantCategories: prevMap });
-      useKharchaStore.getState().setProfileName(useKharchaStore.getState().profileName);
-      setBusy(false);
-      setError('Could not save. Please try again.');
+      // Targeted rollback only: restore just this sender's entry (and only
+      // while it still holds what this save wrote) so lessons learned
+      // concurrently for other senders are not wiped with the whole map.
+      const key = merchantCategoryKey(item.sender, false);
+      const currentMap = useKharchaStore.getState().merchantCategories;
+      if (currentMap[key] === selected) {
+        const rolledBack = { ...currentMap };
+        if (prevMap[key] === undefined) {
+          delete rolledBack[key];
+        } else {
+          rolledBack[key] = prevMap[key];
+        }
+        useKharchaStore.setState({ merchantCategories: rolledBack });
+        useKharchaStore.getState().setProfileName(useKharchaStore.getState().profileName);
+      }
+      if (isCurrentDraft()) {
+        setBusy(false);
+        setError('Could not save. Please try again.');
+      }
       return;
     }
     // Teach-first order: the learned-map write and 'taught' status above have
@@ -126,15 +156,23 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
       if (!ruleId) {
         // Non-blocking: teach is already saved. Keep the sheet open so the
         // note is actually seen; Cancel/Close still dismiss normally.
-        setBusy(false);
-        setRuleNote("Rule couldn't be created — teach saved anyway.");
+        if (isCurrentDraft()) {
+          setBusy(false);
+          setRuleNote("Rule couldn't be created — teach saved anyway.");
+        }
         onTaught();
         return;
       }
     }
-    setBusy(false);
+    if (isCurrentDraft()) {
+      setBusy(false);
+    }
     onTaught();
-    onClose();
+    // An earlier save finishing after a newer draft opened must not close
+    // (or otherwise overwrite) that newer draft.
+    if (isCurrentDraft()) {
+      onClose();
+    }
   };
 
   const handleDismiss = async () => {

@@ -33,6 +33,7 @@ const FILTERS = [
   { id: 'rupay', label: 'RuPay CC' },
   { id: 'lite', label: 'UPI Lite' },
   { id: 'review', label: 'Review' },
+  { id: 'unsorted', label: 'Unsorted' },
 ] as const;
 
 const SORT_ORDER: LedgerSortKey[] = ['newest', 'oldest', 'amountDesc', 'amountAsc', 'name'];
@@ -398,7 +399,7 @@ export default function LedgerScreen() {
               Spent {stealth ? '••••' : formatPaise(filteredTotals.spentPaise)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.incomePaise)}
             </Text>
           ) : null}
-          {activeFilter === 'review' ? (
+          {activeFilter === 'review' || activeFilter === 'unsorted' ? (
             <PressableScale
               onPress={() => setShowWalk(true)}
               accessibilityRole="button"
@@ -505,6 +506,7 @@ export default function LedgerScreen() {
         activeFilter={activeFilter}
         activeCategory={activeCategory}
         transactions={transactions}
+        searchQuery={deferredQuery}
         onApply={(filterId, category) => {
           setActiveFilter(filterId);
           setActiveCategory(category);

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
@@ -149,6 +149,10 @@ export default function RulesScreen() {
   // never lag the data behind the confirm button.
   const [applyArmed, setApplyArmed] = useState(false);
   const [applyBusy, setApplyBusy] = useState(false);
+  // Synchronous mutex shared by Apply and Undo: state alone lags a tick,
+  // so a double-tap (or Undo during an in-flight Apply) could otherwise
+  // run both store operations concurrently.
+  const applyUndoInFlight = useRef(false);
   const [applyError, setApplyError] = useState<string | null>(null);
   const [statusText, setStatusText] = useState<string | null>(null);
   const [importVisible, setImportVisible] = useState(false);
@@ -210,7 +214,7 @@ export default function RulesScreen() {
   };
 
   const handleArmApply = () => {
-    if (applyBusy) return;
+    if (applyBusy || undoBusy || applyUndoInFlight.current) return;
     if (hapticsEnabled) Haptics.selectionAsync();
     setApplyError(null);
     setStatusText(null);
@@ -218,7 +222,8 @@ export default function RulesScreen() {
   };
 
   const handleApplyRules = async () => {
-    if (applyBusy) return;
+    if (applyBusy || undoBusy || applyUndoInFlight.current) return;
+    applyUndoInFlight.current = true;
     setApplyBusy(true);
     setApplyError(null);
     setStatusText(null);
@@ -242,11 +247,13 @@ export default function RulesScreen() {
       setApplyError('Apply failed. Nothing was changed. Try again.');
     } finally {
       setApplyBusy(false);
+      applyUndoInFlight.current = false;
     }
   };
 
   const handleUndoRuleApply = async () => {
-    if (!lastRuleApplyUndo || undoBusy) return;
+    if (!lastRuleApplyUndo || undoBusy || applyBusy || applyUndoInFlight.current) return;
+    applyUndoInFlight.current = true;
     setUndoBusy(true);
     setUndoError(null);
     try {
@@ -259,6 +266,7 @@ export default function RulesScreen() {
       setUndoError('Undo failed. Try again.');
     } finally {
       setUndoBusy(false);
+      applyUndoInFlight.current = false;
     }
   };
 
@@ -296,18 +304,18 @@ export default function RulesScreen() {
           ) : null}
         </View>
         <PressableScale
-          disabled={undoBusy}
+          disabled={undoBusy || applyBusy}
           onPress={() => void handleUndoRuleApply()}
           accessibilityRole="button"
           accessibilityLabel="Undo rule apply"
-          accessibilityState={{ disabled: undoBusy }}
+          accessibilityState={{ disabled: undoBusy || applyBusy }}
           hitSlop={12}
           style={styles.ruleUndoBtn}
         >
           <Text style={[styles.undoText, { color: theme.accent }]}>{undoBusy ? 'Undoing…' : 'Undo'}</Text>
         </PressableScale>
         <PressableScale
-          disabled={undoBusy}
+          disabled={undoBusy || applyBusy}
           onPress={() => {
             setDismissedUndo(lastRuleApplyUndo);
             setUndoError(null);
@@ -352,12 +360,12 @@ export default function RulesScreen() {
       <View style={styles.actionsWrap}>
         <View style={styles.actionRow}>
           <PressableScale
-            disabled={applyBusy}
+            disabled={applyBusy || undoBusy}
             onPress={handleArmApply}
             accessibilityRole="button"
             accessibilityLabel="Apply rules to existing transactions"
             accessibilityHint="Shows how many transactions will change before applying"
-            accessibilityState={{ disabled: applyBusy }}
+            accessibilityState={{ disabled: applyBusy || undoBusy }}
             hitSlop={0}
             style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
           >
@@ -398,11 +406,11 @@ export default function RulesScreen() {
               rules (kept as-is)
             </Text>
             <PressableScale
-              disabled={applyBusy || preview.changedCount === 0}
+              disabled={applyBusy || undoBusy || preview.changedCount === 0}
               onPress={() => void handleApplyRules()}
               accessibilityRole="button"
               accessibilityLabel="Confirm apply rules to existing transactions"
-              accessibilityState={{ disabled: applyBusy || preview.changedCount === 0 }}
+              accessibilityState={{ disabled: applyBusy || undoBusy || preview.changedCount === 0 }}
               hitSlop={8}
               style={[
                 styles.confirmBtn,

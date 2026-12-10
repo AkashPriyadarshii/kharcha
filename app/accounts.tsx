@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, ArrowsLeftRight, Bank, Plus, TrendUp, Warning, X } from 'phosphor-react-native';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { MergeAccountsSheet } from '../src/components/MergeAccountsSheet';
@@ -16,6 +16,7 @@ import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { derivedBalancesByAccount } from '../src/utils/accountBalance';
 import { accountKeyFor, parseAccountKey } from '../src/utils/accountKey';
 import { formatPaise } from '../src/utils/money';
+import { computeNetWorth } from '../src/utils/netWorth';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
@@ -111,7 +112,22 @@ export default function AccountsScreen() {
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // Refresh the balance cutoff when the ledger changes or this screen
+  // regains focus, so a snapshot arriving while the screen stays mounted
+  // (foreground hydration) is not excluded by the mount-time cutoff.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+    }, []),
+  );
   const accountRowsByKey = useMemo(
     () => new Map(accountRows.map((row) => [row.key, row])),
     [accountRows],
@@ -154,9 +170,31 @@ export default function AccountsScreen() {
     return withDisplay;
   }, [accountRows]);
 
-  // Liabilities (cards/loans owed) aren't modelled yet, so net worth currently
-  // equals the bank-account total.
-  const netWorthPaise = totalBalancePaise;
+  // Typed net worth (same partition as the net-worth screen): bank/wallet
+  // balances are assets, card/loan negatives are liabilities, and
+  // unknown-typed balances are never presented as confirmed assets — a
+  // partial result is surfaced instead of silently counted.
+  const netWorthResult = useMemo(
+    () =>
+      computeNetWorth(
+        accountRows.map((row) => ({
+          key: row.key,
+          type: row.type,
+          derivedBalancePaise: derivedBalances.get(row.key) ?? null,
+          active: row.active,
+        })),
+      ),
+    [accountRows, derivedBalances],
+  );
+  const netWorthPaise = netWorthResult?.netPaise ?? null;
+  // computeNetWorth returns null (losing its partial flag) when no row
+  // is counted — e.g. every active row's derived balance is null — so
+  // the all-null partial case is derived here for the headline label.
+  // The a11y label stays 'Net worth not reported' for this case.
+  const netWorthAllNullPartial =
+    netWorthPaise == null &&
+    accountRows.some((row) => row.active) &&
+    !accountRows.some((row) => row.active && derivedBalances.get(row.key) != null);
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
 
   const openDetail = (key: string) => {
@@ -333,14 +371,25 @@ export default function AccountsScreen() {
                   <Text style={[Type.rowTitle, { color: theme.ink }]}>Net worth</Text>
                   <Text style={[Type.rowSub, { color: theme.ink2 }]}>
                     What you own minus what you owe
+                    {netWorthResult?.partial ? ' · Partial' : ''}
                   </Text>
                 </View>
                 <Text
                   accessible
-                  accessibilityLabel={stealth ? 'Net worth hidden' : `Net worth ${formatPaise(netWorthPaise)}`}
+                  accessibilityLabel={
+                    stealth
+                      ? 'Net worth hidden'
+                      : netWorthPaise == null
+                        ? 'Net worth not reported'
+                        : `Net worth ${formatPaise(netWorthPaise)}${netWorthResult?.partial ? ', partial estimate' : ''}`
+                  }
                   style={[Type.amount, { color: theme.ink }]}
                 >
-                  {money(netWorthPaise)}
+                  {netWorthPaise == null
+                    ? netWorthAllNullPartial
+                      ? '— · Partial'
+                      : '—'
+                    : money(netWorthPaise)}
                 </Text>
               </View>
             </>

@@ -76,8 +76,6 @@ export default function CategoriesScreen() {
     return (
       <View
         key={entry.id}
-        accessible
-        accessibilityLabel={`${entry.name}, ${count} this month, ${entry.hidden ? 'hidden' : 'visible'}${parentEntry ? `, under ${parentEntry.name}` : ''}${entry.system ? '' : ', tap to edit'}`}
         style={[
           styles.row,
           { backgroundColor: theme.surface1, borderColor: theme.hairline },

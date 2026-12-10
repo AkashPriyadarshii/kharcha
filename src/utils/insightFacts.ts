@@ -15,6 +15,7 @@ export interface InsightTxLike {
   category: string;
   timestampMs: number;
   isDeleted?: boolean;
+  paymentMethod?: string | null;
 }
 
 export interface CategorySpike {
@@ -44,6 +45,7 @@ function isCounted(tx: InsightTxLike, nowMs: number): boolean {
     !tx.isIncome &&
     !tx.isDeleted &&
     tx.category !== 'Transfer' &&
+    tx.paymentMethod !== 'TRANSFER' &&
     tx.timestampMs <= nowMs &&
     tx.amountPaise > 0
   );

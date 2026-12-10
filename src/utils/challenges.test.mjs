@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { classifyChallengeDays, challengeProgressPct } from './challenges.ts';
 
 function local(year, month, day, hour = 12) {
@@ -294,6 +295,33 @@ test('challenges: invalid spend value on a past day returns null', () => {
       `spend=${String(bad)}`,
     );
   }
+});
+
+test('challenges: DST-skipped midnight resets cursor to each new local boundary (Africa/Cairo)', () => {
+  // Africa/Cairo springs forward at Apr 24 2026 00:00 -> 01:00. A cursor that
+  // retains its hour via setDate stays at 01:00 on later days, misclassifying
+  // Apr 27 as future and dropping Apr 28. Run in a child with TZ set.
+  const href = new URL('./challenges.ts', import.meta.url).href;
+  const code = `
+    const { classifyChallengeDays } = await import(${JSON.stringify(href)});
+    const local = (y, m, day, hour = 12) => new Date(y, m - 1, day, hour).getTime();
+    const r = classifyChallengeDays({
+      startMs: local(2026, 4, 22), endMs: local(2026, 4, 28),
+      dailySpendPaise: {}, dailyLimitPaise: 10000, graceDaysAllowed: 0,
+      nowMs: local(2026, 4, 27),
+    });
+    console.log(JSON.stringify(r));
+  `;
+  const out = execFileSync(process.execPath, ['--input-type=module', '-e', code], {
+    encoding: 'utf8',
+    env: { ...process.env, TZ: 'Africa/Cairo' },
+  });
+  const r = JSON.parse(out);
+  assert.equal(r.days.length, 7);
+  assert.deepEqual(keys(r), [
+    '2026-04-22', '2026-04-23', '2026-04-24', '2026-04-25', '2026-04-26', '2026-04-27', '2026-04-28',
+  ]);
+  assert.deepEqual(kinds(r), ['clean', 'clean', 'clean', 'clean', 'clean', 'today-open', 'future']);
 });
 
 test('challenges: progress pct floors (2/3 -> 66, 996/1000 -> 99)', () => {

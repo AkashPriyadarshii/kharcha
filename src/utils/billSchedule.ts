@@ -1,8 +1,9 @@
 /**
  * Tracked-bill calendar engine. Occurrences are always computed from the
- * ORIGINAL nextDueMs anchor with clamped calendar steps (Jan31 -> Feb28 ->
- * Mar31), never by adding a cadence to the previous clamped result, so a
- * short month cannot permanently drift the due day.
+ * ORIGINAL anchor (anchorMs when stored, else nextDueMs) with clamped
+ * calendar steps (Jan31 -> Feb28 -> Mar31), never by adding a cadence to
+ * the previous clamped result, so a short month cannot permanently drift
+ * the due day.
  */
 export interface TrackedBill {
   id: string;
@@ -10,6 +11,12 @@ export interface TrackedBill {
   amountPaise: number;
   cadence: 'Weekly' | 'Monthly' | 'Yearly';
   nextDueMs: number;
+  /** Immutable recurrence anchor (the original due day). Optional for
+   * bills persisted before the anchor was stored separately: absent or
+   * invalid anchors fall back to nextDueMs. When present, occurrences
+   * are computed from it even after nextDueMs advances onto a clamped
+   * short-month date, so Jan31 -> Feb28 -> Mar31 survives a payment. */
+  anchorMs?: number | null;
   lastPaidMs: number | null;
   paymentsMade: number;
   totalPayments: number | null;
@@ -22,9 +29,17 @@ const DAY_MS = 86_400_000;
 const MAX_STEPS = 400;
 const MAX_OCCURRENCES = 64;
 
+/** Effective recurrence anchor: the stored immutable anchor when valid, else nextDueMs. */
+export function recurrenceAnchorMs(bill: TrackedBill): number {
+  const anchor = bill.anchorMs;
+  return typeof anchor === 'number' && Number.isFinite(anchor) && anchor > 0
+    ? anchor
+    : bill.nextDueMs;
+}
+
 /** Occurrence `steps` cadence units after the original anchor, clamped. */
 function occurrenceAtStep(bill: TrackedBill, steps: number): number {
-  const anchorMs = bill.nextDueMs;
+  const anchorMs = recurrenceAnchorMs(bill);
   const anchor = new Date(anchorMs);
   if (bill.cadence === 'Weekly') {
     return anchorMs + steps * 7 * DAY_MS;
@@ -50,17 +65,68 @@ function occurrenceAtStep(bill: TrackedBill, steps: number): number {
 }
 
 function hasValidAnchor(bill: TrackedBill): boolean {
-  return Number.isFinite(bill.nextDueMs) && bill.nextDueMs > 0;
+  const anchorMs = recurrenceAnchorMs(bill);
+  return Number.isFinite(anchorMs) && anchorMs > 0;
 }
 
 export function isBillEnded(bill: TrackedBill): boolean {
   return bill.totalPayments !== null && bill.paymentsMade >= bill.totalPayments;
 }
 
-/** Smallest occurrence at or after `fromMs`, or null past the step cap. */
+/**
+ * First step whose occurrence is at or after `fromMs`, estimated directly
+ * from the anchor instead of walking every step from it: a restored bill
+ * anchored years ago would otherwise exhaust MAX_STEPS before reaching a
+ * current window and wrongly report no dues. Estimates land within one
+ * cadence unit, then neighbouring steps are walked to the exact boundary,
+ * preserving the original cadence (including clamped monthly anchors).
+ */
+function startingStep(bill: TrackedBill, fromMs: number): number {
+  if (!Number.isFinite(fromMs)) return 0;
+  const anchorMs = recurrenceAnchorMs(bill);
+  if (anchorMs >= fromMs) return 0;
+  const anchor = new Date(anchorMs);
+  const target = new Date(fromMs);
+  let step: number;
+  if (bill.cadence === 'Weekly') {
+    step = Math.ceil((fromMs - anchorMs) / (7 * DAY_MS));
+  } else if (bill.cadence === 'Yearly') {
+    step = target.getFullYear() - anchor.getFullYear() - 1;
+  } else {
+    step =
+      (target.getFullYear() - anchor.getFullYear()) * 12 +
+      (target.getMonth() - anchor.getMonth()) -
+      1;
+  }
+  step = Math.max(0, step);
+  while (step > 0 && occurrenceAtStep(bill, step - 1) >= fromMs) step -= 1;
+  while (occurrenceAtStep(bill, step) < fromMs) step += 1;
+  return step;
+}
+
+/**
+ * Exclusive absolute step bound for a finite bill: the step of the next
+ * unpaid occurrence (its nextDueMs) plus the remaining payment count.
+ * With no stored anchor nextDueMs IS the anchor (step 0), so the bound is
+ * exactly the remaining count — the final-unpaid-installment stop. With a
+ * stored anchor the bound shifts by the steps already elapsed from the
+ * anchor to nextDueMs, so far-future windows (startingStep >> 0) still
+ * stop at the final installment instead of extending past it. Unbounded
+ * (Infinity) when totalPayments is null.
+ */
+function finalStepExclusive(bill: TrackedBill): number {
+  if (bill.totalPayments === null) return Infinity;
+  const remaining = bill.totalPayments - bill.paymentsMade;
+  if (remaining <= 0) return 0;
+  return startingStep(bill, bill.nextDueMs) + remaining;
+}
+
+/** Smallest occurrence at or after `fromMs`, or null past the step cap / final installment. */
 export function nextDueAfter(bill: TrackedBill, fromMs: number): number | null {
   if (!hasValidAnchor(bill) || isBillEnded(bill)) return null;
-  for (let steps = 0; steps <= MAX_STEPS; steps += 1) {
+  const first = startingStep(bill, fromMs);
+  const finalStep = finalStepExclusive(bill);
+  for (let steps = first; steps <= first + MAX_STEPS && steps < finalStep; steps += 1) {
     const dueMs = occurrenceAtStep(bill, steps);
     if (dueMs >= fromMs) return dueMs;
   }
@@ -70,11 +136,10 @@ export function nextDueAfter(bill: TrackedBill, fromMs: number): number | null {
 /** Occurrences in [startMs, endMs] ascending, bounded by the remaining payments and capped at 64. */
 export function occurrencesBetween(bill: TrackedBill, startMs: number, endMs: number): number[] {
   if (!hasValidAnchor(bill) || isBillEnded(bill) || endMs < startMs) return [];
-  const stepLimit = bill.totalPayments === null
-    ? MAX_STEPS + 1
-    : Math.min(MAX_STEPS + 1, bill.totalPayments - bill.paymentsMade);
+  const first = startingStep(bill, startMs);
+  const finalStep = finalStepExclusive(bill);
   const out: number[] = [];
-  for (let steps = 0; steps < stepLimit && out.length < MAX_OCCURRENCES; steps += 1) {
+  for (let steps = first; steps <= first + MAX_STEPS && steps < finalStep && out.length < MAX_OCCURRENCES; steps += 1) {
     const dueMs = occurrenceAtStep(bill, steps);
     if (dueMs > endMs) break;
     if (dueMs >= startMs) out.push(dueMs);

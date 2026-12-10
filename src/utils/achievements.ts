@@ -58,6 +58,7 @@ function isCounted(tx: AchievementTxLike, nowMs: number): boolean {
     Number.isFinite(tx.amountPaise) &&
     tx.amountPaise > 0 &&
     Number.isFinite(tx.timestampMs) &&
+    !Number.isNaN(new Date(tx.timestampMs).getTime()) &&
     tx.timestampMs <= nowMs
   );
 }

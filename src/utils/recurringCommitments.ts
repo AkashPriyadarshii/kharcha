@@ -138,12 +138,18 @@ export interface PriceChange {
 export function detectPriceChanges(
   txs: PriceChangeTxLike[],
   subMerchants: string[],
+  nowMs?: number,
 ): PriceChange[] {
   if (subMerchants.length === 0) return [];
+  // When a cutoff is supplied, future-dated rows (e.g. an imported debit
+  // dated next month) are excluded before grouping so they cannot become
+  // the "latest" charge. Rows at or before nowMs keep prior behaviour.
+  const cutoff = typeof nowMs === 'number' && Number.isFinite(nowMs) ? nowMs : null;
   const wanted = new Set(subMerchants.map((m) => m.trim().toLowerCase()));
   const byMerchant = new Map<string, PriceChangeTxLike[]>();
   for (const tx of txs) {
     if (tx.isIncome || tx.isDeleted || tx.amountPaise <= 0) continue;
+    if (cutoff !== null && tx.timestampMs > cutoff) continue;
     const key = tx.merchant.trim().toLowerCase();
     if (!wanted.has(key)) continue;
     const list = byMerchant.get(key) ?? [];

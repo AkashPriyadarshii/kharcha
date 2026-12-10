@@ -49,6 +49,7 @@ export default function ReviewsScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
 
   const [period, setPeriod] = useState<PeriodKind>('month');
@@ -74,8 +75,12 @@ export default function ReviewsScreen() {
   const deltaColor =
     review.spentDeltaPct !== null && review.spentDeltaPct > 0 ? theme.spendOver : theme.accent;
 
+  const tick = () => {
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+  };
+
   const changePeriod = (next: PeriodKind) => {
-    Haptics.selectionAsync().catch(() => {});
+    tick();
     setPeriod(next);
   };
 
@@ -132,7 +137,7 @@ export default function ReviewsScreen() {
           <PressableScale
             hitSlop={8}
             onPress={() => {
-              Haptics.selectionAsync().catch(() => {});
+              tick();
               setOffset((o) => o - 1);
             }}
             accessibilityRole="button"
@@ -148,7 +153,7 @@ export default function ReviewsScreen() {
             hitSlop={8}
             disabled={offset >= 0}
             onPress={() => {
-              Haptics.selectionAsync().catch(() => {});
+              tick();
               setOffset((o) => Math.min(0, o + 1));
             }}
             accessibilityRole="button"

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Modal, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -375,6 +375,13 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                 ) : null}
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>What was this?</Text>
+                <ScrollView
+                  style={styles.gridScroll}
+                  overScrollMode="never"
+                  bounces={false}
+                  showsVerticalScrollIndicator={false}
+                  accessibilityLabel="Categories"
+                >
                 <View style={styles.grid}>
                   {pickerCategories.map((cat) => {
                     const Icon = CATEGORY_ICONS[resolveCategoryIconKey(cat)] ?? Tag;
@@ -402,6 +409,7 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                     );
                   })}
                 </View>
+                </ScrollView>
 
                 {error ? (
                   <Text
@@ -529,6 +537,11 @@ const styles = StyleSheet.create({
     fontFamily: AlloFont.semiBold,
     marginTop: Space[4],
     marginBottom: Space[2],
+  },
+  gridScroll: {
+    flexShrink: 1,
+    minHeight: 0,
+    maxHeight: 320,
   },
   grid: {
     flexDirection: 'row',

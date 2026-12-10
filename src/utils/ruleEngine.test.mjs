@@ -145,6 +145,24 @@ test('validateRule rejects unknown fields and ops outside the field spec', () =>
   assert.equal(validateRule(rule({ conditions: [cond({ op: 'regex' })] })).ok, false);
 });
 
+test('validateRule rejects inherited properties as condition fields', () => {
+  // 'toString'/'constructor'/'__proto__' are inherited on FIELD_SPECS via
+  // Object.prototype; `in` would wrongly accept them (and crash on .ops).
+  for (const field of ['toString', 'constructor', '__proto__', 'hasOwnProperty']) {
+    assert.equal(
+      validateRule(rule({ conditions: [cond({ field })] })).ok,
+      false,
+      `field ${field} must be rejected`,
+    );
+  }
+  // A field inherited from the condition object's own prototype is not an
+  // own property of the condition and must be rejected too.
+  const inheritedCond = Object.create({ field: 'merchant' });
+  inheritedCond.op = 'contains';
+  inheritedCond.value = 'zom';
+  assert.equal(validateRule(rule({ conditions: [inheritedCond] })).ok, false);
+});
+
 test('validateRule paise values must be safe integers >= 0', () => {
   const amt = (value, op = 'eq') => rule({ conditions: [{ field: 'amountPaise', op, value }] });
   assert.equal(validateRule(amt(-1)).ok, false);

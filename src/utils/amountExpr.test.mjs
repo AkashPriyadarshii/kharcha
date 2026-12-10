@@ -46,6 +46,11 @@ test('parseAmountExpression: division rounds half-up only at the end', () => {
   assert.equal(parseAmountExpression('0.01/2'), 1);
 });
 
+test('parseAmountExpression: half-paise ties round half-up through division (0.29/2 -> 15)', () => {
+  assert.equal(parseAmountExpression('0.29/2'), 15); // 14.5 paise exactly, half-up
+  assert.equal(parseAmountExpression('0.27/2'), 14); // 13.5 paise exactly, half-up
+});
+
 test('parseAmountExpression: unary minus inside a positive result', () => {
   assert.equal(parseAmountExpression('100+-20'), 8000);
   assert.equal(parseAmountExpression('100--20'), 12000);

@@ -34,6 +34,43 @@ function rupeesText(amountPaise: number): string {
   return rem === 0 ? String(rupees) : `${rupees}.${String(rem).padStart(2, '0')}`;
 }
 
+/** Local DD-MM-YYYY for a timestamp ('' when not finite). */
+function formatDueDate(ms: number): string {
+  if (!Number.isFinite(ms)) return '';
+  const d = new Date(ms);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()}`;
+}
+
+/** Parse a DD-MM-YYYY field, keeping the seed's time-of-day. Null when the
+ * shape is wrong or the calendar date does not exist (e.g. 31-02). */
+function parseDueDate(text: string, seedMs: number): number | null {
+  const m = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(text.trim());
+  if (!m) return null;
+  const day = Number(m[1]);
+  const month = Number(m[2]);
+  const year = Number(m[3]);
+  const seed = new Date(seedMs);
+  const parsed = new Date(
+    year,
+    month - 1,
+    day,
+    seed.getHours(),
+    seed.getMinutes(),
+    seed.getSeconds(),
+    seed.getMilliseconds(),
+  );
+  if (
+    Number.isNaN(parsed.getTime()) ||
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day
+  ) {
+    return null;
+  }
+  return parsed.getTime();
+}
+
 /** First due date for a new bill: one clamped cadence step from creation. */
 function firstDueMs(cadence: TrackedBill['cadence'], fromMs: number): number {
   const anchor = new Date(fromMs);
@@ -71,6 +108,12 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
   const [merchant, setMerchant] = useState('');
   const [amount, setAmount] = useState('');
   const [cadence, setCadence] = useState<TrackedBill['cadence']>('Monthly');
+  const [dueDateText, setDueDateText] = useState('');
+  const [dueDateSeedMs, setDueDateSeedMs] = useState(() => Date.now());
+  // Session-start timestamp for seeding a new bill's default due date
+  // during render (lazy init, same pattern as GoalEditSheet).
+  const [sessionNowMs] = useState(() => Date.now());
+  const [dueDateTouched, setDueDateTouched] = useState(false);
   const [totalPayments, setTotalPayments] = useState('');
   const [note, setNote] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -86,6 +129,13 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
       setMerchant(bill?.merchant ?? '');
       setAmount(bill ? rupeesText(bill.amountPaise) : '');
       setCadence(bill?.cadence ?? 'Monthly');
+      // First/next due date: default is the computed first due (new) or
+      // the stored next due (edit); the field lets the user choose any
+      // other date, and that choice is persisted as nextDueMs on save.
+      const dueSeed = bill ? bill.nextDueMs : firstDueMs('Monthly', sessionNowMs);
+      setDueDateSeedMs(dueSeed);
+      setDueDateText(formatDueDate(dueSeed));
+      setDueDateTouched(false);
       setTotalPayments(bill?.totalPayments == null ? '' : String(bill.totalPayments));
       setNote(bill?.note ?? '');
       setConfirmDelete(false);
@@ -107,7 +157,9 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
   const totalValid =
     trimmedTotal === '' ||
     (parsedTotal !== null && Number.isSafeInteger(parsedTotal) && parsedTotal > 0);
-  const canSave = merchantValid && amountValid && totalValid && parsedPaise !== null;
+  const parsedDueMs = parseDueDate(dueDateText, dueDateSeedMs);
+  const canSave =
+    merchantValid && amountValid && totalValid && parsedPaise !== null && parsedDueMs !== null;
 
   const handleSave = () => {
     if (!canSave) return;
@@ -118,6 +170,7 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
         merchant: trimmedMerchant,
         amountPaise: parsedPaise,
         cadence,
+        nextDueMs: parsedDueMs,
         totalPayments: total,
         note: trimmedNote ? trimmedNote : null,
       });
@@ -126,7 +179,7 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
         merchant: trimmedMerchant,
         amountPaise: parsedPaise,
         cadence,
-        nextDueMs: firstDueMs(cadence, Date.now()),
+        nextDueMs: parsedDueMs,
         totalPayments: total,
         note: trimmedNote ? trimmedNote : null,
       });
@@ -254,7 +307,16 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
                 return (
                   <PressableScale
                     key={option}
-                    onPress={() => setCadence(option)}
+                    onPress={() => {
+                      setCadence(option);
+                      // Untouched default follows the cadence for new
+                      // bills; an edited/explicit date is never moved.
+                      if (!bill && !dueDateTouched) {
+                        const seed = firstDueMs(option, Date.now());
+                        setDueDateSeedMs(seed);
+                        setDueDateText(formatDueDate(seed));
+                      }
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={`Repeat ${option.toLowerCase()}`}
                     accessibilityState={{ selected }}
@@ -273,6 +335,31 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
                 );
               })}
             </View>
+
+            <Text style={[styles.label, { color: theme.ink2 }]}>
+              {bill ? 'Next due date' : 'First due date'}
+            </Text>
+            <TextInput
+              value={dueDateText}
+              onChangeText={(text) => {
+                setDueDateText(text);
+                setDueDateTouched(true);
+              }}
+              placeholder="DD-MM-YYYY"
+              placeholderTextColor={theme.ink3}
+              maxLength={10}
+              keyboardType="number-pad"
+              accessibilityLabel={bill ? 'Next due date, day month year' : 'First due date, day month year'}
+              style={[
+                styles.input,
+                { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
+              ]}
+            />
+            {parsedDueMs === null ? (
+              <Text accessibilityLiveRegion="polite" style={[styles.hintText, { color: theme.warn }]}>
+                Enter the due date as DD-MM-YYYY
+              </Text>
+            ) : null}
 
             <Text style={[styles.label, { color: theme.ink2 }]}>Total payments (optional)</Text>
             <TextInput

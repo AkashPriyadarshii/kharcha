@@ -169,6 +169,12 @@ function PaiseTextInput({ value, onChange, disabled, accessibilityLabel, placeho
     if (!(lastEmitted.emitted && Object.is(lastEmitted.value, value))) {
       setText(rupeesText(value));
     }
+    // The emission marker is single-use: expire it on any prop change so a
+    // later external reset back to the same amount still syncs the text
+    // instead of being mistaken for this input's own echo.
+    if (lastEmitted.emitted) {
+      setLastEmitted({ emitted: false, value: undefined });
+    }
   }
 
   const handleChange = (next: string) => {

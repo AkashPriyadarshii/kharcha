@@ -123,7 +123,14 @@ export function CategoryEditSheet({ visible, onClose, mode, entry }: Props) {
       // Create path as before, plus the optional parent link (builder
       // decision: the picker is offered on create too; the store drops a
       // dangling/'Other' parent to null instead of failing the create).
-      addCustomCategory(trimmed, parentId);
+      setInlineError(null);
+      const createdId = addCustomCategory(trimmed, parentId);
+      if (createdId === null) {
+        // Store refused the create (e.g. the 200-custom cap it can reload):
+        // keep the editor open and mirror the edit path's inline error.
+        setInlineError('Could not create category. Try again.');
+        return;
+      }
       fireSuccessHaptic();
       onClose();
       return;

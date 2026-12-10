@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, ArrowsLeftRight, Trash } from 'phosphor-react-native';
 import { PressableScale } from '../../src/components/PressableScale';
 import {
@@ -13,6 +13,7 @@ import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { accountKeyFor, parseAccountKey } from '../../src/utils/accountKey';
 import {
+  REFUND_WORDS,
   cardAvailablePaise,
   computeCardPaidSinceStatement,
   type CardBillTxLike,
@@ -193,7 +194,22 @@ export default function AccountDetailScreen() {
   const removeAccountRow = useKharchaStore((s) => s.removeAccountRow);
   const theme = Palette[themeMode];
 
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  // Refresh the time cutoff when transactions change or this screen
+  // regains focus, so a later transaction is not excluded by the
+  // mount-time cutoff while History (uncutoffed) already shows it.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+    }, []),
+  );
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   const canonicalKey = useMemo(() => resolveCanonicalKey(params.key), [params.key]);
@@ -244,10 +260,15 @@ export default function AccountDetailScreen() {
 
   // Card bill (rows typed 'card' only): paid-since-statement = credits
   // ON the card key in (cycle start, now]; owed-now lite = derived
-  // balance magnitude (transfers are skipped in the derived walk, so
-  // cardAvailablePaise subtracts paid-since from this lite owed figure
-  // itself). paid null (invalid window/overflow) omits the paid and
-  // available rows; the derived-only owed/limit lines still render.
+  // balance magnitude. The derived balance already reflects most paid
+  // credits (non-transfer credits after the latest snapshot are walked
+  // into it, and everything at/before that snapshot is baked into the
+  // stated balance), so available credit subtracts only paid credits
+  // the derived balance does not yet include — transfer credits after
+  // the snapshot, which the derived walk skips. Subtracting all of
+  // paid-since again would double-count those payments. paid null
+  // (invalid window/overflow) omits the paid and available rows; the
+  // derived-only owed/limit lines still render.
   const cardBill = useMemo(() => {
     if (selectedType !== 'card' || !canonicalKey) return null;
     const owedPaise = balancePaise == null ? null : Math.max(0, -balancePaise);
@@ -275,10 +296,54 @@ export default function AccountDetailScreen() {
       nowMs,
       cardAccountKey: canonicalKey,
     });
+    // Paid credits NOT yet reflected in the derived balance: transfer
+    // credits (signedEffect skips them) timestamped after the latest
+    // snapshot anchoring the derived walk. Falls back to the newest
+    // snapshot overall when none is at/before nowMs (the derived
+    // map's future-snapshot fallback), mirroring derivedBalances.
+    let unreflectedPaidPaise: number | null = null;
+    if (paid) {
+      let anchorTs: number | null = null;
+      let latestSnapshotTs: number | null = null;
+      for (const tx of transactions) {
+        if (tx.isDeleted || tx.balancePaise == null) continue;
+        if (accountKeyFor({ bank: tx.bankName, mask: tx.accountMask }) !== canonicalKey) continue;
+        if (latestSnapshotTs == null || tx.timestampMs >= latestSnapshotTs) {
+          latestSnapshotTs = tx.timestampMs;
+        }
+        if (
+          tx.timestampMs <= nowMs &&
+          (anchorTs == null || tx.timestampMs >= anchorTs)
+        ) {
+          anchorTs = tx.timestampMs;
+        }
+      }
+      const cutoffMs = anchorTs ?? latestSnapshotTs ?? nowMs;
+      let sum = 0;
+      let overflow = false;
+      for (const tx of transactions) {
+        if (tx.isDeleted || tx.isIncome !== true || !isTransfer(tx)) continue;
+        if (tx.timestampMs <= cycle.startMs || tx.timestampMs <= cutoffMs || tx.timestampMs > nowMs) {
+          continue;
+        }
+        if (accountKeyFor({ bank: tx.bankName, mask: tx.accountMask }) !== canonicalKey) continue;
+        if (!Number.isSafeInteger(tx.amountPaise) || tx.amountPaise <= 0) continue;
+        const refundWorded =
+          REFUND_WORDS.some((w) => tx.merchant?.toLowerCase().includes(w)) ||
+          REFUND_WORDS.some((w) => tx.note?.toLowerCase().includes(w));
+        if (refundWorded) continue;
+        sum += tx.amountPaise;
+        if (!Number.isSafeInteger(sum)) {
+          overflow = true;
+          break;
+        }
+      }
+      unreflectedPaidPaise = overflow ? null : sum;
+    }
     const availablePaise = cardAvailablePaise(
       storedCreditLimitPaise,
       owedPaise,
-      paid?.paidPaise ?? null,
+      unreflectedPaidPaise,
     );
     return { cycle, owedPaise, paid, availablePaise };
   }, [

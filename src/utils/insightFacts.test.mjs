@@ -172,13 +172,44 @@ test('large-tx: currentMonthOnly defaults to current month; false scans all hist
 test('large-tx: excludeMerchants removes those rows from pool and candidates (normalized match)', () => {
   assert.deepEqual(detectLargeTransactions(foodGroup(3001), NOW, true, new Set(['BigShop'])), []);
   assert.deepEqual(detectLargeTransactions(foodGroup(3001), NOW, true, new Set(['bigshop'])), []);
-  // Excluded small row leaves a qualifying pool of 5 that still flags the big row.
+  // Five rows total with SubMerchant among the four small rows: excluding it
+  // drops the pool below five, so nothing flags.
   const txs = [
     t(APR, 1000, 'Food', { id: 'sub', merchant: 'SubMerchant' }),
-    ...foodGroup(3001),
+    t(APR, 1000, 'Food', { id: 'a', merchant: 'A' }),
+    t(APR, 1000, 'Food', { id: 'b', merchant: 'B' }),
+    t(APR, 1000, 'Food', { id: 'c', merchant: 'C' }),
+    t(APR, 3001, 'Food', { id: 'big', merchant: 'BigShop' }),
   ];
-  assert.deepEqual(detectLargeTransactions(txs, NOW, true, new Set(['SubMerchant'])), [
+  assert.deepEqual(detectLargeTransactions(txs, NOW), [
     { txId: 'big', merchant: 'BigShop', category: 'Food', amountPaise: 3001, medianPaise: 1000, multiple: 3 },
+  ]);
+  assert.deepEqual(detectLargeTransactions(txs, NOW, true, new Set(['SubMerchant'])), []);
+});
+
+test('large-tx: paymentMethod TRANSFER rows are neither pool nor candidate (ordinary Other still flags)', () => {
+  const other = (paise, extra = {}) => t(APR, paise, 'Other', extra);
+  const base = [
+    other(1000, { id: 'a' }), other(1000, { id: 'b' }), other(1000, { id: 'c' }), other(1000, { id: 'd' }),
+  ];
+  const transfer = other(3001, { id: 'tr', paymentMethod: 'TRANSFER' });
+  assert.deepEqual(detectLargeTransactions([...base, transfer], NOW), []);
+  // Same amount as an ordinary Other expense stays eligible and flags.
+  const ordinary = other(3001, { id: 'big', merchant: 'BigShop' });
+  assert.deepEqual(detectLargeTransactions([...base, ordinary], NOW), [
+    { txId: 'big', merchant: 'BigShop', category: 'Other', amountPaise: 3001, medianPaise: 1000, multiple: 3 },
+  ]);
+});
+
+test('spike: paymentMethod TRANSFER rows never inflate current or baseline spend', () => {
+  const txs = [
+    t(MAR, 10000), t(FEB, 10000),
+    t(MAR, 100000, 'Food', { paymentMethod: 'TRANSFER' }), // would inflate usual
+    t(APR, 100000, 'Food', { paymentMethod: 'TRANSFER' }), // would inflate current
+    t(APR, 15000),
+  ];
+  assert.deepEqual(detectCategorySpikes(txs, NOW), [
+    { category: 'Food', currentPaise: 15000, usualPaise: 10000, excessPaise: 5000, pctOver: 50 },
   ]);
 });
 

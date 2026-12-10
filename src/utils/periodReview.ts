@@ -4,6 +4,7 @@ export interface PeriodReviewTx {
   category: string;
   timestampMs: number;
   isDeleted?: boolean;
+  paymentMethod?: string | null;
 }
 
 export type PeriodKind = 'week' | 'month' | 'year';
@@ -80,7 +81,7 @@ export function computePeriodReview(
   const previousByCategory = new Map<string, number>();
 
   for (const t of txs) {
-    if (t.isDeleted || t.category === 'Transfer') continue;
+    if (t.isDeleted || t.category === 'Transfer' || t.paymentMethod === 'TRANSFER') continue;
     if (!Number.isFinite(t.amountPaise) || t.amountPaise <= 0) continue;
     const inCurrent = t.timestampMs >= startMs && t.timestampMs < endMs;
     const inPrevious = t.timestampMs >= prev.startMs && t.timestampMs < prev.endMs;

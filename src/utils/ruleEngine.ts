@@ -181,7 +181,11 @@ export function validateRule(input: unknown): ValidateRuleResult {
         if (!CONDITION_KEYS.has(key)) fail(`${at} unknown field: ${key}`);
       }
       const field = raw.field;
-      if (typeof field !== 'string' || !(field in FIELD_SPECS)) {
+      if (
+        typeof field !== 'string' ||
+        !Object.prototype.hasOwnProperty.call(raw, 'field') ||
+        !Object.prototype.hasOwnProperty.call(FIELD_SPECS, field)
+      ) {
         fail(`${at}.field is not a known rule field`);
         return;
       }

@@ -97,6 +97,8 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
 
   const [draft, setDraft] = useState<Set<string>>(() => new Set());
   const [search, setSearch] = useState('');
+  const [renderLimit, setRenderLimit] = useState(MAX_RENDERED);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   // Seed the draft when the sheet opens for a (possibly different) goal:
   // currently linked counted expenses start ticked. Linked ids that are not
@@ -113,6 +115,8 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
       const candidateIds = new Set(candidates.map((tx) => String(tx.id)));
       setDraft(new Set(goal.linkedTxIds.filter((txId) => candidateIds.has(txId))));
       setSearch('');
+      setRenderLimit(MAX_RENDERED);
+      setSaveError(null);
     }
   }
 
@@ -123,9 +127,10 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
     query.length === 0
       ? candidates
       : candidates.filter((tx) => (tx.merchant ?? '').toLowerCase().includes(query));
-  const rendered = filtered.slice(0, MAX_RENDERED);
+  const rendered = filtered.slice(0, renderLimit);
 
   const toggleTx = (txId: string) => {
+    setSaveError(null);
     setDraft((prev) => {
       const next = new Set(prev);
       if (next.has(txId)) {
@@ -141,14 +146,25 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
     if (!goal) return;
     const linkedIds = new Set(goal.linkedTxIds);
     const candidateIds = new Set(candidates.map((tx) => String(tx.id)));
-    // Apply the diff sequentially: newly ticked rows link (the store strips
-    // any previous goal's claim), ticked-off counted rows unlink. Linked
-    // ids that are not counted candidates are never unlinked here.
+    // Apply removals before additions so replacing a contribution at the
+    // store's 500-link limit can succeed (additions first would be
+    // rejected while the goal is still full). Linked ids that are not
+    // counted candidates are never unlinked here.
+    for (const txId of goal.linkedTxIds) {
+      if (candidateIds.has(txId) && !draft.has(txId)) unlinkTxFromGoal(goal.id, txId);
+    }
     for (const txId of draft) {
       if (!linkedIds.has(txId)) linkTxToGoal(goal.id, txId);
     }
-    for (const txId of goal.linkedTxIds) {
-      if (candidateIds.has(txId) && !draft.has(txId)) unlinkTxFromGoal(goal.id, txId);
+    // Validate against live store state: if the limit blocked any ticked
+    // row, keep the sheet open with an error instead of claiming success.
+    const updatedGoal = useKharchaStore.getState().goals.find((g) => g.id === goal.id);
+    const missingCount = [...draft].filter((txId) => !updatedGoal?.linkedTxIds.includes(txId)).length;
+    if (missingCount > 0) {
+      setSaveError(
+        `${missingCount} ticked transaction${missingCount === 1 ? '' : 's'} could not be linked — this goal is at its limit. Untick some transactions and try again.`,
+      );
+      return;
     }
     if (hapticsEnabled && Platform.OS !== 'web') {
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -218,7 +234,11 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
 
           <TextInput
             value={search}
-            onChangeText={setSearch}
+            onChangeText={(text) => {
+              setSearch(text);
+              setRenderLimit(MAX_RENDERED);
+              setSaveError(null);
+            }}
             placeholder="Search by merchant"
             placeholderTextColor={theme.ink3}
             autoCorrect={false}
@@ -300,10 +320,25 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
                 );
               })
             )}
-            {filtered.length > MAX_RENDERED ? (
-              <Text style={[styles.noteText, { color: theme.ink3 }]}>Showing latest 50</Text>
+            {filtered.length > rendered.length ? (
+              <PressableScale
+                onPress={() => setRenderLimit((limit) => limit + MAX_RENDERED)}
+                accessibilityRole="button"
+                accessibilityLabel={`Show more transactions, ${filtered.length - rendered.length} more not shown`}
+                style={styles.showMoreBtn}
+              >
+                <Text style={[styles.noteText, { color: theme.accent }]}>
+                  Show more · {rendered.length} of {filtered.length}
+                </Text>
+              </PressableScale>
             ) : null}
           </ScrollView>
+
+          {saveError ? (
+            <Text accessibilityLiveRegion="polite" style={[styles.errorText, { color: theme.spendOver }]}>
+              {saveError}
+            </Text>
+          ) : null}
 
           <View style={styles.actionRow}>
             <PressableScale
@@ -428,6 +463,18 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginTop: Space[1],
     marginBottom: Space[2],
+  },
+  showMoreBtn: {
+    alignSelf: 'center',
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: Space[3],
+  },
+  errorText: {
+    ...Type.body,
+    fontSize: 12,
+    marginTop: Space[2],
+    textAlign: 'center',
   },
   actionRow: {
     flexDirection: 'row',

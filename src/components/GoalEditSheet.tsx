@@ -53,11 +53,10 @@ function addMonthsClamped(fromMs: number, months: number): number {
 }
 
 /**
- * Simplification: chips are presets counted from today, so an existing
- * target date that is not exactly a preset snaps to the nearest preset
- * when the sheet opens (No date when the goal has none). Saving without
- * touching the chips therefore stores that preset date, not the original
- * timestamp.
+ * Chips are presets counted from today, used only to pre-select a chip.
+ * Saving without touching the date control preserves the stored
+ * targetDateMs exactly (see dateChanged in handleSave); the nearest-preset
+ * snap only seeds the chip highlight.
  */
 function nearestPresetMonths(goal: Goal | null, nowMs: number): DatePresetMonths | null {
   if (!goal || goal.targetDateMs === null) return null;
@@ -92,6 +91,7 @@ export function GoalEditSheet({ visible, goal, onClose }: Props) {
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
   const [presetMonths, setPresetMonths] = useState<DatePresetMonths | null>(null);
+  const [dateChanged, setDateChanged] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Seed the form when the sheet opens for a (possibly different) goal.
@@ -105,6 +105,7 @@ export function GoalEditSheet({ visible, goal, onClose }: Props) {
       setName(goal?.name ?? '');
       setAmount(goal ? rupeesText(goal.targetPaise) : '');
       setPresetMonths(nearestPresetMonths(goal, sessionNowMs));
+      setDateChanged(false);
       setConfirmDelete(false);
     }
   }
@@ -123,7 +124,14 @@ export function GoalEditSheet({ visible, goal, onClose }: Props) {
 
   const handleSave = () => {
     if (!canSave) return;
-    const targetDateMs = presetMonths === null ? null : addMonthsClamped(Date.now(), presetMonths);
+    // Untouched date control on an existing goal keeps its stored date;
+    // otherwise derive from the selected preset counted from today.
+    const targetDateMs =
+      goal && !dateChanged
+        ? goal.targetDateMs
+        : presetMonths === null
+          ? null
+          : addMonthsClamped(Date.now(), presetMonths);
     if (goal) {
       updateGoal(goal.id, {
         name: trimmedName,
@@ -257,7 +265,10 @@ export function GoalEditSheet({ visible, goal, onClose }: Props) {
                 return (
                   <PressableScale
                     key={preset.label}
-                    onPress={() => setPresetMonths(preset.months)}
+                    onPress={() => {
+                      setPresetMonths(preset.months);
+                      setDateChanged(true);
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={`Target date ${preset.label}`}
                     accessibilityState={{ selected }}

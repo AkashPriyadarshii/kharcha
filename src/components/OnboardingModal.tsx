@@ -242,19 +242,30 @@ export function OnboardingModal({ visible, onClose }: Props) {
     triggerSelectionHaptic();
     setScanning(true);
     setScanError(null);
+    const scanStartedAt = Date.now();
     try {
       await drainSms();
       const record = await KharchaEngine.getLatestScanRecord().catch(() => null);
       setLatestRecord(record);
       setRecordNowMs(Date.now());
-      if (record) {
+      // Only a record this scan actually started counts as finished. A
+      // skipped drain (gated/denied/unavailable) leaves an older record
+      // (or none), which must not be presented as this scan's result.
+      const ranThisScan =
+        record !== null &&
+        record.startedMs >= scanStartedAt &&
+        record.status !== 'running' &&
+        record.status !== 'failed';
+      if (ranThisScan && record) {
         setScanSummary(
           `Found ${record.saved} new transaction${record.saved === 1 ? '' : 's'} (${record.examined} messages checked)`
         );
       } else {
-        setScanSummary('Scan finished');
+        setScanSummary(null);
+        setScanError('Scan did not run. You can retry or continue without scanning.');
       }
     } catch {
+      setScanSummary(null);
       setScanError('Could not scan recent messages. You can retry or continue without scanning.');
     } finally {
       setScanning(false);

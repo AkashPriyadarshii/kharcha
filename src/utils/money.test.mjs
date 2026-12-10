@@ -5,6 +5,7 @@ import {
   formatPaiseWithGrouping,
   getNumberGroupingConfig,
   setNumberGroupingConfig,
+  subscribeNumberGroupingConfig,
   parseRupeesToPaise,
   parseSignedRupeesToPaise,
   splitRupeeParts,
@@ -129,6 +130,26 @@ test('formatPaise grouping config: default is in; setter flips every default cal
     setNumberGroupingConfig('in');
   }
   assert.equal(formatPaise(10000000), '₹1,00,000');
+});
+
+test('setNumberGroupingConfig: notifies subscribers on change only; unsubscribe stops notifications', () => {
+  const seen = [];
+  try {
+    const unsubscribe = subscribeNumberGroupingConfig((g) => seen.push(g));
+    setNumberGroupingConfig('in'); // already 'in' (default): no change, no notify
+    assert.deepEqual(seen, []);
+    setNumberGroupingConfig('intl');
+    assert.deepEqual(seen, ['intl']);
+    setNumberGroupingConfig('intl'); // unchanged: no notify
+    assert.deepEqual(seen, ['intl']);
+    unsubscribe();
+    setNumberGroupingConfig('in');
+    assert.deepEqual(seen, ['intl']);
+    // Explicit grouping overrides are unaffected by notifications/config.
+    assert.equal(formatPaise(10000000, false, 'intl'), '₹100,000');
+  } finally {
+    setNumberGroupingConfig('in');
+  }
 });
 
 test('lerpHex: clamping 0, 1, and midpoint', () => {

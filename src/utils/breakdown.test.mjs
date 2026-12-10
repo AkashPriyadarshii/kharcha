@@ -277,6 +277,22 @@ test('breakdown rollup: unknown / Other / cyclic parents are ignored, no phantom
   ]);
 });
 
+test('breakdown rollup: padded child keys (and padded chain values) resolve after trim', () => {
+  const txs = [
+    tx({ amountPaise: 100, category: 'Food' }),
+    tx({ amountPaise: 200, category: 'Pets' }),
+    tx({ amountPaise: 50, category: 'Toys' }),
+  ];
+  const parentByCategory = new Map([
+    [' Pets ', ' Food '],
+    [' Toys ', ' Pets '],
+  ]);
+  const result = buildCategoryBreakdown(txs, FROM, TO, { parentByCategory });
+  assert.deepEqual(result.rows, [
+    { category: 'Food', spendPaise: 350, sharePctFloored: 100, txCount: 3, isUncategorized: false },
+  ]);
+});
+
 test('breakdown rollup: no opts / empty map is byte-identical to the plain breakdown', () => {
   const txs = [
     tx({ amountPaise: 100, category: 'Pets' }),

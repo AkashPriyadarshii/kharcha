@@ -21,6 +21,7 @@ const FILTERS: readonly { id: LedgerFilterId; label: string }[] = [
   { id: 'rupay', label: 'RuPay CC' },
   { id: 'lite', label: 'UPI Lite' },
   { id: 'review', label: 'Review' },
+  { id: 'unsorted', label: 'Unsorted' },
 ];
 
 interface Props {
@@ -29,10 +30,12 @@ interface Props {
   activeFilter: LedgerFilterId;
   activeCategory: string | null;
   transactions: readonly KharchaTransaction[];
+  /** Effective ledger search query (deferred); preview must use it so Apply does not change results. */
+  searchQuery?: string;
   onApply: (filterId: LedgerFilterId, category: string | null) => void;
 }
 
-export function TransactionFiltersSheet({ visible, onClose, activeFilter, activeCategory, transactions, onApply }: Props) {
+export function TransactionFiltersSheet({ visible, onClose, activeFilter, activeCategory, transactions, searchQuery = '', onApply }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const categories = useKharchaStore((s) => s.categories);
   const stealth = useKharchaStore((s) => s.stealth);
@@ -54,8 +57,8 @@ export function TransactionFiltersSheet({ visible, onClose, activeFilter, active
   }
 
   const previewFiltered = useMemo(
-    () => filterTransactions(transactions, '', draftFilter, draftCategory),
-    [transactions, draftFilter, draftCategory]
+    () => filterTransactions(transactions, searchQuery, draftFilter, draftCategory),
+    [transactions, searchQuery, draftFilter, draftCategory]
   );
   const previewTotals = useMemo(() => computeFilteredTotals(previewFiltered), [previewFiltered]);
 

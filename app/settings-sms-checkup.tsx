@@ -1,4 +1,4 @@
-import React, { useCallback, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
@@ -93,23 +93,33 @@ export default function SmsCheckupScreen() {
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    try {
-      const [latestRes, historyRes, healthRes] = await Promise.all([
-        KharchaEngine.getLatestScanRecord(),
-        KharchaEngine.getScanHistory(5),
-        KharchaEngine.getCaptureHealth(),
-      ]);
-      setLatest(latestRes);
-      setHistory(historyRes);
-      setHealth(healthRes);
-      setError(null);
-      setNowMs(Date.now());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load scan records.');
-    } finally {
-      setLoading(false);
-    }
+  // Coalesce overlapping refreshes (focus + retry + post-scan reload) so
+  // no two loads run concurrently and a slower stale response cannot
+  // overwrite a fresher one.
+  const loadInFlight = useRef<Promise<void> | null>(null);
+  const load = useCallback((): Promise<void> => {
+    if (loadInFlight.current) return loadInFlight.current;
+    const run = (async () => {
+      try {
+        const [latestRes, historyRes, healthRes] = await Promise.all([
+          KharchaEngine.getLatestScanRecord(),
+          KharchaEngine.getScanHistory(5),
+          KharchaEngine.getCaptureHealth(),
+        ]);
+        setLatest(latestRes);
+        setHistory(historyRes);
+        setHealth(healthRes);
+        setError(null);
+        setNowMs(Date.now());
+      } catch (e) {
+        setError(e instanceof Error ? e.message : 'Could not load scan records.');
+      } finally {
+        setLoading(false);
+        loadInFlight.current = null;
+      }
+    })();
+    loadInFlight.current = run;
+    return run;
   }, []);
 
   useFocusEffect(
@@ -143,13 +153,16 @@ export default function SmsCheckupScreen() {
     await load();
   };
 
+  // A running record is inserted with placeholder zero counters that are
+  // only filled at scan end, so while running they are unavailable, not 0.
+  const countersAvailable = latest !== null && latest.status !== 'running';
   const counts = latest
     ? [
-        { label: 'Examined', value: latest.examined },
-        { label: 'Parsed', value: latest.parsed },
-        { label: 'Saved', value: latest.saved },
-        { label: 'Duplicates', value: latest.duplicates },
-        { label: 'Failed', value: latest.failed },
+        { label: 'Examined', value: countersAvailable ? latest.examined : '—' },
+        { label: 'Parsed', value: countersAvailable ? latest.parsed : '—' },
+        { label: 'Saved', value: countersAvailable ? latest.saved : '—' },
+        { label: 'Duplicates', value: countersAvailable ? latest.duplicates : '—' },
+        { label: 'Failed', value: countersAvailable ? latest.failed : '—' },
       ]
     : [];
 
@@ -193,11 +206,16 @@ export default function SmsCheckupScreen() {
               </View>
               <Text style={[Type.rowSub, { color: theme.ink2 }]}>{error}</Text>
               <PressableScale
-                onPress={() => void load()}
+                onPress={() => {
+                  if (scanDisabled) return;
+                  void load();
+                }}
+                disabled={scanDisabled}
                 accessibilityRole="button"
                 accessibilityLabel="Retry loading scan records"
+                accessibilityState={{ disabled: scanDisabled }}
                 hitSlop={8}
-                style={[styles.retryBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                style={[styles.retryBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: scanDisabled ? 0.5 : 1 }]}
               >
                 <Text style={[Type.rowTitle, { color: theme.ink }]}>Retry</Text>
               </PressableScale>
@@ -214,7 +232,7 @@ export default function SmsCheckupScreen() {
           ) : latest !== null ? (
             <View
               accessible
-              accessibilityLabel={`Latest scan. ${statusLine(latest)}. ${latest.saved} saved.`}
+              accessibilityLabel={`Latest scan. ${statusLine(latest)}. ${countersAvailable ? latest.saved : '—'} saved.`}
               style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
             >
               <Text style={[Type.sectionTitle, { color: theme.ink2 }]}>LATEST SCAN</Text>
@@ -273,7 +291,7 @@ export default function SmsCheckupScreen() {
                   <View
                     key={record.id}
                     accessible
-                    accessibilityLabel={`${DATE_TIME_FMT.format(new Date(record.startedMs))}, ${statusWord(record)}, ${record.saved} saved`}
+                    accessibilityLabel={`${DATE_TIME_FMT.format(new Date(record.startedMs))}, ${statusWord(record)}, ${record.status !== 'running' ? `${record.saved} saved` : 'saved count unavailable'}`}
                     style={[styles.historyRow, idx > 0 ? styles.historyRowSpaced : null]}
                   >
                     <Text style={[Type.rowTitle, styles.flex, { color: theme.ink }]}>
@@ -282,7 +300,9 @@ export default function SmsCheckupScreen() {
                     <Text style={[Type.rowSub, { color: statusColor(record, theme) }]}>
                       {statusWord(record)}
                     </Text>
-                    <Text style={[Type.amount, { color: theme.ink2 }]}>{record.saved} saved</Text>
+                    <Text style={[Type.amount, { color: theme.ink2 }]}>
+                      {record.status !== 'running' ? `${record.saved} saved` : '—'}
+                    </Text>
                   </View>
                 ))}
               </View>

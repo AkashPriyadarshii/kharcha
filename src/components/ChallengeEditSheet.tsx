@@ -48,12 +48,22 @@ function startOfDayMs(ms: number): number {
   return d.getTime();
 }
 
+/** Inclusive end boundary: local midnight `days` calendar dates after the
+ * start date, minus 1ms. Calendar arithmetic (not fixed 24h steps) keeps
+ * the boundary on the last millisecond of the final local date across
+ * DST transitions. */
+function endBoundaryMs(startMs: number, days: number): number {
+  const d = new Date(startMs);
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + days).getTime() - 1;
+}
+
 /**
- * Simplification: chips are presets counted from today, so an existing
- * window that is not exactly a preset snaps to the nearest preset when
- * the sheet opens (a new challenge seeds 30 days below).
- * Window length is inclusive: a preset window saved as
- * [startOfDay, startOfDay + days * DAY_MS - 1] measures `days` here.
+ * Chips are presets, so an existing window that is not exactly a preset
+ * snaps to the nearest preset when the sheet opens (a new challenge
+ * seeds 30 days below) — but the snap is display-only: saving an edit
+ * preserves the stored window unless the user explicitly picks a
+ * duration chip. Window length is inclusive: a preset window saved as
+ * [startOfDay, endBoundaryMs(startOfDay, days)] measures `days` here.
  */
 function nearestDurationDays(challenge: Challenge | null): DurationDays {
   if (!challenge) return 30;
@@ -84,6 +94,7 @@ export function ChallengeEditSheet({ visible, challenge, onClose }: Props) {
   const [amount, setAmount] = useState('');
   const [graceDays, setGraceDays] = useState<number>(0);
   const [durationDays, setDurationDays] = useState<DurationDays>(30);
+  const [durationTouched, setDurationTouched] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
   // Seed the form when the sheet opens for a (possibly different) challenge.
@@ -100,6 +111,7 @@ export function ChallengeEditSheet({ visible, challenge, onClose }: Props) {
       // restored from a backup); tapping a chip replaces it.
       setGraceDays(challenge?.graceDaysAllowed ?? 0);
       setDurationDays(nearestDurationDays(challenge));
+      setDurationTouched(false);
       setConfirmDelete(false);
     }
   }
@@ -119,23 +131,22 @@ export function ChallengeEditSheet({ visible, challenge, onClose }: Props) {
 
   const handleSave = () => {
     if (!canSave) return;
-    // Simplification (documented): saving always re-anchors the window
-    // to today — startMs is today's local midnight and
-    // endMs = startOfDay(today) + days * 86_400_000 - 1 — so editing does
-    // not preserve the original start date. Fixed 24h arithmetic also
-    // means the end boundary can sit an hour off local midnight across
-    // a DST transition.
-    const startMs = startOfDayMs(Date.now());
-    const endMs = startMs + durationDays * DAY_MS - 1;
     if (challenge) {
+      // Renaming/editing other fields preserves the existing window:
+      // startMs/endMs are only replaced when the user explicitly picks
+      // a duration chip, in which case the original start is kept and
+      // the end moves to the new length (calendar arithmetic).
       updateChallenge(challenge.id, {
         name: trimmedName,
         dailyLimitPaise: parsedPaise,
         graceDaysAllowed: graceDays,
-        startMs,
-        endMs,
+        ...(durationTouched
+          ? { startMs: challenge.startMs, endMs: endBoundaryMs(challenge.startMs, durationDays) }
+          : {}),
       });
     } else {
+      const startMs = startOfDayMs(Date.now());
+      const endMs = endBoundaryMs(startMs, durationDays);
       const id = addChallenge({
         name: trimmedName,
         dailyLimitPaise: parsedPaise,
@@ -297,7 +308,10 @@ export function ChallengeEditSheet({ visible, challenge, onClose }: Props) {
                 return (
                   <PressableScale
                     key={preset.label}
-                    onPress={() => setDurationDays(preset.days)}
+                    onPress={() => {
+                      setDurationDays(preset.days);
+                      setDurationTouched(true);
+                    }}
                     accessibilityRole="button"
                     accessibilityLabel={`Duration ${preset.label}`}
                     accessibilityState={{ selected }}
@@ -317,7 +331,11 @@ export function ChallengeEditSheet({ visible, challenge, onClose }: Props) {
               })}
             </View>
             <Text style={[styles.helperText, { color: theme.ink3 }]}>
-              Starts today. A day only counts clean once it has fully passed.
+              {challenge && !durationTouched
+                ? 'Your current window stays unchanged unless you pick a new duration. A day only counts clean once it has fully passed.'
+                : challenge
+                  ? 'The new duration applies from the original start date. A day only counts clean once it has fully passed.'
+                  : 'Starts today. A day only counts clean once it has fully passed.'}
             </Text>
 
             <PressableScale

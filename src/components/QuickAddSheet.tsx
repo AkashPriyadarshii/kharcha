@@ -337,13 +337,15 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
             </PressableScale>
             {onOpenFullForm ? (
               <PressableScale
+                disabled={saving}
                 onPress={onOpenFullForm}
                 accessibilityRole="button"
                 accessibilityLabel="Open full add form"
+                accessibilityState={{ disabled: saving, busy: saving }}
                 hitSlop={6}
-                style={{ alignSelf: 'center', marginTop: 10, minHeight: 44, justifyContent: 'center' }}
+                style={{ alignSelf: 'center', marginTop: 10, minHeight: 44, justifyContent: 'center', opacity: saving ? 0.45 : 1 }}
               >
-                <Text style={[Type.rowSub, { color: theme.accent }]}>Full form ›</Text>
+                <Text style={[Type.rowSub, { color: saving ? theme.ink3 : theme.accent }]}>Full form ›</Text>
               </PressableScale>
             ) : null}
           </Animated.View>

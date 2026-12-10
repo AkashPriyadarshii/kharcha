@@ -41,9 +41,7 @@ export function WhereItWentList({ rows, totalPaise, onSelectCategory, onSelectOt
   const masked = (paise: number) => (stealth ? STEALTH_MASK : formatPaise(paise));
 
   const displayRows = useMemo(() => {
-    const top = rows.slice(0, TOP_COUNT);
-    const rest = rows.slice(TOP_COUNT);
-    const list = top.map((row) => ({
+    const toDisplayRow = (row: CategoryBreakdownRow) => ({
       key: row.category,
       label: row.isUncategorized || row.category === 'Other' ? 'Uncategorised' : row.category,
       spendPaise: row.spendPaise,
@@ -51,11 +49,22 @@ export function WhereItWentList({ rows, totalPaise, onSelectCategory, onSelectOt
       txCount: row.txCount,
       onPress: () => onSelectCategory(row.category),
       tappable: true,
-    }));
-    if (rest.length > 0) {
-      const spendPaise = rest.reduce((sum, row) => sum + row.spendPaise, 0);
-      const txCount = rest.reduce((sum, row) => sum + row.txCount, 0);
-      const categories = rest.map((row) => row.category);
+    });
+    const top = rows.slice(0, TOP_COUNT);
+    // Reserve the uncategorised bucket as its own visible row even when it
+    // falls past the top 6; exclude it from the aggregate (no double-count).
+    const uncatIndex = rows.findIndex((row) => row.isUncategorized || row.category === 'Other');
+    const reservedRow =
+      uncatIndex >= TOP_COUNT ? rows[uncatIndex] : undefined;
+    const aggregateRows = rows
+      .slice(TOP_COUNT)
+      .filter((row) => row !== reservedRow);
+    const list = top.map(toDisplayRow);
+    if (reservedRow) list.push(toDisplayRow(reservedRow));
+    if (aggregateRows.length > 0) {
+      const spendPaise = aggregateRows.reduce((sum, row) => sum + row.spendPaise, 0);
+      const txCount = aggregateRows.reduce((sum, row) => sum + row.txCount, 0);
+      const categories = aggregateRows.map((row) => row.category);
       list.push({
         key: '__everything_else__',
         label: 'Everything else',

@@ -23,13 +23,13 @@ test('due-this-month expands weekly cadence and clamps monthly 31st anchor', () 
   // "today" = Feb 10 2026: weekly occurrences Feb 11,18,25 (Wednesdays from Jan 7 +7d steps... anchor Jan7 Wed -> Feb11 Wed)
   const c = computeRecurringCommitments(subs, d(2026, 1, 10));
   const weekly = c.occurrences.filter((o) => o.merchant === 'W');
-  assert.ok(weekly.length >= 2 && weekly.length <= 3);
-  assert.ok(weekly.every((o) => o.dueMs >= d(2026, 1, 10) - 43200000));
+  assert.deepEqual(weekly.map((o) => o.dueMs), [d(2026, 1, 11), d(2026, 1, 18), d(2026, 1, 25)]);
+  assert.equal(weekly.reduce((s, o) => s + o.amountPaise, 0), 3000);
   // Jan31 monthly anchor clamps to Feb 28 in Feb — must appear exactly once in Feb window.
   const m31 = c.occurrences.filter((o) => o.merchant === 'M31');
   assert.equal(m31.length, 1);
   assert.equal(new Date(m31[0].dueMs).getDate(), 28);
-  assert.equal(c.dueThisMonthPaise, weekly.reduce((s, o) => s + o.amountPaise, 0) + 5000);
+  assert.equal(c.dueThisMonthPaise, 8000); // 3 weekly (1000) + 1 monthly (5000)
 });
 
 test('phantom dues: weekly anchor 2023-12-04 roll-forward past 60-step cap emits nothing at 2026-12-09', () => {
@@ -65,6 +65,23 @@ test('price change: >5% drift inside 0.5x-2x band flags; tiny drift and wild jum
   assert.equal(flags[0].merchant, 'Netflix');
   assert.equal(flags[0].previousPaise, 64900);
   assert.equal(flags[0].latestPaise, 79900);
+});
+
+test('price change: future-dated charge is ignored when nowMs given; at-or-before nowMs still flags', () => {
+  const tx = (merchant, paise, ms) => ({ merchant, amountPaise: paise, isIncome: false, timestampMs: ms });
+  const NOW = d(2026, 2, 1);
+  const txs = [
+    tx('Netflix', 10000, d(2026, 0, 10)),
+    tx('Netflix', 10000, d(2026, 1, 10)),
+    tx('Netflix', 12000, d(2026, 3, 10)), // future vs NOW: must not become "latest"
+  ];
+  assert.deepEqual(detectPriceChanges(txs, ['Netflix'], NOW), []);
+  // A ₹120 charge dated at-or-before nowMs still triggers the alert.
+  const past = [...txs.slice(0, 2), tx('Netflix', 12000, NOW)];
+  const flags = detectPriceChanges(past, ['Netflix'], NOW);
+  assert.equal(flags.length, 1);
+  assert.equal(flags[0].previousPaise, 10000);
+  assert.equal(flags[0].latestPaise, 12000);
 });
 
 test('empty subs give zeros, never NaN', () => {

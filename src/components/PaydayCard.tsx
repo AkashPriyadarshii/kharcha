@@ -21,7 +21,8 @@ const TIMELINE_PREVIEW_COUNT = 6;
  * Month-end projection (lite): derived balance minus dated commitment
  * dues strictly after now inside the current month. The store holds no
  * dated income events yet, so none are booked. A null projection (no
- * balance truth) renders nothing — never a guessed ₹0.
+ * balance truth) hides only the projection — never a guessed ₹0 — and
+ * any timeline events still render below.
  *
  * The optional 45-day timeline (built by the caller from the same
  * combined obligations as the projection dues) renders below the
@@ -40,25 +41,31 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
     [derivedTotalPaise, commitments, nowMs],
   );
 
-  if (projection === null) return null;
+  const timelineEvents = timeline;
+  // No balance truth hides only the projection; scheduled bills/statements
+  // in the timeline still render. Null only when neither section has data.
+  if (projection === null && timelineEvents.length === 0) return null;
 
   const masked = (paise: number) => (stealth ? STEALTH_MASK : formatPaise(paise));
-  const { projectedPaise, duesPaise, partial, occurrenceCount } = projection;
-  const timelineEvents = timeline;
   const timelineOverflow = timelineEvents.length - TIMELINE_PREVIEW_COUNT;
+  const projectedPaise = projection?.projectedPaise ?? 0;
+  const duesPaise = projection?.duesPaise ?? 0;
+  const partial = projection?.partial ?? false;
+  const occurrenceCount = projection?.occurrenceCount ?? 0;
   const estSuffix = partial ? ' · est.' : '';
   const paymentLabel = occurrenceCount === 1 ? 'payment' : 'payments';
   const subline =
     duesPaise > 0
       ? `after ${masked(duesPaise)} bills due (${occurrenceCount} ${paymentLabel})${estSuffix}`
       : `No bills due before month-end${estSuffix}`;
-  const accessibilityLabel =
-    `Month-end projection ${stealth ? 'hidden amount' : formatPaise(projectedPaise)}` +
-    (duesPaise > 0
-      ? `, after ${stealth ? 'hidden amount' : formatPaise(duesPaise)} bills due, ${occurrenceCount} ${paymentLabel}`
-      : ', no bills due before month-end') +
-    (partial ? ', estimate' : '') +
-    (timelineEvents.length > 0 ? `, ${timelineEvents.length} upcoming in next 45 days` : '');
+  const accessibilityLabel = projection
+    ? `Month-end projection ${stealth ? 'hidden amount' : formatPaise(projectedPaise)}` +
+      (duesPaise > 0
+        ? `, after ${stealth ? 'hidden amount' : formatPaise(duesPaise)} bills due, ${occurrenceCount} ${paymentLabel}`
+        : ', no bills due before month-end') +
+      (partial ? ', estimate' : '') +
+      (timelineEvents.length > 0 ? `, ${timelineEvents.length} upcoming in next 45 days` : '')
+    : `Upcoming bills and statement dates, ${timelineEvents.length} upcoming in next 45 days`;
 
   return (
     <View
@@ -68,18 +75,22 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
     >
       <View style={styles.cardHead}>
         <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
-          Month-end projection
+          {projection ? 'Month-end projection' : 'Upcoming bills & statements'}
         </Text>
       </View>
-      <Text
-        numberOfLines={1}
-        adjustsFontSizeToFit
-        minimumFontScale={0.7}
-        style={[styles.projectedAmount, { color: theme.ink }]}
-      >
-        {masked(projectedPaise)}
-      </Text>
-      <Text style={[Type.rowSub, { color: theme.ink3 }]}>{subline}</Text>
+      {projection ? (
+        <>
+          <Text
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.7}
+            style={[styles.projectedAmount, { color: theme.ink }]}
+          >
+            {masked(projectedPaise)}
+          </Text>
+          <Text style={[Type.rowSub, { color: theme.ink3 }]}>{subline}</Text>
+        </>
+      ) : null}
       {timelineEvents.length > 0 ? (
         <View style={styles.timeline}>
           <View style={[styles.timelineDivider, { backgroundColor: theme.hairline }]} />

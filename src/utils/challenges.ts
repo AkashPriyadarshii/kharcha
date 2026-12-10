@@ -130,7 +130,7 @@ export function classifyChallengeDays(
   // Walk local calendar days from start day through end day inclusive;
   // setDate(+1) steps along local dates, so month/leap/DST boundaries
   // are handled by the calendar rather than fixed 24h arithmetic.
-  const cursor = new Date(startOfLocalDay(startMs));
+  let cursor = new Date(startOfLocalDay(startMs));
   while (cursor.getTime() <= endDayMs) {
     const dateKey = dateKeyOf(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
     const dayMs = cursor.getTime();
@@ -180,7 +180,10 @@ export function classifyChallengeDays(
       currentCleanStreak = 0;
     }
 
-    cursor.setDate(cursor.getDate() + 1);
+    // Reconstruct the next local boundary instead of setDate-retaining the
+    // clock time: a DST jump over midnight (00:00 -> 01:00) would otherwise
+    // leave every later cursor at 01:00, past that day's local boundary.
+    cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1);
   }
 
   return { days, cleanDays, graceUsed, failed, longestCleanStreak };

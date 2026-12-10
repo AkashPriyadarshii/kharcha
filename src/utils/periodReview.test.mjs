@@ -102,6 +102,22 @@ test('zero, negative and non-finite amounts excluded from spent, income, count, 
   assert.deepEqual(r.entries, [{ category: 'Food', spentPaise: 2000, deltaPaise: 2000 }]);
 });
 
+test('paymentMethod TRANSFER rows excluded from spent, income, count, entries (current and previous)', () => {
+  const txs = [
+    tx(2000, false, 'Food', at(2026, 11, 6)),
+    tx(3000, true, 'Salary', at(2026, 11, 7)),
+    tx(9999, false, 'Food', at(2026, 11, 5), { paymentMethod: 'TRANSFER' }),
+    tx(9999, true, 'Salary', at(2026, 11, 5), { paymentMethod: 'TRANSFER' }),
+    tx(8888, false, 'Food', at(2026, 10, 5), { paymentMethod: 'TRANSFER' }), // prev period
+  ];
+  const r = computePeriodReview(txs, 'month', at(2026, 11, 15));
+  assert.equal(r.spentPaise, 2000);
+  assert.equal(r.incomePaise, 3000);
+  assert.equal(r.count, 2);
+  assert.equal(r.spentDeltaPct, null); // prev spent is 0 once transfers are excluded
+  assert.deepEqual(r.entries, [{ category: 'Food', spentPaise: 2000, deltaPaise: 2000 }]);
+});
+
 test('Transfer and deleted rows excluded from spent, income, count, entries', () => {
   const txs = [
     tx(10000, false, 'Transfer', at(2026, 11, 5)),

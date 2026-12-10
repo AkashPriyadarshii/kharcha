@@ -112,6 +112,21 @@ test('weekly cadence counts every occurrence inside the month', () => {
   assert.equal(result.projectedPaise, DERIVED - 30_000);
 });
 
+test('restored weekly bill anchored 2017 still finds March 2026 occurrences (search starts near window)', () => {
+  // Anchored Sun Jan 1 2017 noon; Mar 22 & 29 2026 are Sundays after Mar 20.
+  // Walking from the anchor exceeds the 400-step cap, so a naive search
+  // reports zero dues before month-end.
+  const result = projectMonthEndBalance({
+    derivedTotalPaise: DERIVED,
+    commitments: [commitment({ cadence: 'Weekly', nextDueMs: at(2017, 0, 1) })],
+    nowMs: at(2026, 2, 20),
+  });
+  assert.equal(result.occurrenceCount, 2);
+  assert.equal(result.duesPaise, 20_000);
+  assert.equal(result.projectedPaise, DERIVED - 20_000);
+  assert.equal(result.partial, false);
+});
+
 test('yearly due later this month counts once', () => {
   const result = projectMonthEndBalance({
     derivedTotalPaise: DERIVED,

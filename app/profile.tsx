@@ -176,17 +176,13 @@ export default function ProfileScreen() {
     if (entry.action.type === 'route') {
       router.push(entry.action.route as Parameters<typeof router.push>[0]);
     } else if (entry.action.type === 'open-settings-section') {
-      // Clear the search first: the deep-link scroll forfeits while a
-      // search is active, so the landing must render with no query.
-      // Re-arm the once-per-sectionId guard so a repeat tap on the same
-      // section scrolls again instead of being treated as attempted.
+      // Modal-backed entries (Backup/Restore JSON, Biometric App Lock,
+      // Appearance, ...): open the settings controls themselves.
+      // Pushing /profile again would only land on this same screen,
+      // whose search rows repeat the same links. Clear the search so
+      // the underlying screen is back at its ordinary state on close.
       setQuery('');
-      setSettingsVisible(false);
-      attemptedSectionRef.current = '';
-      router.push({
-        pathname: '/profile',
-        params: { sectionId: entry.action.sectionId },
-      } as Parameters<typeof router.push>[0]);
+      setSettingsVisible(true);
     }
   };
 

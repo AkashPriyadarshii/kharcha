@@ -1283,8 +1283,9 @@ const [listenerBound, setListenerBound] = useState(false);
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
                   {'\n\n'}• Notifications &amp; SMS: Notification Listener and optional 30-day SMS
                   scan parse bank/UPI payment alerts locally. Messages the parser can’t recognise
-                  are kept — newest 200, on this device only — in your Unrecognized messages inbox
-                  until you teach or dismiss them; OTPs are never kept. Recognised transactions
+                  are kept — newest 200, on this device only — in your Unrecognized messages inbox.
+                  Teaching or dismissing changes only the message status; the body stays on this device
+                  until the 200-message cap evicts it or you wipe the inbox/local data. OTPs are never kept. Recognised transactions
                   store structured fields only (amount, merchant, category), never the message text.
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric

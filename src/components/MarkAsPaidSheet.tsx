@@ -35,7 +35,10 @@ const DATE_LABELS: Record<PaidDateKind, string> = {
 /**
  * The one honest moment of bill truth before a payment is recorded: it shows
  * the claim matcher verdict and the chosen paid date, then hands the choice
- * back to the caller. This sheet never creates a transaction itself.
+ * back to the caller. This sheet never creates a transaction itself, so
+ * when no charge matches, confirming is blocked: the expense must be
+ * entered first, otherwise advancing the bill would leave its payment
+ * absent from the ledger (and inflate safe-to-spend by the bill amount).
  */
 export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmPaid, onSkip }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -75,7 +78,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
   };
 
   const handleConfirm = () => {
-    if (!bill || selectedMs === null) return;
+    if (!bill || selectedMs === null || !summary?.claim) return;
     buzz();
     onConfirmPaid(selectedMs);
   };
@@ -97,8 +100,9 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
         : summary.dueLabelKind === 'soon'
           ? `Due soon · ${dueDateText}`
           : `Due ${dueDateText}`;
+  const canConfirm = selectedMs !== null && summary.claim !== null;
   const claimLine = !summary.claim
-    ? 'No matching charge found — recording manually'
+    ? 'No matching charge found — add the expense first, then mark paid'
     : summary.claim.kind === 'exact'
       ? 'Matching charge found'
       : `Charge differs: expected ${money(summary.claim.expectedPaise ?? bill.amountPaise)}, found ${money(summary.claim.amountPaise)}`;
@@ -210,15 +214,18 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
           </View>
 
           <PressableScale
-            disabled={selectedMs === null}
+            disabled={!canConfirm}
             onPress={handleConfirm}
             accessibilityRole="button"
             accessibilityLabel={`Mark ${bill.merchant} paid`}
-            accessibilityState={{ disabled: selectedMs === null }}
-            style={[styles.primaryBtn, { backgroundColor: selectedMs === null ? theme.surface3 : theme.accent }]}
+            accessibilityHint={
+              !summary.claim ? 'Add the matching expense first, then mark paid' : undefined
+            }
+            accessibilityState={{ disabled: !canConfirm }}
+            style={[styles.primaryBtn, { backgroundColor: !canConfirm ? theme.surface3 : theme.accent }]}
           >
-            <Text style={[styles.btnText, { color: selectedMs === null ? theme.ink2 : theme.accentInk }]}>
-              Mark paid
+            <Text style={[styles.btnText, { color: !canConfirm ? theme.ink2 : theme.accentInk }]}>
+              {summary.claim ? 'Mark paid' : 'Add expense first'}
             </Text>
           </PressableScale>
           <View style={styles.secondaryRow}>

@@ -37,7 +37,7 @@ export const SHARE_CARD_MIN_SPENT_TX = 3;
 export const SHARE_CARD_MAX_CATEGORIES = 4;
 
 export const SHARE_CARD_AMOUNTS_NOTE =
-  'Amounts on shared cards are real. Stealth mode only masks in-app display; it does not hide shared amounts.';
+  'Amounts are visible because stealth mode is off. Enable stealth mode to hide shared amounts.';
 
 export const SHARE_CARD_HIDDEN_AMOUNTS_NOTE =
   'Amounts on shared cards are hidden. Stealth mode masks every figure in the shared card and text.';

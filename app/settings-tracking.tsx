@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, CaretRight, CheckCircle, Warning } from 'phosphor-react-native';
@@ -98,6 +98,15 @@ export default function CaptureStatusScreen() {
   useFocusEffect(
     useCallback(() => {
       void load();
+      // Returning from system settings (e.g. notification access) does not
+      // refocus this screen, so also refresh when the app comes back to
+      // the foreground instead of showing the pre-trip listener status.
+      const sub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') void load();
+      });
+      return () => {
+        sub.remove();
+      };
     }, [load]),
   );
 

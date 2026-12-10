@@ -200,6 +200,16 @@ test('achievements: deleted, Transfer, future and invalid-amount rows never coun
   assert.deepEqual(detectAchievements(bad, NOW), []);
 });
 
+test('achievements: timestamps outside the JS Date range never count', () => {
+  assert.deepEqual(detectAchievements([tx(-1e20)], NOW), []);
+  assert.deepEqual(detectAchievements([tx(1e20)], NOW), []);
+  const validTs = local(2026, 1, 5, 9);
+  const rows = [tx(-1e20), tx(validTs)];
+  assert.deepEqual(detectAchievements(rows, NOW), [
+    { id: 'first-transaction', unlockedAtMs: validTs },
+  ]);
+});
+
 test('achievements: an earlier deleted row does not steal first-transaction', () => {
   const validTs = local(2026, 1, 5, 9);
   const rows = [tx(local(2026, 1, 1), { isDeleted: true }), tx(validTs)];

@@ -20,13 +20,13 @@ const PERIODS: { key: ShareCardPeriod; label: string }[] = [
 const HIDDEN_AMOUNTS_COPY = 'Hidden amounts stay hidden in shared card.';
 
 const REAL_AMOUNTS_FOOTNOTE =
-  'Shares a PNG image when possible, otherwise shares a plain-text summary. Amounts are real; stealth mode does not mask shared amounts. No merchant, note, payment, or account details are included.';
+  'Shares a PNG image when possible, otherwise shares a plain-text summary. Amounts are visible because stealth mode is off; enable stealth mode to hide shared amounts. No merchant, note, payment, or account details are included.';
 
 const HIDDEN_AMOUNTS_FOOTNOTE =
-  `${HIDDEN_AMOUNTS_COPY} Every money figure in the PNG and the plain-text summary is masked; only counts and period totals by category are shared. No merchant, note, payment, or account details are included.`;
+  `${HIDDEN_AMOUNTS_COPY} Every money figure in the PNG and the plain-text summary is masked; only counts, category names, and percentages are shared. No merchant, note, payment, or account details are included.`;
 
 const REAL_AMOUNTS_EMPTY_COPY =
-  'Add a few real purchases in this period. Empty or thin periods stay hidden. Shared amounts are real even in stealth mode; no personal transaction details are included.';
+  'Add a few real purchases in this period. Empty or thin periods stay hidden. Amounts will be visible because stealth mode is off; enable stealth mode to hide shared amounts. No personal transaction details are included.';
 
 const HIDDEN_AMOUNTS_EMPTY_COPY =
   `Add a few real purchases in this period. Empty or thin periods stay hidden. ${HIDDEN_AMOUNTS_COPY} No personal transaction details are included.`;

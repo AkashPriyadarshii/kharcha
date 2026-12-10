@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
@@ -28,7 +28,8 @@ import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils
 import { computeSavingsRate } from '../../src/utils/savingsRate';
 import { buildMonthlySeries } from '../../src/utils/periodSeries';
 import { buildCategoryBreakdown } from '../../src/utils/breakdown';
-import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { deriveBalanceAsOf, derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { accountKeyFor } from '../../src/utils/accountKey';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
 import { buildPaydayTimeline, type PaydayTimelineBillLike, type PaydayTimelineCardLike } from '../../src/utils/paydayTimeline';
 import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
@@ -54,6 +55,12 @@ interface InsightFactRow {
   reactKey: string;
   label: string;
   dismissKey: string;
+}
+
+/** Category-budget row plus its pace excess in days (cycle-based when an
+ * effective budget exists, calendar-month otherwise). */
+interface InsightCategoryBudgetStatus extends CategoryBudgetStatus {
+  daysOverPace: number;
 }
 
 // Local YYYY-MM-DD of ms — the late-night dismissal id, so dismissing
@@ -90,7 +97,14 @@ function mondayStartMs(ms: number): number {
 }
 
 function suggestedBudgetRupees(
-  txs: { amountPaise: number; isIncome: boolean; category: string; timestampMs: number; isDeleted?: boolean }[],
+  txs: {
+    amountPaise: number;
+    isIncome: boolean;
+    category: string;
+    paymentMethod?: string | null;
+    timestampMs: number;
+    isDeleted?: boolean;
+  }[],
   category: string,
   nowMs: number,
 ): number | null {
@@ -102,7 +116,15 @@ function suggestedBudgetRupees(
     let sum = 0;
     let rows = 0;
     for (const t of txs) {
-      if (t.isDeleted || t.isIncome || t.category !== category || t.category === 'Transfer') continue;
+      if (
+        t.isDeleted ||
+        t.isIncome ||
+        t.category !== category ||
+        t.category === 'Transfer' ||
+        t.paymentMethod === 'TRANSFER'
+      ) {
+        continue;
+      }
       if (t.timestampMs >= monthStart.getTime() && t.timestampMs < monthEnd.getTime()) {
         sum += t.amountPaise;
         rows += 1;
@@ -162,7 +184,12 @@ export default function InsightsScreen() {
   const visibleRecurring = useMemo(
     () =>
       recurring.filter(
-        (sub) => !dismissedRecurringKeys.has(`${sub.merchant}-${sub.cadence}`)
+        (sub) =>
+          // Current key merchant-cadence; pre-upgrade saved keys were
+          // merchant-amount-cadence under the same storage key, so both
+          // formats must keep hiding the dismissed subscription.
+          !dismissedRecurringKeys.has(`${sub.merchant}-${sub.cadence}`) &&
+          !dismissedRecurringKeys.has(`${sub.merchant}-${sub.amountPaise}-${sub.cadence}`),
       ),
     [recurring, dismissedRecurringKeys]
   );
@@ -174,14 +201,28 @@ export default function InsightsScreen() {
     let monthIncomePaise = 0;
     const latestByAccount = new Map<string, { bal: number; ts: number }>();
     for (const t of transactions) {
-      if (t.isIncome && !t.isDeleted && t.timestampMs >= monthStartMs && t.timestampMs <= nowMs) {
+      // Incoming own-account transfers are not income (same guards the
+      // effective-spend forecast applies), even when restored rows keep
+      // isIncome on the transfer leg.
+      if (
+        t.isIncome &&
+        !t.isDeleted &&
+        t.category !== 'Transfer' &&
+        t.paymentMethod !== 'TRANSFER' &&
+        t.timestampMs >= monthStartMs &&
+        t.timestampMs <= nowMs
+      ) {
         monthIncomePaise += t.amountPaise;
       }
-      if (!t.isDeleted && t.timestampMs <= nowMs && t.balancePaise != null && t.bankName) {
-        const key = `${t.bankName}-${t.accountMask ?? ''}`;
-        const prev = latestByAccount.get(key);
-        if (!prev || t.timestampMs >= prev.ts) {
-          latestByAccount.set(key, { bal: t.balancePaise, ts: t.timestampMs });
+      if (!t.isDeleted && t.timestampMs <= nowMs && t.balancePaise != null) {
+        // Canonical identity: casing variants of one bank+mask are one
+        // account, and only its newest snapshot counts toward runway.
+        const key = accountKeyFor({ bank: t.bankName, mask: t.accountMask });
+        if (key) {
+          const prev = latestByAccount.get(key);
+          if (!prev || t.timestampMs >= prev.ts) {
+            latestByAccount.set(key, { bal: t.balancePaise, ts: t.timestampMs });
+          }
         }
       }
     }
@@ -252,6 +293,7 @@ export default function InsightsScreen() {
       amountPaise: t.amountPaise,
       isIncome: t.isIncome,
       category: t.category,
+      paymentMethod: t.paymentMethod,
       timestampMs: t.timestampMs,
       isDeleted: t.isDeleted,
     }));
@@ -267,9 +309,29 @@ export default function InsightsScreen() {
       isDeleted: t.isDeleted,
     }));
 
-    const burst = consciencePrefs.burst
+    // Exclude dismissed burst windows during selection: the detector
+    // returns one winning window, so re-running it without the dismissed
+    // window's rows lets a later qualifying burst surface instead of
+    // the caller simply swallowing the (already dismissed) first burst.
+    let burst = consciencePrefs.burst
       ? detectSpendingBurst(conscienceTxs, nowMs, BURST_DETECTOR_OPTS)
       : null;
+    while (
+      burst &&
+      isInsightDismissed(
+        insightDismissals,
+        insightDismissalKey('burst', String(burst.windowStartMs), 0),
+      )
+    ) {
+      const dismissedStart = burst.windowStartMs;
+      const dismissedEnd = dismissedStart + BURST_DETECTOR_OPTS.windowMs;
+      const eligible = conscienceTxs.filter(
+        (t) => !(t.timestampMs >= dismissedStart && t.timestampMs <= dismissedEnd),
+      );
+      const nextBurst = detectSpendingBurst(eligible, nowMs, BURST_DETECTOR_OPTS);
+      if (!nextBurst || nextBurst.windowStartMs === dismissedStart) break;
+      burst = nextBurst;
+    }
     const lateNight = consciencePrefs.lateNight
       ? detectLateNightSpend(conscienceTxs, nowMs)
       : null;
@@ -344,10 +406,17 @@ export default function InsightsScreen() {
       );
     }
     for (const f of detectCategorySpikes(insightTxs, nowMs)) {
+      // Month-scoped id (severity bucket kept): a spike dismissed in one
+      // month must not hide a separate spike in a later month.
+      const spikeMonthKey = localDateKey(nowMs).slice(0, 7);
       pushRow(
-        insightDismissalKey('spike', f.category, Math.floor(f.pctOver / 25)),
+        insightDismissalKey(
+          'spike',
+          `${spikeMonthKey}:${f.category}`,
+          Math.floor(f.pctOver / 25),
+        ),
         `${f.category} spending is ${f.pctOver}% higher than usual · ${amt(f.excessPaise)} more`,
-        `spike-${f.category}`,
+        `spike-${spikeMonthKey}-${f.category}`,
       );
     }
     detectLargeTransactions(insightTxs, nowMs)
@@ -412,8 +481,21 @@ export default function InsightsScreen() {
   // income events exist in the store yet, so the util books dues only.
   // Invalid adapted rows are skipped and flagged partial inside the util.
   const paydayDerivedTotalPaise = useMemo(() => {
+    // As-of only: derivedBalancesByAccount falls back to a future
+    // snapshot when no anchor is at/before nowMs, which would seed
+    // today's projection with tomorrow's balance. Re-derive strictly
+    // as of nowMs per key and skip accounts with no eligible snapshot.
     const balances = derivedBalancesByAccount(transactions, nowMs);
-    return balances.size === 0 ? null : [...balances.values()].reduce((sum, bal) => sum + bal, 0);
+    let totalPaise = 0;
+    let counted = 0;
+    for (const key of balances.keys()) {
+      const bal = deriveBalanceAsOf(transactions, key, nowMs);
+      if (bal != null) {
+        totalPaise += bal;
+        counted += 1;
+      }
+    }
+    return counted === 0 ? null : totalPaise;
   }, [transactions, nowMs]);
 
   // ONE combined obligations memo feeds both payday surfaces: the
@@ -442,32 +524,38 @@ export default function InsightsScreen() {
       totalPayments: null,
       active: true,
     }));
-    // Dedupe tradeoff: a tracked bill matching a detected subscription
-    // on normalized merchant AND equal amount AND due within 3 days is
-    // assumed to be the same obligation seen twice (detector vs manual
-    // bill), so only the subscription copy counts. Two genuinely
-    // distinct same-merchant/same-amount obligations due within 3 days
-    // would undercount by one — accepted over double-booking the same
-    // bill on a payday projection. Ended bills contribute zero inside
-    // the projection util, so they are not pre-filtered here.
+    // Dedupe tradeoff: a detected subscription matching an active
+    // tracked bill on normalized merchant AND equal amount AND due
+    // within 3 days is assumed to be the same obligation seen twice
+    // (detector vs manual bill), so the DETECTED copy is suppressed
+    // and the tracked bill — with the user's own due date — is kept.
+    // Discarding the tracked copy instead would move the obligation to
+    // the detector's estimate (possibly next month, where the
+    // projection no longer subtracts it). Two genuinely distinct
+    // same-merchant/same-amount obligations due within 3 days would
+    // undercount by one — accepted over double-booking. Ended bills
+    // contribute zero inside the projection util, so they are not
+    // pre-filtered here.
     const threeDaysMs = 3 * 86_400_000;
+    const activeBills = trackedBills.filter((bill) => bill.active);
+    const dedupedSubs = fromSubs.filter(
+      (sub) =>
+        !activeBills.some(
+          (bill) =>
+            normalizeMerchantName(bill.merchant) ===
+              normalizeMerchantName(sub.merchant) &&
+            bill.amountPaise === sub.amountPaise &&
+            Math.abs(bill.nextDueMs - sub.nextDueMs) <= threeDaysMs,
+        ),
+    );
     const fromBills: PaydayTimelineBillLike[] = [];
-    for (const bill of trackedBills) {
-      if (!bill.active) continue;
-      const merchant = normalizeMerchantName(bill.merchant);
-      const duplicate = visibleRecurring.some(
-        (sub) =>
-          normalizeMerchantName(sub.merchant) === merchant &&
-          sub.amountPaise === bill.amountPaise &&
-          Math.abs(bill.nextDueMs - sub.nextExpectedMs) <= threeDaysMs,
-      );
-      if (duplicate) continue;
+    for (const bill of activeBills) {
       // A tracked bill satisfies the timeline like directly (id,
       // merchant, cadence, counts all present); its extra schedule
       // fields (fundingAccountKey, note) are ignored by both utils.
       fromBills.push(bill);
     }
-    const bills = [...fromSubs, ...fromBills];
+    const bills = [...dedupedSubs, ...fromBills];
     const commitments: PaydayCommitmentLike[] = bills.map((b) => ({
       amountPaise: b.amountPaise,
       cadence: b.cadence,
@@ -506,17 +594,22 @@ export default function InsightsScreen() {
     [paydayObligations.bills, paydayTimelineCards, nowMs],
   );
 
+  // Flagged from the two latest merchant charges, which need not both
+  // belong to the recurring series (a one-off purchase at the same
+  // merchant can be the latest) — so the row labels this as a change
+  // in recent merchant charges, not a subscription price change.
   const priceFlagByMerchant = useMemo(() => {
     const flags = detectPriceChanges(
       transactions,
       visibleRecurring.map((sub) => sub.merchant),
+      nowMs,
     );
     const map = new Map<string, (typeof flags)[number]>();
     for (const flag of flags) {
       map.set(flag.merchant.trim().toLowerCase(), flag);
     }
     return map;
-  }, [transactions, visibleRecurring]);
+  }, [transactions, visibleRecurring, nowMs]);
 
   const dismissRecurring = useCallback((key: string) => {
     Haptics.selectionAsync().catch(() => {});
@@ -536,6 +629,37 @@ export default function InsightsScreen() {
     });
     return () => sub.remove();
   }, []);
+
+  // Refresh the Insights clock when the ledger changes while this
+  // screen stays open (a just-posted expense must not read as
+  // future-dated), on focus, and at each local midnight so the
+  // displayed month advances without an app background cycle. The
+  // midnight timer re-arms itself for multi-day foreground sessions;
+  // cleanup clears whichever timer is pending.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const scheduleMidnight = () => {
+        const now = Date.now();
+        const d = new Date(now);
+        const midnightMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+        timer = setTimeout(() => {
+          setNowMs(Date.now());
+          scheduleMidnight();
+        }, Math.max(0, midnightMs - now) + 250);
+      };
+      scheduleMidnight();
+      return () => clearTimeout(timer);
+    }, []),
+  );
 
   const { categories, displayCategories, grandTotal } = useMemo(() => {
     const days = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
@@ -579,7 +703,7 @@ export default function InsightsScreen() {
   // same computeEffectiveBudget spent/effective pair, so the % and bar
   // here agree with Plan. Helper null (invalid row/overflow) falls back
   // to the legacy reading: base limit + calendar-month spend map.
-  const categoryBudgets = useMemo<CategoryBudgetStatus[]>(() => {
+  const categoryBudgets = useMemo<InsightCategoryBudgetStatus[]>(() => {
     const rows = effectiveBudgets(budgets, categoryLimitsPaise).filter(
       (b) => b.active && b.kind === 'LIMIT',
     );
@@ -593,12 +717,45 @@ export default function InsightsScreen() {
       const usage = eff
         ? budgetUsage(spentPaise, limitPaise, eff.elapsedMs, eff.windowMs)
         : null;
+      // Pace excess in days, in the row's own units: the budget's cycle
+      // (elapsed/window from computeEffectiveBudget) for effective
+      // rows, calendar-month arithmetic only for the legacy fallback.
+      let daysOverPace = 0;
+      if (limitPaise > 0) {
+        if (eff) {
+          daysOverPace = Math.trunc(
+            (spentPaise / limitPaise) * (eff.windowMs / 86_400_000) -
+              eff.elapsedMs / 86_400_000,
+          );
+        } else {
+          const nowDate = new Date(nowMs);
+          const daysInMonth = new Date(
+            nowDate.getFullYear(),
+            nowDate.getMonth() + 1,
+            0,
+          ).getDate();
+          daysOverPace = Math.trunc(
+            (spentPaise * daysInMonth) / limitPaise - nowDate.getDate(),
+          );
+        }
+      }
       return {
         category: budget.category,
         ...status,
         pct: usage ? Math.max(status.pct, usage.pctFloored) : status.pct,
         barPct: usage ? Math.min(100, Math.max(status.barPct, usage.pctFloored)) : status.barPct,
-        status: usage?.isOver ? ('over' as BudgetTrafficStatus) : status.status,
+        // Effective rows use the same thresholds as Plan (budgetUsage:
+        // over only past the limit, warn at >=80% spent before 80% of
+        // the window elapsed); the legacy 70/90% status is kept only
+        // for the calendar-month fallback.
+        status: usage
+          ? usage.isOver
+            ? ('over' as BudgetTrafficStatus)
+            : usage.warn
+              ? ('warn' as BudgetTrafficStatus)
+              : ('ok' as BudgetTrafficStatus)
+          : status.status,
+        daysOverPace,
       };
     });
     statuses.sort((a, b) => b.pct - a.pct || a.category.localeCompare(b.category));
@@ -647,7 +804,12 @@ export default function InsightsScreen() {
       closeBudgetModal();
       return;
     }
-    setCategoryLimit(editingCategory, paise);
+    if (!setCategoryLimit(editingCategory, paise)) {
+      setLimitError(
+        useKharchaStore.getState().errorMsg ?? 'Budget limit reached — remove a budget first',
+      );
+      return;
+    }
     closeBudgetModal();
   }, [editingCategory, limitInput, setCategoryLimit, closeBudgetModal]);
 
@@ -665,6 +827,17 @@ export default function InsightsScreen() {
     const circ = 2 * Math.PI * radius;
     const activePeriodLabel = PERIOD_OPTIONS.find((p) => p.key === period)?.label ?? 'Month';
     const shareCardPeriod: ShareCardPeriod = period === '7d' ? 'week' : period === '1y' ? 'year' : 'month';
+    // The chart above uses trailing ranges (last 7/30/365 days) while
+    // the share summary uses calendar periods (week from Monday,
+    // calendar month/year) — label the action as that separate
+    // calendar-period summary so its dates are never mistaken for the
+    // chart's trailing window.
+    const shareCardLabel =
+      shareCardPeriod === 'week'
+        ? 'Share calendar week summary'
+        : shareCardPeriod === 'year'
+          ? 'Share calendar year summary'
+          : 'Share calendar month summary';
     const shareCardAvailable = shareCard(transactions, shareCardPeriod, nowMs) !== null;
     const donutSegments = displayCategories.reduce<
       { cat: string; amt: number; dash: number; offset: number }[]
@@ -687,7 +860,7 @@ export default function InsightsScreen() {
             {shareCardAvailable ? (
               <PressableScale
                 accessibilityRole="button"
-                accessibilityLabel="Share period summary"
+                accessibilityLabel={shareCardLabel}
                 onPress={() => {
                   Haptics.selectionAsync().catch(() => {});
                   router.push({ pathname: '/share-card', params: { period: shareCardPeriod } });
@@ -855,13 +1028,7 @@ export default function InsightsScreen() {
             <View style={styles.budgetList}>
               {categoryBudgets.map((b) => {
                 const barColor = statusColor(b.status);
-                const daysOver =
-                  b.limitPaise > 0
-                    ? Math.trunc(
-                        (b.spendPaise * monthOutlook.forecast.daysInMonth) / b.limitPaise -
-                          monthOutlook.forecast.elapsedDays,
-                      )
-                    : 0;
+                const daysOver = b.daysOverPace;
                 return (
                   <PressableScale
                     key={b.category}
@@ -1133,8 +1300,8 @@ export default function InsightsScreen() {
               {priceFlag ? (
                 <Text numberOfLines={1} ellipsizeMode="middle" style={[Type.rowSub, { color: theme.warn }]}>
                   {stealth
-                    ? 'Price changed •••• → ••••'
-                    : `Price changed ${formatPaise(priceFlag.previousPaise)} → ${formatPaise(priceFlag.latestPaise)}`}
+                    ? 'Recent charges changed •••• → ••••'
+                    : `Recent charges changed ${formatPaise(priceFlag.previousPaise)} → ${formatPaise(priceFlag.latestPaise)}`}
                 </Text>
               ) : null}
             </View>

@@ -134,7 +134,15 @@ export function parseAmountExpression(input: string): number | null {
         value = assertFinite((value * rhs) / 100);
       } else {
         if (rhs === 0) throw new InvalidExpression('division by zero');
-        value = assertFinite((value / rhs) * 100);
+        // Multiply before dividing so exact half-paise ties survive:
+        // (29/200)*100 = 14.499999999999998 would round down to 14, while
+        // (29*100)/200 = 14.5 rounds half-up to 15. Only fall back to
+        // divide-first when value*100 could overflow the safe range.
+        value = assertFinite(
+          Math.abs(value) <= Number.MAX_SAFE_INTEGER / 100
+            ? (value * 100) / rhs
+            : (value / rhs) * 100,
+        );
       }
     }
   }

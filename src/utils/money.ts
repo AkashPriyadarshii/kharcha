@@ -21,9 +21,37 @@ export type NumberGrouping = 'in' | 'intl';
 
 let numberGroupingConfig: NumberGrouping = 'in';
 
-/** Applies a grouping preference module-wide; unknown runtime values fall back to 'in'. */
+type NumberGroupingListener = (grouping: NumberGrouping) => void;
+
+const numberGroupingListeners = new Set<NumberGroupingListener>();
+
+/**
+ * Applies a grouping preference module-wide; unknown runtime values fall back
+ * to 'in'. On an actual change, subscribers are notified so retained/memoized
+ * amount consumers can re-render instead of keeping stale grouping.
+ */
 export function setNumberGroupingConfig(grouping: NumberGrouping): void {
-  numberGroupingConfig = grouping === 'intl' ? 'intl' : 'in';
+  const next = grouping === 'intl' ? 'intl' : 'in';
+  if (next === numberGroupingConfig) return;
+  numberGroupingConfig = next;
+  for (const listener of [...numberGroupingListeners]) {
+    try {
+      listener(next);
+    } catch {
+      // One failing consumer must not block the preference flip for others.
+    }
+  }
+}
+
+/**
+ * Subscribes to grouping changes (sized for useSyncExternalStore: the
+ * snapshot is getNumberGroupingConfig). Returns an unsubscribe function.
+ */
+export function subscribeNumberGroupingConfig(listener: NumberGroupingListener): () => void {
+  numberGroupingListeners.add(listener);
+  return () => {
+    numberGroupingListeners.delete(listener);
+  };
 }
 
 export function getNumberGroupingConfig(): NumberGrouping {

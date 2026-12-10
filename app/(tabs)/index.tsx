@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
 import { QuickAddSheet } from '../../src/components/QuickAddSheet';
@@ -166,6 +166,40 @@ export default function PulseScreen() {
       boundTimers.forEach(clearTimeout);
     };
   }, [hydrate]);
+
+  // Refresh the Home clock when the ledger changes (e.g. a Quick Add
+  // expense saved while Home stays mounted): the same nowMs feeds the
+  // safe-to-spend pill, its breakdown and every other Home figure, so
+  // they never keep using the mount/foreground timestamp after a save.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+
+  // ...and on focus, plus at each local midnight while Home stays
+  // visible (calendar boundaries roll month/day figures over). The
+  // midnight timer re-arms itself so a multi-day foreground session
+  // keeps rolling over; cleanup clears whichever timer is pending.
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const scheduleMidnight = () => {
+        const now = Date.now();
+        const d = new Date(now);
+        const midnightMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+        timer = setTimeout(() => {
+          setNowMs(Date.now());
+          scheduleMidnight();
+        }, Math.max(0, midnightMs - now) + 250);
+      };
+      scheduleMidnight();
+      return () => clearTimeout(timer);
+    }, []),
+  );
 
   useEffect(() => {
     if (
@@ -428,10 +462,10 @@ export default function PulseScreen() {
   // and hero+recent stay visible). Each case below is one pre-existing
   // Pulse block moved verbatim; ids/labels live in storeHelpers
   // (HOME_SECTION_IDS). The safe-to-spend pill is its own section, not
-  // folded into hero. Shortcuts carry no onLongPress prop, so the
-  // long-press that opens the edit-home sheet is a wrapper Pressable
-  // handled here in index instead of editing HomeShortcutTiles; inner
-  // tile taps are unchanged.
+  // folded into hero. Edit Home stays reachable from the More menu:
+  // the shortcut tiles claim their own touches, so a wrapper
+  // long-press over the tile row never received the gesture (and its
+  // hint promised a gesture that could not start there).
   const visibleHomeSections = homeSectionOrder.filter(
     (id) => !homeHiddenSections.includes(id),
   );
@@ -619,20 +653,19 @@ export default function PulseScreen() {
       case 'shortcuts':
         return (
           <>
-            <Pressable
-              onLongPress={openEditHome}
-              delayLongPress={400}
-              accessibilityHint="Long press to edit home screen"
-            >
-              <HomeShortcutTiles
-                theme={theme}
-                unsortedCount={unsortedCount}
-                onUnsorted={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
-                onSearch={() => router.push('/(tabs)/ledger')}
-                onReviews={() => router.push('/reviews')}
-                onCalendar={() => router.push('/calendar')}
-              />
-            </Pressable>
+            <HomeShortcutTiles
+              theme={theme}
+              unsortedCount={unsortedCount}
+              onUnsorted={() =>
+                router.push({
+                  pathname: '/(tabs)/ledger',
+                  params: { filter: 'unsorted' },
+                })
+              }
+              onSearch={() => router.push('/(tabs)/ledger')}
+              onReviews={() => router.push('/reviews')}
+              onCalendar={() => router.push('/calendar')}
+            />
           </>
         );
       case 'budgets':

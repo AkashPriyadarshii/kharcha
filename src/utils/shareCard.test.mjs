@@ -108,8 +108,9 @@ test('month period summary: totals, income, top categories, real-amounts + no-PI
   assert.equal(result.txCount, 6);
   assert.equal(result.amountsNote, SHARE_CARD_AMOUNTS_NOTE);
   assert.equal(result.privacyNote, SHARE_CARD_PRIVACY_NOTE);
-  assert.match(result.amountsNote, /real/i);
-  assert.match(result.amountsNote, /stealth/i);
+  assert.match(result.amountsNote, /Amounts are visible because stealth mode is off/i);
+  assert.match(result.amountsNote, /Enable stealth mode to hide shared amounts/i);
+  assert.doesNotMatch(result.amountsNote, /does not hide shared amounts|stealth mode only masks in-app/i);
   assert.doesNotMatch(result.amountsNote, /masked amounts|hidden amounts/i);
   assert.equal(result.topCategories.length, 4);
   assert.deepEqual(result.topCategories.slice(0, 3), [

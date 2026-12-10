@@ -84,6 +84,22 @@ export interface CategoryBreakdownOpts {
   parentByCategory?: ReadonlyMap<string, string>;
 }
 
+function normalizeParentMap(
+  parentByCategory: ReadonlyMap<string, string> | undefined,
+): ReadonlyMap<string, string> | undefined {
+  if (!parentByCategory) return undefined;
+  try {
+    const normalized = new Map<string, string>();
+    for (const [key, value] of parentByCategory.entries()) {
+      const cleanKey = typeof key === 'string' ? key.trim() : key;
+      normalized.set(cleanKey, typeof value === 'string' ? value.trim() : value);
+    }
+    return normalized;
+  } catch {
+    return parentByCategory;
+  }
+}
+
 /**
  * Resolves a categorised tx category to its rollup root by walking the
  * parent chain. Any invalid step (blank / 'Other' / 'Transfer' / cycle /
@@ -128,7 +144,10 @@ export function buildCategoryBreakdown(
   if (!Array.isArray(txs)) return empty;
 
   const buckets = new Map<string, Bucket>();
-  const parentByCategory = opts?.parentByCategory;
+  // Normalize keys (and string values) once up front: the contract says both
+  // are trimmed, so a padded child key ' Pets ' must match the trimmed
+  // category 'Pets' looked up while walking the chain.
+  const parentByCategory = normalizeParentMap(opts?.parentByCategory);
   const resolvedRoots = new Map<string, string>();
   let totalPaise = 0;
 
