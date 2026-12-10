@@ -1,0 +1,143 @@
+[
+  {
+    "name": "system-builtin-b1 swiggy instamart",
+    "rules": [{ "id": "system-builtin-b1", "name": "Swiggy Instamart", "enabled": true, "priority": 0, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "swiggy instamart" }], "actions": [{ "type": "setCategory", "value": "Groceries" }, { "type": "renameMerchant", "value": "Swiggy Instamart" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "SWIGGY INSTAMART BLR", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b1", "blocked": false, "category": "Groceries", "merchant": "Swiggy Instamart" }
+  },
+  {
+    "name": "system-builtin-b2 zepto",
+    "rules": [{ "id": "system-builtin-b2", "name": "Zepto", "enabled": true, "priority": 1, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "zepto" }], "actions": [{ "type": "setCategory", "value": "Groceries" }, { "type": "renameMerchant", "value": "Zepto" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Zepto Bangalore", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b2", "blocked": false, "category": "Groceries", "merchant": "Zepto" }
+  },
+  {
+    "name": "system-builtin-b3 blinkit",
+    "rules": [{ "id": "system-builtin-b3", "name": "Blinkit", "enabled": true, "priority": 2, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "blinkit" }], "actions": [{ "type": "setCategory", "value": "Groceries" }, { "type": "renameMerchant", "value": "Blinkit" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "BLINKIT", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b3", "blocked": false, "category": "Groceries", "merchant": "Blinkit" }
+  },
+  {
+    "name": "system-builtin-b4 swiggy",
+    "rules": [{ "id": "system-builtin-b4", "name": "Swiggy", "enabled": true, "priority": 3, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "swiggy" }], "actions": [{ "type": "setCategory", "value": "Food" }, { "type": "renameMerchant", "value": "Swiggy" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Swiggy Bangalore", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b4", "blocked": false, "category": "Food", "merchant": "Swiggy" }
+  },
+  {
+    "name": "system-builtin-b5 zomato",
+    "rules": [{ "id": "system-builtin-b5", "name": "Zomato", "enabled": true, "priority": 4, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "zomato" }], "actions": [{ "type": "setCategory", "value": "Food" }, { "type": "renameMerchant", "value": "Zomato" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Zomato", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b5", "blocked": false, "category": "Food", "merchant": "Zomato" }
+  },
+  {
+    "name": "system-builtin-b6 netflix",
+    "rules": [{ "id": "system-builtin-b6", "name": "Netflix", "enabled": true, "priority": 5, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "netflix" }], "actions": [{ "type": "setCategory", "value": "Subscriptions" }, { "type": "renameMerchant", "value": "Netflix" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Netflix India", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b6", "blocked": false, "category": "Subscriptions", "merchant": "Netflix" }
+  },
+  {
+    "name": "system-builtin-b7 spotify",
+    "rules": [{ "id": "system-builtin-b7", "name": "Spotify", "enabled": true, "priority": 6, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "spotify" }], "actions": [{ "type": "setCategory", "value": "Subscriptions" }, { "type": "renameMerchant", "value": "Spotify" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Spotify", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b7", "blocked": false, "category": "Subscriptions", "merchant": "Spotify" }
+  },
+  {
+    "name": "system-builtin-b8 uber",
+    "rules": [{ "id": "system-builtin-b8", "name": "Uber", "enabled": true, "priority": 7, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "uber" }], "actions": [{ "type": "setCategory", "value": "Travel" }, { "type": "renameMerchant", "value": "Uber" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Uber", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b8", "blocked": false, "category": "Travel", "merchant": "Uber" }
+  },
+  {
+    "name": "system-builtin-b9 ola",
+    "rules": [{ "id": "system-builtin-b9", "name": "Ola", "enabled": true, "priority": 8, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "ola" }], "actions": [{ "type": "setCategory", "value": "Travel" }, { "type": "renameMerchant", "value": "Ola" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Ola Cabs", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b9", "blocked": false, "category": "Travel", "merchant": "Ola" }
+  },
+  {
+    "name": "system-builtin-b10 amazon",
+    "rules": [{ "id": "system-builtin-b10", "name": "Amazon", "enabled": true, "priority": 9, "system": true, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "amazon" }], "actions": [{ "type": "setCategory", "value": "Shopping" }, { "type": "renameMerchant", "value": "Amazon" }] }],
+    "tx": { "amountPaise": 50000, "isIncome": false, "merchant": "Amazon.in", "category": "Other" },
+    "expected": { "matchedRuleId": "system-builtin-b10", "blocked": false, "category": "Shopping", "merchant": "Amazon" }
+  },
+  {
+    "name": "empty rules returns none",
+    "rules": [],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "Swiggy", "category": "Other" },
+    "expected": { "matchedRuleId": null, "blocked": false, "category": null, "merchant": null }
+  },
+  {
+    "name": "disabled rules skipped",
+    "rules": [{ "id": "off", "name": "Off", "enabled": false, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "swiggy" }], "actions": [{ "type": "setCategory", "value": "Food" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "Swiggy", "category": "Other" },
+    "expected": { "matchedRuleId": null, "blocked": false, "category": null, "merchant": null }
+  },
+  {
+    "name": "invalid rules skipped and valid later rules still fire",
+    "rules": [null, { "id": "bad", "name": "", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [], "actions": [] }, { "id": "ok", "name": "OK", "enabled": true, "priority": 1, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "swiggy" }], "actions": [{ "type": "setCategory", "value": "Food" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "Swiggy", "category": "Other" },
+    "expected": { "matchedRuleId": "ok", "blocked": false, "category": "Food", "merchant": null }
+  },
+  {
+    "name": "merchant contains trims and lowercases both sides",
+    "rules": [{ "id": "m", "name": "M", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "  SWIGGY  " }], "actions": [{ "type": "setCategory", "value": "Food" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "  swiggy instamart  ", "category": "Other" },
+    "expected": { "matchedRuleId": "m", "blocked": false, "category": "Food", "merchant": null }
+  },
+  {
+    "name": "merchant eq",
+    "rules": [{ "id": "m", "name": "M", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "eq", "value": "Zomato" }], "actions": [{ "type": "setCategory", "value": "Food" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": " zomato ", "category": "Other" },
+    "expected": { "matchedRuleId": "m", "blocked": false, "category": "Food", "merchant": null }
+  },
+  {
+    "name": "merchant startsWith",
+    "rules": [{ "id": "m", "name": "M", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "startsWith", "value": "Swiggy" }], "actions": [{ "type": "setCategory", "value": "Food" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "Swiggy Instamart", "category": "Other" },
+    "expected": { "matchedRuleId": "m", "blocked": false, "category": "Food", "merchant": null }
+  },
+  {
+    "name": "category eq and contains",
+    "rules": [{ "id": "c", "name": "C", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "category", "op": "eq", "value": "Food" }], "actions": [{ "type": "blockSave" }] }, { "id": "c2", "name": "C2", "enabled": true, "priority": 1, "createdAtMs": 0, "conditions": [{ "field": "category", "op": "contains", "value": "roc" }], "actions": [{ "type": "blockSave" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "food" },
+    "expected": { "matchedRuleId": "c", "blocked": true, "category": null, "merchant": null }
+  },
+  {
+    "name": "bank eq empty matches no bank",
+    "rules": [{ "id": "b", "name": "B", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "bank", "op": "eq", "value": "" }], "actions": [{ "type": "blockSave" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" },
+    "expected": { "matchedRuleId": "b", "blocked": true, "category": null, "merchant": null }
+  },
+  {
+    "name": "bank contains",
+    "rules": [{ "id": "b", "name": "B", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "bank", "op": "contains", "value": "hdfc" }], "actions": [{ "type": "blockSave" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other", "bank": "HDFC Bank" },
+    "expected": { "matchedRuleId": "b", "blocked": true, "category": null, "merchant": null }
+  },
+  {
+    "name": "mask eq",
+    "rules": [{ "id": "m", "name": "M", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "mask", "op": "eq", "value": "1234" }], "actions": [{ "type": "blockSave" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other", "mask": "1234" },
+    "expected": { "matchedRuleId": "m", "blocked": true, "category": null, "merchant": null }
+  },
+  {
+    "name": "mask contains",
+    "rules": [{ "id": "m", "name": "M", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "mask", "op": "contains", "value": "23" }], "actions": [{ "type": "blockSave" }] }],
+    "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other", "mask": "1234" },
+    "expected": { "matchedRuleId": "m", "blocked": true, "category": null, "merchant": null }
+  },
+  { "name": "amount eq", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "eq", "value": 100 }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 100, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "amount gt", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "gt", "value": 100 }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 101, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "amount gte", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "gte", "value": 100 }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 100, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "amount lt", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "lt", "value": 100 }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 99, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "amount lte", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "lte", "value": 100 }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 100, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "amount between", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "amountPaise", "op": "between", "value": [100, 200] }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 200, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "isIncome false", "rules": [{ "id": "i", "name": "I", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "isIncome", "op": "eq", "value": false }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "i", "blocked": true, "category": null, "merchant": null } },
+  { "name": "isIncome true", "rules": [{ "id": "i", "name": "I", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "isIncome", "op": "eq", "value": true }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 1, "isIncome": true, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "i", "blocked": true, "category": null, "merchant": null } },
+  { "name": "AND connector", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "swiggy" }, { "field": "category", "op": "eq", "value": "Food", "connector": "AND" }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "Swiggy", "category": "Food" }, "expected": { "matchedRuleId": "a", "blocked": true, "category": null, "merchant": null } },
+  { "name": "OR connector left-to-right", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "no" }, { "field": "category", "op": "eq", "value": "Food", "connector": "OR" }, { "field": "bank", "op": "eq", "value": "HDFC", "connector": "AND" }], "actions": [{ "type": "blockSave" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Food", "bank": "ICICI" }, "expected": { "matchedRuleId": null, "blocked": false, "category": null, "merchant": null } },
+  { "name": "priority ascending", "rules": [{ "id": "z", "name": "Z", "enabled": true, "priority": 2, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Late" }] }, { "id": "a", "name": "A", "enabled": true, "priority": 1, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Early" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": false, "category": "Early", "merchant": null } },
+  { "name": "createdAtMs descending tie", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 1, "createdAtMs": 1, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Old" }] }, { "id": "b", "name": "B", "enabled": true, "priority": 1, "createdAtMs": 2, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "New" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "b", "blocked": false, "category": "New", "merchant": null } },
+  { "name": "id ascending tie", "rules": [{ "id": "b", "name": "B", "enabled": true, "priority": 1, "createdAtMs": 1, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Bee" }] }, { "id": "a", "name": "A", "enabled": true, "priority": 1, "createdAtMs": 1, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Aye" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": false, "category": "Aye", "merchant": null } },
+  { "name": "blockSave wins within matching rule", "rules": [{ "id": "b", "name": "B", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "Food" }, { "type": "blockSave" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "b", "blocked": true, "category": null, "merchant": null } },
+  { "name": "last matching action per type wins", "rules": [{ "id": "a", "name": "A", "enabled": true, "priority": 0, "createdAtMs": 0, "conditions": [{ "field": "merchant", "op": "contains", "value": "x" }], "actions": [{ "type": "setCategory", "value": "First" }, { "type": "setCategory", "value": "Second" }, { "type": "renameMerchant", "value": "One" }, { "type": "renameMerchant", "value": "Two" }] }], "tx": { "amountPaise": 1, "isIncome": false, "merchant": "X", "category": "Other" }, "expected": { "matchedRuleId": "a", "blocked": false, "category": "Second", "merchant": "Two" } }
+]

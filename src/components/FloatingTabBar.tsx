@@ -98,7 +98,7 @@ export function FloatingTabBar({
     transform: [{ translateX: translateX.get() }],
   }));
 
-  const capsuleBg = theme.glassSurfaceElevated;
+  const capsuleBg = theme.tabBarBg;
   const activePillBg = theme.glassPillBg;
   const activePillBorder = theme.glassPillRim;
 

@@ -2,41 +2,99 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle } from 'phosphor-react-native';
-import { router } from 'expo-router';
+import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
+import { router, useFocusEffect } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';
+import { QuickAddSheet } from '../../src/components/QuickAddSheet';
 import { BudgetLimitModal } from '../../src/components/BudgetLimitModal';
+import { EditHomeSheet } from '../../src/components/EditHomeSheet';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { GroupedList } from '../../src/components/GroupedList';
+import { HomeBudgetsPreview } from '../../src/components/HomeBudgetsPreview';
+import { HomeMoreSheet } from '../../src/components/HomeMoreSheet';
+import { HomeShortcutTiles } from '../../src/components/HomeShortcutTiles';
 import { OnboardingModal } from '../../src/components/OnboardingModal';
 import { PressableScale } from '../../src/components/PressableScale';
-import { ProfileSettingsModal } from '../../src/components/ProfileSettingsModal';
 import { RollingCurrencyText } from '../../src/components/RollingCurrencyText';
+import { SafeToSpendSheet } from '../../src/components/SafeToSpendSheet';
+import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
 import { TransactionRow } from '../../src/components/TransactionRow';
 import { WavyMeter } from '../../src/components/WavyMeter';
-import { useKharchaStore } from '../../src/store/useKharchaStore';
+import { useKharchaStore, type AccountRow } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
+import { parseAccountKey } from '../../src/utils/accountKey';
+import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
 import { budgetBarColor } from '../../src/utils/colorLerp';
+import { samePointLastMonthDelta } from '../../src/utils/homeDelta';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
+import {
+  computeSafeToSpendBreakdown,
+  computeSafeToSpendLite,
+  type SafeToSpendAccountLineInput,
+  type SafeToSpendBillLineInput,
+} from '../../src/utils/safeToSpend';
+import { isUnsortedTx } from '../../src/utils/unsorted';
+import { budgetWindowFor } from '../../src/utils/budgetWindows';
+import { computeEffectiveBudget } from '../../src/utils/budgetRollover';
+import { effectiveBudgets } from '../../src/utils/storeHelpers';
 
 type ActiveSheet =
   | { kind: 'add' }
   | { kind: 'budget' }
-  | { kind: 'profile' }
   | { kind: 'onboarding' }
   | { kind: 'edit'; tx: KharchaTransaction }
   | null;
+
+/** Title-case each word's first letter, leaving the rest untouched (canonical banks are lowercase; acronyms on a row survive). */
+function prettifyBankName(name: string): string {
+  return name
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ');
+}
+
+interface AccountDisplay {
+  label: string;
+  mask: string;
+  hasBank: boolean;
+}
+
+/**
+ * One display-identity path for a canonical account key: the typed
+ * accounts-slice row matched by key wins, else the parsed key's bank
+ * prettified. Mask-only keys show a type fallback ('Card' for card rows,
+ * else 'Account'); unparseable keys never render raw.
+ */
+function resolveAccountDisplay(key: string, row: AccountRow | undefined): AccountDisplay {
+  const parsed = parseAccountKey(key);
+  const bankRaw = row?.bankName?.trim() || parsed?.bank || '';
+  const mask = row?.accountMask?.trim() || parsed?.mask || '';
+  if (bankRaw) return { label: prettifyBankName(bankRaw), mask, hasBank: true };
+  if (mask) return { label: row?.type === 'card' ? 'Card' : 'Account', mask, hasBank: false };
+  return { label: 'Account', mask: '', hasBank: false };
+}
 
 export default function PulseScreen() {
   const insets = useSafeAreaInsets();
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
+  const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
+  const budgets = useKharchaStore((s) => s.budgets);
   const transactions = useKharchaStore((s) => s.transactions);
+  const trackedBills = useKharchaStore((s) => s.trackedBills);
+  const accountRows = useKharchaStore((s) => s.accounts);
   const onboardingDismissed = useKharchaStore((s) => s.onboardingDismissed);
+  const homeBannerDismissedForPeriod = useKharchaStore((s) => s.homeBannerDismissedForPeriod);
+  const dismissHomeBanner = useKharchaStore((s) => s.dismissHomeBanner);
+  const homeSectionOrder = useKharchaStore((s) => s.homeSectionOrder);
+  const homeHiddenSections = useKharchaStore((s) => s.homeHiddenSections);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const toggleTheme = useKharchaStore((s) => s.toggleTheme);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
@@ -53,6 +111,10 @@ export default function PulseScreen() {
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [showQuickAdd, setShowQuickAdd] = useState(false);
+  const [showMore, setShowMore] = useState(false);
+  const [showEditHome, setShowEditHome] = useState(false);
+  const [showSafeSheet, setShowSafeSheet] = useState(false);
   const appStateRef = useRef<string | null | undefined>(AppState.currentState);
   const lastHydrateRef = useRef<number>(0);
   const autoOpenedOnboardingRef = useRef(false);
@@ -105,6 +167,40 @@ export default function PulseScreen() {
     };
   }, [hydrate]);
 
+  // Refresh the Home clock when the ledger changes (e.g. a Quick Add
+  // expense saved while Home stays mounted): the same nowMs feeds the
+  // safe-to-spend pill, its breakdown and every other Home figure, so
+  // they never keep using the mount/foreground timestamp after a save.
+  useEffect(
+    () =>
+      useKharchaStore.subscribe((state, prevState) => {
+        if (state.transactions !== prevState.transactions) setNowMs(Date.now());
+      }),
+    [],
+  );
+
+  // ...and on focus, plus at each local midnight while Home stays
+  // visible (calendar boundaries roll month/day figures over). The
+  // midnight timer re-arms itself so a multi-day foreground session
+  // keeps rolling over; cleanup clears whichever timer is pending.
+  useFocusEffect(
+    useCallback(() => {
+      setNowMs(Date.now());
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const scheduleMidnight = () => {
+        const now = Date.now();
+        const d = new Date(now);
+        const midnightMs = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+        timer = setTimeout(() => {
+          setNowMs(Date.now());
+          scheduleMidnight();
+        }, Math.max(0, midnightMs - now) + 250);
+      };
+      scheduleMidnight();
+      return () => clearTimeout(timer);
+    }, []),
+  );
+
   useEffect(() => {
     if (
       settingsHydrated &&
@@ -117,7 +213,7 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, onboardingDismissed, listenerOn]);
 
-  const { spend, spentToday, income, reviewCount, recent, wallets } = useMemo(() => {
+  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise, accountLines } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const dayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
@@ -125,7 +221,6 @@ export default function PulseScreen() {
     let spToday = 0;
     let inc = 0;
     let rev = 0;
-    const walletMap = new Map<string, { bank: string; mask: string; bal: number }>();
     const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
       if (t.timestampMs >= monthStartMs) {
@@ -137,26 +232,74 @@ export default function PulseScreen() {
       }
       if (t.needsReview) rev += 1;
       if (rec.length < 6) rec.push(t);
-      if (t.balancePaise != null && t.bankName) {
-        const key = `${t.bankName}-${t.accountMask ?? ''}`;
-        if (!walletMap.has(key)) {
-          walletMap.set(key, {
-            bank: t.bankName,
-            mask: t.accountMask ? `••${t.accountMask}` : 'Wallet',
-            bal: t.balancePaise,
-          });
-        }
+    }
+    const balances = derivedBalancesByAccount(transactions, nowMs);
+    const accountRowByKey = new Map(accountRows.map((row) => [row.key, row]));
+    const wallets = [...balances.entries()].map(([key, bal]) => {
+      const display = resolveAccountDisplay(key, accountRowByKey.get(key));
+      return {
+        key,
+        bank: display.label,
+        mask: display.mask ? `••${display.mask}` : 'Wallet',
+        bal,
+      };
+    });
+    // Safe-to-spend account lines from the same balances map the wallets
+    // strip reads. Card/loan and deactivated accounts are excluded with a
+    // named reason (net-worth partition honesty: a liability balance is
+    // not spendable money) and stay out of derivedTotalPaise below, so
+    // the included lines sum exactly to the oracle's balance input.
+    // Unknown/untyped rows stay included: backfill defaults every
+    // history account to 'unknown', so excluding them would hide the
+    // pill for anyone who never typed their accounts.
+    const accountLineLabel = (key: string, row: AccountRow | undefined): string => {
+      const display = resolveAccountDisplay(key, row);
+      return display.mask ? `${display.label} ••${display.mask}` : display.label;
+    };
+    const liabilityReason = (row: AccountRow | undefined): string | null =>
+      row && !row.active
+        ? 'Account deactivated'
+        : row?.type === 'card'
+          ? 'Card account — not spendable balance'
+          : row?.type === 'loan'
+            ? 'Loan account — not spendable balance'
+            : null;
+    const accountLines: SafeToSpendAccountLineInput[] = [];
+    let includedTotalPaise = 0;
+    let includedCount = 0;
+    for (const [key, bal] of balances.entries()) {
+      const row = accountRowByKey.get(key);
+      const reason = liabilityReason(row);
+      const label = accountLineLabel(key, row);
+      if (reason) {
+        accountLines.push({ label, derivedBalancePaise: bal, included: false, excludeReason: reason });
+      } else {
+        accountLines.push({ label, derivedBalancePaise: bal, included: true });
+        includedTotalPaise += bal;
+        includedCount += 1;
       }
     }
+    for (const row of accountRows) {
+      if (!row.active || balances.has(row.key)) continue;
+      accountLines.push({
+        label: accountLineLabel(row.key, row),
+        derivedBalancePaise: null,
+        included: false,
+        excludeReason: liabilityReason(row) ?? 'No balance reported',
+      });
+    }
+    const derivedTotalPaise = includedCount === 0 ? null : includedTotalPaise;
     return {
       spend: sp,
       spentToday: spToday,
       income: inc,
       reviewCount: rev,
       recent: rec,
-      wallets: [...walletMap.values()],
+      wallets,
+      derivedTotalPaise,
+      accountLines,
     };
-  }, [transactions, nowMs]);
+  }, [transactions, nowMs, accountRows]);
 
   const {
     remaining,
@@ -170,16 +313,522 @@ export default function PulseScreen() {
     [spend, monthlyLimitPaise, nowMs, spentToday]
   );
 
+  const bannerPeriodKey = useMemo(() => {
+    const d = new Date(nowMs);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }, [nowMs]);
+
+  const unsortedCount = useMemo(
+    () => transactions.reduce((n, t) => (isUnsortedTx(t) ? n + 1 : n), 0),
+    [transactions],
+  );
+  const homeDelta = useMemo(
+    () => samePointLastMonthDelta(transactions, nowMs),
+    [transactions, nowMs],
+  );
+
+  // One breakdown input object feeds both the lite oracle (pill) and
+  // the itemised breakdown (sheet), so the two surfaces agree by
+  // construction. Bill lines are collected per occurrence from the same
+  // occurrencesBetween window that sums billsDuePaise.
+  const { safeToSpend, safeToSpendBreakdown } = useMemo(() => {
+    const nowDate = new Date(nowMs);
+    const monthEndExclusiveMs = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 1).getTime();
+
+    let billsDuePaise = 0;
+    const billLines: SafeToSpendBillLineInput[] = [];
+    for (const bill of trackedBills) {
+      if (!bill.active || isBillEnded(bill)) continue;
+      const occurrences = occurrencesBetween(bill, nowMs + 1, monthEndExclusiveMs - 1).filter(
+        (dueMs) => dueMs > nowMs && dueMs < monthEndExclusiveMs,
+      );
+      billsDuePaise += bill.amountPaise * occurrences.length;
+      for (const dueMs of occurrences) {
+        billLines.push({
+          label: bill.merchant.trim() ? bill.merchant : 'Bill',
+          amountPaise: bill.amountPaise,
+          dueMs,
+        });
+      }
+    }
+
+    // Pill cap: sum of per-row remaining over active LIMIT rows, each
+    // from computeEffectiveBudget (the Plan/Home/Insights single
+    // source) — an over-limit row contributes 0, never negative. No
+    // LIMIT rows -> null (uncapped), as before. Helper-null fallback
+    // per row: legacy base minus counted spend in that row's own
+    // cycle window (same counted-spend guards, window-bounded).
+    const limitRows = effectiveBudgets(budgets, categoryLimitsPaise).filter(
+      (b) => b.active && b.kind === 'LIMIT',
+    );
+    let monthlyLimitRemainingPaise: number | null = null;
+    if (limitRows.length > 0) {
+      let totalRemainingPaise = 0;
+      for (const row of limitRows) {
+        const eff = computeEffectiveBudget(row, transactions, nowMs);
+        if (eff) {
+          totalRemainingPaise += Math.max(0, eff.effectiveLimitPaise - eff.spentPaise);
+          continue;
+        }
+        const cycleWindow = budgetWindowFor(nowMs, row.cycleStartDay);
+        let windowSpentPaise = 0;
+        if (cycleWindow) {
+          const wanted = row.category.trim();
+          for (const t of transactions) {
+            const cat = typeof t.category === 'string' ? t.category.trim() : '';
+            if (
+              t.isIncome ||
+              t.isDeleted ||
+              cat === 'Transfer' ||
+              t.paymentMethod === 'TRANSFER' ||
+              cat !== wanted ||
+              !Number.isSafeInteger(t.amountPaise) ||
+              t.amountPaise <= 0 ||
+              !Number.isFinite(t.timestampMs) ||
+              t.timestampMs < cycleWindow.startMs ||
+              t.timestampMs >= cycleWindow.endMsExclusive ||
+              t.timestampMs > nowMs
+            ) {
+              continue;
+            }
+            windowSpentPaise += t.amountPaise;
+          }
+        }
+        totalRemainingPaise += Math.max(0, row.basePaise - windowSpentPaise);
+      }
+      monthlyLimitRemainingPaise = totalRemainingPaise;
+    }
+
+    const breakdownInput = {
+      derivedTotalPaise,
+      billsDuePaise,
+      monthlyLimitRemainingPaise,
+      accountLines,
+      billLines,
+    };
+    return {
+      safeToSpend: computeSafeToSpendLite(breakdownInput),
+      safeToSpendBreakdown: computeSafeToSpendBreakdown(breakdownInput),
+    };
+  }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, budgets, nowMs, accountLines]);
+
   const parts = splitRupeeParts(remaining);
   const barColor = budgetBarColor(pct, remaining < 0, theme);
 
-  const heroAccessibilityLabel = stealth
-    ? 'Monthly budget summary hidden in stealth mode'
-    : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}`;
+  // Same-point delta wording carries the sign in words (more/less), never
+  // colour alone. Hidden entirely in stealth (a masked "•••• more than
+  // last month" carries no usable information) and when last month has
+  // no counted rows in the comparable window.
+  const deltaText = !stealth && homeDelta?.hasLastMonth
+    ? homeDelta.deltaPaise > 0
+      ? `${formatPaise(homeDelta.deltaPaise)} more than last month`
+      : homeDelta.deltaPaise < 0
+        ? `${formatPaise(Math.abs(homeDelta.deltaPaise))} less than last month`
+        : 'Same as last month'
+    : null;
 
-  const listHeader = useMemo(
-    () => (
-    <>
+  const heroAccessibilityLabel = stealth
+    ? deltaText
+      ? `Monthly budget summary hidden in stealth mode, ${deltaText}`
+      : 'Monthly budget summary hidden in stealth mode'
+    : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
+
+  const handleEditTx = useCallback((tx: KharchaTransaction) => {
+    setSheet({ kind: 'edit', tx });
+  }, []);
+
+  const handleSplit = useCallback((tx: KharchaTransaction) => {
+    router.push({
+      pathname: '/(tabs)/split',
+      params: { amount: String(tx.amountPaise / 100), merchant: tx.merchant },
+    });
+  }, []);
+
+  const closeSheet = useCallback(() => {
+    setSheet(null);
+  }, []);
+
+  const closeOnboarding = useCallback(() => {
+    setOnboardingDismissed(true);
+    setSheet(null);
+  }, [setOnboardingDismissed]);
+
+  const openEditHome = useCallback(() => {
+    Haptics.selectionAsync();
+    setShowEditHome(true);
+  }, []);
+
+  // Edit-home: sections render generically from the persisted order
+  // (visible ids only; the store sanitizer guarantees hero stays first
+  // and hero+recent stay visible). Each case below is one pre-existing
+  // Pulse block moved verbatim; ids/labels live in storeHelpers
+  // (HOME_SECTION_IDS). The safe-to-spend pill is its own section, not
+  // folded into hero. Edit Home stays reachable from the More menu:
+  // the shortcut tiles claim their own touches, so a wrapper
+  // long-press over the tile row never received the gesture (and its
+  // hint promised a gesture that could not start there).
+  const visibleHomeSections = homeSectionOrder.filter(
+    (id) => !homeHiddenSections.includes(id),
+  );
+
+  const renderHomeSection = (sectionId: string): React.ReactNode => {
+    switch (sectionId) {
+      case 'hero':
+        return (
+          <>
+            <PressableScale
+              onPress={() => {
+                Haptics.selectionAsync();
+                setSheet({ kind: 'budget' });
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={heroAccessibilityLabel}
+              accessibilityHint="Edit monthly budget"
+              style={[styles.heroBlock, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+            >
+              <View style={styles.heroKickerRow}>
+                <Text style={[styles.heroKicker, { color: theme.ink2 }]}>
+                  {remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
+                </Text>
+                <Text style={[styles.budgetEditHint, { color: theme.ink3 }]}>
+                  {stealth ? '••••' : `${formatPaise(monthlyLimitPaise)} limit`}
+                </Text>
+              </View>
+              <View style={styles.heroFigureRow}>
+                <RollingCurrencyText
+                  value={stealth ? '₹•••••' : parts.main}
+                  direction={remaining < 0 ? 'down' : 'up'}
+                  style={[
+                    Type.heroRupees,
+                    { color: remaining < 0 ? theme.spendOver : theme.ink },
+                  ]}
+                />
+                {!stealth ? (
+                  <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}>
+                    {parts.paise}
+                  </Text>
+                ) : null}
+              </View>
+              {stealth ? (
+                <Text style={[styles.pacingHint, { color: theme.ink2 }]} numberOfLines={1}>
+                  ••••
+                </Text>
+              ) : remaining >= 0 ? (
+                <View style={styles.pacingRow}>
+                  <Text
+                    style={[
+                      styles.pacingHint,
+                      { color: todayRemainingPaise < 0 ? theme.spendOver : theme.ink2 },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {todayRemainingPaise >= 0
+                      ? `${formatPaise(todayRemainingPaise)} left today`
+                      : `${formatPaise(Math.abs(todayRemainingPaise))} over today`}
+                  </Text>
+                  <Text style={[styles.pacingDot, { color: theme.ink3 }]}>·</Text>
+                  <Text style={[styles.pacingHint, { color: theme.ink3 }]} numberOfLines={1}>
+                    {daysLeft > 1
+                      ? `Tomorrow ${formatPaise(tomorrowDailySafePaise)}/day (${daysLeft}d left)`
+                      : 'Last day of month'}
+                  </Text>
+                </View>
+              ) : (
+                <Text style={[styles.pacingHint, { color: theme.spendOver }]} numberOfLines={1}>
+                  {`${formatPaise(Math.abs(remaining))} above target · tap to adjust`}
+                </Text>
+              )}
+              <View style={styles.meterWrap}>
+                <WavyMeter
+                  progress={pct / 100}
+                  theme={theme}
+                  color={barColor}
+                  trackColor={theme.surface2}
+                  accessibilityLabel={`Monthly budget used ${pct}%`}
+                />
+                <View
+                  accessibilityLabel="Today pace"
+                  style={[
+                    styles.paceTick,
+                    {
+                      left: `${pacePct}%`,
+                      backgroundColor: theme.ink,
+                    },
+                  ]}
+                />
+                <Text
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[
+                    styles.paceTodayLabel,
+                    { left: `${pacePct}%`, color: theme.ink3 },
+                  ]}
+                >
+                  today
+                </Text>
+              </View>
+              <View style={styles.heroFoot}>
+                <Text style={[styles.footLabel, { color: theme.ink2 }]}>
+                  Spent{' '}
+                  <Text style={[styles.footVal, { color: theme.ink }]}>
+                    {stealth ? '••••' : formatPaise(spend)}
+                  </Text>
+                </Text>
+                <Text style={[styles.footLabel, { color: theme.ink2 }]}>
+                  Inflow{' '}
+                  <Text style={[styles.footVal, { color: theme.income }]}>
+                    {stealth ? '••••' : formatPaise(income, true)}
+                  </Text>
+                </Text>
+              </View>
+              {deltaText ? (
+                <View style={[styles.deltaPill, { backgroundColor: theme.surface2 }]}>
+                  <Text style={[styles.deltaPillText, { color: theme.ink2 }]}>{deltaText}</Text>
+                </View>
+              ) : null}
+            </PressableScale>
+          </>
+        );
+      case 'safeToSpend':
+        return (
+          <>
+            {safeToSpend ? (
+              <PressableScale
+                onPress={() => {
+                  Haptics.selectionAsync();
+                  setShowSafeSheet(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={
+                  stealth
+                    ? 'Safe to spend hidden in stealth mode'
+                    : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
+                }
+                accessibilityHint="Tap for breakdown"
+                style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              >
+                <Text style={[styles.safePillText, { color: theme.ink2 }]}>
+                  Safe to spend{' '}
+                  <Text style={[styles.safePillAmount, { color: theme.ink }]}>
+                    {stealth ? '••••' : formatPaise(safeToSpend.amountPaise)}
+                  </Text>
+                  {safeToSpend.partial ? (
+                    <Text style={[styles.safePillText, { color: theme.ink3 }]}> est.</Text>
+                  ) : null}
+                </Text>
+              </PressableScale>
+            ) : null}
+          </>
+        );
+      case 'reviewBanner':
+        return (
+          <>
+            {reviewCount > 0 && homeBannerDismissedForPeriod !== bannerPeriodKey ? (
+              <View
+                style={[
+                  styles.reviewBanner,
+                  { backgroundColor: theme.warnTint, borderColor: theme.warn },
+                ]}
+              >
+                <PressableScale
+                  onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${reviewCount} transaction${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review`}
+                  containerStyle={styles.reviewMainWrap}
+                  style={styles.reviewMain}
+                >
+                  <View style={styles.reviewCopy}>
+                    <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
+                    <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
+                      {reviewCount} transaction{reviewCount > 1 ? 's' : ''} {reviewCount === 1 ? 'needs' : 'need'} review
+                    </Text>
+                  </View>
+                  <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={() => {
+                    Haptics.selectionAsync();
+                    dismissHomeBanner(bannerPeriodKey);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss review banner"
+                  hitSlop={8}
+                  style={styles.reviewDismiss}
+                >
+                  <X size={16} color={theme.warn} />
+                </PressableScale>
+              </View>
+            ) : null}
+          </>
+        );
+      case 'shortcuts':
+        return (
+          <>
+            <HomeShortcutTiles
+              theme={theme}
+              unsortedCount={unsortedCount}
+              onUnsorted={() =>
+                router.push({
+                  pathname: '/(tabs)/ledger',
+                  params: { filter: 'unsorted' },
+                })
+              }
+              onSearch={() => router.push('/(tabs)/ledger')}
+              onReviews={() => router.push('/reviews')}
+              onCalendar={() => router.push('/calendar')}
+            />
+          </>
+        );
+      case 'budgets': {
+        // The hero already shows the monthly limit, so the preview's
+        // "Set a budget…" promo is redundant whenever any budget/limit
+        // exists. Render the preview only for real LIMIT rows, or when
+        // no limit is set at all (then the promo is the call to action).
+        const hasActiveLimitBudget = effectiveBudgets(budgets, categoryLimitsPaise).some(
+          (b) => b.active && b.kind === 'LIMIT',
+        );
+        return (
+          <>
+            {hasActiveLimitBudget || monthlyLimitPaise <= 0 ? (
+              <HomeBudgetsPreview nowMs={nowMs} />
+            ) : null}
+          </>
+        );
+      }
+      case 'bankAccounts':
+        return (
+          <>
+            {wallets.length > 0 ? (
+              <>
+                <View style={styles.listHead}>
+                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Bank Accounts</Text>
+                  <PressableScale
+                    onPress={() => router.push('/accounts')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Manage bank accounts"
+                    hitSlop={14}
+                  >
+                    <Text style={[styles.seeAll, { color: theme.accent }]}>Manage ›</Text>
+                  </PressableScale>
+                </View>
+              <FlatList
+                horizontal
+                overScrollMode="never"
+                data={wallets}
+                keyExtractor={(item) => item.key}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.walletStrip}
+                renderItem={({ item }) => (
+                  <View
+                    accessible
+                    accessibilityLabel={
+                      stealth
+                        ? `${item.bank} ${item.mask} balance hidden`
+                        : `${item.bank} ${item.mask} balance ${formatPaise(item.bal)}`
+                    }
+                    style={[
+                      styles.metalCard,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    ]}
+                  >
+                    <View style={styles.metalTop}>
+                      <Text style={[styles.metalBank, { color: theme.ink2 }]} numberOfLines={1}>{item.bank}</Text>
+                      <Text style={[styles.metalMask, { color: theme.ink3 }]}>{item.mask}</Text>
+                    </View>
+                    <Text style={[styles.metalBal, { color: theme.ink }]}>
+                      {stealth ? '••••' : formatPaise(item.bal)}
+                    </Text>
+                  </View>
+                )}
+              />
+              </>
+            ) : null}
+          </>
+        );
+      case 'recent':
+        return (
+          <>
+            <View style={styles.listHead}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recent Activity</Text>
+              <PressableScale
+                onPress={() => router.push('/(tabs)/ledger')}
+                accessibilityRole="button"
+                accessibilityLabel="See all transactions"
+                hitSlop={14}
+              >
+                <Text style={[styles.seeAll, { color: theme.accent }]}>See all</Text>
+              </PressableScale>
+            </View>
+
+            {recent.length === 0 ? (
+              <ExpressiveEmptyState
+                theme={theme}
+                icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
+                title="No transactions yet"
+                subtitle="Tap + to add an expense or enable notification capture."
+                actionLabel="Add expense"
+                onAction={() => {
+                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  setSheet({ kind: 'add' });
+                }}
+              />
+            ) : (
+              <GroupedList theme={theme}>
+                {recent.map((item, idx) => (
+                  <TransactionRow
+                    key={item.id}
+                    tx={item}
+                    theme={theme}
+                    stealth={stealth}
+                    isLast={idx === recent.length - 1}
+                    onPress={handleEditTx}
+                    onDelete={softDeleteTx}
+                    onSplit={handleSplit}
+                  />
+                ))}
+              </GroupedList>
+            )}
+          </>
+        );
+      case 'activity':
+        return (
+          <>
+            {transactions.length > 0 ? (
+              <>
+                <View style={[styles.listHead, styles.activityHead]}>
+                  <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Activity</Text>
+                  <PressableScale
+                    onPress={() => router.push('/calendar')}
+                    accessibilityRole="button"
+                    accessibilityLabel="Open calendar"
+                    hitSlop={14}
+                  >
+                    <Text style={[styles.seeAll, { color: theme.accent }]}>Calendar ›</Text>
+                  </PressableScale>
+                </View>
+                <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
+              </>
+            ) : null}
+          </>
+        );
+      default:
+        return null;
+    }
+  };
+
+  // Floating tab capsule occupies ~68pt above the bottom inset (62pt
+  // capsule + float gap). Dock the FAB 16pt above it and pad scroll
+  // content so the last rows clear FAB + tab bar at rest.
+  const bottomChrome = Math.max(insets.bottom, 10);
+  const fabBottom = bottomChrome + 84;
+  const scrollBottomPad = fabBottom + 52 + 24;
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+      <ScrollView
+        showsVerticalScrollIndicator={false}
+        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPad }]}
+      >
         <View style={styles.topBar}>
           <View style={styles.brandRow}>
             <Text accessibilityRole="header" style={[styles.brandTitle, { color: theme.ink }]}>Kharcha</Text>
@@ -233,11 +882,19 @@ export default function PulseScreen() {
                 Haptics.selectionAsync();
                 toggleStealth();
               }}
-              accessibilityLabel={stealth ? 'Show balances' : 'Hide balances'}
+              accessibilityLabel={stealth ? 'Stealth on, show balances' : 'Stealth off, hide balances'}
               accessibilityRole="button"
-              style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              accessibilityState={{ selected: stealth }}
+              style={[
+                styles.iconBtn,
+                stealth && styles.stealthBtnOn,
+                { backgroundColor: theme.surface1, borderColor: theme.hairline },
+              ]}
             >
               {stealth ? <EyeSlash size={18} color={theme.ink2} /> : <Eye size={18} color={theme.ink2} />}
+              {stealth ? (
+                <Text style={[styles.stealthMiniLabel, { color: theme.ink2 }]}>Stealth</Text>
+              ) : null}
             </PressableScale>
             <PressableScale
               onPress={() => {
@@ -253,7 +910,7 @@ export default function PulseScreen() {
             <PressableScale
               onPress={() => {
                 Haptics.selectionAsync();
-                setSheet({ kind: 'profile' });
+                router.push('/profile');
               }}
               accessibilityLabel="Profile and settings"
               accessibilityRole="button"
@@ -261,261 +918,27 @@ export default function PulseScreen() {
             >
               <UserCircle size={18} color={theme.ink2} />
             </PressableScale>
+            <PressableScale
+              onPress={() => {
+                Haptics.selectionAsync();
+                setShowMore(true);
+              }}
+              accessibilityLabel="More options"
+              accessibilityRole="button"
+              style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+            >
+              <DotsThreeVertical size={18} color={theme.ink2} />
+            </PressableScale>
           </View>
         </View>
-
-        <PressableScale
-          onPress={() => {
-            Haptics.selectionAsync();
-            setSheet({ kind: 'budget' });
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={heroAccessibilityLabel}
-          accessibilityHint="Edit monthly budget"
-          style={[styles.heroBlock, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-        >
-          <View style={styles.heroKickerRow}>
-            <Text style={[styles.heroKicker, { color: theme.ink2 }]}>
-              {remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
-            </Text>
-            <Text style={[styles.budgetEditHint, { color: theme.ink3 }]}>
-              {stealth ? '••••' : `${formatPaise(monthlyLimitPaise)} limit`}
-            </Text>
-          </View>
-          <View style={styles.heroFigureRow}>
-            <RollingCurrencyText
-              value={stealth ? '₹•••••' : parts.main}
-              direction={remaining < 0 ? 'down' : 'up'}
-              style={[
-                Type.heroRupees,
-                { color: remaining < 0 ? theme.spendOver : theme.ink },
-              ]}
-            />
-            {!stealth ? (
-              <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}>
-                {parts.paise}
-              </Text>
-            ) : null}
-          </View>
-          {stealth ? (
-            <Text style={[styles.pacingHint, { color: theme.ink2 }]} numberOfLines={1}>
-              ••••
-            </Text>
-          ) : remaining >= 0 ? (
-            <View style={styles.pacingRow}>
-              <Text
-                style={[
-                  styles.pacingHint,
-                  { color: todayRemainingPaise < 0 ? theme.spendOver : theme.ink2 },
-                ]}
-                numberOfLines={1}
-              >
-                {todayRemainingPaise >= 0
-                  ? `${formatPaise(todayRemainingPaise)} left today`
-                  : `${formatPaise(Math.abs(todayRemainingPaise))} over today`}
-              </Text>
-              <Text style={[styles.pacingDot, { color: theme.ink3 }]}>·</Text>
-              <Text style={[styles.pacingHint, { color: theme.ink3 }]} numberOfLines={1}>
-                {daysLeft > 1
-                  ? `Tomorrow ${formatPaise(tomorrowDailySafePaise)}/day (${daysLeft}d left)`
-                  : 'Last day of month'}
-              </Text>
-            </View>
-          ) : (
-            <Text style={[styles.pacingHint, { color: theme.spendOver }]} numberOfLines={1}>
-              {`${formatPaise(Math.abs(remaining))} above target · tap to adjust`}
-            </Text>
-          )}
-          <View style={styles.meterWrap}>
-            <WavyMeter
-              progress={pct / 100}
-              theme={theme}
-              color={barColor}
-              trackColor={theme.surface2}
-              accessibilityLabel={`Monthly budget used ${pct}%`}
-            />
-            <View
-              accessibilityLabel="Today pace"
-              style={[
-                styles.paceTick,
-                {
-                  left: `${pacePct}%`,
-                  backgroundColor: theme.ink,
-                },
-              ]}
-            />
-          </View>
-          <View style={styles.heroFoot}>
-            <Text style={[styles.footLabel, { color: theme.ink2 }]}>
-              Spent{' '}
-              <Text style={[styles.footVal, { color: theme.ink }]}>
-                {stealth ? '••••' : formatPaise(spend)}
-              </Text>
-            </Text>
-            <Text style={[styles.footLabel, { color: theme.ink2 }]}>
-              Inflow{' '}
-              <Text style={[styles.footVal, { color: theme.income }]}>
-                {stealth ? '••••' : formatPaise(income, true)}
-              </Text>
-            </Text>
-          </View>
-        </PressableScale>
-
-        {wallets.length > 0 ? (
-          <FlatList
-            horizontal
-            overScrollMode="never"
-            data={wallets}
-            keyExtractor={(item) => `${item.bank}-${item.mask}`}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.walletStrip}
-            renderItem={({ item }) => (
-              <View
-                accessible
-                accessibilityLabel={
-                  stealth
-                    ? `${item.bank} ${item.mask} balance hidden`
-                    : `${item.bank} ${item.mask} balance ${formatPaise(item.bal)}`
-                }
-                style={[
-                  styles.metalCard,
-                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                ]}
-              >
-                <View style={styles.metalTop}>
-                  <Text style={[styles.metalBank, { color: theme.ink2 }]} numberOfLines={1}>{item.bank}</Text>
-                  <Text style={[styles.metalMask, { color: theme.ink3 }]}>{item.mask}</Text>
-                </View>
-                <Text style={[styles.metalBal, { color: theme.ink }]}>
-                  {stealth ? '••••' : formatPaise(item.bal)}
-                </Text>
-              </View>
-            )}
-          />
-        ) : null}
-
-        {reviewCount > 0 ? (
-          <PressableScale
-            onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
-            accessibilityRole="button"
-            accessibilityLabel={`${reviewCount} transactions need review`}
-            style={[
-              styles.reviewBanner,
-              { backgroundColor: theme.warnTint, borderColor: theme.warn },
-            ]}
-          >
-            <View style={styles.reviewCopy}>
-              <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
-              <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
-                {reviewCount} transaction{reviewCount > 1 ? 's' : ''} to confirm
-              </Text>
-            </View>
-            <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
-          </PressableScale>
-        ) : null}
-
-        <View style={styles.listHead}>
-          <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Recent Activity</Text>
-          <PressableScale
-            onPress={() => router.push('/(tabs)/ledger')}
-            accessibilityRole="button"
-            accessibilityLabel="See all transactions"
-            hitSlop={14}
-          >
-            <Text style={[styles.seeAll, { color: theme.accent }]}>See all</Text>
-          </PressableScale>
-        </View>
-    </>
-    ),
-    [
-      theme,
-      themeMode,
-      listenerOn,
-      listenerBound,
-      stealth,
-      heroAccessibilityLabel,
-      remaining,
-      monthlyLimitPaise,
-      parts.main,
-      parts.paise,
-      todayRemainingPaise,
-      tomorrowDailySafePaise,
-      daysLeft,
-      pct,
-      pacePct,
-      barColor,
-      spend,
-      income,
-      wallets,
-      reviewCount,
-      toggleStealth,
-      toggleTheme,
-    ]
-  );
-
-  const handleEditTx = useCallback((tx: KharchaTransaction) => {
-    setSheet({ kind: 'edit', tx });
-  }, []);
-
-  const handleSplit = useCallback((tx: KharchaTransaction) => {
-    router.push({
-      pathname: '/(tabs)/split',
-      params: { amount: String(tx.amountPaise / 100), merchant: tx.merchant },
-    });
-  }, []);
-
-  const closeSheet = useCallback(() => {
-    setSheet(null);
-  }, []);
-
-  const closeOnboarding = useCallback(() => {
-    setOnboardingDismissed(true);
-    setSheet(null);
-  }, [setOnboardingDismissed]);
-
-  const scrollBottomPad = Math.max(insets.bottom, 10) + 148;
-  const fabBottom = Math.max(insets.bottom, 10) + 80;
-
-  return (
-    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
-      <ScrollView
-        showsVerticalScrollIndicator={false}
-        contentContainerStyle={[styles.container, { paddingBottom: scrollBottomPad }]}
-      >
-        {listHeader}
-        {recent.length === 0 ? (
-          <ExpressiveEmptyState
-            theme={theme}
-            icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
-            title="No transactions yet"
-            subtitle="Tap + to add an expense or enable notification capture."
-            actionLabel="Add expense"
-            onAction={() => {
-              Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-              setSheet({ kind: 'add' });
-            }}
-          />
-        ) : (
-          <GroupedList theme={theme}>
-            {recent.map((item, idx) => (
-              <TransactionRow
-                key={item.id}
-                tx={item}
-                theme={theme}
-                stealth={stealth}
-                isLast={idx === recent.length - 1}
-                onPress={handleEditTx}
-                onDelete={softDeleteTx}
-                onSplit={handleSplit}
-              />
-            ))}
-          </GroupedList>
-        )}
+        {visibleHomeSections.map((sectionId) => (
+          <React.Fragment key={sectionId}>{renderHomeSection(sectionId)}</React.Fragment>
+        ))}
       </ScrollView>
       <PressableScale
         onPress={() => {
           Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          setSheet({ kind: 'add' });
+          setShowQuickAdd(true);
         }}
         accessibilityLabel="Add expense"
         accessibilityRole="button"
@@ -530,19 +953,35 @@ export default function PulseScreen() {
       {sheet?.kind === 'add' ? (
         <AddExpenseModal visible onClose={closeSheet} />
       ) : null}
+      <QuickAddSheet
+        visible={showQuickAdd}
+        onClose={() => setShowQuickAdd(false)}
+        onOpenFullForm={() => {
+          setShowQuickAdd(false);
+          setSheet({ kind: 'add' });
+        }}
+      />
       {sheet?.kind === 'budget' ? (
         <BudgetLimitModal visible onClose={closeSheet} />
       ) : null}
-      {sheet?.kind === 'profile' ? (
-        <ProfileSettingsModal
-          visible
-          onClose={closeSheet}
-          onOpenBudget={() => setSheet({ kind: 'budget' })}
-        />
-      ) : null}
+      <SafeToSpendSheet
+        visible={showSafeSheet && safeToSpendBreakdown != null}
+        breakdown={safeToSpendBreakdown}
+        onClose={() => setShowSafeSheet(false)}
+        onViewBills={() => {
+          setShowSafeSheet(false);
+          router.push('/plan');
+        }}
+      />
       {sheet?.kind === 'onboarding' ? (
         <OnboardingModal visible onClose={closeOnboarding} />
       ) : null}
+      <HomeMoreSheet
+        visible={showMore}
+        onClose={() => setShowMore(false)}
+        onEditHome={openEditHome}
+      />
+      <EditHomeSheet visible={showEditHome} onClose={() => setShowEditHome(false)} />
     </SafeAreaView>
   );
 }
@@ -555,18 +994,24 @@ const styles = StyleSheet.create({
   brandTitle: { fontSize: 20, fontFamily: AlloFont.bold, letterSpacing: -0.5 },
   setupPill: { minHeight: 36, paddingHorizontal: 10, paddingVertical: 5, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
   setupPillText: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
+  safePill: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: Radius.pill, borderWidth: 1, alignSelf: 'flex-start', justifyContent: 'center', marginBottom: 16 },
+  safePillText: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  safePillAmount: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
   topActions: { flexDirection: 'row', gap: 8 },
   iconBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  stealthBtnOn: { flexDirection: 'column', gap: 1 },
+  stealthMiniLabel: { fontSize: 8, lineHeight: 10, fontFamily: AlloFont.bold },
   heroBlock: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 22 },
   heroKickerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   heroKicker: { fontSize: 12, fontFamily: AlloFont.semiBold },
   budgetEditHint: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   heroFigureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 6 },
-  pacingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 },
-  pacingHint: { fontSize: 12, fontFamily: AlloFont.medium, fontVariant: ['tabular-nums'] },
-  pacingDot: { fontSize: 12, fontFamily: AlloFont.medium },
-  meterWrap: { position: 'relative', justifyContent: 'center', marginVertical: 10 },
-  paceTick: { position: 'absolute', top: 1, bottom: 1, width: 2, borderRadius: 1, marginLeft: -1 },
+  pacingRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  pacingHint: { fontSize: 12, fontFamily: AlloFont.medium, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  pacingDot: { fontSize: 12, fontFamily: AlloFont.medium, flexShrink: 0 },
+  meterWrap: { position: 'relative', justifyContent: 'center', marginVertical: 10, paddingBottom: 13 },
+  paceTick: { position: 'absolute', top: 1, bottom: 14, width: 2, borderRadius: 1, marginLeft: -1 },
+  paceTodayLabel: { position: 'absolute', bottom: 0, marginLeft: -14, fontSize: 9, lineHeight: 12, fontFamily: AlloFont.semiBold },
   heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
   footLabel: { fontSize: 12 },
   footVal: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
@@ -576,8 +1021,14 @@ const styles = StyleSheet.create({
   metalBank: { fontSize: 11, fontFamily: AlloFont.semiBold, flexShrink: 1 },
   metalMask: { fontSize: 11, fontVariant: ['tabular-nums'] },
   metalBal: { fontSize: 16, fontFamily: AlloFont.bold, marginTop: 10, fontVariant: ['tabular-nums'] },
-  reviewBanner: { padding: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  reviewBanner: { paddingLeft: 14, paddingRight: 6, paddingVertical: 8, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
+  reviewMainWrap: { flex: 1 },
+  reviewMain: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6 },
+  reviewDismiss: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center' },
   reviewCopy: { flex: 1, marginRight: 12 },
+  deltaPill: { alignSelf: 'flex-start', borderRadius: Radius.pill, paddingHorizontal: 10, paddingVertical: 4, marginTop: 10 },
+  deltaPillText: { fontSize: 11, fontFamily: AlloFont.semiBold, lineHeight: 15 },
+  activityHead: { marginTop: 18 },
   reviewTag: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   reviewSub: { fontSize: 12, fontFamily: AlloFont.semiBold, marginTop: 2 },
   reviewAction: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },

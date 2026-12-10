@@ -22,6 +22,7 @@ class KharchaNotificationListenerService : NotificationListenerService() {
     companion object {
         private const val TAG = "KharchaNotifListener"
         private val executor: ExecutorService = Executors.newSingleThreadExecutor()
+        private const val MAX_REPLAY_ACTIVE_NOTIFICATIONS = 50
         internal val OTP_REGEX = Regex(
             """\b(otp|one[- ]time(?:\s+password|\s+passcode)?|verification\s+code|auth(?:entication)?\s+code|cvv|mpin|tpin)\b""",
             RegexOption.IGNORE_CASE
@@ -136,7 +137,10 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         KharchaCapturePipeline.setOnCapturedListener {
             executor.execute { rescanActive() }
         }
-        executor.execute { rescanActive() }
+        executor.execute {
+            rescanActive()
+            replayMissedNotifications()
+        }
     }
 
     override fun onListenerDisconnected() {
@@ -151,6 +155,25 @@ class KharchaNotificationListenerService : NotificationListenerService() {
     private fun rescanActive() {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         active.forEach { tryHideIfAlerted(it) }
+    }
+
+    /**
+     * Recover posts made while unbound. Scan only the 50 most recently
+     * posted active notifications; existing package/OTP filters, transaction
+     * content_hash dedupe, and unrecognized-inbox dedupe make replay safe.
+     * One unreadable notification never stops later items or listener hiding.
+     */
+    private fun replayMissedNotifications() {
+        val active = runCatching { activeNotifications?.toList()?.filterNotNull().orEmpty() }.getOrNull() ?: return
+        active.sortedByDescending { it.postTime }
+            .take(MAX_REPLAY_ACTIVE_NOTIFICATIONS)
+            .forEach { sbn ->
+                try {
+                    ingestNotification(sbn)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Couldn't replay active notification", e)
+                }
+            }
     }
 
     private fun tryHideIfAlerted(sbn: StatusBarNotification) {
@@ -199,16 +222,11 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         return listOf(text)
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        val notification = sbn?.notification ?: return
+    /** Shared live + replay filter and ingest path for allowlisted UPI posts. */
+    private fun ingestNotification(sbn: StatusBarNotification) {
+        val notification = sbn.notification ?: return
         val pkg = sbn.packageName ?: return
         if (pkg == packageName) return
-
-        val defaultSmsPkg = Telephony.Sms.getDefaultSmsPackage(this)
-        if (pkg == defaultSmsPkg) {
-            executor.execute { tryHideIfAlerted(sbn) }
-        }
-
         if (pkg !in DEFAULT_UPI_PACKAGES) return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
 
@@ -221,12 +239,31 @@ class KharchaNotificationListenerService : NotificationListenerService() {
             text = notification.tickerText.toString().trim()
         }
         val combined = listOf(title, text).filter { it.isNotEmpty() }.joinToString(" · ")
-        if (combined.isEmpty() || OTP_REGEX.containsMatchIn(combined)) return
-
-        val appContext = applicationContext
-        val postTime = sbn.postTime
-        executor.execute {
-            KharchaCapturePipeline.ingest(appContext, combined, pkg, postTime)
+        if (combined.isEmpty()) return
+        if (KharchaCapturePipeline.isAndroidRedactedContent(combined)) {
+            // Android 15 can hide OTP-bearing content from untrusted listeners.
+            // Never log, insert, or queue the replacement/original body.
+            Log.d(TAG, "Skipping Android-redacted sensitive notification; not queued")
+            return
         }
+        if (OTP_REGEX.containsMatchIn(combined)) return
+
+        // pkg is an Android package name from DEFAULT_UPI_PACKAGES, not a DLT
+        // sender ID: skip the sender-trust gate applied to SMS/provider drains.
+        KharchaCapturePipeline.ingestLive(applicationContext, combined, pkg, sbn.postTime, isPackageSender = true)
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification?) {
+        val notification = sbn?.notification ?: return
+        val pkg = sbn.packageName ?: return
+        if (pkg == packageName) return
+
+        val defaultSmsPkg = Telephony.Sms.getDefaultSmsPackage(this)
+        if (pkg == defaultSmsPkg) {
+            executor.execute { tryHideIfAlerted(sbn) }
+        }
+
+        val posted = sbn
+        executor.execute { ingestNotification(posted) }
     }
 }

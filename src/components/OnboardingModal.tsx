@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   AppState,
   KeyboardAvoidingView,
+  Linking,
   Modal,
-  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -23,11 +25,11 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Bell, ChatText, ShieldCheck, Wallet, X } from 'phosphor-react-native';
-import { KharchaEngine } from '../../modules/kharcha-engine';
+import { Bell, ChatText, CheckCircle, ShieldCheck, Wallet, Warning, X } from 'phosphor-react-native';
+import { KharchaEngine, type CaptureHealth, type ScanRecord } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
-import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { AlloFont, Palette, Radius, Space, Type, type ThemeTokens } from '../theme/tokens';
 import { PressableScale } from './PressableScale';
 
 interface Props {
@@ -35,18 +37,41 @@ interface Props {
   onClose: () => void;
 }
 
-const BUDGET_PRESETS = [
-  { label: '₹10,000', paise: 1_000_000 },
-  { label: '₹20,000', paise: 2_000_000 },
-  { label: '₹30,000', paise: 3_000_000 },
-  { label: '₹50,000', paise: 5_000_000 },
-] as const;
+const RUNNING_WINDOW_MS = 10 * 60_000;
+
+function PermissionRow({
+  theme,
+  label,
+  status,
+  tone,
+  children,
+}: {
+  theme: ThemeTokens;
+  label: string;
+  status: string;
+  tone: 'ok' | 'warn' | 'unknown';
+  children?: React.ReactNode;
+}) {
+  const color = tone === 'ok' ? theme.accent : tone === 'warn' ? theme.warn : theme.ink3;
+  return (
+    <View style={styles.permRow}>
+      <View style={styles.permRowMain}>
+        <Text style={[Type.rowSub, styles.permLabel, { color: theme.ink2 }]}>{label}</Text>
+        {tone === 'ok' ? (
+          <CheckCircle size={16} color={color} weight="fill" />
+        ) : (
+          <Warning size={16} color={color} weight="bold" />
+        )}
+        <Text style={[Type.rowTitle, { color }]}>{status}</Text>
+      </View>
+      {children}
+    </View>
+  );
+}
 
 export function OnboardingModal({ visible, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const drainSms = useKharchaStore((s) => s.drainSms);
-  const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
-  const setMonthlyLimit = useKharchaStore((s) => s.setMonthlyLimit);
   const setOnboardingDismissed = useKharchaStore((s) => s.setOnboardingDismissed);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
@@ -55,11 +80,11 @@ export function OnboardingModal({ visible, onClose }: Props) {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [scanning, setScanning] = useState(false);
-  const [smsCount, setSmsCount] = useState<number | null>(null);
-  const [smsError, setSmsError] = useState<string | null>(null);
-  const [listenerActive, setListenerActive] = useState(false);
-  const [listenerBound, setListenerBound] = useState(false);
-  const fallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [scanSummary, setScanSummary] = useState<string | null>(null);
+  const [scanError, setScanError] = useState<string | null>(null);
+  const [health, setHealth] = useState<CaptureHealth | null>(null);
+  const [latestRecord, setLatestRecord] = useState<ScanRecord | null>(null);
+  const [recordNowMs, setRecordNowMs] = useState(() => Date.now());
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
@@ -71,8 +96,10 @@ export function OnboardingModal({ visible, onClose }: Props) {
     if (visible) {
       setStep(1);
       setScanning(false);
-      setSmsCount(null);
-      setSmsError(null);
+      setScanSummary(null);
+      setScanError(null);
+      setHealth(null);
+      setLatestRecord(null);
     }
   }
 
@@ -85,10 +112,6 @@ export function OnboardingModal({ visible, onClose }: Props) {
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
-      if (fallbackTimerRef.current) {
-        clearTimeout(fallbackTimerRef.current);
-        fallbackTimerRef.current = null;
-      }
       return;
     }
     if (reduced) {
@@ -97,58 +120,96 @@ export function OnboardingModal({ visible, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    const boundTimers: ReturnType<typeof setTimeout>[] = [];
-    const refreshBoundAndRetry = (enabled: boolean) => {
-      setListenerActive(enabled);
-      setListenerBound(KharchaEngine.isNotificationListenerBound());
-      if (enabled && !KharchaEngine.isNotificationListenerBound()) {
-        KharchaEngine.rebindNotificationListener();
-        // Binding completes asynchronously; re-read after the native retry window.
-        // Keep observing until bound: the native toggle fallback fires at
-        // ~1500ms and the bind can land after any finite retry reads.
-        boundTimers.forEach(clearTimeout);
-        boundTimers.length = 0;
-        const pollBound = () => {
-          const boundNow = KharchaEngine.isNotificationListenerBound();
-          setListenerBound(boundNow);
-          if (!boundNow) {
-            boundTimers.push(setTimeout(pollBound, 2500));
-          }
-        };
-        boundTimers.push(setTimeout(pollBound, 600));
-      }
-    };
-    const enabledOnOpen = KharchaEngine.isNotificationListenerEnabled();
-    refreshBoundAndRetry(enabledOnOpen);
-    const sub = AppState.addEventListener('change', (nextState) => {
-      if (nextState === 'active') {
-        const enabledNow = KharchaEngine.isNotificationListenerEnabled();
-        setListenerActive(enabledNow);
-        refreshBoundAndRetry(enabledNow);
-      }
-    });
-    return () => {
-      sub.remove();
-      boundTimers.forEach(clearTimeout);
-    };
   }, [visible, reduced, translateY, sheetHeight]);
 
+  const refreshHealth = useCallback(async () => {
+    try {
+      setHealth(await KharchaEngine.getCaptureHealth());
+    } catch {
+      setHealth(null);
+    }
+  }, []);
+
+  const refreshLatestRecord = useCallback(async () => {
+    try {
+      const record = await KharchaEngine.getLatestScanRecord();
+      setLatestRecord(record);
+      setRecordNowMs(Date.now());
+      return record;
+    } catch {
+      setLatestRecord(null);
+      setRecordNowMs(Date.now());
+      return null;
+    }
+  }, []);
+
+  // Live bridge reads on open/focus and whenever the app returns to the
+  // foreground (e.g. after toggling access in OS settings) — permission
+  // state is never cached across a trip away from the app. Mirrors the
+  // SMS check-up screen's focus-refetch pattern.
+  useFocusEffect(
+    useCallback(() => {
+      if (!visible) return;
+      void refreshHealth();
+      void refreshLatestRecord();
+      const sub = AppState.addEventListener('change', (nextState) => {
+        if (nextState === 'active') {
+          void refreshHealth();
+          void refreshLatestRecord();
+        }
+      });
+      return () => {
+        sub.remove();
+      };
+    }, [visible, refreshHealth, refreshLatestRecord])
+  );
+
+  // Re-read on entering the checklist / scan steps so a stale running record
+  // left by an interrupted scan shows its gate state instead of a fresh scan.
+  useFocusEffect(
+    useCallback(() => {
+      if (!visible || (step !== 2 && step !== 3)) return;
+      void refreshHealth();
+      void refreshLatestRecord();
+    }, [visible, step, refreshHealth, refreshLatestRecord])
+  );
+
+  // Accidental dismiss (X, backdrop, swipe, system back) must not
+  // permanently retire onboarding: the host marks dismissed=true on any
+  // close, so undo that here — only an explicit Skip/Finish (below)
+  // sets it for good.
   const handleDismiss = useCallback(() => {
+    onClose();
+    setOnboardingDismissed(false);
+  }, [setOnboardingDismissed, onClose]);
+
+  const handleExplicitDismiss = useCallback(() => {
     setOnboardingDismissed(true);
     onClose();
   }, [setOnboardingDismissed, onClose]);
 
+  const closeWithAnimation = useCallback(
+    (after: () => void) => {
+      if (reduced) {
+        after();
+        return;
+      }
+      translateY.set(
+        withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+          if (done) scheduleOnRN(after);
+        })
+      );
+    },
+    [reduced, translateY, sheetHeight]
+  );
+
   const handleClose = useCallback(() => {
-    if (reduced) {
-      handleDismiss();
-      return;
-    }
-    translateY.set(
-      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
-        if (done) scheduleOnRN(handleDismiss);
-      })
-    );
-  }, [reduced, handleDismiss, translateY, sheetHeight]);
+    closeWithAnimation(handleDismiss);
+  }, [closeWithAnimation, handleDismiss]);
+
+  const handleFinish = useCallback(() => {
+    closeWithAnimation(handleExplicitDismiss);
+  }, [closeWithAnimation, handleExplicitDismiss]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
@@ -186,74 +247,54 @@ export function OnboardingModal({ visible, onClose }: Props) {
     }
   };
 
-  // The delayed settings fallback must not outlive this onboarding session.
-  useEffect(() => {
-    return () => {
-      if (fallbackTimerRef.current) {
-        clearTimeout(fallbackTimerRef.current);
-        fallbackTimerRef.current = null;
-      }
-    };
-  }, []);
-
-  const handleEnableNotifications = () => {
+  const goToStep = (next: 1 | 2 | 3 | 4) => {
     triggerSelectionHaptic();
-    if (listenerActive && !listenerBound) {
-      KharchaEngine.rebindNotificationListener();
-      setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 600);
-      setTimeout(() => setListenerBound(KharchaEngine.isNotificationListenerBound()), 1600);
-      // Recovery failing must not trap the user: after the final retry read,
-      // fall back to opening system settings so access can be toggled manually.
-      // Tracked + deduped: repeated taps replace, dismissal/unmount cancels.
-      if (fallbackTimerRef.current) {
-        clearTimeout(fallbackTimerRef.current);
-      }
-      fallbackTimerRef.current = setTimeout(() => {
-        fallbackTimerRef.current = null;
-        const boundNow = KharchaEngine.isNotificationListenerBound();
-        setListenerBound(boundNow);
-        if (!boundNow) {
-          KharchaEngine.openNotificationListenerSettings();
-        }
-      }, 2600);
-      return;
-    }
-    KharchaEngine.openNotificationListenerSettings();
+    setStep(next);
   };
 
-  const handleScanSms = async () => {
-    if (scanning) return;
+  const runningFresh =
+    latestRecord !== null &&
+    latestRecord.status === 'running' &&
+    recordNowMs - latestRecord.startedMs < RUNNING_WINDOW_MS;
+  const scanDisabled = scanning || runningFresh;
+
+  const handleScan = async () => {
+    if (scanning || runningFresh) return;
     triggerSelectionHaptic();
     setScanning(true);
-    setSmsCount(null);
-    setSmsError(null);
+    setScanError(null);
+    const scanStartedAt = Date.now();
     try {
-      const count = await drainSms();
-      if (count === 0 && Platform.OS === 'android') {
-        // Only inbox access gates this scan's result; realtime (RECEIVE_SMS)
-        // being off does not make a successful zero-row scan a failure.
-        const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!readGranted) {
-          setSmsError(
-            "SMS inbox access wasn't granted. You can still track expenses via notifications or manual entry.",
-          );
-          return;
-        }
-      }
-      setSmsCount(count);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '';
-      if (/permission|denied|read_sms/i.test(msg)) {
-        setSmsError(
-          "SMS access wasn't granted. You can still track expenses via notifications or manual entry.",
+      await drainSms();
+      const record = await KharchaEngine.getLatestScanRecord().catch(() => null);
+      setLatestRecord(record);
+      setRecordNowMs(Date.now());
+      // Only a record this scan actually started counts as finished. A
+      // skipped drain (gated/denied/unavailable) leaves an older record
+      // (or none), which must not be presented as this scan's result.
+      const ranThisScan =
+        record !== null &&
+        record.startedMs >= scanStartedAt &&
+        record.status !== 'running' &&
+        record.status !== 'failed';
+      if (ranThisScan && record) {
+        setScanSummary(
+          `Found ${record.saved} new transaction${record.saved === 1 ? '' : 's'} (${record.examined} messages checked)`
         );
       } else {
-        setSmsError('Could not read SMS inbox. You can retry or continue without SMS.');
+        setScanSummary(null);
+        setScanError('Scan did not run. You can retry or continue without scanning.');
       }
+    } catch {
+      setScanSummary(null);
+      setScanError('Could not scan recent messages. You can retry or continue without scanning.');
     } finally {
       setScanning(false);
     }
   };
+
+  const listenerOn = health?.listenerRunning === true;
+  const batteryUnrestricted = health?.batteryExempt === true;
 
   return (
     <Modal
@@ -352,15 +393,13 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   >
                     <ShieldCheck size={18} color={theme.accent} />
                     <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      100% on-device · never uploaded · OTPs &amp; personal chats ignored
+                      Messages are read on this device only. Unrecognised ones wait in your inbox —
+                      nothing is uploaded.
                     </Text>
                   </View>
 
                   <PressableScale
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      setStep(2);
-                    }}
+                    onPress={() => goToStep(2)}
                     accessibilityRole="button"
                     accessibilityLabel="Continue"
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
@@ -371,16 +410,109 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   <PressableScale
                     onPress={() => {
                       triggerSelectionHaptic();
-                      handleClose();
+                      handleFinish();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="Skip onboarding"
+                    accessibilityLabel="Skip onboarding setup"
                     style={[styles.ghostBtn, { borderColor: theme.hairline }]}
                   >
-                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip</Text>
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip setup</Text>
                   </PressableScale>
                 </View>
               ) : step === 2 ? (
+                <View style={styles.body}>
+                  <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
+                    <Bell size={24} color={theme.accent} weight="duotone" />
+                  </View>
+                  <Text
+                    accessibilityRole="header"
+                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
+                  >
+                    Check capture access
+                  </Text>
+                  <Text style={[styles.desc, { color: theme.ink2 }]}>
+                    Live alerts are captured on this device. Check these two settings so new spends
+                    are not missed.
+                  </Text>
+
+                  <View
+                    style={[styles.permCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+                  >
+                    <PermissionRow
+                      theme={theme}
+                      label="Notification access"
+                      status={health === null ? 'Unavailable' : listenerOn ? 'On' : 'Off'}
+                      tone={health === null ? 'unknown' : listenerOn ? 'ok' : 'warn'}
+                    >
+                      {health !== null && !listenerOn ? (
+                        <PressableScale
+                          onPress={() => {
+                            triggerSelectionHaptic();
+                            KharchaEngine.openNotificationListenerSettings();
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Open notification access settings"
+                          hitSlop={8}
+                          style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+                        >
+                          <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open settings</Text>
+                        </PressableScale>
+                      ) : null}
+                    </PermissionRow>
+                    <PermissionRow
+                      theme={theme}
+                      label="Battery"
+                      status={health === null ? 'Unavailable' : batteryUnrestricted ? 'Unrestricted' : 'Restricted'}
+                      tone={health === null ? 'unknown' : batteryUnrestricted ? 'ok' : 'warn'}
+                    >
+                      {health !== null && !batteryUnrestricted ? (
+                        <>
+                          <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
+                            Allow unrestricted battery in Android Settings so alerts are not paused in
+                            the background.
+                          </Text>
+                          <PressableScale
+                            onPress={() => {
+                              triggerSelectionHaptic();
+                              void Linking.openSettings().catch(() => {});
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open battery settings"
+                            hitSlop={8}
+                            style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+                          >
+                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open battery settings</Text>
+                          </PressableScale>
+                        </>
+                      ) : null}
+                    </PermissionRow>
+                  </View>
+
+                  <Text style={[styles.desc, { color: theme.ink2 }]}>
+                    {health !== null && !listenerOn
+                      ? "Notification access is off: new alerts won't be captured as they arrive. You can scan anyway; some messages may be missed."
+                      : 'You can scan anyway; some messages may be missed.'}
+                  </Text>
+
+                  <PressableScale
+                    onPress={() => goToStep(3)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Continue to scan"
+                    style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                  >
+                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Continue</Text>
+                  </PressableScale>
+
+                  <PressableScale
+                    onPress={() => goToStep(1)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to welcome"
+                    style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                  >
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Back</Text>
+                  </PressableScale>
+                </View>
+              ) : step === 3 ? (
                 <View style={styles.body}>
                   <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
                     <ChatText size={24} color={theme.accent} weight="duotone" />
@@ -389,27 +521,13 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     accessibilityRole="header"
                     style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
                   >
-                    Backfill Past 30 Days (SMS)
+                    Scan recent messages
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your
-                    last 30 days of bank &amp; UPI transaction alerts locally on your device,
-                    and RECEIVE_SMS so new alerts can be captured automatically as they arrive.
+                    Read recent bank and UPI messages on this device and pull out transactions.
                   </Text>
-                  <View
-                    style={[
-                      styles.disclosureBox,
-                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                    ]}
-                  >
-                    <ShieldCheck size={18} color={theme.accent} />
-                    <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      Personal messages and OTPs are ignored, and no SMS data is ever uploaded or
-                      shared.
-                    </Text>
-                  </View>
 
-                  {smsCount !== null ? (
+                  {scanSummary !== null ? (
                     <View
                       style={[
                         styles.resultBox,
@@ -420,159 +538,97 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         accessibilityLiveRegion="polite"
                         style={[styles.resultText, { color: theme.accent }]}
                       >
-                        Imported {smsCount} transaction{smsCount === 1 ? '' : 's'} from the last 30
-                        days.
+                        {scanSummary}
                       </Text>
                     </View>
                   ) : null}
 
-                  {smsError ? (
+                  {scanning ? (
+                    <View
+                      accessible
+                      accessibilityLabel="Reading messages on your device"
+                      style={styles.scanningRow}
+                    >
+                      <ActivityIndicator size="small" color={theme.accent} />
+                      <Text style={[styles.desc, { color: theme.ink2 }]}>
+                        Reading messages on your device…
+                      </Text>
+                    </View>
+                  ) : null}
+
+                  {scanError ? (
                     <Text
                       accessibilityLiveRegion="polite"
                       style={[styles.errorText, { color: theme.ink2 }]}
                     >
-                      {smsError}
+                      {scanError}
                     </Text>
                   ) : null}
 
+                  {scanSummary !== null ? (
+                    <PressableScale
+                      onPress={() => goToStep(4)}
+                      accessibilityRole="button"
+                      accessibilityLabel="Continue"
+                      style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
+                    >
+                      <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Continue</Text>
+                    </PressableScale>
+                  ) : (
+                    <>
+                      <PressableScale
+                        onPress={() => void handleScan()}
+                        disabled={scanDisabled}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          runningFresh ? 'Scan already in progress' : scanning ? 'Scanning' : 'Scan recent messages'
+                        }
+                        accessibilityState={{ disabled: scanDisabled, busy: scanning }}
+                        style={[
+                          styles.primaryBtn,
+                          { backgroundColor: theme.accent, opacity: scanDisabled ? 0.5 : 1 },
+                        ]}
+                      >
+                        <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                          {runningFresh
+                            ? 'Scan already in progress…'
+                            : scanning
+                              ? 'Scanning…'
+                              : 'Scan recent messages'}
+                        </Text>
+                      </PressableScale>
+
+                      {runningFresh ? (
+                        <PressableScale
+                          onPress={() => goToStep(4)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Continue without waiting for scan"
+                          style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                        >
+                          <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Continue</Text>
+                        </PressableScale>
+                      ) : scanning ? null : (
+                        <PressableScale
+                          onPress={() => goToStep(4)}
+                          accessibilityRole="button"
+                          accessibilityLabel="Skip scan for now"
+                          style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                        >
+                          <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip for now</Text>
+                        </PressableScale>
+                      )}
+                    </>
+                  )}
+
                   <PressableScale
-                    onPress={handleScanSms}
+                    onPress={() => goToStep(2)}
                     disabled={scanning}
                     accessibilityRole="button"
-                    accessibilityLabel="Allow and Scan 30d SMS"
-                    accessibilityState={{ disabled: scanning, busy: scanning }}
-                    style={[
-                      styles.primaryBtn,
-                      { backgroundColor: theme.accent, opacity: scanning ? 0.6 : 1 },
-                    ]}
+                    accessibilityLabel="Back to capture access"
+                    accessibilityState={{ disabled: scanning }}
+                    style={[styles.ghostBtn, { borderColor: theme.hairline, opacity: scanning ? 0.5 : 1 }]}
                   >
-                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                      {scanning ? 'Scanning 30d SMS…' : 'Allow & Scan 30d SMS'}
-                    </Text>
-                  </PressableScale>
-
-                  <PressableScale
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      setStep(3);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      smsError
-                        ? 'Continue without SMS'
-                        : smsCount !== null
-                          ? 'Continue'
-                          : 'Skip for now'
-                    }
-                    style={[styles.secondaryBtn, styles.doneBtn, { backgroundColor: theme.surface3 }]}
-                  >
-                    <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>
-                      {smsError
-                        ? 'Continue without SMS'
-                        : smsCount !== null
-                          ? 'Continue'
-                          : 'Skip for now'}
-                    </Text>
-                  </PressableScale>
-                </View>
-              ) : step === 3 ? (
-                <View style={styles.body}>
-                  <View style={[styles.iconBadge, { backgroundColor: theme.accentTint }]}>
-                    <Bell size={24} color={theme.accent} weight="duotone" />
-                  </View>
-                  <Text
-                    accessibilityRole="header"
-                    style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
-                  >
-                    Live UPI Notifications
-                  </Text>
-                  <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Kharcha listens to payment alerts from UPI and bank apps to log expenses in real
-                    time.
-                  </Text>
-
-                  <View
-                    style={[
-                      styles.statusPill,
-                      {
-                        backgroundColor: listenerActive ? theme.accentTint : theme.surface1,
-                        borderColor: listenerActive ? theme.accent : theme.hairline,
-                      },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusText,
-                        { color: listenerActive ? theme.accent : theme.ink2 },
-                      ]}
-                    >
-                      Notification Listener:{' '}
-                      {!listenerActive
-                        ? 'Not enabled yet'
-                        : listenerBound
-                          ? 'Active'
-                          : 'Reconnecting…'}
-                    </Text>
-                  </View>
-
-                  <PressableScale
-                    onPress={handleEnableNotifications}
-                    accessibilityRole="button"
-                    accessibilityLabel={
-                      listenerActive && listenerBound
-                        ? 'Notification Access Active'
-                        : listenerActive
-                          ? 'Notification Access Reconnecting'
-                          : 'Enable Notification Access'
-                    }
-                    style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
-                  >
-                    <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                      {listenerActive && listenerBound
-                        ? 'Notification Access Active'
-                        : listenerActive
-                          ? 'Reconnecting…'
-                          : 'Enable Notification Access'}
-                    </Text>
-                  </PressableScale>
-
-                  <View
-                    style={[
-                      styles.disclosureBox,
-                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                    ]}
-                  >
-                    <ShieldCheck size={18} color={theme.ink3} />
-                    <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      OEM tip (MIUI, Vivo, Oppo, Samsung): allow Autostart / Unrestricted battery so
-                      live alerts aren&apos;t paused in the background.
-                    </Text>
-                  </View>
-
-                  <View
-                    style={[
-                      styles.disclosureBox,
-                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                    ]}
-                  >
-                    <ShieldCheck size={18} color={theme.ink3} />
-                    <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
-                      Toggle greyed out (Android 13+, sideloaded install)? Try enabling it once,
-                      then go to App info → ⋮ → Allow restricted settings, and come back here to
-                      turn it on.
-                    </Text>
-                  </View>
-
-                  <PressableScale
-                    onPress={() => {
-                      triggerSelectionHaptic();
-                      setStep(4);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Continue"
-                    style={[styles.secondaryBtn, styles.doneBtn, { backgroundColor: theme.surface3 }]}
-                  >
-                    <Text style={[styles.secondaryBtnText, { color: theme.ink }]}>Continue</Text>
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Back</Text>
                   </PressableScale>
                 </View>
               ) : (
@@ -584,60 +640,59 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     accessibilityRole="header"
                     style={[Type.sectionTitle, styles.title, { color: theme.ink }]}
                   >
-                    Quick Monthly Budget
-                  </Text>
-                  <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Pick a monthly spend target to track your pace. You can change this anytime in
-                    Settings.
+                    Ready to go
                   </Text>
 
-                  <View style={styles.chipGrid}>
-                    {BUDGET_PRESETS.map((preset) => {
-                      const active = monthlyLimitPaise === preset.paise;
-                      return (
-                        <PressableScale
-                          key={preset.paise}
-                          onPress={() => {
-                            triggerSelectionHaptic();
-                            setMonthlyLimit(preset.paise);
-                          }}
-                          accessibilityRole="button"
-                          accessibilityLabel={`Set monthly budget ${preset.label}`}
-                          accessibilityState={{ selected: active }}
-                          containerStyle={styles.chipWrap}
-                          style={[
-                            styles.chip,
-                            {
-                              backgroundColor: active ? theme.accentTint : theme.surface1,
-                              borderColor: active ? theme.accent : theme.hairline,
-                            },
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.chipText,
-                              { color: active ? theme.accent : theme.ink },
-                            ]}
-                          >
-                            {preset.label}
-                          </Text>
-                        </PressableScale>
-                      );
-                    })}
-                  </View>
+                  {scanSummary !== null ? (
+                    <View
+                      style={[
+                        styles.resultBox,
+                        { backgroundColor: theme.accentTint, borderColor: theme.accent },
+                      ]}
+                    >
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        style={[styles.resultText, { color: theme.accent }]}
+                      >
+                        {scanSummary}
+                      </Text>
+                    </View>
+                  ) : (
+                    <View
+                      style={[
+                        styles.disclosureBox,
+                        { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                      ]}
+                    >
+                      <ShieldCheck size={18} color={theme.accent} />
+                      <Text style={[styles.disclosureText, { color: theme.ink2 }]}>
+                        No scan run yet. You can scan recent messages anytime from the SMS check-up
+                        in Settings.
+                      </Text>
+                    </View>
+                  )}
 
                   <PressableScale
                     onPress={() => {
                       triggerSelectionHaptic();
-                      handleClose();
+                      handleFinish();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel="Start Tracking"
+                    accessibilityLabel="Start using Kharcha"
                     style={[styles.primaryBtn, { backgroundColor: theme.accent }]}
                   >
                     <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
-                      Start Tracking
+                      Start using Kharcha
                     </Text>
+                  </PressableScale>
+
+                  <PressableScale
+                    onPress={() => goToStep(3)}
+                    accessibilityRole="button"
+                    accessibilityLabel="Back to scan"
+                    style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                  >
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Back</Text>
                   </PressableScale>
                 </View>
               )}
@@ -762,10 +817,6 @@ const styles = StyleSheet.create({
     fontFamily: AlloFont.bold,
     lineHeight: 19,
   },
-  footerRow: {
-    flexDirection: 'row',
-    gap: Space[2],
-  },
   ghostBtn: {
     height: 44,
     borderRadius: Radius.pill,
@@ -777,48 +828,43 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: AlloFont.semiBold,
   },
-  secondaryBtn: {
-    height: 44,
-    borderRadius: Radius.pill,
+  permCard: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    gap: Space[3],
+  },
+  permRow: {
+    gap: Space[2],
+  },
+  permRowMain: {
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
+    gap: Space[2],
   },
-  secondaryBtnText: {
-    fontSize: 14,
-    fontFamily: AlloFont.semiBold,
+  permLabel: {
+    width: 132,
   },
-  doneBtn: {
-    width: '100%',
-  },
-  statusPill: {
+  openSettingsBtn: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: Radius.pill,
     paddingHorizontal: Space[3],
     paddingVertical: Space[2],
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    alignSelf: 'flex-start',
+    marginLeft: 132 + Space[2],
   },
-  statusText: {
+  openSettingsText: {
     fontSize: 13,
     fontFamily: AlloFont.semiBold,
   },
-  chipGrid: {
+  guidanceText: {
+    fontSize: 13,
+    lineHeight: 18,
+    marginLeft: 132 + Space[2],
+  },
+  scanningRow: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Space[2],
-  },
-  chipWrap: {
-    width: '48%',
-  },
-  chip: {
-    height: 46,
-    borderRadius: Radius.md,
-    borderWidth: 1,
     alignItems: 'center',
-    justifyContent: 'center',
-  },
-  chipText: {
-    fontSize: 15,
-    fontFamily: AlloFont.bold,
-    lineHeight: 19,
+    gap: Space[2],
   },
 });

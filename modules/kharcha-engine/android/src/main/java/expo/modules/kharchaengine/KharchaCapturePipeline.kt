@@ -1,27 +1,39 @@
 package expo.modules.kharchaengine
 
 import android.content.Context
+import android.content.res.Resources
+import android.database.sqlite.SQLiteConstraintException
 import android.os.SystemClock
+import java.util.Locale
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
 import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
-import uniffi.kharcha_core.parseCapture
+import uniffi.kharcha_core.parseCaptureOutcome
+import uniffi.kharcha_core.senderTrustClass
+
+data class IngestOutcome(
+    val transaction: StoredTransaction?,
+    val matchedRuleId: String?,
+    val blocked: Boolean
+)
 
 data class UnrecognizedCapture(
     val body: String,
     val sender: String,
     val timestampMs: Long,
     val recordedAtMs: Long,
-    val reason: String
+    val reason: String,
+    val kind: String? = null
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "body" to body,
         "sender" to sender,
         "timestampMs" to timestampMs,
         "recordedAtMs" to recordedAtMs,
-        "reason" to reason
+        "reason" to reason,
+        "kind" to kind
     )
 }
 
@@ -36,6 +48,27 @@ object KharchaCapturePipeline {
     private const val MAX_CAPTURED_SMS_ENTRIES = 50
     private const val MAX_UNRECOGNIZED_ENTRIES = 50
 
+    /** Maximum clock lead accepted at ingest; larger/future-invalid -> now. */
+    internal const val TIMESTAMP_FUTURE_TOLERANCE_MS = 120_000L
+    private const val RULES_PREFS_NAME = "kharcha_engine"
+    private const val RULES_PREF_KEY = "kharcha_rules_json"
+    private const val RULE_USAGE_PREF_PREFIX = "rule_usage:"
+    // Builtin gate contract: boolean pref `system_rule_enabled_<id>` in the
+    // `kharcha_engine` prefs file, where <id> is the builtin rule id
+    // (`b1`..`b10`). Absent pref means enabled (default true), matching the
+    // pre-gate unconditional pass. JS writes it via setSystemRuleEnabled.
+    internal const val SYSTEM_RULE_ENABLED_PREF_PREFIX = "system_rule_enabled_"
+
+    private val rulePrefsLock = Any()
+
+    /** Ingest-side timestamp invariant: zero/negative/too-far-future -> now. */
+    internal fun clampIngestTimestampMs(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Long =
+        when {
+            timestampMs <= 0L -> nowMs
+            timestampMs > nowMs + TIMESTAMP_FUTURE_TOLERANCE_MS -> nowMs
+            else -> timestampMs
+        }
+
     private val capturedSmsEntries = ArrayDeque<CapturedSmsEntry>()
     private val unrecognizedBuffer = ArrayDeque<UnrecognizedCapture>()
 
@@ -44,6 +77,30 @@ object KharchaCapturePipeline {
 
     internal fun setOnCapturedListener(listener: (() -> Unit)?) {
         onCapturedListener = listener
+    }
+
+    // Realtime card-bill persistence bumps this revision and notifies the
+    // registered listener (the Expo module re-emits it as an event), so a
+    // foregrounded JS store can refresh its cardBills slice instead of
+    // serving the stale hydrate copy. Drain persists stay silent: the JS
+    // drain path already refreshes bills/hydrates after its scan.
+    @Volatile
+    private var cardBillRevision: Long = 0L
+
+    @Volatile
+    private var onCardBillChangedListener: ((Long) -> Unit)? = null
+
+    internal fun setOnCardBillChangedListener(listener: ((Long) -> Unit)?) {
+        onCardBillChangedListener = listener
+    }
+
+    internal fun currentCardBillRevision(): Long = cardBillRevision
+
+    private fun noteCardBillChanged() {
+        val revision = ++cardBillRevision
+        val listener = onCardBillChangedListener ?: return
+        // A JS-event emitter failure must never break capture.
+        runCatching { listener.invoke(revision) }
     }
 
     internal fun isCapturedSmsEmpty(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
@@ -98,24 +155,71 @@ object KharchaCapturePipeline {
         RegexOption.IGNORE_CASE
     )
 
-    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String) {
-        if (body.isBlank()) return
-        if (sender.equals("com.whatsapp", ignoreCase = true)) return
-        if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return
-        if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return
+    /**
+     * §1c re-validation only: core already builds the snippet (≤120 scalars,
+     * single-line). Kotlin takes codepoint-wise (never String.take, which can
+     * split surrogates) and maps blank to null; None stays NULL in DB.
+     */
+    internal fun sanitizeEvidenceSnippet(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val sb = StringBuilder()
+        var codePoints = 0
+        var i = 0
+        while (i < raw.length && codePoints < 120) {
+            val cp = raw.codePointAt(i)
+            sb.appendCodePoint(cp)
+            i += Character.charCount(cp)
+            codePoints++
+        }
+        return sb.toString().takeIf { it.isNotBlank() }
+    }
+
+    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String, kind: String? = null): Boolean {
+        if (body.isBlank()) return false
+        if (sender.equals("com.whatsapp", ignoreCase = true)) return false
+        if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return false
+        if (isAndroidRedactedContent(body)) return false
+        if (sender.contains('.') && !AMOUNT_HINT_REGEX.containsMatchIn(body)) return false
         synchronized(unrecognizedBuffer) {
             unrecognizedBuffer.addLast(
                 UnrecognizedCapture(
                     body = body,
                     sender = sender,
-                    timestampMs = timestampMs,
+                    timestampMs = clampIngestTimestampMs(timestampMs),
                     recordedAtMs = System.currentTimeMillis(),
-                    reason = reason
+                    reason = reason,
+                    kind = kind
                 )
             )
             while (unrecognizedBuffer.size > MAX_UNRECOGNIZED_ENTRIES) {
                 unrecognizedBuffer.removeFirst()
             }
+        }
+        return true
+    }
+
+    // Durable queue boundary: only the two parser-miss seams in ingest call
+    // this. Blank/OTP/Android-redacted bodies never reach it (ingest head returns first);
+    // WhatsApp and dot-sender notifications without an amount hint are
+    // filtered by recordUnrecognized above and are NOT queued. SMS has no
+    // sender allowlist, so any other parser miss is queued here (bounded,
+    // InboxQueue) instead of vanishing. Booked transactions never carry bodies.
+    private fun queueUnrecognized(context: Context, body: String, sender: String, timestampMs: Long, reason: String, kind: String? = null) {
+        val safeTimestampMs = clampIngestTimestampMs(timestampMs)
+        if (!recordUnrecognized(body, sender, safeTimestampMs, reason, kind)) return
+        val db = KharchaDb.getInstance(context.applicationContext)
+        val inboxId = InboxQueue.enqueueUnrecognized(
+            db.writableDatabase,
+            sender,
+            body,
+            safeTimestampMs
+        )
+        // v7: persist outcome kind/reason on the queued row (existing dedupe
+        // key (sender, body, received_ms) governs re-enqueue; a rescan
+        // re-stamps the same kind/reason on the existing row). Persist even
+        // when kind is null so reason is never in-memory-only.
+        if (inboxId > 0L) {
+            db.setInboxOutcome(inboxId, kind, reason)
         }
     }
 
@@ -125,6 +229,110 @@ object KharchaCapturePipeline {
 
     fun clearUnrecognized() = synchronized(unrecognizedBuffer) {
         unrecognizedBuffer.clear()
+    }
+
+    /** Store validated enabled rules JSON natively; blank resets to `[]`. */
+    fun setNativeRulesJson(appContext: Context, json: String) {
+        val payload = json.ifBlank { "[]" }
+        synchronized(rulePrefsLock) {
+            prefs(appContext).edit().putString(RULES_PREF_KEY, payload).apply()
+        }
+    }
+
+    fun storedRulesJson(appContext: Context): String =
+        prefs(appContext).getString(RULES_PREF_KEY, "[]")?.takeIf { it.isNotBlank() } ?: "[]"
+
+    /** Live receiver/listener seam: local rules + native per-rule usage. */
+    fun ingestLive(
+        appContext: Context,
+        body: String,
+        sender: String,
+        timestampMs: Long,
+        isPackageSender: Boolean = false
+    ): IngestOutcome {
+        val outcome = ingest(
+            context = appContext,
+            body = body,
+            sender = sender,
+            timestampMs = timestampMs,
+            isRealtime = true,
+            rulesJson = storedRulesJson(appContext),
+            isPackageSender = isPackageSender
+        )
+        outcome.matchedRuleId?.takeIf { it.isNotBlank() }?.let { incrementRuleUsage(appContext, it) }
+        return outcome
+    }
+
+    private fun prefs(appContext: Context) =
+        appContext.applicationContext.getSharedPreferences(RULES_PREFS_NAME, Context.MODE_PRIVATE)
+
+    private fun incrementRuleUsage(appContext: Context, ruleId: String) = synchronized(rulePrefsLock) {
+        val sharedPrefs = prefs(appContext)
+        val key = "$RULE_USAGE_PREF_PREFIX$ruleId"
+        val next = sharedPrefs.getLong(key, 0L).let { if (it == Long.MAX_VALUE) it else it + 1L }
+        sharedPrefs.edit().putLong(key, next).apply()
+    }
+
+    /**
+     * Live-only rule-match counts from [incrementRuleUsage], keyed by rule id.
+     * Incremented only in [ingestLive]; the SMS drain bumps JS-side usage from
+     * its own matchedRuleIds and never writes these prefs, so reading them
+     * here cannot double-count drain matches.
+     */
+    fun getLiveRuleUsage(appContext: Context): Map<String, Long> {
+        val out = linkedMapOf<String, Long>()
+        for ((key, value) in prefs(appContext).all) {
+            if (!key.startsWith(RULE_USAGE_PREF_PREFIX)) continue
+            val ruleId = key.removePrefix(RULE_USAGE_PREF_PREFIX)
+            if (ruleId.isBlank()) continue
+            val count = (value as? Number)?.toLong() ?: continue
+            if (count > 0L) out[ruleId] = count
+        }
+        return out
+    }
+
+    /** Canonical builtin suffix (`b1`..`b10`); accepts a full JS system id too. */
+    private fun canonicalSystemRuleKey(key: String): String? {
+        val suffix = key.trim().removePrefix("system-builtin-")
+        return suffix.takeIf { id -> BUILTIN_RULES.any { it.id == id } }
+    }
+
+    fun setSystemRuleEnabled(appContext: Context, key: String, enabled: Boolean) {
+        val canonical = canonicalSystemRuleKey(key) ?: return
+        synchronized(rulePrefsLock) {
+            prefs(appContext).edit()
+                .putBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$canonical", enabled)
+                .apply()
+        }
+    }
+
+    private fun enabledBuiltinRules(appContext: Context): List<SmartRule> {
+        val sharedPrefs = prefs(appContext)
+        return BUILTIN_RULES.filter {
+            sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX${it.id}", true)
+        }
+    }
+
+    /**
+     * Android 15 can replace OTP-bearing notification content with a
+     * localized `redacted_notification_message`. Detect that system marker
+     * (plus its English placeholder); redacted bodies are skipped entirely,
+     * never sent to inbox. SMS_RECEIVED remains the primary SMS path.
+     */
+    fun isAndroidRedactedContent(text: String): Boolean {
+        if (text.isBlank()) return false
+        val markers = mutableListOf("sensitive notification content hidden", "hidden sensitive notification content")
+        val systemMarker = runCatching {
+            val resources = Resources.getSystem()
+            val id = resources.getIdentifier("redacted_notification_message", "string", "android")
+            if (id != 0) resources.getString(id) else null
+        }.getOrNull()
+        if (!systemMarker.isNullOrBlank()) markers.add(systemMarker)
+        val normalized = text.lowercase(Locale.ROOT)
+        return markers.any { marker ->
+            val normalizedMarker = marker.trim().lowercase(Locale.ROOT)
+            normalizedMarker.isNotEmpty() && normalized.contains(normalizedMarker)
+        }
     }
 
     private val BUILTIN_RULES = listOf(
@@ -140,36 +348,156 @@ object KharchaCapturePipeline {
         SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
     )
 
+    // Drain passes JS-validated enabled rules explicitly. Live receiver /
+    // listener calls use [ingestLive], which reads locally-stored rules JSON.
+    // Both use this same builtin-first + RuleEngineNative evaluator.
     @Synchronized
     fun ingest(
         context: Context,
         body: String,
         sender: String,
         timestampMs: Long,
-        isRealtime: Boolean = true
-    ): StoredTransaction? {
-        if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) {
-            return null
+        isRealtime: Boolean = true,
+        rulesJson: String = "[]",
+        isPackageSender: Boolean = false
+    ): IngestOutcome {
+        val none = IngestOutcome(null, null, false)
+        if (body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body) || isAndroidRedactedContent(body)) {
+            return none
         }
-        val hit = try {
-            parseCapture(body, sender, timestampMs)
+        val safeTimestampMs = clampIngestTimestampMs(timestampMs)
+        // Booking-authority gate (K2-trust). SMS/DLT senders (live receiver and
+        // provider drain) must be bank/commercial before parse or insert.
+        // Notification senders are Android package names from the allowlisted
+        // listener (KharchaNotificationListenerService.ingestNotification);
+        // they are not DLT sender IDs and pass isPackageSender = true to skip
+        // this gate. Core exposes bank/commercial/untrusted only: a blank
+        // sender is "untrusted" there, treated here as absent noise (no parse,
+        // no queue). Non-blank untrusted senders stay visible in the pending
+        // inbox queue with a trust reason, never in the ledger.
+        if (!isPackageSender) {
+            if (sender.isBlank()) return none
+            val trust = try {
+                senderTrustClass(sender)
+            } catch (e: Exception) {
+                // Fail closed, but keep the miss reviewable.
+                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}", kind = "sender_trust")
+                return none
+            }
+            when (trust) {
+                "bank", "commercial" -> Unit
+                "untrusted" -> {
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted", kind = "sender_trust")
+                    return none
+                }
+                else -> {
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust", kind = "sender_trust")
+                    return none
+                }
+            }
+        }
+        val outcome = try {
+            parseCaptureOutcome(body, sender, safeTimestampMs)
         } catch (e: Exception) {
-            recordUnrecognized(body, sender, timestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
-            return null
+            queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}", kind = "parse_error")
+            return none
         }
+        // Structured outcome (§1b closed kinds). Core parity: for
+        // debit/credit, outcome.payment is the legacy parseCapture result,
+        // so booking below reads payment fields verbatim (never re-derived).
+        when (outcome.kind) {
+            "card_bill" -> {
+                val cb = outcome.cardBill
+                val db = KharchaDb.getInstance(context.applicationContext)
+                db.insertCardBill(
+                    StoredCardBill(
+                        id = 0L,
+                        sender = sender,
+                        bankName = cb?.bankName,
+                        accountMask = cb?.accountMask,
+                        totalDuePaise = cb?.totalDuePaise,
+                        minDuePaise = cb?.minDuePaise,
+                        dueMs = cb?.dueMs,
+                        receivedMs = safeTimestampMs
+                    )
+                )
+                if (isRealtime) {
+                    noteCardBillChanged()
+                    recordCapturedSms(body)
+                }
+                return none
+            }
+            "upcoming", "financial_unparsed" -> {
+                val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: outcome.infoReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "unknown"
+                queueUnrecognized(
+                    context, body, sender, safeTimestampMs,
+                    "parse_outcome:${outcome.kind}:$primary",
+                    kind = outcome.kind
+                )
+                return none
+            }
+            "non_financial" -> {
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
+                return none
+            }
+            "debit", "credit" -> Unit
+            else -> {
+                val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+                queueUnrecognized(
+                    context, body, sender, safeTimestampMs,
+                    "parse_outcome:${outcome.kind}:$primary",
+                    kind = outcome.kind
+                )
+                return none
+            }
+        }
+        val hit = outcome.payment
         if (hit == null) {
-            recordUnrecognized(body, sender, timestampMs, "unrecognized")
-            return null
+            // Defensive: debit/credit without a payment breaks the core
+            // invariant; keep the miss reviewable instead of booking.
+            val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+            queueUnrecognized(
+                context, body, sender, safeTimestampMs,
+                "parse_outcome:${outcome.kind}:$primary",
+                kind = outcome.kind
+            )
+            return none
         }
+        val safeHitTimestampMs = clampIngestTimestampMs(hit.timestampMs)
         val db = KharchaDb.getInstance(context.applicationContext)
-        val livePairs = db.queryLiveRowsForDedupe(hit.payment.upiRef, hit.timestampMs)
-        val existingRows = livePairs.map { it.second }
+        val dedupePairs = db.queryRowsForDedupe(
+            hit.payment.upiRef,
+            safeHitTimestampMs,
+            hit.contentHash.toString()
+        )
+        // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
+        // so enforce the deleted-row gate here: same ref or same content_hash
+        // on a soft-deleted row must not resurrect on SMS rescan.
+        val candidateRef = hit.payment.upiRef?.trim()?.takeIf { it.isNotEmpty() }
+        val deletedMatch = dedupePairs.any { (_, row) ->
+            row.isDeleted && (
+                (candidateRef != null &&
+                    row.upiRef?.trim()?.equals(candidateRef, ignoreCase = true) == true) ||
+                    row.contentHash == hit.contentHash
+                )
+        }
+        if (deletedMatch) {
+            if (isRealtime) {
+                recordCapturedSms(body)
+            }
+            return none
+        }
+        val existingRows = dedupePairs.map { it.second }
 
         val decision = checkCapture(
             candidateRef = hit.payment.upiRef,
             amountPaise = hit.payment.amountPaise,
             isIncome = hit.payment.isIncome,
-            txnMs = hit.timestampMs,
+            txnMs = safeHitTimestampMs,
             candidateHash = hit.contentHash,
             existing = existingRows
         )
@@ -178,7 +506,8 @@ object KharchaCapturePipeline {
             is CaptureDecision.Skip -> {
                 val ref = hit.payment.upiRef
                 if (decision.backfillRef && ref != null) {
-                    val targetId = livePairs.firstOrNull { (_, row) ->
+                    val targetId = dedupePairs.firstOrNull { (_, row) ->
+                        !row.isDeleted &&
                         row.amountPaise == hit.payment.amountPaise &&
                             row.isIncome == hit.payment.isIncome &&
                             row.upiRef == null
@@ -190,35 +519,90 @@ object KharchaCapturePipeline {
                 if (isRealtime) {
                     recordCapturedSms(body)
                 }
-                null
+                none
             }
             is CaptureDecision.Insert -> {
-                val ruleMatch = applySmartRules(hit.payment.merchant, BUILTIN_RULES)
-                val merchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
-                val category = if (hit.payment.isIncome) "Income" else (ruleMatch?.category ?: "Other")
-                val row = StoredTransaction(
-                    id = 0L,
-                    amountPaise = hit.payment.amountPaise,
-                    merchant = merchant,
-                    category = category,
-                    isIncome = hit.payment.isIncome,
-                    upiRef = hit.payment.upiRef,
-                    balancePaise = hit.payment.balancePaise,
-                    accountMask = hit.payment.accountMask,
-                    bankName = hit.payment.bankName,
-                    needsReview = hit.payment.needsReview,
-                    paymentMethod = hit.payment.paymentMethod,
-                    note = hit.payment.note,
-                    sender = hit.sender,
-                    timestampMs = hit.timestampMs,
-                    contentHash = hit.contentHash.toString(),
-                    isDeleted = false
-                )
-                val id = db.insertTransaction(row)
-                if (isRealtime) {
-                    recordCapturedSms(body)
+                // Builtin order: BUILTIN_RULES run FIRST on the parsed payment
+                // (merchant contains-match -> category + normalized merchant).
+                // User rules run AFTER that enrichment, before insert, so a
+                // user setCategory/renameMerchant wins as the later write and
+                // user category conditions see the builtin-derived category.
+                // Empty rulesJson short-circuits inside the evaluator, keeping
+                // builtin-only behaviour identical to before this slice.
+                // Builtins are gated per-rule by the
+                // `system_rule_enabled_<id>` prefs (default true).
+                val ruleMatch = applySmartRules(hit.payment.merchant, enabledBuiltinRules(context))
+                val builtinMerchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
+                // Own-transfer legs must store category "Transfer": JS spend /
+                // income filters key on it, so a rule category (or "Other")
+                // would count both legs as real money movement. That structural
+                // guard also wins over a user setCategory below (rename and
+                // blockSave still apply to transfer legs).
+                val isTransfer = hit.payment.paymentMethod?.trim()?.equals("TRANSFER", ignoreCase = true) == true
+                val builtinCategory = when {
+                    isTransfer -> "Transfer"
+                    hit.payment.isIncome -> "Income"
+                    else -> ruleMatch?.category ?: "Other"
                 }
-                row.copy(id = id)
+                val userOutcome = RuleEngineNative.evaluate(
+                    rulesJson,
+                    RuleEngineNative.Tx(
+                        amountPaise = hit.payment.amountPaise,
+                        isIncome = hit.payment.isIncome,
+                        merchant = builtinMerchant,
+                        category = builtinCategory,
+                        bank = hit.payment.bankName,
+                        mask = hit.payment.accountMask
+                    )
+                )
+                if (userOutcome.blocked) {
+                    // User-intentional block, not a parser miss: skip insert
+                    // AND skip the unrecognized inbox queue.
+                    IngestOutcome(null, userOutcome.matchedRuleId, blocked = true)
+                } else {
+                    val merchant = userOutcome.merchantOverride ?: builtinMerchant
+                    val category = when {
+                        isTransfer -> "Transfer"
+                        userOutcome.categoryOverride != null -> userOutcome.categoryOverride
+                        else -> builtinCategory
+                    }
+                    val row = StoredTransaction(
+                        id = 0L,
+                        amountPaise = hit.payment.amountPaise,
+                        merchant = merchant,
+                        category = category,
+                        isIncome = hit.payment.isIncome,
+                        upiRef = hit.payment.upiRef,
+                        balancePaise = hit.payment.balancePaise,
+                        accountMask = hit.payment.accountMask,
+                        bankName = hit.payment.bankName,
+                        needsReview = hit.payment.needsReview,
+                        paymentMethod = hit.payment.paymentMethod,
+                        note = hit.payment.note,
+                        sender = hit.sender,
+                        timestampMs = safeHitTimestampMs,
+                        contentHash = hit.contentHash.toString(),
+                        isDeleted = false,
+                        evidenceSnippet = sanitizeEvidenceSnippet(outcome.evidenceSnippet),
+                        outcomeKind = outcome.kind,
+                        confidence = outcome.confidence,
+                        reviewReason = outcome.reviewReasons.firstOrNull(),
+                        groupId = null
+                    )
+                    val id = try {
+                        db.insertTransaction(row)
+                    } catch (_: SQLiteConstraintException) {
+                        // Unique content_hash already present (live or deleted).
+                        if (isRealtime) {
+                            recordCapturedSms(body)
+                        }
+                        return IngestOutcome(null, userOutcome.matchedRuleId, blocked = false)
+                    }
+                    if (isRealtime) {
+                        recordCapturedSms(body)
+                    }
+                    IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false)
+                }
             }
         }
     }

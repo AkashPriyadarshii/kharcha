@@ -10,7 +10,7 @@ export const GROUPED_INNER_RADIUS = 8;
 export const GROUPED_GUTTER = 2;
 
 /**
- * Computes Material 3 Expressive / PennyWise shape-based grouping corner radii
+ * Computes Material 3 Expressive shape-based grouping corner radii
  * for an item at `index` in a group of `count` items.
  */
 export function getGroupedItemRadii(

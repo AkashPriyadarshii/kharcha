@@ -21,7 +21,7 @@ export interface ExpressiveEmptyStateProps {
 }
 
 /**
- * PennyWise expressive empty state with one-shot entrance fade/scale
+ * Expressive empty state with one-shot entrance fade/scale
  * (respecting `useReducedMotion`), uneven vertical spacing, `maxWidth: 280`
  * (~40-char measure), and an optional CTA button.
  */

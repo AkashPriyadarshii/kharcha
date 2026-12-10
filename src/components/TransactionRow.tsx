@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   type AccessibilityActionEvent,
   Platform,
@@ -15,6 +15,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AirplaneTilt,
   ArrowsLeftRight,
@@ -48,7 +49,12 @@ import {
   resolveCornerBadgeKind,
   resolveMerchantLabel,
 } from '../utils/merchantDisplay';
-import { formatPaise } from '../utils/money';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
+import {
+  formatPaise,
+  getNumberGroupingConfig,
+  subscribeNumberGroupingConfig,
+} from '../utils/money';
 
 type CategoryVisual = {
   Icon: React.ComponentType<IconProps>;
@@ -88,9 +94,7 @@ const CATEGORY_VISUALS: Record<CategoryIconKey, CategoryVisual> = {
   other: { Icon: Tag, tone: (t) => ({ fg: t.ink2, bg: t.surface2 }) },
 };
 
-const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
-
-function relativeTime(ts: number): string {
+function relativeTime(ts: number, dateFormat: DateFormatPref): string {
   const diffMs = Date.now() - ts;
   if (diffMs < 60_000) return 'Just now';
   const mins = Math.floor(diffMs / 60_000);
@@ -99,7 +103,7 @@ function relativeTime(ts: number): string {
   if (hrs < 24) return `${hrs}h ago`;
   const days = Math.floor(diffMs / 86_400_000);
   if (days === 1) return 'Yesterday';
-  return SHORT_DATE_FMT.format(new Date(ts));
+  return formatDateDefault(ts, dateFormat);
 }
 
 // Custom swipe row (replaces RNGH Swipeable): Swipeable's pan has
@@ -107,12 +111,48 @@ function relativeTime(ts: number): string {
 // CANDIDATE for the whole gesture and starves the parent scroll. Our pan
 // declares failOffsetY: vertical intent wins instantly, horizontal intent
 // (>14dp before any vertical drift) wins the swipe. Partial swipe only
-// REVEALS the action panel (Apple pattern); execution is button tap, except
-// a deliberate full-flick past ~75% row width, which deletes (Undo toast is
-// the safety net).
+// REVEALS the action panel (Apple pattern); execution is always an explicit
+// button tap — there is no distance/flick threshold that deletes.
 const OPEN_WIDTH = 88;
 const OPEN_THRESHOLD = 48;
-const FULL_FLICK_DELETE_OFFSET = -260;
+
+// One-time swipe hint: shown under the first row to claim it until any row
+// is swiped (or the hint itself is tapped), persisted in AsyncStorage.
+const SWIPE_HINT_KEY = 'kharcha-swipe-hint-seen-v1';
+let swipeHintSeen = false;
+let swipeHintReady = false;
+let swipeHintClaimedId: number | null = null;
+const swipeHintListeners = new Set<() => void>();
+function notifySwipeHintListeners() {
+  swipeHintListeners.forEach((cb) => cb());
+}
+function subscribeSwipeHint(cb: () => void) {
+  swipeHintListeners.add(cb);
+  return () => {
+    swipeHintListeners.delete(cb);
+  };
+}
+function getSwipeHintSeen() {
+  return swipeHintSeen;
+}
+function dismissSwipeHint() {
+  if (swipeHintSeen) return;
+  swipeHintSeen = true;
+  swipeHintReady = true;
+  notifySwipeHintListeners();
+  AsyncStorage.setItem(SWIPE_HINT_KEY, '1').catch(() => {});
+}
+AsyncStorage.getItem(SWIPE_HINT_KEY)
+  .then((v) => {
+    swipeHintReady = true;
+    if (v === '1') {
+      swipeHintSeen = true;
+      notifySwipeHintListeners();
+    }
+  })
+  .catch(() => {
+    swipeHintReady = true;
+  });
 
 let activeCloseSwipe: (() => void) | null = null;
 
@@ -142,6 +182,19 @@ export const TransactionRow = React.memo(function TransactionRow({
   onSplit,
 }: Props) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
+  const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
+  // The resolver reads live state, so its stable identity alone would not
+  // refresh memoized rows when an alias is learned; subscribe to the map.
+  useKharchaStore((s) => s.merchantAliases);
+  // Grouping is module state, not a prop/store field on this row; subscribing
+  // here makes the memoized row re-render (bypassing memo props) when the
+  // preference flips, and the value feeds formatPaise below.
+  const numberGrouping = useSyncExternalStore(
+    subscribeNumberGroupingConfig,
+    getNumberGroupingConfig,
+    getNumberGroupingConfig,
+  );
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
@@ -255,7 +308,22 @@ export const TransactionRow = React.memo(function TransactionRow({
     opacity: translateX.get() < 0 ? 1 : 0,
   }));
 
+  const swipeHintSeenNow = useSyncExternalStore(
+    subscribeSwipeHint,
+    getSwipeHintSeen,
+    () => false,
+  );
+  if (!swipeHintSeenNow && swipeHintReady && swipeHintClaimedId === null) {
+    swipeHintClaimedId = tx.id;
+  }
+  const showSwipeHint =
+    !swipeHintSeenNow &&
+    swipeHintReady &&
+    swipeHintClaimedId === tx.id &&
+    Boolean(onDelete || hasLeftAction);
+
   const handleSwipeOpened = useCallback(() => {
+    dismissSwipeHint();
     if (activeCloseSwipe && activeCloseSwipe !== closeRef.current) {
       activeCloseSwipe();
     }
@@ -266,10 +334,6 @@ export const TransactionRow = React.memo(function TransactionRow({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     }
   }, [hapticsEnabled]);
-
-  const handleFullFlickDelete = useCallback(() => {
-    onDelete?.(tx.id);
-  }, [onDelete, tx.id]);
 
   const swipeGesture = React.useMemo(
     () =>
@@ -292,20 +356,15 @@ export const TransactionRow = React.memo(function TransactionRow({
           } else if (raw < 0) {
             tx = !onDelete
               ? 0
-              : raw >= FULL_FLICK_DELETE_OFFSET
+              : raw >= -OPEN_WIDTH
                 ? raw
-                : Math.max(FULL_FLICK_DELETE_OFFSET + (raw - FULL_FLICK_DELETE_OFFSET) / 8, -290);
+                : Math.max(-OPEN_WIDTH + (raw + OPEN_WIDTH) / 8, -120);
           }
           translateX.set(tx);
         })
-        .onEnd((e) => {
+        .onEnd(() => {
           endedRef.current = true;
           const tx = translateX.get();
-          const projected = tx + e.velocityX * 0.12;
-          if (onDelete && (tx <= FULL_FLICK_DELETE_OFFSET || (tx <= -160 && projected <= FULL_FLICK_DELETE_OFFSET))) {
-            scheduleOnRN(handleFullFlickDelete);
-            return;
-          }
           if (tx < -OPEN_THRESHOLD && onDelete) {
             translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
             scheduleOnRN(handleSwipeOpened);
@@ -331,18 +390,12 @@ export const TransactionRow = React.memo(function TransactionRow({
             scheduleOnRN(closeSwipe);
           }
         }),
-    [
-      closeSwipe,
-      handleFullFlickDelete,
-      handleSwipeOpened,
-      hasLeftAction,
-      onDelete,
-      startX,
-      translateX,
-    ]
+    [closeSwipe, handleSwipeOpened, hasLeftAction, onDelete, startX, translateX]
   );
 
   const merchantLabel = resolveMerchantLabel(tx);
+  const aliasedMerchant = resolveMerchantAlias(tx.merchant);
+  const displayMerchant = aliasedMerchant ?? merchantLabel;
   const iconKey = resolveCategoryIconKey(tx.category, tx.merchant);
   const visual = Object.hasOwn(CATEGORY_VISUALS, iconKey)
     ? CATEGORY_VISUALS[iconKey]
@@ -355,14 +408,14 @@ export const TransactionRow = React.memo(function TransactionRow({
   const rowBg = selected ? theme.surface2 : theme.surface1;
 
   const method = formatPaymentMethodLabel(tx.paymentMethod, tx.sender);
-  const sub = [tx.category, relativeTime(tx.timestampMs), tx.bankName || method]
+  const sub = [tx.category, relativeTime(tx.timestampMs, dateFormat), tx.bankName || method]
     .filter(Boolean)
     .join(' · ');
   const priceText = stealth
     ? '••••'
     : tx.isIncome
-      ? `+${formatPaise(tx.amountPaise)}`
-      : formatPaise(tx.amountPaise);
+      ? `+${formatPaise(tx.amountPaise, false, numberGrouping)}`
+      : formatPaise(tx.amountPaise, false, numberGrouping);
 
   const rowContent = (
     <PressableScale
@@ -370,7 +423,7 @@ export const TransactionRow = React.memo(function TransactionRow({
       onLongPress={onLongPress ? handleLongPress : undefined}
       accessibilityRole="button"
       accessibilityState={{ selected }}
-      accessibilityLabel={`${merchantLabel}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
+      accessibilityLabel={`${displayMerchant}${aliasedMerchant && aliasedMerchant !== merchantLabel ? `, ${merchantLabel}` : ''}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
       accessibilityActions={onDelete ? [{ name: 'delete', label: 'Delete transaction' }] : undefined}
       onAccessibilityAction={onDelete ? handleAccessibilityAction : undefined}
       style={[
@@ -417,10 +470,10 @@ export const TransactionRow = React.memo(function TransactionRow({
       </View>
 
       <View style={styles.mid}>
-        <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1} ellipsizeMode="middle">
-          {merchantLabel}
+        <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={2} ellipsizeMode="tail">
+          {displayMerchant}
         </Text>
-        <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={1} ellipsizeMode="middle">
+        <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={2} ellipsizeMode="tail">
           {sub}
         </Text>
       </View>
@@ -428,8 +481,7 @@ export const TransactionRow = React.memo(function TransactionRow({
       <View style={styles.right}>
         <Text
           numberOfLines={1}
-          adjustsFontSizeToFit
-          minimumFontScale={0.8}
+          ellipsizeMode="tail"
           style={[
             Type.amount,
             { color: tx.isIncome ? theme.income : theme.ink, fontVariant: ['tabular-nums'] },
@@ -437,16 +489,56 @@ export const TransactionRow = React.memo(function TransactionRow({
         >
           {priceText}
         </Text>
-        {tx.needsReview ? (
-          <Text style={[styles.reviewLabel, { color: theme.warn }]}>Review</Text>
+        {cornerBadge ? (
+          <View
+            style={[
+              styles.methodChip,
+              {
+                backgroundColor: cornerBadge === 'review' ? theme.accentTint : theme.surface3,
+                borderColor: cornerBadge === 'review' ? theme.accentBorder : theme.hairline,
+              },
+            ]}
+          >
+            <Text
+              style={[
+                styles.methodChipText,
+                { color: cornerBadge === 'review' ? theme.accent : theme.ink2 },
+              ]}
+            >
+              {cornerBadge === 'review' ? 'Review' : cornerBadge === 'upi' ? 'UPI' : 'Card'}
+            </Text>
+          </View>
         ) : null}
       </View>
     </PressableScale>
   );
 
-  if ((!onDelete && !hasLeftAction) || selected) return rowContent;
+  const swipeHintEl = showSwipeHint ? (
+    <Pressable
+      onPress={dismissSwipeHint}
+      accessibilityRole="button"
+      accessibilityLabel="Dismiss swipe hint"
+      style={[styles.swipeHint, { backgroundColor: theme.surface2 }]}
+    >
+      <Text style={[styles.swipeHintText, { color: theme.ink3 }]}>
+        Swipe a row for actions · tap to edit
+      </Text>
+    </Pressable>
+  ) : null;
+
+  if ((!onDelete && !hasLeftAction) || selected) {
+    return swipeHintEl ? (
+      <View>
+        {rowContent}
+        {swipeHintEl}
+      </View>
+    ) : (
+      rowContent
+    );
+  }
 
   return (
+    <View>
     <View style={styles.swipeContainer}>
       {hasLeftAction ? (
         <Animated.View
@@ -478,6 +570,8 @@ export const TransactionRow = React.memo(function TransactionRow({
       <GestureDetector gesture={swipeGesture}>
         <Animated.View style={rowAnimStyle}>{rowContent}</Animated.View>
       </GestureDetector>
+    </View>
+    {swipeHintEl}
     </View>
   );
 });
@@ -522,11 +616,28 @@ const styles = StyleSheet.create({
   right: {
     alignItems: 'flex-end',
   },
-  reviewLabel: {
-    fontSize: 11,
+  methodChip: {
+    marginTop: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: 999,
+    borderWidth: 1,
+    alignSelf: 'flex-end',
+  },
+  methodChipText: {
+    fontSize: 10,
     fontFamily: AlloFont.bold,
-    lineHeight: 15,
-    marginTop: 2,
+    lineHeight: 13,
+    letterSpacing: 0.4,
+  },
+  swipeHint: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    alignItems: 'center',
+  },
+  swipeHintText: {
+    fontSize: 11,
+    fontFamily: AlloFont.semiBold,
   },
   swipeContainer: {
     position: 'relative',

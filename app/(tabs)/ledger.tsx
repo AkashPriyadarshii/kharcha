@@ -4,16 +4,26 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { CaretRight, Export, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
+import { CaretRight, Check, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
+import { TransactionFiltersSheet } from '../../src/components/TransactionFiltersSheet';
 import { TransactionRow } from '../../src/components/TransactionRow';
+import { UnsortedWalk } from '../../src/components/UnsortedWalk';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { buildTransactionsCsv } from '../../src/utils/csv';
-import { filterTransactions, type LedgerFilterId, reconcileSelectedIds } from '../../src/utils/ledgerFilter';
+import {
+  filterTransactions,
+  sortTransactions,
+  type LedgerFilterId,
+  type LedgerSortKey,
+  reconcileSelectedIds,
+} from '../../src/utils/ledgerFilter';
+import { computeFilteredTotals } from '../../src/utils/ledgerTotals';
+import { formatPaise } from '../../src/utils/money';
 
 const FILTERS = [
   { id: 'all', label: 'All' },
@@ -23,7 +33,18 @@ const FILTERS = [
   { id: 'rupay', label: 'RuPay CC' },
   { id: 'lite', label: 'UPI Lite' },
   { id: 'review', label: 'Review' },
+  { id: 'unsorted', label: 'Unsorted' },
 ] as const;
+
+const SORT_ORDER: LedgerSortKey[] = ['newest', 'oldest', 'amountDesc', 'amountAsc', 'name'];
+
+const SORT_LABELS: Record<LedgerSortKey, string> = {
+  newest: 'Newest',
+  oldest: 'Oldest',
+  amountDesc: 'Amount ↓',
+  amountAsc: 'Amount ↑',
+  name: 'Name A–Z',
+};
 
 export default function LedgerScreen() {
   const insets = useSafeAreaInsets();
@@ -38,9 +59,13 @@ export default function LedgerScreen() {
   const deferredQuery = useDeferredValue(query);
   const [activeFilter, setActiveFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [showWalk, setShowWalk] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [filtersVisible, setFiltersVisible] = useState(false);
+  const [sortMenuVisible, setSortMenuVisible] = useState(false);
   const [showChipScrollHint, setShowChipScrollHint] = useState(false);
   const chipsLayoutWidthRef = useRef(0);
   const chipsContentWidthRef = useRef(0);
@@ -118,6 +143,8 @@ export default function LedgerScreen() {
     () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
     [transactions, deferredQuery, activeFilter, activeCategory]
   );
+  const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
+  const filteredTotals = useMemo(() => computeFilteredTotals(filtered), [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
   if (filtered !== prevFiltered) {
     setPrevFiltered(filtered);
@@ -148,7 +175,7 @@ export default function LedgerScreen() {
   const renderItem = useCallback(
     ({ item, index }: { item: KharchaTransaction; index: number }) => {
       const isSelected = selectedIds.has(item.id);
-      const isLast = index === filtered.length - 1;
+      const isLast = index === sortedFiltered.length - 1;
       return (
         <View
           style={[
@@ -175,11 +202,13 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, filtered.length]
+    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, sortedFiltered.length]
   );
 
-  // Batch-bar space reserved always so selection start does not reflow the list.
-  const listBottomPad = Math.max(insets.bottom, 10) + 96 + 72;
+  // Batch-bar space reserved always so selection start does not reflow the
+  // list. Clears the docked batch bar (bottom offset + ~66pt bar) and the
+  // floating tab capsule beneath it, so the last row rests above both.
+  const listBottomPad = Math.max(insets.bottom, 10) + 84 + 66 + 24;
   const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
   const isEmptyLedger = transactions.length === 0;
 
@@ -305,16 +334,54 @@ export default function LedgerScreen() {
             ) : null}
           </View>
           <View style={styles.metaRow}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Transactions</Text>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[Type.sectionTitle, styles.countText, { color: theme.ink2 }]}
+            >
+              {filtered.length} transaction{filtered.length === 1 ? '' : 's'}
+            </Text>
             <View style={styles.metaRight}>
-              <Text style={[styles.countText, { color: theme.ink3 }]}>{filtered.length}</Text>
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setFiltersVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Open filters"
+                style={[
+                  styles.exportBtn,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                <FunnelSimple size={16} color={theme.ink2} weight="bold" />
+              </PressableScale>
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setSortMenuVisible(true);
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Sort order, currently ${SORT_LABELS[sortKey]}. Tap to change.`}
+                style={[
+                  styles.sortBtn,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.chipText, { color: theme.ink2 }]}>
+                  Sort: {SORT_LABELS[sortKey]}
+                </Text>
+                <CaretRight size={12} color={theme.ink3} weight="bold" />
+              </PressableScale>
               <PressableScale
                 disabled={filtered.length === 0}
                 onPress={async () => {
                   if (hapticsEnabled) Haptics.selectionAsync();
                   try {
                     await Share.share({
-                      message: buildTransactionsCsv(filtered),
+                      message: buildTransactionsCsv(sortedFiltered),
                       title: 'kharcha-export.csv',
                     });
                   } catch {
@@ -338,10 +405,26 @@ export default function LedgerScreen() {
               </PressableScale>
             </View>
           </View>
+          {hasActiveFilters && filtered.length > 0 ? (
+            <Text style={[styles.totalsText, { color: theme.ink2 }]}>
+              Spent {stealth ? '••••' : formatPaise(filteredTotals.spentPaise)} · Income +{stealth ? '••••' : formatPaise(filteredTotals.incomePaise)}
+            </Text>
+          ) : null}
+          {activeFilter === 'review' || activeFilter === 'unsorted' ? (
+            <PressableScale
+              onPress={() => setShowWalk(true)}
+              accessibilityRole="button"
+              accessibilityLabel="Open categorize walk"
+              hitSlop={6}
+              style={[styles.walkBtn, { borderColor: theme.hairline, backgroundColor: theme.surface1 }]}
+            >
+              <Text style={[styles.chipText, { color: theme.accent }]}>Categorize walk ›</Text>
+            </PressableScale>
+          ) : null}
         </View>
 
         <FlashList
-          data={filtered}
+          data={sortedFiltered}
           extraData={selectedIds}
           keyExtractor={keyExtractor}
           keyboardShouldPersistTaps="handled"
@@ -397,7 +480,7 @@ export default function LedgerScreen() {
           style={[
             styles.batchBar,
             {
-              bottom: Math.max(insets.bottom, 10) + 80,
+              bottom: Math.max(insets.bottom, 10) + 84,
               backgroundColor: theme.surface2,
               borderColor: theme.hairlineStrong,
             },
@@ -427,6 +510,70 @@ export default function LedgerScreen() {
         </View>
       ) : null}
       <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+      <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />
+      <TransactionFiltersSheet
+        visible={filtersVisible}
+        onClose={() => setFiltersVisible(false)}
+        activeFilter={activeFilter}
+        activeCategory={activeCategory}
+        transactions={transactions}
+        searchQuery={deferredQuery}
+        onApply={(filterId, category) => {
+          setActiveFilter(filterId);
+          setActiveCategory(category);
+          router.setParams({
+            filter: filterId === 'all' ? undefined : filterId,
+            category: category ?? undefined,
+          });
+        }}
+      />
+      <Modal
+        visible={sortMenuVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setSortMenuVisible(false)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSortMenuVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close sort options"
+          />
+          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.modalTitle, { color: theme.ink }]}>
+              Sort transactions
+            </Text>
+            {SORT_ORDER.map((key) => {
+              const selected = key === sortKey;
+              return (
+                <PressableScale
+                  key={key}
+                  hitSlop={6}
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setSortKey(key);
+                    setSortMenuVisible(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sort by ${SORT_LABELS[key]}`}
+                  accessibilityState={{ selected }}
+                  style={[
+                    styles.sortOption,
+                    { borderColor: theme.hairline, backgroundColor: selected ? theme.surface2 : theme.surface1 },
+                  ]}
+                >
+                  <Text style={[styles.chipText, styles.sortOptionText, { color: selected ? theme.ink : theme.ink2 }]}>
+                    {SORT_LABELS[key]}
+                  </Text>
+                  {selected ? <Check size={16} color={theme.accent} weight="bold" /> : null}
+                </PressableScale>
+              );
+            })}
+          </View>
+        </View>
+      </Modal>
       <Modal
         visible={confirmBatchDelete && selectedIds.size > 0}
         transparent
@@ -523,6 +670,11 @@ const styles = StyleSheet.create({
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  sortBtn: { minHeight: 44, paddingHorizontal: 12, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' },
+  sortOption: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  sortOptionText: { fontSize: 13 },
+  totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
+  walkBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },

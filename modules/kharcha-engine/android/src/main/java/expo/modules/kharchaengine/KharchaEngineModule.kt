@@ -2,8 +2,10 @@ package expo.modules.kharchaengine
 
 import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
@@ -17,9 +19,62 @@ import uniffi.kharcha_core.detectRecurringSubscriptions
 import uniffi.kharcha_core.simplifyDebts
 import uniffi.kharcha_core.splitBill
 
+private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
+
+/** Validates one JS transaction map into a StoredTransaction (shared by replaceTransactions/applyLedgerPatch). Unknown keys (e.g. TS-only userEdited) are ignored. */
+private fun storedTransactionFromMap(raw: Map<String, Any?>): StoredTransaction {
+    val amountPaise = (raw["amountPaise"] as? Number)?.toLong()
+        ?: throw IllegalArgumentException("Missing or invalid amountPaise")
+    val merchant = (raw["merchant"] as? String)?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("Missing or invalid merchant")
+    val category = (raw["category"] as? String)?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("Missing or invalid category")
+    val isIncome = raw["isIncome"] as? Boolean ?: false
+    val timestampMs = (raw["timestampMs"] as? Number)?.toLong()
+        ?: throw IllegalArgumentException("Missing or invalid timestampMs")
+    val sender = (raw["sender"] as? String) ?: "IMPORT"
+    val contentHash = (raw["contentHash"] as? String) ?: "0"
+    val explicitId = (raw["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: 0L
+    return StoredTransaction(
+        id = explicitId,
+        amountPaise = amountPaise,
+        merchant = merchant,
+        category = category,
+        isIncome = isIncome,
+        upiRef = raw["upiRef"] as? String,
+        balancePaise = (raw["balancePaise"] as? Number)?.toLong(),
+        accountMask = raw["accountMask"] as? String,
+        bankName = raw["bankName"] as? String,
+        needsReview = raw["needsReview"] as? Boolean ?: false,
+        paymentMethod = raw["paymentMethod"] as? String,
+        note = raw["note"] as? String,
+        sender = sender,
+        timestampMs = timestampMs,
+        contentHash = contentHash,
+        isDeleted = raw["isDeleted"] as? Boolean ?: false,
+        evidenceSnippet = (raw["evidenceSnippet"] as? String)?.takeIf { it.isNotBlank() },
+        outcomeKind = raw["outcomeKind"] as? String,
+        confidence = (raw["confidence"] as? Number)?.toDouble(),
+        reviewReason = raw["reviewReason"] as? String,
+        groupId = raw["groupId"] as? String
+    )
+}
+
 class KharchaEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
+
+        Events(EVENT_CARD_BILL_CHANGED)
+
+        // Capture runs in receiver/listener services with no module handle,
+        // so the pipeline notifies this listener and the module (the only
+        // sendEvent-capable surface) re-emits it for the JS store to
+        // refresh its cardBills slice after a realtime bill capture.
+        OnCreate {
+            KharchaCapturePipeline.setOnCardBillChangedListener { revision ->
+                sendEvent(EVENT_CARD_BILL_CHANGED, mapOf("revision" to revision))
+            }
+        }
 
         Function("isAvailable") { true }
 
@@ -55,7 +110,7 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("ingestText") { body: String, sender: String, timestampMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs)?.toMap()
+            KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs).transaction?.toMap()
         }
 
         Function("getRecentUnrecognized") {
@@ -66,33 +121,177 @@ class KharchaEngineModule : Module() {
             KharchaCapturePipeline.clearUnrecognized()
         }
 
-        AsyncFunction("drainSmsInbox") { sinceMs: Long ->
-            val ctx = appContext.reactContext ?: return@AsyncFunction 0
-            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
-                return@AsyncFunction 0
+        Function("setNativeRulesJson") { json: String ->
+            val ctx = appContext.reactContext ?: return@Function null
+            KharchaCapturePipeline.setNativeRulesJson(ctx, json)
+            null
+        }
+
+        Function("setSystemRuleEnabled") { key: String, enabled: Boolean ->
+            val ctx = appContext.reactContext ?: return@Function null
+            KharchaCapturePipeline.setSystemRuleEnabled(ctx, key, enabled)
+            null
+        }
+
+        Function("getLiveRuleUsage") {
+            val ctx = appContext.reactContext ?: return@Function emptyMap<String, Long>()
+            KharchaCapturePipeline.getLiveRuleUsage(ctx)
+        }
+
+        // Scheduled-backup surface: schedule/cancel + due-flag query/clear.
+        // The worker only stamps the due flag; JS runs the existing export.
+        Function("setBackupSchedule") { intervalHours: Long ->
+            val ctx = appContext.reactContext ?: return@Function null
+            BackupSchedule.schedule(ctx, intervalHours)
+            null
+        }
+
+        Function("getBackupDue") {
+            val ctx = appContext.reactContext ?: return@Function false
+            BackupSchedule.isDue(ctx)
+        }
+
+        Function("clearBackupDue") {
+            val ctx = appContext.reactContext ?: return@Function null
+            BackupSchedule.clearDue(ctx)
+            null
+        }
+
+        AsyncFunction("getUnrecognizedInbox") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            val db = KharchaDb.getInstance(ctx).writableDatabase
+            val items = InboxQueue.listUnrecognized(db, limit.coerceIn(1L, 200L).toInt())
+            // v7 kind/reason live on the row; merge here so InboxItem's map
+            // shape stays unchanged for pre-v7 rows (null kind/reason).
+            val outcomes = mutableMapOf<Long, Pair<String?, String?>>()
+            runCatching {
+                db.rawQuery("SELECT id, kind, reason FROM unrecognized_inbox", null).use { c ->
+                    while (c.moveToNext()) {
+                        outcomes[c.getLong(0)] = (if (c.isNull(1)) null else c.getString(1)) to
+                            (if (c.isNull(2)) null else c.getString(2))
+                    }
+                }
             }
-            var inserted = 0
+            items.map { item ->
+                val (kind, reason) = outcomes[item.id] ?: (null to null)
+                item.toMap() + mapOf("kind" to kind, "reason" to reason)
+            }
+        }
+
+        AsyncFunction("getCardBills") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            KharchaDb.getInstance(ctx).getCardBills(limit.coerceIn(1L, 200L).toInt()).map { it.toMap() }
+        }
+
+        AsyncFunction("setUnrecognizedStatus") { id: Long, status: String ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            InboxQueue.setInboxStatus(KharchaDb.getInstance(ctx).writableDatabase, id, status)
+            null
+        }
+
+        AsyncFunction("clearUnrecognizedInbox") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            InboxQueue.clearInbox(KharchaDb.getInstance(ctx).writableDatabase)
+            null
+        }
+
+        AsyncFunction("getUnrecognizedCount") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction 0L
+            // Badge semantic: rows still awaiting triage, not teach/dismiss history.
+            InboxQueue.inboxCount(KharchaDb.getInstance(ctx).writableDatabase)
+        }
+
+        AsyncFunction("drainSmsInbox") { sinceMs: Long, rulesJson: String ->
+            fun drainResult(saved: Long, blocked: Long, matchedRuleIds: List<String>, ran: Boolean): Map<String, Any> =
+                mapOf("saved" to saved, "blocked" to blocked, "matchedRuleIds" to matchedRuleIds, "ran" to ran)
+            val ctx = appContext.reactContext ?: return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
+            if (ContextCompat.checkSelfPermission(ctx, Manifest.permission.READ_SMS) != PackageManager.PERMISSION_GRANTED) {
+                return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
+            }
+            // Native scan record: written at start, completed at end. If a
+            // "running" scan started < 10 min ago owns the gate, skip here.
+            val scanDb = KharchaDb.getInstance(ctx).writableDatabase
+            val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
+                ?: return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
+            var inserted = 0L
+            var blocked = 0L
+            val matchedRuleIds = mutableListOf<String>()
+            var examined = 0L
+            var failed = 0L
+            // KharchaCapturePipeline.ingest cannot separate parsed vs duplicate
+            // vs unrecognized for the scan record; those counts stay recorded 0
+            // (never inferred here). User-rule matches/blocked are tracked via
+            // IngestOutcome because the store bumps usage from them.
             try {
-                ctx.contentResolver.query(
+                val queryCursor = ctx.contentResolver.query(
                     Telephony.Sms.Inbox.CONTENT_URI,
                     arrayOf(Telephony.Sms.ADDRESS, Telephony.Sms.BODY, Telephony.Sms.DATE),
                     "${Telephony.Sms.DATE} >= ?",
                     arrayOf(sinceMs.toString()),
                     "${Telephony.Sms.DATE} DESC"
-                )?.use { c ->
+                )
+                if (queryCursor == null) {
+                    ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+                    return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                }
+                queryCursor.use { c ->
                     while (c.moveToNext()) {
-                        val sender = c.getString(0) ?: ""
-                        val body = c.getString(1) ?: ""
-                        val dateMs = c.getLong(2)
-                        if (KharchaCapturePipeline.ingest(ctx, body, sender, dateMs, isRealtime = false) != null) {
-                            inserted += 1
+                        examined += 1
+                        try {
+                            val sender = c.getString(0) ?: ""
+                            val body = c.getString(1) ?: ""
+                            // SMS provider DATE is used when sane; the shared
+                            // ingest clamp replaces absent/invalid, zero,
+                            // negative, or too-far-future values with now.
+                            val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
+                            val outcome = KharchaCapturePipeline.ingest(
+                                ctx, body, sender, dateMs, isRealtime = false, rulesJson = rulesJson
+                            )
+                            if (outcome.transaction != null) {
+                                inserted += 1
+                            }
+                            if (outcome.blocked) {
+                                blocked += 1
+                            }
+                            outcome.matchedRuleId?.let { matchedRuleIds.add(it) }
+                        } catch (e: SecurityException) {
+                            throw e
+                        } catch (_: Exception) {
+                            failed += 1
                         }
                     }
                 }
             } catch (_: SecurityException) {
-                return@AsyncFunction 0
+                ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+                return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
             }
-            inserted
+            // Per-row failures stay in the retry window: ran=false keeps the
+            // JS watermark unadvanced, so the next drain re-examines them.
+            val complete = failed == 0L
+            ScanRecords.recordScanEnd(scanDb, scanId, if (complete) "done" else "failed", examined, 0L, inserted, 0L, failed)
+            drainResult(inserted, blocked, matchedRuleIds.toList(), complete)
+        }
+
+        AsyncFunction("getLatestScanRecord") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            ScanRecords.latestScanRecord(KharchaDb.getInstance(ctx).writableDatabase)?.toMap()
+        }
+
+        AsyncFunction("getScanHistory") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            ScanRecords.scanHistory(
+                KharchaDb.getInstance(ctx).writableDatabase,
+                limit.coerceIn(1L, 50L).toInt()
+            ).map { it.toMap() }
+        }
+
+        AsyncFunction("getCaptureHealth") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction null
+            val powerManager = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+            mapOf(
+                "listenerRunning" to KharchaNotificationListenerService.isBound(),
+                "batteryExempt" to (powerManager?.isIgnoringBatteryOptimizations(ctx.packageName) ?: false)
+            )
         }
 
         AsyncFunction("getTransactions") {
@@ -104,6 +303,11 @@ class KharchaEngineModule : Module() {
             val ctx = appContext.reactContext ?: return@AsyncFunction null
             KharchaDb.getInstance(ctx).updateTransaction(id, merchant, category, note, isIncome)
             null
+        }
+
+        AsyncFunction("updateTransactionPreservingReview") { id: Long, merchant: String, category: String, note: String?, isIncome: Boolean? ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction false
+            KharchaDb.getInstance(ctx).updateTransactionPreservingReview(id, merchant, category, note, isIncome)
         }
 
         AsyncFunction("wipeAllTransactions") {
@@ -126,40 +330,15 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("replaceTransactions") { txs: List<Map<String, Any?>> ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            val validated = txs.map { raw ->
-                val amountPaise = (raw["amountPaise"] as? Number)?.toLong()
-                    ?: throw IllegalArgumentException("Missing or invalid amountPaise")
-                val merchant = (raw["merchant"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("Missing or invalid merchant")
-                val category = (raw["category"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("Missing or invalid category")
-                val isIncome = raw["isIncome"] as? Boolean ?: false
-                val timestampMs = (raw["timestampMs"] as? Number)?.toLong()
-                    ?: throw IllegalArgumentException("Missing or invalid timestampMs")
-                val sender = (raw["sender"] as? String) ?: "IMPORT"
-                val contentHash = (raw["contentHash"] as? String) ?: "0"
-                val explicitId = (raw["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: 0L
-                StoredTransaction(
-                    id = explicitId,
-                    amountPaise = amountPaise,
-                    merchant = merchant,
-                    category = category,
-                    isIncome = isIncome,
-                    upiRef = raw["upiRef"] as? String,
-                    balancePaise = (raw["balancePaise"] as? Number)?.toLong(),
-                    accountMask = raw["accountMask"] as? String,
-                    bankName = raw["bankName"] as? String,
-                    needsReview = raw["needsReview"] as? Boolean ?: false,
-                    paymentMethod = raw["paymentMethod"] as? String,
-                    note = raw["note"] as? String,
-                    sender = sender,
-                    timestampMs = timestampMs,
-                    contentHash = contentHash,
-                    isDeleted = raw["isDeleted"] as? Boolean ?: false
-                )
-            }
+            val validated = txs.map { storedTransactionFromMap(it) }
             KharchaDb.getInstance(ctx).replaceTransactions(validated)
             null
+        }
+
+        AsyncFunction("applyLedgerPatch") { txs: List<Map<String, Any?>>, deleteIds: List<Long> ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction 0
+            val validated = txs.map { storedTransactionFromMap(it) }
+            KharchaDb.getInstance(ctx).applyLedgerPatch(validated, deleteIds)
         }
 
         AsyncFunction("addManualTransaction") { amountPaise: Long, merchant: String, category: String, isIncome: Boolean, note: String? ->
@@ -181,7 +360,12 @@ class KharchaEngineModule : Module() {
                 sender = "MANUAL",
                 timestampMs = System.currentTimeMillis(),
                 contentHash = "0",
-                isDeleted = false
+                isDeleted = false,
+                evidenceSnippet = null,
+                outcomeKind = null,
+                confidence = null,
+                reviewReason = null,
+                groupId = null
             )
             val id = KharchaDb.getInstance(ctx).insertTransaction(row)
             row.copy(id = id).toMap()
@@ -201,6 +385,8 @@ class KharchaEngineModule : Module() {
                 val paymentMethod = (raw["paymentMethod"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "CASH"
                 val upiRef = (raw["upiRef"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 val sender = (raw["sender"] as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: "MANUAL"
+                val bankName = (raw["bankName"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
+                val accountMask = (raw["accountMask"] as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 StoredTransaction(
                     id = 0L,
                     amountPaise = amountPaise,
@@ -209,15 +395,20 @@ class KharchaEngineModule : Module() {
                     isIncome = isIncome,
                     upiRef = upiRef,
                     balancePaise = null,
-                    accountMask = null,
-                    bankName = null,
+                    accountMask = accountMask,
+                    bankName = bankName,
                     needsReview = false,
                     paymentMethod = paymentMethod,
                     note = trimmedNote,
                     sender = sender,
                     timestampMs = timestampMs,
                     contentHash = "0",
-                    isDeleted = false
+                    isDeleted = false,
+                    evidenceSnippet = null,
+                    outcomeKind = null,
+                    confidence = null,
+                    reviewReason = null,
+                    groupId = null
                 )
             }
             val ids = KharchaDb.getInstance(ctx).insertTransactionsBatch(rows)

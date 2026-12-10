@@ -225,7 +225,11 @@ export function parseTransactionsCsv(csvText: string): CsvImportResult {
     const note = rawNote ? stripFormulaPrefix(rawNote).trim() || undefined : undefined;
     const timestampMs = dateIdx !== -1 ? parseTimestampMs(cells[dateIdx] ?? '') : undefined;
     const typeVal = typeIdx !== -1 ? (cells[typeIdx] ?? '').trim().toLowerCase() : '';
-    const isIncome = parsedAmount.isNegative ? false : typeVal === 'income' || typeVal === 'credit';
+    // Transfer direction rides on the signed amount (exports sign
+    // transfers by isIncome): negative = outgoing, otherwise incoming.
+    const isIncome = parsedAmount.isNegative
+      ? false
+      : typeVal === 'income' || typeVal === 'credit' || typeVal === 'transfer';
     const rawUpiRef = upiRefIdx !== -1 ? cells[upiRefIdx]?.trim() ?? '' : '';
     const upiRef = rawUpiRef ? stripFormulaPrefix(rawUpiRef).trim() || undefined : undefined;
     const rawPaymentMethod = paymentMethodIdx !== -1 ? cells[paymentMethodIdx]?.trim() ?? '' : '';

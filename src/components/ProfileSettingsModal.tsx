@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -36,9 +37,12 @@ import {
   Export,
   Eye,
   EyeSlash,
+  FunnelSimple,
+  Heartbeat,
   Lock,
   MagnifyingGlass,
   Moon,
+  Receipt,
   ShieldCheck,
   Sun,
   Trash,
@@ -58,7 +62,8 @@ import {
 } from '../utils/biometric';
 import { summarizeBackupJson } from '../utils/backupPreview';
 import { OSS_NOTICES } from '../generated/notices';
-import { buildTransactionsCsv } from '../utils/csv';
+import { ExportDialog } from './ExportDialog';
+import { EncryptedBackupSheet } from './EncryptedBackupSheet';
 import { parseTransactionsCsv } from '../utils/csvImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
@@ -66,11 +71,12 @@ import { ProfileAboutSection } from './ProfileAboutSection';
 
 interface Props {
   visible: boolean;
+  asScreen?: boolean;
   onClose: () => void;
   onOpenBudget: () => void;
 }
 
-export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) {
+export function ProfileSettingsModal({ visible, asScreen = false, onClose, onOpenBudget }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -110,6 +116,8 @@ const [listenerBound, setListenerBound] = useState(false);
   const [csvStatus, setCsvStatus] = useState<string | null>(null);
   const [csvError, setCsvError] = useState<string | null>(null);
   const [csvBusy, setCsvBusy] = useState(false);
+  const [showExport, setShowExport] = useState(false);
+  const [encryptedMode, setEncryptedMode] = useState<'export' | 'import' | null>(null);
 
   const csvPreview = React.useMemo(
     () => (showCsvImport && csvText.trim().length > 0 ? parseTransactionsCsv(csvText) : { rows: [], errors: [] }),
@@ -358,19 +366,13 @@ const [listenerBound, setListenerBound] = useState(false);
     await runSmsScan();
   };
 
-  const handleExportCsv = async () => {
+  // The Export CSV entry now opens the export dialog (CSV/JSON + date range,
+  // written to a file and shared) instead of sharing raw CSV text. Exporting
+  // intentionally does not advance "Last backup": an export cannot be restored
+  // via Restore JSON, so only the JSON backup handler records that time.
+  const handleExportCsv = () => {
     if (hapticsEnabled) Haptics.selectionAsync();
-    try {
-      const csv = buildTransactionsCsv(transactions);
-      await Share.share({
-        message: csv,
-        title: 'kharcha-export.csv',
-      });
-      // Intentionally does not advance "Last backup": CSV cannot be restored
-      // via Restore JSON, so only the JSON backup handler records that time.
-    } catch (err) {
-      Alert.alert('Export Failed', err instanceof Error ? err.message : 'Could not export CSV.');
-    }
+    setShowExport(true);
   };
 
   const handleBackupJson = async () => {
@@ -529,14 +531,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const restoreBackupCount =
     restorePreview && 'count' in restorePreview ? restorePreview.count : null;
 
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      statusBarTranslucent={true}
-      animationType="none"
-      onRequestClose={handleCloseSheet}
-    >
+  const content = (
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -678,12 +673,97 @@ const [listenerBound, setListenerBound] = useState(false);
                     setShowUnrecognizedSms(true);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Unrecognized SMS"
+                  accessibilityLabel="Unrecognized messages"
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
                     <ChatText size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized SMS</Text>
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized messages</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    router.push('/review-inbox' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Review inbox, balance checks, unsure entries and unrecognized messages"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Receipt size={18} color={theme.ink2} weight="regular" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Review inbox</Text>
+                      <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                        Balance checks, unsure entries and unrecognized messages
+                      </Text>
+                    </View>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="SMS check-up"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Heartbeat size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>SMS check-up</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    router.push('/settings-tracking' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Capture status"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <ShieldCheck size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Capture status</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    router.push('/rules' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Smart rules"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <FunnelSimple size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Smart rules</Text>
                   </View>
                   <View style={styles.rowRight}>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
@@ -852,12 +932,12 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={handleExportCsv}
                   accessibilityRole="button"
-                  accessibilityLabel={`Export CSV, ${transactions.length} rows`}
+                  accessibilityLabel={`Export transactions, ${transactions.length} rows`}
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
                     <Export size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export CSV</Text>
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                   </View>
                   <View style={styles.rowRight}>
                     <Text style={[styles.statusText, { color: theme.ink3 }]}>
@@ -885,6 +965,49 @@ const [listenerBound, setListenerBound] = useState(false);
                     </Text>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </View>
+                </PressableScale>
+
+                <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                  Plain backup is unencrypted — anyone with the file can read every transaction,
+                  its message excerpt (up to 120 characters), merchant names and notes,
+                  tracked-bill amounts, and credit limits. Use Export encrypted backup to protect
+                  it.
+                </Text>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setEncryptedMode('export');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Export encrypted backup"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Lock size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setEncryptedMode('import');
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Restore encrypted backup"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Lock size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Restore encrypted backup</Text>
+                  </View>
+                  <CaretRight size={15} color={theme.ink3} weight="bold" />
                 </PressableScale>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
@@ -1182,6 +1305,18 @@ const [listenerBound, setListenerBound] = useState(false);
             theme={theme}
           />
 
+          <ExportDialog
+            visible={showExport}
+            transactions={transactions}
+            onClose={() => setShowExport(false)}
+          />
+
+          <EncryptedBackupSheet
+            visible={encryptedMode !== null}
+            mode={encryptedMode ?? 'export'}
+            onClose={() => setEncryptedMode(null)}
+          />
+
           {showPrivacyPolicy && (
             <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
               <Pressable
@@ -1206,18 +1341,35 @@ const [listenerBound, setListenerBound] = useState(false);
                 >
                   Privacy &amp; Data Policy
                 </Text>
+                <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
                   {'\n\n'}• Notifications &amp; SMS: Notification Listener and optional 30-day SMS
-                  scan only parse bank/UPI payment alerts locally. Personal messages are ignored.
+                  scan parse bank/UPI payment alerts locally. Messages the parser can’t recognise
+                  are kept — newest 200, on this device only — in your Unrecognized messages inbox.
+                  Teaching or dismissing changes only the message status; the body stays on this device
+                  until the 200-message cap evicts it or you wipe the inbox/local data. OTPs are never kept. Recognised (booked)
+                  transactions may also keep a short one-line excerpt of the SMS — at most 120 characters, on this device only —
+                  alongside their structured fields (amount, merchant, category); the full message text is never stored on a
+                  booked transaction. Excerpts stay on this device with the transaction — including
+                  soft-deleted or hidden ones — until you wipe all local data.
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric
                   authentication.
+                  {'\n'}• Backups &amp; exports: Excerpts above are included only in backup files you
+                  export yourself — plain or encrypted JSON backup files (which you may share via
+                  the system sheet yourself). Parsed card-bill details (issuer, total,
+                  minimum due, due date, card mask) are stored only on this device, are NOT
+                  included in any backup, carry no message excerpt, and are deleted when you
+                  wipe local data.
+                  Excerpts are excluded from CSV exports and share-card/share-text exports.
                   {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, open
                   an external link, or send a report you start yourself. Reports carry only
                   version, device and capture status — never amounts, merchants or message
-                  contents. You can erase everything anytime via Wipe Local Data.
+                  contents. You can erase everything anytime via Wipe Local Data — inbox messages,
+                  excerpts and card bills included.
                 </Text>
+                </ScrollView>
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
@@ -1514,6 +1666,19 @@ const [listenerBound, setListenerBound] = useState(false);
           )}
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
+  );
+
+  if (asScreen) return content;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent={true}
+      animationType="none"
+      onRequestClose={handleCloseSheet}
+    >
+      {content}
     </Modal>
   );
 }

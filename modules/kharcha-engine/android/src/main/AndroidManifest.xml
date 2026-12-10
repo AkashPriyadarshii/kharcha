@@ -24,6 +24,17 @@
             </intent-filter>
         </service>
 
+        <service
+            android:name="expo.modules.kharchaengine.KharchaTileService"
+            android:enabled="true"
+            android:exported="true"
+            android:label="Kharcha"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
         <receiver
             android:name="expo.modules.kharchaengine.KharchaBootReceiver"
             android:enabled="true"

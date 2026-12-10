@@ -2,6 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatPaise,
+  formatPaiseWhole,
+  formatPaiseWithGrouping,
+  getNumberGroupingConfig,
+  setNumberGroupingConfig,
+  subscribeNumberGroupingConfig,
   parseRupeesToPaise,
   parseSignedRupeesToPaise,
   splitRupeeParts,
@@ -77,6 +82,86 @@ test('formatPaise & splitRupeeParts: -0 -> ₹0, showPlus, and en-IN formatting'
   assert.equal(formatPaise(-50000), '-₹500');
   assert.deepEqual(splitRupeeParts(125050), { main: '₹1,250', paise: '.50' });
   assert.deepEqual(splitRupeeParts(Number.NaN), { main: '₹0', paise: '.00' });
+});
+
+test('formatPaiseWhole: rounds to whole rupees, sign/showPlus/non-finite mirror formatPaise', () => {
+  assert.equal(formatPaiseWhole(218650), '₹2,187');
+  assert.equal(formatPaiseWhole(218649), '₹2,186');
+  assert.equal(formatPaiseWhole(12500050), '₹1,25,001');
+  assert.equal(formatPaiseWhole(-50051), '-₹501');
+  assert.equal(formatPaiseWhole(50000, true), '+₹500');
+  assert.equal(formatPaiseWhole(0, true), '₹0');
+  assert.equal(formatPaiseWhole(Number.NaN), '₹0');
+  assert.equal(formatPaiseWhole(10000000, false, 'intl'), '₹100,000');
+});
+
+test('formatPaiseWithGrouping: Indian lakh/crore vs international thousands', () => {
+  // ₹1,00,000 (one lakh) — the two groupings diverge here.
+  assert.equal(formatPaiseWithGrouping(10000000, 'in'), '₹1,00,000');
+  assert.equal(formatPaiseWithGrouping(10000000, 'intl'), '₹100,000');
+  // ₹1,25,000.50 — paise decimals and grouping both.
+  assert.equal(formatPaiseWithGrouping(12500050, 'in'), '₹1,25,000.50');
+  assert.equal(formatPaiseWithGrouping(12500050, 'intl'), '₹125,000.50');
+  // ₹1,00,00,000 (one crore) vs ₹10,000,000.
+  assert.equal(formatPaiseWithGrouping(1000000000, 'in'), '₹1,00,00,000');
+  assert.equal(formatPaiseWithGrouping(1000000000, 'intl'), '₹10,000,000');
+  // Below one thousand both groupings agree.
+  assert.equal(formatPaiseWithGrouping(50000, 'in'), '₹500');
+  assert.equal(formatPaiseWithGrouping(50000, 'intl'), '₹500');
+});
+
+test('formatPaiseWithGrouping: sign/showPlus/non-finite mirror formatPaise', () => {
+  assert.equal(formatPaiseWithGrouping(-50000, 'intl'), '-₹500');
+  assert.equal(formatPaiseWithGrouping(-0, 'intl'), '₹0');
+  assert.equal(formatPaiseWithGrouping(12500050, 'intl', true), '+₹125,000.50');
+  assert.equal(formatPaiseWithGrouping(0, 'in', true), '₹0');
+  assert.equal(formatPaiseWithGrouping(Number.NaN, 'intl'), '₹0');
+  assert.equal(formatPaiseWithGrouping(Number.POSITIVE_INFINITY, 'in'), '₹0');
+});
+
+test('formatPaise grouping config: default is in; setter flips every default call', () => {
+  // Synchronous body: the module config can never interleave with a
+  // neighbouring test, and the finally restores the byte-identical default.
+  try {
+    assert.equal(getNumberGroupingConfig(), 'in');
+    assert.equal(formatPaise(10000000), '₹1,00,000');
+    setNumberGroupingConfig('intl');
+    assert.equal(getNumberGroupingConfig(), 'intl');
+    assert.equal(formatPaise(10000000), '₹100,000');
+    assert.equal(formatPaise(12500050, true), '+₹125,000.50');
+    assert.deepEqual(splitRupeeParts(10000000), { main: '₹100,000', paise: '.00' });
+    // An explicit grouping argument always wins over the module config.
+    assert.equal(formatPaise(10000000, false, 'in'), '₹1,00,000');
+    assert.equal(formatPaiseWithGrouping(10000000, 'in'), '₹1,00,000');
+    assert.deepEqual(splitRupeeParts(10000000, 'in'), { main: '₹1,00,000', paise: '.00' });
+    // Unknown runtime values sanitise back to the Indian default.
+    setNumberGroupingConfig('bogus');
+    assert.equal(getNumberGroupingConfig(), 'in');
+    assert.equal(formatPaise(10000000), '₹1,00,000');
+  } finally {
+    setNumberGroupingConfig('in');
+  }
+  assert.equal(formatPaise(10000000), '₹1,00,000');
+});
+
+test('setNumberGroupingConfig: notifies subscribers on change only; unsubscribe stops notifications', () => {
+  const seen = [];
+  try {
+    const unsubscribe = subscribeNumberGroupingConfig((g) => seen.push(g));
+    setNumberGroupingConfig('in'); // already 'in' (default): no change, no notify
+    assert.deepEqual(seen, []);
+    setNumberGroupingConfig('intl');
+    assert.deepEqual(seen, ['intl']);
+    setNumberGroupingConfig('intl'); // unchanged: no notify
+    assert.deepEqual(seen, ['intl']);
+    unsubscribe();
+    setNumberGroupingConfig('in');
+    assert.deepEqual(seen, ['intl']);
+    // Explicit grouping overrides are unaffected by notifications/config.
+    assert.equal(formatPaise(10000000, false, 'intl'), '₹100,000');
+  } finally {
+    setNumberGroupingConfig('in');
+  }
 });
 
 test('lerpHex: clamping 0, 1, and midpoint', () => {

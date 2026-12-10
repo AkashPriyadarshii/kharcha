@@ -13,6 +13,7 @@ const AUTH_COOLDOWN_MS = 2_000;
 export function BiometricGate() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const biometricEnabled = useKharchaStore((s) => s.biometricEnabled);
+  const lockTimeoutMs = useKharchaStore((s) => s.lockTimeoutMs);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const setBiometricEnabled = useKharchaStore((s) => s.setBiometricEnabled);
   const theme = Palette[themeMode];
@@ -115,8 +116,15 @@ export function BiometricGate() {
         if (verifyingRef.current) return;
         if (Date.now() - lastAuthFinishedAtRef.current < AUTH_COOLDOWN_MS) return;
 
+        // Iron invariant: lockTimeoutMs 0 keeps the existing BACKGROUND_GRACE_MS
+        // behaviour exactly; a positive timeout only ever extends that grace.
+        // A currently-locked gate (incl. enrolledChanged) always re-prompts.
+        const effectiveGraceMs = Math.max(
+          BACKGROUND_GRACE_MS,
+          lockTimeoutMs > 0 ? lockTimeoutMs : 0,
+        );
         const graceExpired =
-          backgroundedAt === null || Date.now() - backgroundedAt >= BACKGROUND_GRACE_MS;
+          backgroundedAt === null || Date.now() - backgroundedAt >= effectiveGraceMs;
 
         if (lockedRef.current || graceExpired) {
           setLocked(true);
@@ -128,7 +136,7 @@ export function BiometricGate() {
     return () => {
       sub.remove();
     };
-  }, [biometricEnabled, attemptUnlock]);
+  }, [biometricEnabled, lockTimeoutMs, attemptUnlock]);
 
   const handleResetLock = async () => {
     if (verifyingRef.current) return;

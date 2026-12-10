@@ -45,7 +45,7 @@ class KharchaSmsReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         executor.execute {
             try {
-                KharchaCapturePipeline.ingest(appContext, body, sender, timestampMs)
+                KharchaCapturePipeline.ingestLive(appContext, body, sender, timestampMs)
             } finally {
                 pendingResult.finish()
             }

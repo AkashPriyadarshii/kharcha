@@ -1,0 +1,766 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { ScrollView, StyleSheet, Switch, Text, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { router, useLocalSearchParams } from 'expo-router';
+import * as Haptics from 'expo-haptics';
+import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
+import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
+import { PressableScale } from '../src/components/PressableScale';
+import { useKharchaStore, type ConsciencePrefs } from '../src/store/useKharchaStore';
+import { useResolvedThemeMode } from '../src/theme/resolution';
+import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/theme/tokens';
+import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/utils/settingsSearch';
+import { formatPaiseWithGrouping, type NumberGrouping } from '../src/utils/money';
+import { formatDateDefault, type DateFormatPref } from '../src/utils/dateFormat';
+
+const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
+
+// Deep-link anchors for ?sectionId=..., canonical kebab ids measured from
+// real layout (never guessed offsets): identity card -> 'identity'; the
+// Appearance block nested inside it -> 'appearance' (its onLayout y is
+// relative to the identity card, so scroll adds the identity base);
+// Alerts title -> 'alerts'; Progress title -> 'progress'; each registry
+// group -> kebab(section label), i.e. capture / preferences / data / about
+// / accounts-categories / planning (the ids settingsSearch emits).
+const toSectionAnchorId = (value: string): string =>
+  value
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+// Breathing room above the landed section; offsets already include each
+// section title's own top margin inside its wrapper.
+const DEEP_LINK_SCROLL_MARGIN = Space[3];
+
+const THEME_OPTIONS: { value: ThemeMode; label: string; description: string }[] = [
+  { value: 'light', label: 'Light', description: 'Always light' },
+  { value: 'dark', label: 'Dark', description: 'Always dark' },
+  { value: 'system', label: 'System', description: 'Match your device' },
+];
+
+// Formats pickers (Appearance-row pattern): each option's description is a
+// live sample rendered through the same util the surface will use after
+// the tap — ₹1,00,000 vs ₹100,000 for number grouping, today in each order
+// for dates.
+const NUMBER_FORMAT_OPTIONS: { value: NumberGrouping; label: string }[] = [
+  { value: 'in', label: 'Indian' },
+  { value: 'intl', label: 'International' },
+];
+
+const DATE_FORMAT_OPTIONS: { value: DateFormatPref; label: string }[] = [
+  { value: 'DMY', label: 'Day/Month/Year' },
+  { value: 'MDY', label: 'Month/Day/Year' },
+  { value: 'ISO', label: 'ISO' },
+];
+
+const LOCK_TIMEOUT_PRESETS: { label: string; ms: number }[] = [
+  { label: '5 sec', ms: 0 },
+  { label: '1 min', ms: 60_000 },
+  { label: '5 min', ms: 300_000 },
+  { label: '15 min', ms: 900_000 },
+  { label: '30 min', ms: 1_800_000 },
+];
+
+// Alerts section rows, wired to setConsciencePref. Weekly-spike ships
+// OFF by default behind this explicit opt-in (see DEFAULT_CONSCIENCE_PREFS
+// in storeHelpers); burst and late-night ship on.
+const CONSCIENCE_TOGGLE_ROWS: { key: keyof ConsciencePrefs; title: string; helper: string }[] = [
+  { key: 'burst', title: 'Burst alerts', helper: 'Several purchases in a short burst' },
+  { key: 'lateNight', title: 'Late-night alerts', helper: 'Spending between 11pm and 5am' },
+  { key: 'weeklySpike', title: 'Weekly spike alerts', helper: 'Off by default — only for unusual weeks' },
+];
+
+function nearestLockPresetIndex(ms: number): number {
+  let best = 0;
+  for (let i = 1; i < LOCK_TIMEOUT_PRESETS.length; i += 1) {
+    if (Math.abs(LOCK_TIMEOUT_PRESETS[i].ms - ms) < Math.abs(LOCK_TIMEOUT_PRESETS[best].ms - ms)) {
+      best = i;
+    }
+  }
+  return best;
+}
+
+export default function ProfileScreen() {
+  const themePreference = useKharchaStore((s) => s.themePreference);
+  const setThemeMode = useKharchaStore((s) => s.setThemeMode);
+  const resolvedThemeMode = useResolvedThemeMode(themePreference);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const profileName = useKharchaStore((s) => s.profileName);
+  const lockTimeoutMs = useKharchaStore((s) => s.lockTimeoutMs);
+  const setProfileName = useKharchaStore((s) => s.setProfileName);
+  const setLockTimeoutMs = useKharchaStore((s) => s.setLockTimeoutMs);
+  const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
+  const setConsciencePref = useKharchaStore((s) => s.setConsciencePref);
+  const numberFormat = useKharchaStore((s) => s.numberFormat);
+  const setNumberFormat = useKharchaStore((s) => s.setNumberFormat);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
+  const setDateFormat = useKharchaStore((s) => s.setDateFormat);
+  const theme = Palette[resolvedThemeMode];
+  const [query, setQuery] = useState('');
+  const [budgetVisible, setBudgetVisible] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState('');
+  // Captured once per mount for the date-format samples (render-pure).
+  const [todayMs] = useState(() => Date.now());
+
+  const params = useLocalSearchParams<{ sectionId?: string }>();
+  // Route params are untrusted boundary input: only a real string
+  // normalizes to an anchor id; anything else (absent, array at runtime)
+  // degrades to the ordinary no-param open at the top.
+  const requestedSectionId =
+    typeof params.sectionId === 'string' ? toSectionAnchorId(params.sectionId) : '';
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const sectionOffsetsRef = useRef<Map<string, number>>(new Map());
+  const attemptedSectionRef = useRef('');
+  const registerSectionOffset = (id: string, y: number) => {
+    sectionOffsetsRef.current.set(id, y);
+  };
+
+  const results = useMemo(() => searchSettings(SETTINGS_REGISTRY, query), [query]);
+  const isSearching = query.trim().length > 0;
+
+  // Deep-link scroll, once per distinct sectionId, after layout settles
+  // (double rAF: first frame lays out, second fires onLayout). Precedence:
+  // an active search wins — the scroll is forfeited for that param value
+  // (marked attempted, so clearing the search never yanks the scroll) and
+  // unknown/unmeasured ids simply stay at the top. No-param opens never
+  // reach this effect, so their behaviour is unchanged.
+  useEffect(() => {
+    if (!requestedSectionId) return;
+    if (attemptedSectionRef.current === requestedSectionId) return;
+    if (isSearching) {
+      attemptedSectionRef.current = requestedSectionId;
+      return;
+    }
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        attemptedSectionRef.current = requestedSectionId;
+        const offsets = sectionOffsetsRef.current;
+        const localOffset = offsets.get(requestedSectionId);
+        if (localOffset === undefined) return;
+        // 'appearance' is nested in the identity card: its measured y is
+        // relative to that card, so add the card's content offset. If the
+        // base was never measured, skip rather than land in the wrong place.
+        const identityBase =
+          requestedSectionId === 'appearance' ? offsets.get('identity') : undefined;
+        if (requestedSectionId === 'appearance' && identityBase === undefined) return;
+        const offset = (identityBase ?? 0) + localOffset;
+        scrollViewRef.current?.scrollTo({
+          y: Math.max(0, offset - DEEP_LINK_SCROLL_MARGIN),
+          animated: false,
+        });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outerFrame);
+      if (innerFrame) cancelAnimationFrame(innerFrame);
+    };
+  }, [requestedSectionId, isSearching]);
+
+  const grouped = useMemo(
+    () =>
+      SECTION_ORDER.flatMap((section) => {
+        const entries = results.filter((entry) => entry.section === section);
+        return entries.length > 0 ? [{ section, entries }] : [];
+      }),
+    [results],
+  );
+
+  const handlePress = (entry: SettingsEntry) => {
+    if (entry.action.type === 'none') return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    if (entry.action.type === 'route') {
+      router.push(entry.action.route as Parameters<typeof router.push>[0]);
+    } else if (entry.action.type === 'open-settings-section') {
+      // Modal-backed entries (Backup/Restore JSON, Biometric App Lock,
+      // Appearance, ...): open the settings controls themselves.
+      // Pushing /profile again would only land on this same screen,
+      // whose search rows repeat the same links. Clear the search so
+      // the underlying screen is back at its ordinary state on close.
+      setQuery('');
+      router.push('/settings');
+    }
+  };
+
+  const switchThumbColor = resolvedThemeMode === 'dark' ? theme.ink : theme.surface1;
+  const avatarInitial = profileName.trim().charAt(0).toUpperCase() || 'K';
+  const lockPresetIndex = nearestLockPresetIndex(lockTimeoutMs);
+  const lockPresetLabel = LOCK_TIMEOUT_PRESETS[lockPresetIndex].label;
+
+  const openNameEdit = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setDraftName(profileName);
+    setEditingName(true);
+  };
+  const saveNameEdit = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setProfileName(draftName);
+    setEditingName(false);
+  };
+  const cancelNameEdit = () => {
+    setDraftName(profileName);
+    setEditingName(false);
+  };
+  const cycleLockTimeout = () => {
+    if (hapticsEnabled) Haptics.selectionAsync();
+    const next = LOCK_TIMEOUT_PRESETS[(lockPresetIndex + 1) % LOCK_TIMEOUT_PRESETS.length];
+    setLockTimeoutMs(next.ms);
+  };
+
+  return (
+    <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
+      <View style={styles.header}>
+        <PressableScale
+          onPress={() => router.back()}
+          accessibilityRole="button"
+          accessibilityLabel="Go back"
+          hitSlop={12}
+          style={[styles.backBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+        >
+          <ArrowLeft size={18} color={theme.ink} />
+        </PressableScale>
+        <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
+          Profile
+        </Text>
+      </View>
+
+      <ScrollView
+        ref={scrollViewRef}
+        showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={styles.content}
+      >
+        <View style={styles.searchWrap}>
+          <View pointerEvents="none" style={styles.searchIcon}>
+            <MagnifyingGlass size={18} color={theme.ink3} />
+          </View>
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search settings"
+            placeholderTextColor={theme.ink3}
+            accessibilityLabel="Search settings"
+            returnKeyType="search"
+            style={[
+              styles.searchInput,
+              { backgroundColor: theme.surface1, borderColor: theme.hairline, color: theme.ink },
+            ]}
+          />
+          {query.length > 0 ? (
+            <PressableScale
+              onPress={() => {
+                if (hapticsEnabled) Haptics.selectionAsync();
+                setQuery('');
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Clear search"
+              hitSlop={6}
+              style={styles.searchClearBtn}
+            >
+              <X size={16} color={theme.ink3} weight="bold" />
+            </PressableScale>
+          ) : null}
+        </View>
+
+        {isSearching ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[styles.resultCount, { color: theme.ink3 }]}
+          >
+            {results.length} result{results.length === 1 ? '' : 's'}
+          </Text>
+        ) : null}
+
+        {!isSearching ? (
+          <View
+            onLayout={(e) => registerSectionOffset('identity', e.nativeEvent.layout.y)}
+            style={[
+              styles.groupCard,
+              styles.identityCard,
+              { backgroundColor: theme.surface1, borderColor: theme.hairline },
+            ]}
+          >
+            <View style={styles.identityHeader}>
+              <View style={[styles.avatarTile, { backgroundColor: theme.accentTint }]}>
+                <Text style={[styles.avatarText, { color: theme.accent }]}>{avatarInitial}</Text>
+              </View>
+              <Text numberOfLines={1} style={[styles.identityName, { color: theme.ink }]}>
+                {profileName || 'Your profile'}
+              </Text>
+            </View>
+
+            {editingName ? (
+              <View style={styles.nameEditRow}>
+                <TextInput
+                  value={draftName}
+                  onChangeText={setDraftName}
+                  placeholder="Your name"
+                  placeholderTextColor={theme.ink3}
+                  accessibilityLabel="Profile name"
+                  returnKeyType="done"
+                  autoFocus
+                  maxLength={40}
+                  onSubmitEditing={saveNameEdit}
+                  style={[
+                    styles.nameInput,
+                    { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink },
+                  ]}
+                />
+                <PressableScale
+                  onPress={saveNameEdit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Save name"
+                  hitSlop={4}
+                  style={[styles.nameEditBtn, { backgroundColor: theme.accent }]}
+                >
+                  <Text style={[styles.nameEditBtnText, { color: theme.accentInk }]}>Save</Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={cancelNameEdit}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel editing name"
+                  hitSlop={4}
+                  style={[styles.nameEditBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[styles.nameEditBtnText, { color: theme.ink }]}>Cancel</Text>
+                </PressableScale>
+              </View>
+            ) : (
+              <PressableScale
+                onPress={openNameEdit}
+                accessibilityRole="button"
+                accessibilityLabel="Edit name"
+                hitSlop={0}
+                style={styles.row}
+              >
+                <Text numberOfLines={1} style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}>
+                  Edit name
+                </Text>
+                <CaretRight size={15} color={theme.ink3} weight="bold" />
+              </PressableScale>
+            )}
+
+            <View style={[styles.divider, styles.identityDivider, { backgroundColor: theme.hairline }]} />
+            <PressableScale
+              onPress={cycleLockTimeout}
+              accessibilityRole="button"
+              accessibilityLabel={`Lock timeout, ${lockPresetLabel}. Tap to change.`}
+              hitSlop={0}
+              style={styles.row}
+            >
+              <Text numberOfLines={1} style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}>
+                Lock timeout
+              </Text>
+              <Text style={[Type.rowSub, styles.lockValue, { color: theme.ink2 }]}>{lockPresetLabel}</Text>
+              <CaretRight size={15} color={theme.ink3} weight="bold" />
+            </PressableScale>
+
+            <View style={[styles.divider, styles.identityDivider, { backgroundColor: theme.hairline }]} />
+            <View
+              onLayout={(e) => registerSectionOffset('appearance', e.nativeEvent.layout.y)}
+              style={styles.themeWrap}
+            >
+              <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                Appearance
+              </Text>
+              <View accessibilityRole="radiogroup" accessibilityLabel="Appearance" style={styles.themeOptions}>
+                {THEME_OPTIONS.map((option) => {
+                  const selected = themePreference === option.value;
+                  const description =
+                    option.value === 'system'
+                      ? `Match your device, currently ${resolvedThemeMode}`
+                      : option.description;
+                  return (
+                    <PressableScale
+                      key={option.value}
+                      onPress={() => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        setThemeMode(option.value);
+                      }}
+                      accessibilityRole="radio"
+                      accessibilityState={{ selected, checked: selected }}
+                      accessibilityLabel={`${option.label}. ${description}`}
+                      accessibilityHint={selected ? 'Selected' : undefined}
+                      hitSlop={0}
+                      containerStyle={styles.themeOptionWrap}
+                      style={[
+                        styles.themeOption,
+                        {
+                          borderColor: selected ? theme.accent : theme.hairline,
+                          backgroundColor: selected ? theme.accentTint : theme.surface2,
+                        },
+                      ]}
+                    >
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                      <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                        {description}
+                      </Text>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            </View>
+          </View>
+        ) : null}
+
+        {!isSearching ? (
+          <>
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('alerts', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
+              Alerts
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              {CONSCIENCE_TOGGLE_ROWS.map((row, index) => {
+                const checked = consciencePrefs[row.key];
+                return (
+                  <View key={row.key}>
+                    {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.hairline }]} /> : null}
+                    <PressableScale
+                      onPress={() => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        setConsciencePref(row.key, !checked);
+                      }}
+                      accessibilityRole="switch"
+                      accessibilityState={{ checked }}
+                      accessibilityLabel={row.title}
+                      hitSlop={0}
+                      style={styles.row}
+                    >
+                      <View style={styles.toggleTextWrap}>
+                        <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                          {row.title}
+                        </Text>
+                        <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink3 }]}>
+                          {row.helper}
+                        </Text>
+                      </View>
+                      <Switch
+                        value={checked}
+                        onValueChange={(value) => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setConsciencePref(row.key, value);
+                        }}
+                        pointerEvents="none"
+                        importantForAccessibility="no-hide-descendants"
+                        accessibilityLabel={row.title}
+                        trackColor={{ false: theme.surface3, true: theme.accent }}
+                        thumbColor={switchThumbColor}
+                      />
+                    </PressableScale>
+                  </View>
+                );
+              })}
+            </View>
+
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('formats', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
+              Formats
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              <View style={styles.themeWrap}>
+                <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                  Number format
+                </Text>
+                <View accessibilityRole="radiogroup" accessibilityLabel="Number format" style={styles.themeOptions}>
+                  {NUMBER_FORMAT_OPTIONS.map((option) => {
+                    const selected = numberFormat === option.value;
+                    const sample = formatPaiseWithGrouping(10_000_000, option.value);
+                    return (
+                      <PressableScale
+                        key={option.value}
+                        onPress={() => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setNumberFormat(option.value);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected }}
+                        accessibilityLabel={`${option.label}. ${sample}`}
+                        accessibilityHint={selected ? 'Selected' : undefined}
+                        hitSlop={0}
+                        containerStyle={styles.themeOptionWrap}
+                        style={[
+                          styles.themeOption,
+                          {
+                            borderColor: selected ? theme.accent : theme.hairline,
+                            backgroundColor: selected ? theme.accentTint : theme.surface2,
+                          },
+                        ]}
+                      >
+                        <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                        <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                          {sample}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              </View>
+              <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+              <View style={styles.themeWrap}>
+                <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                  Date format
+                </Text>
+                <View accessibilityRole="radiogroup" accessibilityLabel="Date format" style={styles.themeOptions}>
+                  {DATE_FORMAT_OPTIONS.map((option) => {
+                    const selected = dateFormat === option.value;
+                    const sample = formatDateDefault(todayMs, option.value);
+                    return (
+                      <PressableScale
+                        key={option.value}
+                        onPress={() => {
+                          if (hapticsEnabled) Haptics.selectionAsync();
+                          setDateFormat(option.value);
+                        }}
+                        accessibilityRole="radio"
+                        accessibilityState={{ selected, checked: selected }}
+                        accessibilityLabel={`${option.label}. ${sample}`}
+                        accessibilityHint={selected ? 'Selected' : undefined}
+                        hitSlop={0}
+                        containerStyle={styles.themeOptionWrap}
+                        style={[
+                          styles.themeOption,
+                          {
+                            borderColor: selected ? theme.accent : theme.hairline,
+                            backgroundColor: selected ? theme.accentTint : theme.surface2,
+                          },
+                        ]}
+                      >
+                        <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
+                        <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
+                          {sample}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              </View>
+            </View>
+
+            <Text
+              accessibilityRole="header"
+              onLayout={(e) => registerSectionOffset('progress', e.nativeEvent.layout.y)}
+              style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+            >
+              Progress
+            </Text>
+            <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              <PressableScale
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  router.push('/achievements');
+                }}
+                accessibilityRole="button"
+                accessibilityLabel="Achievements"
+                hitSlop={0}
+                style={styles.row}
+              >
+                <View style={styles.rowLeft}>
+                  <Trophy size={18} color={theme.ink2} weight="regular" />
+                  <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                    Achievements
+                  </Text>
+                </View>
+                <CaretRight size={15} color={theme.ink3} weight="bold" />
+              </PressableScale>
+            </View>
+          </>
+        ) : null}
+
+        {results.length === 0 ? (
+          <View style={styles.emptyWrap}>
+            <Text style={[Type.body, { color: theme.ink2 }]}>No settings match</Text>
+          </View>
+        ) : (
+          grouped.map((group) => (
+            <View
+              key={group.section}
+              onLayout={(e) =>
+                registerSectionOffset(toSectionAnchorId(group.section), e.nativeEvent.layout.y)
+              }
+            >
+              <Text
+                accessibilityRole="header"
+                style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+              >
+                {group.section}
+              </Text>
+              <View
+                style={[
+                  styles.groupCard,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                ]}
+              >
+                {group.entries.map((entry, index) => {
+                  const isActionable = entry.action.type !== 'none';
+                  const rowContent = (
+                    <>
+                      <Text
+                        numberOfLines={1}
+                        style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}
+                      >
+                        {entry.title}
+                      </Text>
+                      {isActionable ? (
+                        <CaretRight size={15} color={theme.ink3} weight="bold" />
+                      ) : null}
+                    </>
+                  );
+                  return (
+                    <View key={entry.id}>
+                      {index > 0 ? (
+                        <View
+                          style={[
+                            styles.divider,
+                            { backgroundColor: theme.hairline },
+                          ]}
+                        />
+                      ) : null}
+                      {isActionable ? (
+                        <PressableScale
+                          onPress={() => handlePress(entry)}
+                          accessibilityRole="button"
+                          accessibilityLabel={entry.title}
+                          hitSlop={0}
+                          style={styles.row}
+                        >
+                          {rowContent}
+                        </PressableScale>
+                      ) : (
+                        <View accessible style={styles.row}>
+                          {rowContent}
+                        </View>
+                      )}
+                    </View>
+                  );
+                })}
+              </View>
+            </View>
+          ))
+        )}
+      </ScrollView>
+
+      <BudgetLimitModal visible={budgetVisible} onClose={() => setBudgetVisible(false)} />
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  safe: { flex: 1 },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[4],
+    paddingHorizontal: Space[5],
+    paddingTop: Space[3],
+    paddingBottom: Space[4],
+  },
+  backBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  content: { paddingHorizontal: Space[5], paddingBottom: Space[8] },
+  searchWrap: { position: 'relative', justifyContent: 'center', marginBottom: Space[2] },
+  searchIcon: { position: 'absolute', left: 14, zIndex: 1 },
+  searchInput: {
+    minHeight: 48,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingLeft: 42,
+    paddingRight: 40,
+    fontSize: 14,
+  },
+  searchClearBtn: {
+    position: 'absolute',
+    right: 6,
+    width: 36,
+    height: 36,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  resultCount: { fontSize: 11, fontFamily: AlloFont.semiBold, marginBottom: Space[2] },
+  emptyWrap: { alignItems: 'center', justifyContent: 'center', paddingVertical: Space[8] },
+  sectionTitle: { marginTop: Space[4], marginBottom: Space[2], marginLeft: 4, textTransform: 'uppercase' },
+  groupCard: { borderRadius: Radius.lg, borderWidth: 1, overflow: 'hidden' },
+  row: {
+    minHeight: 48,
+    paddingHorizontal: Space[4],
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  rowTitle: { flex: 1, paddingRight: Space[2] },
+  divider: { height: StyleSheet.hairlineWidth, marginLeft: Space[4] },
+  identityCard: { marginTop: Space[4] },
+  identityHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    paddingHorizontal: Space[4],
+    paddingTop: Space[4],
+    paddingBottom: Space[2],
+  },
+  avatarTile: {
+    width: 52,
+    height: 52,
+    borderRadius: Radius.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 22, fontFamily: AlloFont.bold },
+  identityName: { flex: 1, fontSize: 18, fontFamily: AlloFont.bold, letterSpacing: -0.3 },
+  identityDivider: { marginLeft: Space[4] },
+  lockValue: { marginRight: Space[2] },
+  themeWrap: { paddingHorizontal: Space[4], paddingVertical: Space[3], gap: Space[2] },
+  themeOptions: { flexDirection: 'row', gap: Space[2] },
+  themeOptionWrap: { flex: 1 },
+  themeOption: {
+    flex: 1,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    minHeight: 56,
+    paddingVertical: Space[2],
+    paddingHorizontal: Space[2],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  themeOptionDesc: { textAlign: 'center' },
+  nameEditRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[2],
+    paddingHorizontal: Space[4],
+    paddingVertical: Space[2],
+  },
+  nameInput: {
+    flex: 1,
+    minHeight: 44,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingHorizontal: Space[3],
+    fontSize: 16,
+  },
+  nameEditBtn: {
+    minHeight: 40,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    paddingHorizontal: Space[3],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  nameEditBtnText: { fontSize: 14, fontFamily: AlloFont.semiBold },
+  toggleTextWrap: { flex: 1, paddingRight: Space[2], gap: 2 },
+  rowLeft: { flexDirection: 'row', alignItems: 'center', gap: Space[3], flex: 1 },
+});

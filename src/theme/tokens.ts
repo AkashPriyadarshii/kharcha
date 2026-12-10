@@ -2,7 +2,8 @@ import { AlloFont, MonoFont, alloType, bodyType, monoType } from './typography';
 
 export { AlloFont, MonoFont, alloType, bodyType, monoType };
 
-export type ThemeMode = 'dark' | 'light';
+export type ThemeMode = 'dark' | 'light' | 'system';
+export type ResolvedThemeMode = 'light' | 'dark';
 
 export const Palette = {
   dark: {
@@ -34,7 +35,7 @@ export const Palette = {
     warnInk: '#111115',
     warnTint: 'rgba(251, 191, 36, 0.12)',
     backdrop: 'rgba(0, 0, 0, 0.56)',
-    tabBarBg: 'rgba(20, 20, 26, 0.84)',
+    tabBarBg: 'rgba(20, 20, 26, 0.97)',
     ringColors: ['#22C58B', '#60A5FA', '#FBBF24', '#FB7185', '#A78BFA'],
   },
   light: {
@@ -66,12 +67,21 @@ export const Palette = {
     warnInk: '#FFFFFF',
     warnTint: 'rgba(180, 83, 9, 0.09)',
     backdrop: 'rgba(0, 0, 0, 0.45)',
-    tabBarBg: 'rgba(255, 255, 255, 0.88)',
+    tabBarBg: 'rgba(255, 255, 255, 0.97)',
     ringColors: ['#0B6E4F', '#2563EB', '#D97706', '#DC2626', '#7C3AED'],
   },
 } as const;
 
-export type ThemeTokens = (typeof Palette)[ThemeMode];
+/** Resolves a user preference against the OS color scheme; null scheme -> light. */
+export function resolveThemeMode(
+  mode: ThemeMode,
+  scheme: 'light' | 'dark' | null | undefined,
+): ResolvedThemeMode {
+  if (mode === 'system') return scheme === 'dark' ? 'dark' : 'light';
+  return mode;
+}
+
+export type ThemeTokens = (typeof Palette)[ResolvedThemeMode];
 
 export const Radius = {
   sm: 10,

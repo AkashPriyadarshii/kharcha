@@ -1,7 +1,7 @@
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
@@ -33,6 +33,7 @@ export default function RootLayout() {
     'Allo-ExtraBold': require('../assets/fonts/Allo-ExtraBold.otf'),
   });
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
+  const splashHiddenRef = useRef(false);
 
   // Expo Router uses Error Boundaries to catch errors in the navigation tree.
   useEffect(() => {
@@ -45,9 +46,19 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (fontsLoaded && settingsHydrated) {
-      SplashScreen.hideAsync().catch(() => {});
+    if (!fontsLoaded || !settingsHydrated || splashHiddenRef.current) {
+      return;
     }
+    splashHiddenRef.current = true;
+    // SDK 58 fade control is setOptions (hideAsync takes no options):
+    // fade drives iOS, duration sets the Android exit fade. A short
+    // crossfade is the reduced-motion-safe form, so 200ms both ways.
+    try {
+      SplashScreen.setOptions({ fade: true, duration: 200 });
+    } catch {
+      // Fade config failed; hideAsync below still dismisses the splash.
+    }
+    SplashScreen.hideAsync().catch(() => {});
   }, [fontsLoaded, settingsHydrated]);
 
   if (!settingsHydrated) {
@@ -66,6 +77,26 @@ function RootLayoutNav() {
         <ThemeProvider value={themeMode === 'dark' ? DarkTheme : DefaultTheme}>
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+            <Stack.Screen name="accounts" options={{ headerShown: false }} />
+            <Stack.Screen name="networth" options={{ headerShown: false }} />
+            <Stack.Screen name="account-add" options={{ headerShown: false }} />
+            <Stack.Screen name="account/[key]" options={{ headerShown: false }} />
+            <Stack.Screen name="calendar" options={{ headerShown: false }} />
+            <Stack.Screen name="reviews" options={{ headerShown: false }} />
+            <Stack.Screen name="share-card" options={{ headerShown: false }} />
+            <Stack.Screen name="categories" options={{ headerShown: false }} />
+            <Stack.Screen name="learned-categories" options={{ headerShown: false }} />
+            <Stack.Screen name="profile" options={{ headerShown: false }} />
+            <Stack.Screen name="plan" options={{ headerShown: false }} />
+            <Stack.Screen name="settings-sms-checkup" options={{ headerShown: false }} />
+            <Stack.Screen name="settings" options={{ headerShown: false }} />
+            <Stack.Screen name="settings-tracking" options={{ headerShown: false }} />
+            <Stack.Screen name="achievements" options={{ headerShown: false }} />
+            <Stack.Screen name="unrecognized" options={{ headerShown: false }} />
+            <Stack.Screen name="review-inbox" options={{ headerShown: false }} />
+            <Stack.Screen name="rules" options={{ headerShown: false }} />
+            <Stack.Screen name="rule-edit" options={{ headerShown: false }} />
+            <Stack.Screen name="import-statement" options={{ headerShown: false }} />
           </Stack>
           <UndoToast />
           <BiometricGate />

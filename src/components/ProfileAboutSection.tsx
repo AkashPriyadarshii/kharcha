@@ -25,7 +25,9 @@ import {
   Info,
 } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
+import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Radius, Space, type ThemeTokens } from '../theme/tokens';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { formatDiagnostics } from '../utils/diagnostics';
 import {
   buildIssueUrl,
@@ -47,7 +49,7 @@ interface Props {
   onBackupNow: () => void;
 }
 
-function formatLastBackup(ms: number | null): string {
+function formatLastBackup(ms: number | null, dateFormat: DateFormatPref): string {
   if (!ms) return 'Never';
   const diff = Date.now() - ms;
   if (diff < 60_000) return 'Just now';
@@ -58,7 +60,7 @@ function formatLastBackup(ms: number | null): string {
   const days = Math.floor(hours / 24);
   if (days === 1) return 'Yesterday';
   if (days < 30) return `${days} days ago`;
-  return new Date(ms).toLocaleDateString();
+  return formatDateDefault(ms, dateFormat);
 }
 
 export function ProfileAboutSection({
@@ -71,6 +73,7 @@ export function ProfileAboutSection({
   onOpenLicenses,
   onBackupNow,
 }: Props) {
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const [smsAccess, setSmsAccess] = useState(false);
   const [smsReceiveAccess, setSmsReceiveAccess] = useState(false);
 
@@ -280,7 +283,7 @@ export function ProfileAboutSection({
         >
           <Text style={[styles.rowTitle, { color: theme.ink }]}>Last backup</Text>
           <Text style={[styles.valueText, { color: theme.ink3 }]}>
-            {formatLastBackup(lastBackupAtMs)}
+            {formatLastBackup(lastBackupAtMs, dateFormat)}
           </Text>
         </PressableScale>
       </View>
