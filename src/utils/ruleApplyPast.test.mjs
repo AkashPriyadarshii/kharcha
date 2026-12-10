@@ -143,6 +143,35 @@ test('apply-to-past: deleted rows are skipped entirely (same ref, never counted,
   assert.deepEqual(out.perRule, [{ ruleId: 'changer', matched: 1, changed: 1 }]);
 });
 
+test('apply-to-past: userEdited rows are skipped entirely (never overwritten by rules)', () => {
+  const rules = [rule({ id: 'changer', priority: 1 })];
+  const manual = pastTx({ id: 'manual', userEdited: true });
+  const auto = pastTx({ id: 'auto' });
+  const out = applyRulesToPast(rules, [manual, auto]);
+  assert.equal(out.txs[0], manual);
+  assert.equal(out.txs[0].category, 'Food');
+  assert.equal(out.txs[1].category, 'Dining');
+  assert.equal(out.changedCount, 1);
+  assert.deepEqual(out.perRule, [{ ruleId: 'changer', matched: 1, changed: 1 }]);
+});
+
+test('apply-to-past: deletedStack-shaped rows (no isDeleted flag) transform; its userEdited rows skip', () => {
+  // The store's deletedStack holds the original live objects (isDeleted
+  // untouched), so the apply path passes that array separately and the
+  // transform must reach those rows; userEdited deleted rows still skip.
+  const rules = [rule({ id: 'changer', priority: 1 })];
+  const dead = pastTx({ id: 'dead', note: 'keep me' });
+  delete dead.isDeleted;
+  const deadManual = pastTx({ id: 'dead-manual', userEdited: true });
+  delete deadManual.isDeleted;
+  const out = applyRulesToPast(rules, [dead, deadManual]);
+  assert.equal(out.txs[0].category, 'Dining');
+  assert.equal(out.txs[0].note, 'keep me');
+  assert.notEqual(out.txs[0], dead);
+  assert.equal(out.txs[1], deadManual);
+  assert.equal(out.changedCount, 1);
+});
+
 test('apply-to-past: no-match rows keep identity; result array is always new', () => {
   const rules = [rule({ conditions: [cond({ value: 'zzz' })] })];
   const t = pastTx();

@@ -79,6 +79,30 @@ object KharchaCapturePipeline {
         onCapturedListener = listener
     }
 
+    // Realtime card-bill persistence bumps this revision and notifies the
+    // registered listener (the Expo module re-emits it as an event), so a
+    // foregrounded JS store can refresh its cardBills slice instead of
+    // serving the stale hydrate copy. Drain persists stay silent: the JS
+    // drain path already refreshes bills/hydrates after its scan.
+    @Volatile
+    private var cardBillRevision: Long = 0L
+
+    @Volatile
+    private var onCardBillChangedListener: ((Long) -> Unit)? = null
+
+    internal fun setOnCardBillChangedListener(listener: ((Long) -> Unit)?) {
+        onCardBillChangedListener = listener
+    }
+
+    internal fun currentCardBillRevision(): Long = cardBillRevision
+
+    private fun noteCardBillChanged() {
+        val revision = ++cardBillRevision
+        val listener = onCardBillChangedListener ?: return
+        // A JS-event emitter failure must never break capture.
+        runCatching { listener.invoke(revision) }
+    }
+
     internal fun isCapturedSmsEmpty(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
         synchronized(capturedSmsEntries) {
             pruneCapturedSms(nowElapsedMs)
@@ -398,6 +422,7 @@ object KharchaCapturePipeline {
                     )
                 )
                 if (isRealtime) {
+                    noteCardBillChanged()
                     recordCapturedSms(body)
                 }
                 return none

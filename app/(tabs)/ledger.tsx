@@ -4,7 +4,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { CaretRight, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
+import { CaretRight, Check, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
@@ -65,6 +65,7 @@ export default function LedgerScreen() {
   const [showWalk, setShowWalk] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [filtersVisible, setFiltersVisible] = useState(false);
+  const [sortMenuVisible, setSortMenuVisible] = useState(false);
   const [showChipScrollHint, setShowChipScrollHint] = useState(false);
   const chipsLayoutWidthRef = useRef(0);
   const chipsContentWidthRef = useRef(0);
@@ -204,8 +205,10 @@ export default function LedgerScreen() {
     [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, sortedFiltered.length]
   );
 
-  // Batch-bar space reserved always so selection start does not reflow the list.
-  const listBottomPad = Math.max(insets.bottom, 10) + 96 + 72;
+  // Batch-bar space reserved always so selection start does not reflow the
+  // list. Clears the docked batch bar (bottom offset + ~66pt bar) and the
+  // floating tab capsule beneath it, so the last row rests above both.
+  const listBottomPad = Math.max(insets.bottom, 10) + 84 + 66 + 24;
   const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
   const isEmptyLedger = transactions.length === 0;
 
@@ -331,7 +334,13 @@ export default function LedgerScreen() {
             ) : null}
           </View>
           <View style={styles.metaRow}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Transactions</Text>
+            <Text
+              accessibilityRole="header"
+              numberOfLines={1}
+              style={[Type.sectionTitle, styles.countText, { color: theme.ink2 }]}
+            >
+              {filtered.length} transaction{filtered.length === 1 ? '' : 's'}
+            </Text>
             <View style={styles.metaRight}>
               <PressableScale
                 hitSlop={6}
@@ -352,18 +361,20 @@ export default function LedgerScreen() {
                 hitSlop={6}
                 onPress={() => {
                   if (hapticsEnabled) Haptics.selectionAsync();
-                  setSortKey((prev) => SORT_ORDER[(SORT_ORDER.indexOf(prev) + 1) % SORT_ORDER.length]);
+                  setSortMenuVisible(true);
                 }}
                 accessibilityRole="button"
-                accessibilityLabel={`Change sort order, currently ${SORT_LABELS[sortKey]}`}
+                accessibilityLabel={`Sort order, currently ${SORT_LABELS[sortKey]}. Tap to change.`}
                 style={[
                   styles.sortBtn,
                   { backgroundColor: theme.surface1, borderColor: theme.hairline },
                 ]}
               >
-                <Text style={[styles.chipText, { color: theme.ink2 }]}>{SORT_LABELS[sortKey]}</Text>
+                <Text numberOfLines={1} style={[styles.chipText, { color: theme.ink2 }]}>
+                  Sort: {SORT_LABELS[sortKey]}
+                </Text>
+                <CaretRight size={12} color={theme.ink3} weight="bold" />
               </PressableScale>
-              <Text style={[styles.countText, { color: theme.ink3 }]}>{filtered.length}</Text>
               <PressableScale
                 disabled={filtered.length === 0}
                 onPress={async () => {
@@ -469,7 +480,7 @@ export default function LedgerScreen() {
           style={[
             styles.batchBar,
             {
-              bottom: Math.max(insets.bottom, 10) + 80,
+              bottom: Math.max(insets.bottom, 10) + 84,
               backgroundColor: theme.surface2,
               borderColor: theme.hairlineStrong,
             },
@@ -516,6 +527,53 @@ export default function LedgerScreen() {
           });
         }}
       />
+      <Modal
+        visible={sortMenuVisible}
+        transparent
+        animationType="fade"
+        statusBarTranslucent
+        onRequestClose={() => setSortMenuVisible(false)}
+      >
+        <View style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setSortMenuVisible(false)}
+            accessibilityRole="button"
+            accessibilityLabel="Close sort options"
+          />
+          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.modalTitle, { color: theme.ink }]}>
+              Sort transactions
+            </Text>
+            {SORT_ORDER.map((key) => {
+              const selected = key === sortKey;
+              return (
+                <PressableScale
+                  key={key}
+                  hitSlop={6}
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setSortKey(key);
+                    setSortMenuVisible(false);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={`Sort by ${SORT_LABELS[key]}`}
+                  accessibilityState={{ selected }}
+                  style={[
+                    styles.sortOption,
+                    { borderColor: theme.hairline, backgroundColor: selected ? theme.surface2 : theme.surface1 },
+                  ]}
+                >
+                  <Text style={[styles.chipText, styles.sortOptionText, { color: selected ? theme.ink : theme.ink2 }]}>
+                    {SORT_LABELS[key]}
+                  </Text>
+                  {selected ? <Check size={16} color={theme.accent} weight="bold" /> : null}
+                </PressableScale>
+              );
+            })}
+          </View>
+        </View>
+      </Modal>
       <Modal
         visible={confirmBatchDelete && selectedIds.size > 0}
         transparent
@@ -612,7 +670,9 @@ const styles = StyleSheet.create({
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
-  sortBtn: { minHeight: 36, paddingHorizontal: 10, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },
+  sortBtn: { minHeight: 44, paddingHorizontal: 12, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' },
+  sortOption: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  sortOptionText: { fontSize: 13 },
   totalsText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'], marginBottom: 8 },
   walkBtn: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center', alignSelf: 'flex-start', marginBottom: 8 },
   listContent: { paddingHorizontal: Space[5] },

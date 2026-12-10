@@ -95,6 +95,22 @@ export function formatPaise(paise: number, showPlus = false, grouping?: NumberGr
   return formatPaiseWithGrouping(paise, resolveGrouping(grouping), showPlus);
 }
 
+/**
+ * Whole-rupee summary formatter: rounds to the nearest rupee (paise
+ * dropped) with the configured grouping. For summary surfaces (donut
+ * centre/legend) where exact paise would crowd the label; detail rows
+ * keep formatPaise. Non-finite -> '₹0', mirroring formatPaise.
+ */
+export function formatPaiseWhole(paise: number, showPlus = false, grouping?: NumberGrouping): string {
+  if (!Number.isFinite(paise)) return '₹0';
+  const resolved = resolveGrouping(grouping);
+  const rupeesRounded = Math.round(Math.round(paise) / 100);
+  const neg = rupeesRounded < 0;
+  const formattedInt = Math.abs(rupeesRounded).toLocaleString(resolved === 'intl' ? 'en-US' : 'en-IN');
+  const prefix = neg ? '-₹' : showPlus && rupeesRounded > 0 ? '+₹' : '₹';
+  return `${prefix}${formattedInt}`;
+}
+
 export function splitRupeeParts(
   paise: number,
   grouping?: NumberGrouping,

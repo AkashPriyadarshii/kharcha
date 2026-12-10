@@ -24,11 +24,76 @@ interface Props {
   onImported: (added: number, skipped: number) => void;
 }
 
-/** Friendly copy for the parser's machine-readable root errors. */
+function maxNumberIn(text: string): number | null {
+  const match = /(\d+)/.exec(text);
+  return match ? Number(match[1]) : null;
+}
+
+/** Friendly copy for one validateRule reason on an imported row. */
+function friendlyRowReason(rowNo: number, reason: string): string {
+  const conditionRow = /^conditions\[(\d+)\]\.(.+)$/.exec(reason);
+  if (conditionRow) {
+    const n = Number(conditionRow[1]) + 1;
+    const rest = conditionRow[2];
+    if (rest.startsWith('value must be a non-empty string') || rest.startsWith('value must be a string')) {
+      return `Row ${rowNo}: condition ${n} needs a value.`;
+    }
+    if (rest.startsWith('value must be a safe integer')) return `Row ${rowNo}: condition ${n} needs a valid amount.`;
+    if (rest.startsWith('value for between must be')) return `Row ${rowNo}: condition ${n} needs both min and max amounts.`;
+    if (rest.startsWith('value between min must be')) return `Row ${rowNo}: condition ${n} has min greater than max.`;
+    if (rest.startsWith('value must be a boolean')) return `Row ${rowNo}: condition ${n} needs Yes or No.`;
+    if (rest.startsWith('op ')) return `Row ${rowNo}: condition ${n} has an invalid operator.`;
+    if (rest.startsWith('field is not a known')) return `Row ${rowNo}: condition ${n} has an unknown field.`;
+    if (rest.startsWith('connector must be')) return `Row ${rowNo}: condition ${n} needs AND or OR.`;
+    if (rest.includes('duplicates an earlier condition')) return `Row ${rowNo}: condition ${n} duplicates an earlier condition.`;
+    if (rest.startsWith('value must be at most')) return `Row ${rowNo}: condition ${n} is too long.`;
+    return `Row ${rowNo}: condition ${n} is invalid and was skipped.`;
+  }
+  const actionRow = /^actions\[(\d+)\]\.(.+)$/.exec(reason);
+  if (actionRow) {
+    const n = Number(actionRow[1]) + 1;
+    const rest = actionRow[2];
+    if (rest.startsWith('value must be a non-empty string')) return `Row ${rowNo}: action ${n} needs a value.`;
+    if (rest.startsWith('value must be at most')) return `Row ${rowNo}: action ${n} is too long.`;
+    if (rest.startsWith('value must be absent')) return `Row ${rowNo}: action ${n} (block save) must not have a value.`;
+    if (rest.startsWith('type is not a known')) return `Row ${rowNo}: action ${n} has an unknown type.`;
+    return `Row ${rowNo}: action ${n} is invalid and was skipped.`;
+  }
+  if (reason.startsWith('name must be a non-empty string')) return `Row ${rowNo}: the rule has no name.`;
+  if (reason.startsWith('name must be at most')) {
+    const max = maxNumberIn(reason);
+    return max ? `Row ${rowNo}: name is too long (max ${max} characters).` : `Row ${rowNo}: name is too long.`;
+  }
+  if (reason.startsWith('id must be a non-empty string')) return `Row ${rowNo}: the rule is missing an id.`;
+  if (reason.startsWith('enabled must be a boolean')) return `Row ${rowNo}: enabled must be true or false.`;
+  if (reason.startsWith('priority must be a safe integer')) return `Row ${rowNo}: priority must be a whole number.`;
+  if (reason.startsWith('system must be a boolean')) return `Row ${rowNo}: the system flag must be true or false.`;
+  if (reason.startsWith('createdAtMs must be')) return `Row ${rowNo}: the created date is invalid.`;
+  if (reason.startsWith('conditions must be an array')) return `Row ${rowNo}: conditions are missing.`;
+  if (reason.startsWith('conditions must contain')) return `Row ${rowNo}: a rule needs 1 to 10 conditions.`;
+  if (reason.startsWith('actions must be an array')) return `Row ${rowNo}: actions are missing.`;
+  if (reason.startsWith('actions must contain')) return `Row ${rowNo}: a rule needs 1 to 5 actions.`;
+  if (reason === 'rule must be an object') return `Row ${rowNo}: not a rule object.`;
+  if (reason.includes('unknown field')) return `Row ${rowNo}: has an unknown field.`;
+  return `Row ${rowNo}: this rule is invalid and was skipped.`;
+}
+
+/**
+ * Friendly copy for every parser error shape parseRulesImport emits:
+ * 'not-json'/'invalid-root' roots, `row <i>: duplicate-id|cap-exceeded`,
+ * and `row <i>: <first validateRule error>`. Unknown shapes fall back to a
+ * generic sentence — raw codes are never shown to the user.
+ */
 function friendlyError(error: string): string {
   if (error === 'not-json') return 'That does not look like valid JSON. Paste a rules export.';
   if (error === 'invalid-root') return 'Expected a rules export or a list of rules.';
-  return error;
+  const rowMatch = /^row (\d+): (.*)$/.exec(error);
+  if (!rowMatch) return 'A rule in this file could not be imported and was skipped.';
+  const rowNo = Number(rowMatch[1]) + 1;
+  const reason = rowMatch[2];
+  if (reason === 'duplicate-id') return `Row ${rowNo}: same rule id as an earlier row — skipped.`;
+  if (reason === 'cap-exceeded') return `Row ${rowNo}: over the 100-rule import limit — skipped.`;
+  return friendlyRowReason(rowNo, reason);
 }
 
 /**

@@ -416,13 +416,14 @@ export default function PulseScreen() {
   const barColor = budgetBarColor(pct, remaining < 0, theme);
 
   // Same-point delta wording carries the sign in words (more/less), never
-  // colour alone; stealth masks only the figure. Hidden entirely when
-  // last month has no counted rows in the comparable window.
-  const deltaText = homeDelta?.hasLastMonth
+  // colour alone. Hidden entirely in stealth (a masked "•••• more than
+  // last month" carries no usable information) and when last month has
+  // no counted rows in the comparable window.
+  const deltaText = !stealth && homeDelta?.hasLastMonth
     ? homeDelta.deltaPaise > 0
-      ? `${stealth ? '••••' : formatPaise(homeDelta.deltaPaise)} more than last month`
+      ? `${formatPaise(homeDelta.deltaPaise)} more than last month`
       : homeDelta.deltaPaise < 0
-        ? `${stealth ? '••••' : formatPaise(Math.abs(homeDelta.deltaPaise))} less than last month`
+        ? `${formatPaise(Math.abs(homeDelta.deltaPaise))} less than last month`
         : 'Same as last month'
     : null;
 
@@ -555,6 +556,16 @@ export default function PulseScreen() {
                     },
                   ]}
                 />
+                <Text
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[
+                    styles.paceTodayLabel,
+                    { left: `${pacePct}%`, color: theme.ink3 },
+                  ]}
+                >
+                  today
+                </Text>
               </View>
               <View style={styles.heroFoot}>
                 <Text style={[styles.footLabel, { color: theme.ink2 }]}>
@@ -622,14 +633,14 @@ export default function PulseScreen() {
                 <PressableScale
                   onPress={() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })}
                   accessibilityRole="button"
-                  accessibilityLabel={`${reviewCount} transactions need review`}
+                  accessibilityLabel={`${reviewCount} transaction${reviewCount === 1 ? '' : 's'} ${reviewCount === 1 ? 'needs' : 'need'} review`}
                   containerStyle={styles.reviewMainWrap}
                   style={styles.reviewMain}
                 >
                   <View style={styles.reviewCopy}>
                     <Text style={[styles.reviewTag, { color: theme.warn }]}>Needs Review</Text>
                     <Text numberOfLines={1} style={[styles.reviewSub, { color: theme.ink }]}>
-                      {reviewCount} transaction{reviewCount > 1 ? 's' : ''} need review
+                      {reviewCount} transaction{reviewCount > 1 ? 's' : ''} {reviewCount === 1 ? 'needs' : 'need'} review
                     </Text>
                   </View>
                   <Text style={[styles.reviewAction, { color: theme.warn }]}>Review</Text>
@@ -668,12 +679,22 @@ export default function PulseScreen() {
             />
           </>
         );
-      case 'budgets':
+      case 'budgets': {
+        // The hero already shows the monthly limit, so the preview's
+        // "Set a budget…" promo is redundant whenever any budget/limit
+        // exists. Render the preview only for real LIMIT rows, or when
+        // no limit is set at all (then the promo is the call to action).
+        const hasActiveLimitBudget = effectiveBudgets(budgets, categoryLimitsPaise).some(
+          (b) => b.active && b.kind === 'LIMIT',
+        );
         return (
           <>
-            <HomeBudgetsPreview nowMs={nowMs} />
+            {hasActiveLimitBudget || monthlyLimitPaise <= 0 ? (
+              <HomeBudgetsPreview nowMs={nowMs} />
+            ) : null}
           </>
         );
+      }
       case 'bankAccounts':
         return (
           <>
@@ -795,8 +816,12 @@ export default function PulseScreen() {
     }
   };
 
-  const scrollBottomPad = Math.max(insets.bottom, 10) + 148;
-  const fabBottom = Math.max(insets.bottom, 10) + 80;
+  // Floating tab capsule occupies ~68pt above the bottom inset (62pt
+  // capsule + float gap). Dock the FAB 16pt above it and pad scroll
+  // content so the last rows clear FAB + tab bar at rest.
+  const bottomChrome = Math.max(insets.bottom, 10);
+  const fabBottom = bottomChrome + 84;
+  const scrollBottomPad = fabBottom + 52 + 24;
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
@@ -857,11 +882,19 @@ export default function PulseScreen() {
                 Haptics.selectionAsync();
                 toggleStealth();
               }}
-              accessibilityLabel={stealth ? 'Show balances' : 'Hide balances'}
+              accessibilityLabel={stealth ? 'Stealth on, show balances' : 'Stealth off, hide balances'}
               accessibilityRole="button"
-              style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              accessibilityState={{ selected: stealth }}
+              style={[
+                styles.iconBtn,
+                stealth && styles.stealthBtnOn,
+                { backgroundColor: theme.surface1, borderColor: theme.hairline },
+              ]}
             >
               {stealth ? <EyeSlash size={18} color={theme.ink2} /> : <Eye size={18} color={theme.ink2} />}
+              {stealth ? (
+                <Text style={[styles.stealthMiniLabel, { color: theme.ink2 }]}>Stealth</Text>
+              ) : null}
             </PressableScale>
             <PressableScale
               onPress={() => {
@@ -966,16 +999,19 @@ const styles = StyleSheet.create({
   safePillAmount: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
   topActions: { flexDirection: 'row', gap: 8 },
   iconBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  stealthBtnOn: { flexDirection: 'column', gap: 1 },
+  stealthMiniLabel: { fontSize: 8, lineHeight: 10, fontFamily: AlloFont.bold },
   heroBlock: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 22 },
   heroKickerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   heroKicker: { fontSize: 12, fontFamily: AlloFont.semiBold },
   budgetEditHint: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   heroFigureRow: { flexDirection: 'row', alignItems: 'baseline', marginTop: 6 },
-  pacingRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginTop: 4 },
-  pacingHint: { fontSize: 12, fontFamily: AlloFont.medium, fontVariant: ['tabular-nums'] },
-  pacingDot: { fontSize: 12, fontFamily: AlloFont.medium },
-  meterWrap: { position: 'relative', justifyContent: 'center', marginVertical: 10 },
-  paceTick: { position: 'absolute', top: 1, bottom: 1, width: 2, borderRadius: 1, marginLeft: -1 },
+  pacingRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 4 },
+  pacingHint: { fontSize: 12, fontFamily: AlloFont.medium, fontVariant: ['tabular-nums'], flexShrink: 1 },
+  pacingDot: { fontSize: 12, fontFamily: AlloFont.medium, flexShrink: 0 },
+  meterWrap: { position: 'relative', justifyContent: 'center', marginVertical: 10, paddingBottom: 13 },
+  paceTick: { position: 'absolute', top: 1, bottom: 14, width: 2, borderRadius: 1, marginLeft: -1 },
+  paceTodayLabel: { position: 'absolute', bottom: 0, marginLeft: -14, fontSize: 9, lineHeight: 12, fontFamily: AlloFont.semiBold },
   heroFoot: { flexDirection: 'row', justifyContent: 'space-between' },
   footLabel: { fontSize: 12 },
   footVal: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },

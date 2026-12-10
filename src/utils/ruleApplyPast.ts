@@ -12,7 +12,13 @@
  * Semantics decisions:
  * - Deleted rows (isDeleted truthy) are skipped entirely: same ref out,
  *   never counted as matched/changed/blocked. A rename/category rule must
- *   never resurrect a deleted row.
+ *   never resurrect a deleted row. (The store's deletedStack holds the
+ *   original live objects with isDeleted untouched, so the store passes
+ *   that array separately — those rows carry no flag and DO transform,
+ *   keeping undo from resurrecting a pre-rule category.)
+ * - User-edited rows (userEdited truthy) are skipped entirely, same
+ *   contract as deleted rows: apply-to-past must never overwrite a manual
+ *   edit, on live or deletedStack rows alike.
  * - blockSave on EXISTING rows is report-only: the row stays unchanged
  *   (same ref) and blockedCount surfaces it for the UI. History is never
  *   deleted by a rule; blockSave is a save-time gate only.
@@ -61,6 +67,7 @@ export interface RulePastTx {
   bankName?: string | null;
   accountMask?: string | null;
   isDeleted?: boolean;
+  userEdited?: boolean;
 }
 
 export interface RulePerRuleCount {
@@ -131,7 +138,7 @@ export function applyRulesToPast<T extends RulePastTx>(
   let blockedCount = 0;
 
   const out: T[] = txs.map((tx) => {
-    if (tx.isDeleted) return tx;
+    if (tx.isDeleted || tx.userEdited) return tx;
 
     const mapped: RuleTxLike = {
       amountPaise: tx.amountPaise,

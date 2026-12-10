@@ -10,6 +10,7 @@ import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { visibleCategories } from '../utils/categoryRegistry';
 import {
+  applyLearnedCategories,
   isPlaceholderMerchant,
   learnCategory,
   learnedCategoryFor,
@@ -29,7 +30,7 @@ interface Props {
   visible: boolean;
   item: UnrecognizedInboxItem | null;
   onClose: () => void;
-  onTaught: () => void;
+  onTaught: (info: { item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' }) => void;
 }
 
 export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
@@ -107,7 +108,14 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
     // one updateTx uses); there is no sender-scoped store setter, so setState
     // + a no-op persisting setter writes the map through persistSettings.
     const nextMap = learnCategory(prevMap, item.sender, selected, false);
-    useKharchaStore.setState({ merchantCategories: nextMap });
+    // Retroactive overlay in the same save: this sender's transactions
+    // still in Other take the taught category now, not at next hydrate.
+    const prevTransactions = state.transactions;
+    const overlaidTransactions = applyLearnedCategories(prevTransactions, nextMap);
+    useKharchaStore.setState({
+      merchantCategories: nextMap,
+      transactions: overlaidTransactions,
+    });
     state.setProfileName(state.profileName);
     try {
       await KharchaEngine.setUnrecognizedStatus(item.id, 'taught');
@@ -124,7 +132,24 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
         } else {
           rolledBack[key] = prevMap[key];
         }
-        useKharchaStore.setState({ merchantCategories: rolledBack });
+        // Undo this teach's overlay rows too, but only while they are
+        // still the exact objects this save wrote (concurrent edits win).
+        const prevById = new Map(prevTransactions.map((t) => [t.id, t]));
+        const overlaidById = new Map(
+          overlaidTransactions
+            .filter((t, i) => t !== prevTransactions[i])
+            .map((t) => [t.id, t]),
+        );
+        const restoredTransactions = useKharchaStore
+          .getState()
+          .transactions.map((t) => {
+            const applied = overlaidById.get(t.id);
+            return applied && t === applied ? (prevById.get(t.id) ?? t) : t;
+          });
+        useKharchaStore.setState({
+          merchantCategories: rolledBack,
+          transactions: restoredTransactions,
+        });
         useKharchaStore.getState().setProfileName(useKharchaStore.getState().profileName);
       }
       if (isCurrentDraft()) {
@@ -160,14 +185,14 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
           setBusy(false);
           setRuleNote("Rule couldn't be created — teach saved anyway.");
         }
-        onTaught();
+        onTaught({ item, kind: 'taught' });
         return;
       }
     }
     if (isCurrentDraft()) {
       setBusy(false);
     }
-    onTaught();
+    onTaught({ item, kind: 'taught' });
     // An earlier save finishing after a newer draft opened must not close
     // (or otherwise overwrite) that newer draft.
     if (isCurrentDraft()) {
@@ -188,7 +213,7 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
       return;
     }
     setBusy(false);
-    onTaught();
+    onTaught({ item, kind: 'dismissed' });
     onClose();
   };
 
@@ -355,6 +380,9 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
                 </Text>
               ) : null}
 
+              <Text style={[styles.note, { color: theme.ink3 }]}>
+                No transaction is created from this message.
+              </Text>
               <View style={styles.actions}>
                 <PressableScale
                   onPress={() => void handleDismiss()}

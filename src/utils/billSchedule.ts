@@ -37,6 +37,28 @@ export function recurrenceAnchorMs(bill: TrackedBill): number {
     : bill.nextDueMs;
 }
 
+/**
+ * Anchor to store after a bill edit. An explicit due-date or cadence
+ * change re-anchors to the edited schedule (new nextDueMs when the due
+ * date changes, else the current nextDueMs); any other edit preserves
+ * the stored anchor, so payment/skip advances keep the original
+ * recurrence (Jan31 -> Feb28 -> Mar31 survives a payment).
+ */
+export function reconciledAnchorMs(
+  bill: TrackedBill,
+  patch: { nextDueMs?: number; cadence?: TrackedBill['cadence'] },
+): number | null | undefined {
+  const dueChanged = patch.nextDueMs !== undefined && patch.nextDueMs !== bill.nextDueMs;
+  const cadenceChanged = patch.cadence !== undefined && patch.cadence !== bill.cadence;
+  if (!dueChanged && !cadenceChanged) return bill.anchorMs;
+  return patch.nextDueMs ?? bill.nextDueMs;
+}
+
+/** Earliest unpaid occurrence boundary: paid/skipped occurrences before nextDueMs never resurface. */
+function unpaidFromMs(bill: TrackedBill, fromMs: number): number {
+  return Number.isFinite(bill.nextDueMs) ? Math.max(fromMs, bill.nextDueMs) : fromMs;
+}
+
 /** Occurrence `steps` cadence units after the original anchor, clamped. */
 function occurrenceAtStep(bill: TrackedBill, steps: number): number {
   const anchorMs = recurrenceAnchorMs(bill);
@@ -121,14 +143,15 @@ function finalStepExclusive(bill: TrackedBill): number {
   return startingStep(bill, bill.nextDueMs) + remaining;
 }
 
-/** Smallest occurrence at or after `fromMs`, or null past the step cap / final installment. */
+/** Smallest unpaid occurrence at or after `fromMs`, or null past the step cap / final installment. */
 export function nextDueAfter(bill: TrackedBill, fromMs: number): number | null {
   if (!hasValidAnchor(bill) || isBillEnded(bill)) return null;
-  const first = startingStep(bill, fromMs);
+  const from = unpaidFromMs(bill, fromMs);
+  const first = startingStep(bill, from);
   const finalStep = finalStepExclusive(bill);
   for (let steps = first; steps <= first + MAX_STEPS && steps < finalStep; steps += 1) {
     const dueMs = occurrenceAtStep(bill, steps);
-    if (dueMs >= fromMs) return dueMs;
+    if (dueMs >= from) return dueMs;
   }
   return null;
 }
@@ -136,13 +159,14 @@ export function nextDueAfter(bill: TrackedBill, fromMs: number): number | null {
 /** Occurrences in [startMs, endMs] ascending, bounded by the remaining payments and capped at 64. */
 export function occurrencesBetween(bill: TrackedBill, startMs: number, endMs: number): number[] {
   if (!hasValidAnchor(bill) || isBillEnded(bill) || endMs < startMs) return [];
-  const first = startingStep(bill, startMs);
+  const from = unpaidFromMs(bill, startMs);
+  const first = startingStep(bill, from);
   const finalStep = finalStepExclusive(bill);
   const out: number[] = [];
   for (let steps = first; steps <= first + MAX_STEPS && steps < finalStep && out.length < MAX_OCCURRENCES; steps += 1) {
     const dueMs = occurrenceAtStep(bill, steps);
     if (dueMs > endMs) break;
-    if (dueMs >= startMs) out.push(dueMs);
+    if (dueMs >= from) out.push(dueMs);
   }
   return out;
 }

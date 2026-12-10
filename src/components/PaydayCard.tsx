@@ -3,6 +3,7 @@ import { StyleSheet, Text, View } from 'react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Type } from '../theme/tokens';
 import { formatDateDefault } from '../utils/dateFormat';
+import { PressableScale } from './PressableScale';
 import { formatPaise } from '../utils/money';
 import { projectMonthEndBalance, type PaydayCommitmentLike } from '../utils/paydayProjection';
 import type { PaydayTimelineEvent } from '../utils/paydayTimeline';
@@ -12,6 +13,8 @@ export interface PaydayCardProps {
   commitments: PaydayCommitmentLike[];
   nowMs: number;
   timeline?: PaydayTimelineEvent[];
+  /** When set, timeline rows and the overflow row open the calendar. */
+  onPress?: () => void;
 }
 
 const STEALTH_MASK = '••••';
@@ -30,7 +33,7 @@ const TIMELINE_PREVIEW_COUNT = 6;
  * rows with text only ('Statement closes' — no invented settlement).
  * An empty timeline renders no section at all.
  */
-export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [] }: PaydayCardProps) {
+export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [], onPress }: PaydayCardProps) {
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
   const dateFormat = useKharchaStore((s) => s.dateFormat);
@@ -94,36 +97,62 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
       {timelineEvents.length > 0 ? (
         <View style={styles.timeline}>
           <View style={[styles.timelineDivider, { backgroundColor: theme.hairline }]} />
-          {timelineEvents.slice(0, TIMELINE_PREVIEW_COUNT).map((event, idx) => (
-            <View
-              key={`${event.kind}-${event.sourceId}-${event.dateMs}-${idx}`}
-              style={styles.timelineRow}
-            >
-              <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-                {formatDateDefault(event.dateMs, dateFormat)}
-              </Text>
-              <Text
-                numberOfLines={1}
-                ellipsizeMode="middle"
-                style={[Type.rowSub, { color: theme.ink2, flexShrink: 1 }]}
+          {timelineEvents.slice(0, TIMELINE_PREVIEW_COUNT).map((event, idx) => {
+            const dateLabel = formatDateDefault(event.dateMs, dateFormat);
+            const rowA11y =
+              event.kind === 'bill'
+                ? `${event.label}, payment due ${dateLabel}, ${stealth ? 'hidden amount' : formatPaise(event.amountPaise)}` +
+                  (onPress ? '. Open calendar.' : '')
+                : `${event.label}, statement closes ${dateLabel}` + (onPress ? '. Open calendar.' : '');
+            return (
+              <PressableScale
+                key={`${event.kind}-${event.sourceId}-${event.dateMs}-${idx}`}
+                hitSlop={0}
+                disabled={!onPress}
+                onPress={onPress}
+                accessibilityRole={onPress ? 'button' : undefined}
+                accessibilityLabel={onPress ? rowA11y : undefined}
+                style={styles.timelineRow}
               >
-                {event.label}
-              </Text>
-              {event.kind === 'bill' ? (
-                <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink }]}>
-                  {masked(event.amountPaise)}
+                <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                  {dateLabel}
                 </Text>
-              ) : (
-                <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink3 }]}>
-                  Statement closes
+                <Text
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                  style={[Type.rowSub, { color: theme.ink2, flexShrink: 1 }]}
+                >
+                  {event.label}
                 </Text>
-              )}
-            </View>
-          ))}
+                {event.kind === 'bill' ? (
+                  <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink }]}>
+                    {`${masked(event.amountPaise)} due`}
+                  </Text>
+                ) : (
+                  <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink3 }]}>
+                    Statement closes
+                  </Text>
+                )}
+              </PressableScale>
+            );
+          })}
           {timelineOverflow > 0 ? (
-            <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-              +{timelineOverflow} more in next 45 days
-            </Text>
+            onPress ? (
+              <PressableScale
+                hitSlop={0}
+                onPress={onPress}
+                accessibilityRole="button"
+                accessibilityLabel={`+${timelineOverflow} more in next 45 days. Open calendar.`}
+              >
+                <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                  +{timelineOverflow} more in next 45 days
+                </Text>
+              </PressableScale>
+            ) : (
+              <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                +{timelineOverflow} more in next 45 days
+              </Text>
+            )
           ) : null}
         </View>
       ) : null}

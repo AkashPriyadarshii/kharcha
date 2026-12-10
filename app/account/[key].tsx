@@ -346,7 +346,10 @@ export default function AccountDetailScreen() {
       let overflow = false;
       for (const tx of transactions) {
         if (tx.isDeleted || tx.isIncome !== true || !isTransfer(tx)) continue;
-        if (tx.timestampMs <= cycle.startMs || tx.timestampMs <= cutoffMs || tx.timestampMs > nowMs) {
+        // Snapshot cutoff only: a payment unreflected in the derived
+        // balance stays counted after the statement rolls over. The
+        // statement cutoff gates "Paid since" above, not available credit.
+        if (tx.timestampMs <= cutoffMs || tx.timestampMs > nowMs) {
           continue;
         }
         if (accountKeyFor({ bank: tx.bankName, mask: tx.accountMask }) !== canonicalKey) continue;
@@ -780,10 +783,6 @@ export default function AccountDetailScreen() {
                 return (
                   <View
                     key={bill.id}
-                    accessible
-                    accessibilityLabel={`${heading}${issuer ? ' card bill' : ''}${
-                      displayMask ? `, card ending ${displayMask}` : ''
-                    }${bill.dueMs != null ? `, due ${HISTORY_DATE_FMT.format(new Date(bill.dueMs))}` : ''}`}
                     style={[
                       styles.cardSection,
                       { backgroundColor: theme.surface1, borderColor: theme.hairline },

@@ -49,10 +49,26 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
   const insets = useSafeAreaInsets();
 
   const [fallbackNowMs] = useState(() => Date.now());
+  const effectiveNowMs = nowMs ?? fallbackNowMs;
   const summary = useMemo<MarkPaidSummary | null>(
-    () => (bill ? buildMarkPaidSummary({ bill, txs, nowMs: nowMs ?? fallbackNowMs }) : null),
-    [bill, txs, nowMs, fallbackNowMs],
+    () => (bill ? buildMarkPaidSummary({ bill, txs, nowMs: effectiveNowMs }) : null),
+    [bill, txs, effectiveNowMs],
   );
+
+  // Manual fallback: the automatic matcher only searches occurrences
+  // within ±5 days of now, so a bill opened late (due Jan 10, opened
+  // Jan 20) finds no claim even when the exact due-date expense exists.
+  // Re-run the same matcher anchored on the selected occurrence
+  // (summary.dueMs) over already-recorded expenses, so that charge can
+  // be confirmed explicitly. Still blocked when nothing is recorded.
+  const manualClaim = useMemo<MarkPaidSummary['claim']>(() => {
+    if (!bill || !summary || summary.claim || !(summary.dueMs > 0)) return null;
+    const recorded = txs.filter(
+      (t) => Number.isFinite(t.timestampMs) && t.timestampMs <= effectiveNowMs,
+    );
+    return buildMarkPaidSummary({ bill, txs: recorded, nowMs: summary.dueMs }).claim;
+  }, [bill, summary, txs, effectiveNowMs]);
+  const effectiveClaim = summary?.claim ?? manualClaim;
 
   const [selectedMs, setSelectedMs] = useState<number | null>(null);
 
@@ -78,7 +94,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
   };
 
   const handleConfirm = () => {
-    if (!bill || selectedMs === null || !summary?.claim) return;
+    if (!bill || selectedMs === null) return;
     buzz();
     onConfirmPaid(selectedMs);
   };
@@ -100,12 +116,12 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
         : summary.dueLabelKind === 'soon'
           ? `Due soon · ${dueDateText}`
           : `Due ${dueDateText}`;
-  const canConfirm = selectedMs !== null && summary.claim !== null;
-  const claimLine = !summary.claim
-    ? 'No matching charge found — add the expense first, then mark paid'
-    : summary.claim.kind === 'exact'
+  const canConfirm = selectedMs !== null;
+  const claimLine = !effectiveClaim
+    ? 'No matching charge found — confirm if you already paid this bill'
+    : effectiveClaim.kind === 'exact'
       ? 'Matching charge found'
-      : `Charge differs: expected ${money(summary.claim.expectedPaise ?? bill.amountPaise)}, found ${money(summary.claim.amountPaise)}`;
+      : `Charge differs: expected ${money(effectiveClaim.expectedPaise ?? bill.amountPaise)}, found ${money(effectiveClaim.amountPaise)}`;
 
   return (
     <Modal
@@ -174,7 +190,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
             <Text
               style={[
                 styles.claimLine,
-                { color: summary.claim ? theme.ink : theme.ink2 },
+                { color: effectiveClaim ? theme.ink : theme.ink2 },
               ]}
             >
               {claimLine}
@@ -219,13 +235,13 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
             accessibilityRole="button"
             accessibilityLabel={`Mark ${bill.merchant} paid`}
             accessibilityHint={
-              !summary.claim ? 'Add the matching expense first, then mark paid' : undefined
+              !effectiveClaim ? 'Add the matching expense first, then mark paid' : undefined
             }
             accessibilityState={{ disabled: !canConfirm }}
             style={[styles.primaryBtn, { backgroundColor: !canConfirm ? theme.surface3 : theme.accent }]}
           >
             <Text style={[styles.btnText, { color: !canConfirm ? theme.ink2 : theme.accentInk }]}>
-              {summary.claim ? 'Mark paid' : 'Add expense first'}
+              {effectiveClaim ? 'Mark paid' : 'Add expense first'}
             </Text>
           </PressableScale>
           <View style={styles.secondaryRow}>

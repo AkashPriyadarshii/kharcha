@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nextDueAfter, occurrencesBetween, isBillEnded, recurrenceAnchorMs } from './billSchedule.ts';
+import { nextDueAfter, occurrencesBetween, isBillEnded, recurrenceAnchorMs, reconciledAnchorMs } from './billSchedule.ts';
 
 const d = (y, m, day) => new Date(y, m, day, 12, 0, 0).getTime();
 const DAY = 86_400_000;
@@ -142,6 +142,30 @@ test('absent or invalid anchor falls back to nextDueMs', () => {
   assert.equal(recurrenceAnchorMs(bill({ anchorMs: 0 })), d(2026, 0, 31));
   assert.equal(recurrenceAnchorMs(bill({ anchorMs: Number.NaN })), d(2026, 0, 31));
   assert.equal(nextDueAfter(bill({ anchorMs: -5 }), d(2026, 2, 1)), d(2026, 2, 31));
+});
+
+test('queries exclude occurrences before the next unpaid due date (paid Jan31 occurrence not re-reserved)', () => {
+  // Jan31 paid early: anchor stays Jan31, nextDue advances to clamped Feb28.
+  const b = bill({ anchorMs: d(2026, 0, 31), nextDueMs: d(2026, 1, 28) });
+  assert.equal(nextDueAfter(b, d(2026, 0, 1)), d(2026, 1, 28));
+  assert.deepEqual(occurrencesBetween(b, d(2026, 0, 1), d(2026, 2, 31)), [d(2026, 1, 28), d(2026, 2, 31)]);
+});
+
+test('reconciledAnchorMs: explicit due-date edit re-anchors to the new due date', () => {
+  const b = bill({ anchorMs: d(2026, 0, 31), nextDueMs: d(2026, 0, 31) });
+  assert.equal(reconciledAnchorMs(b, { nextDueMs: d(2026, 1, 15) }), d(2026, 1, 15));
+});
+
+test('reconciledAnchorMs: cadence-only edit re-anchors to the current due date', () => {
+  const b = bill({ anchorMs: d(2026, 0, 31), nextDueMs: d(2026, 1, 28) });
+  assert.equal(reconciledAnchorMs(b, { cadence: 'Weekly' }), d(2026, 1, 28));
+});
+
+test('reconciledAnchorMs: no schedule change preserves the stored anchor (payment/skip advances)', () => {
+  const b = bill({ anchorMs: d(2026, 0, 31), nextDueMs: d(2026, 1, 28) });
+  assert.equal(reconciledAnchorMs(b, {}), d(2026, 0, 31));
+  assert.equal(reconciledAnchorMs(b, { merchant: 'X' }), d(2026, 0, 31));
+  assert.equal(reconciledAnchorMs(b, { nextDueMs: d(2026, 1, 28) }), d(2026, 0, 31));
 });
 
 test('schedule functions are pure: frozen bill input is never mutated', () => {

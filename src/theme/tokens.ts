@@ -35,7 +35,7 @@ export const Palette = {
     warnInk: '#111115',
     warnTint: 'rgba(251, 191, 36, 0.12)',
     backdrop: 'rgba(0, 0, 0, 0.56)',
-    tabBarBg: 'rgba(20, 20, 26, 0.84)',
+    tabBarBg: 'rgba(20, 20, 26, 0.97)',
     ringColors: ['#22C58B', '#60A5FA', '#FBBF24', '#FB7185', '#A78BFA'],
   },
   light: {
@@ -67,7 +67,7 @@ export const Palette = {
     warnInk: '#FFFFFF',
     warnTint: 'rgba(180, 83, 9, 0.09)',
     backdrop: 'rgba(0, 0, 0, 0.45)',
-    tabBarBg: 'rgba(255, 255, 255, 0.88)',
+    tabBarBg: 'rgba(255, 255, 255, 0.97)',
     ringColors: ['#0B6E4F', '#2563EB', '#D97706', '#DC2626', '#7C3AED'],
   },
 } as const;

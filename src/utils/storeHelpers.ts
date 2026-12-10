@@ -18,6 +18,7 @@ import type {
 } from '../store/useKharchaStore';
 import { accountKeyFor, parseAccountKey } from './accountKey.ts';
 import { validateRule } from './ruleEngine.ts';
+import { applyRulesToPast, type RulePastTx } from './ruleApplyPast.ts';
 import type { NumberGrouping } from './money.ts';
 import type { DateFormatPref } from './dateFormat.ts';
 
@@ -724,6 +725,17 @@ const RULES_SYSTEM_RESERVED = 10;
 const RULES_MAX_USER = RULES_MAX_TOTAL - RULES_SYSTEM_RESERVED;
 
 /**
+ * Recognized built-in template ids (`system-builtin-b1`..`b10` in the
+ * store, mirrored here). Only these rows may occupy the reserved system
+ * slots: a non-template row merely flagged `system:true` (e.g. a tampered
+ * backup) counts as an ordinary user-class row for the cap, so it can
+ * neither consume a template slot nor evict user rules by priority.
+ */
+const TEMPLATE_RULE_IDS: ReadonlySet<string> = new Set(
+  Array.from({ length: RULES_SYSTEM_RESERVED }, (_, i) => `system-builtin-b${i + 1}`),
+);
+
+/**
  * Boundary sanitizer for persisted settings and backup payloads. The store
  * boundary IS the rule validation table: every row must pass validateRule
  * (the single source shared with the editor/engine) or it drops silently —
@@ -733,29 +745,29 @@ const RULES_MAX_USER = RULES_MAX_TOTAL - RULES_SYSTEM_RESERVED;
  * kept only as a safe integer >= 0, else 0. `system` needs no workaround:
  * validateRule round-trips a boolean system flag, preserved exactly
  * (true/false kept, absent stays absent). Unique ids, first VALID wins.
- * Cap mirrors the store total (see RULES_SYSTEM_RESERVED): system rows
- * are kept wherever they appear (never crowded out by earlier user
- * rows), user rows cap at 100 minus the reserved system slots, and the
- * 100-row total itself is enforced last (an excess of system-flagged
- * rows rebuilds system-first, as ensureSystemRules does).
+ * Cap mirrors the store total (see RULES_SYSTEM_RESERVED), classified by
+ * recognized template id BEFORE either cap: template rows (see
+ * TEMPLATE_RULE_IDS) keep the reserved slots wherever they appear, every
+ * other valid row — user rules and non-template system-flagged rows alike
+ * — fills the remaining slots in input order. The total can therefore
+ * never exceed 100 by construction; there is no system-first rebuild.
  */
 export function sanitizeRules(raw: unknown): StoredRule[] {
   if (!Array.isArray(raw)) return [];
   const seenIds = new Set<string>();
   const out: StoredRule[] = [];
   let userCount = 0;
-  let systemCount = 0;
+  let templateCount = 0;
   for (const item of raw) {
-    if (userCount >= RULES_MAX_USER && systemCount >= RULES_MAX_TOTAL) break;
+    if (userCount >= RULES_MAX_USER && templateCount >= RULES_SYSTEM_RESERVED) break;
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const { usageCount, ...candidate } = item as Record<string, unknown>;
     const res = validateRule(candidate);
     if (!res.ok) continue;
     if (seenIds.has(res.rule.id)) continue;
-    const isSystem = res.rule.system === true;
-    if (isSystem) {
-      if (systemCount >= RULES_MAX_TOTAL) continue;
-      systemCount += 1;
+    if (TEMPLATE_RULE_IDS.has(res.rule.id)) {
+      if (templateCount >= RULES_SYSTEM_RESERVED) continue;
+      templateCount += 1;
     } else {
       if (userCount >= RULES_MAX_USER) continue;
       userCount += 1;
@@ -769,10 +781,46 @@ export function sanitizeRules(raw: unknown): StoredRule[] {
           : 0,
     });
   }
-  if (out.length <= RULES_MAX_TOTAL) return out;
-  const systemRows = out.filter((rule) => rule.system === true);
-  const userRows = out.filter((rule) => rule.system !== true);
-  return [...systemRows, ...userRows.slice(0, RULES_MAX_TOTAL - systemRows.length)];
+  return out;
+}
+
+/**
+ * Shared two-pass apply-to-past transform (preview and commit must use
+ * this one function so they can never diverge): system templates enrich
+ * first, then user rules evaluate the enriched rows, mirroring native
+ * capture. A row blocked by EITHER pass is restored to its original
+ * object — pass 2 alone would otherwise persist pass 1's enrichment for
+ * a pass-2-blocked row (and vice versa), contradicting "kept as-is".
+ * Blocked detection only runs for rows a pass actually changed, via a
+ * single-row replay of that pass (applyRulesToPast returns the input ref
+ * for blocked rows, with no per-row flag). Inputs are never mutated.
+ */
+export function applyRulesToPastTwoPass<T extends RulePastTx>(
+  rules: readonly StoredRule[],
+  txs: readonly T[],
+): { txs: T[]; changedCount: number; blockedCount: number } {
+  const systemRules = rules.filter((r) => r.system === true);
+  const userRules = rules.filter((r) => r.system !== true);
+  const pass1 = applyRulesToPast(systemRules, txs);
+  const pass2 = applyRulesToPast(userRules, pass1.txs);
+  const wasBlocked = (passRules: readonly StoredRule[], tx: T): boolean =>
+    applyRulesToPast(passRules, [tx]).blockedCount > 0;
+  const out = pass2.txs.map((tx, i) => {
+    const original = txs[i];
+    const enriched = pass1.txs[i];
+    if (enriched !== original && tx === enriched && wasBlocked(userRules, enriched)) {
+      return original;
+    }
+    if (tx !== enriched && enriched === original && wasBlocked(systemRules, original)) {
+      return original;
+    }
+    return tx;
+  });
+  return {
+    txs: out,
+    changedCount: out.filter((tx, i) => tx !== txs[i]).length,
+    blockedCount: pass1.blockedCount + pass2.blockedCount,
+  };
 }
 
 /** Minimal hint shape backfill needs (accountHintsFromTxs output minus counts). */

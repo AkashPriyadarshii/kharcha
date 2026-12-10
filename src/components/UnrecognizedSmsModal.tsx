@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Alert,
   Modal,
   ScrollView,
   Share,
@@ -61,8 +62,22 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
 
   const handleClear = () => {
     if (hapticsEnabled) Haptics.selectionAsync();
-    KharchaEngine.clearUnrecognized();
-    setEntries([]);
+    const count = entries.length;
+    Alert.alert(
+      `Clear ${count} unrecognized ${count === 1 ? 'message' : 'messages'}?`,
+      'These messages will be removed from this list. This can’t be undone.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Clear',
+          style: 'destructive',
+          onPress: () => {
+            KharchaEngine.clearUnrecognized();
+            setEntries([]);
+          },
+        },
+      ],
+    );
   };
 
   const canClear = typeof KharchaEngine.clearUnrecognized === 'function' && entries.length > 0;
@@ -86,14 +101,14 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
         ]}
       >
         <View style={[styles.header, { borderBottomColor: theme.hairline }]}>
-          <Text style={[styles.title, { color: theme.ink }]}>Unrecognized SMS</Text>
+          <Text style={[styles.title, { color: theme.ink }]}>Unrecognized messages</Text>
           <View style={styles.headerActions}>
             {canClear ? (
               <PressableScale
                 onPress={handleClear}
                 hitSlop={8}
                 accessibilityRole="button"
-                accessibilityLabel="Clear unrecognized SMS"
+                accessibilityLabel="Clear unrecognized messages"
                 style={[styles.clearBtn, { borderColor: theme.hairline }]}
               >
                 <Trash size={14} color={theme.ink2} weight="regular" />
@@ -123,7 +138,7 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
         >
           {entries.length === 0 ? (
             <ExpressiveEmptyState
-              title="No unrecognized SMS"
+              title="No unrecognized messages"
               subtitle="Bank or UPI messages that couldn't be parsed will appear here for review."
               icon={<ChatText size={28} color={theme.ink3} weight="regular" />}
               theme={theme}

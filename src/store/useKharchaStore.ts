@@ -35,6 +35,7 @@ import {
   sanitizeChallenges,
   sanitizeAccounts,
   sanitizeRules,
+  applyRulesToPastTwoPass,
   sanitizeCardBills,
   withSanitizedOutcomeFields,
   backfillAccountsFromHints,
@@ -49,10 +50,12 @@ import {
   planAccountMerge,
   type AccountMergeTarget,
 } from '../utils/accountMerge';
-import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedule';
+import { isBillEnded, nextDueAfter, reconciledAnchorMs, type TrackedBill } from '../utils/billSchedule';
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
   applyLearnedCategories,
+  clearLearnedCategory,
+  isOtherCategory,
   isPlaceholderMerchant,
   learnCategory,
   sanitizeMerchantCategoryMap,
@@ -80,7 +83,7 @@ import {
   validateRule,
   type SmartRule,
 } from '../utils/ruleEngine';
-import { applyRulesToPast } from '../utils/ruleApplyPast';
+
 import { setNumberGroupingConfig, type NumberGrouping } from '../utils/money';
 import type { DateFormatPref } from '../utils/dateFormat';
 
@@ -223,6 +226,8 @@ export interface LastMergeUndo {
  */
 export interface LastRuleApplyUndo {
   snapshot: StoreTransaction[];
+  /** Pre-apply deletedStack (exact refs); the apply transforms deleted rows too. */
+  deletedSnapshot: StoreTransaction[];
   changedCount: number;
   blockedCount: number;
 }
@@ -343,16 +348,73 @@ async function loadCardBills(): Promise<CardBill[] | null> {
   }
 }
 
+/**
+ * Preservation read for bulk replaces. Returns null when native is
+ * available but the read rejects: callers must abort BEFORE publishing
+ * state or replacing the ledger (an unseen native-only row would be
+ * deleted by the replace), leaving the operation retryable. A null is
+ * never conflated with a successful empty read. Native-unavailable
+ * yields [] because replaceTransactions is then a no-op too.
+ */
 async function nativeLiveExtras(
   payload: readonly { id: number }[],
-): Promise<KharchaTransaction[]> {
+): Promise<KharchaTransaction[] | null> {
   if (!KharchaEngine.isNativeAvailable()) return [];
   try {
     const ids = new Set(payload.map((tx) => tx.id));
     const rows = await KharchaEngine.getTransactions();
     return rows.filter((tx) => !ids.has(tx.id)).map(withSanitizedOutcomeFields);
   } catch {
-    return [];
+    return null;
+  }
+}
+
+/**
+ * Payload copies of soft-deleted rows with the native deleted flag set
+ * from stack membership. deletedStack holds the original live objects
+ * (isDeleted untouched by softDeleteTx); submitting them as-is would
+ * resurrect the rows on the next hydration. State objects are untouched.
+ */
+function withDeletedFlag<T extends { isDeleted?: boolean }>(txs: readonly T[]): T[] {
+  return txs.map((tx) => (tx.isDeleted ? tx : { ...tx, isDeleted: true }));
+}
+
+/**
+ * Persists a bulk transaction update using the atomic `applyLedgerPatch`
+ * when available on the native binary, falling back to `replaceTransactions`
+ * on stale binaries where `applyLedgerPatch` returns 0 for a non-empty payload.
+ */
+async function persistLedgerPatchOrReplace(
+  payload: KharchaTransaction[],
+  deleteIds: number[] = [],
+): Promise<void> {
+  if (payload.length === 0 && deleteIds.length === 0) return;
+  const applied = await KharchaEngine.applyLedgerPatch(payload, deleteIds);
+  if (applied === 0 && KharchaEngine.isNativeAvailable()) {
+    await KharchaEngine.replaceTransactions(payload);
+  }
+}
+
+/**
+ * Recurring-slice refresh shared by hydrate and every ledger mutation
+ * (updateTx / addManual / addManualBatch import / softDeleteTx /
+ * applyRulesToAll + its undo). Detection is the existing native scan
+ * over all live non-income rows — the same O(ledger) cost hydrate
+ * already pays, with no new native API; callers invoke it only AFTER
+ * their native write commits, so the scan reads the canonical rows.
+ * Native-unavailable keeps the prior slice (the fallback seed / last
+ * hydrate), and any failure is swallowed: a refresh must never fail a
+ * mutation that already committed.
+ */
+async function refreshRecurringSlice(
+  setState: (patch: Partial<KharchaState>) => void,
+): Promise<void> {
+  if (!KharchaEngine.isNativeAvailable()) return;
+  try {
+    const subs = await KharchaEngine.detectRecurring();
+    setState({ recurring: subs });
+  } catch {
+    // Keep the prior slice; the next hydrate re-detects.
   }
 }
 
@@ -409,9 +471,17 @@ export function ensureSystemRules(existing: readonly StoredRule[] = []): StoredR
   // enabled. Only the over-cap case rebuilds the order.
   if (rows.length + missing.length > 100) {
     const byId = new Map(rows.map((rule) => [rule.id, rule]));
-    const systemRows = SYSTEM_BUILTIN_RULES.map(
-      (template) => byId.get(template.id) ?? cloneSystemRule(template),
-    );
+    // Rebuild recognized templates from their canonical definitions,
+    // retaining only the saved toggle (and usage count): a tampered
+    // template row cannot smuggle altered actions into the reserved
+    // slots. Non-template rows (incl. system-flagged ones) share the
+    // user-class remainder below.
+    const systemRows = SYSTEM_BUILTIN_RULES.map((template) => {
+      const saved = byId.get(template.id);
+      return saved
+        ? { ...cloneSystemRule(template), enabled: saved.enabled, usageCount: saved.usageCount ?? 0 }
+        : cloneSystemRule(template);
+    });
     const templateIds = new Set(SYSTEM_BUILTIN_RULES.map((template) => template.id));
     const userRows = rows.filter((rule) => !templateIds.has(rule.id));
     return [...systemRows, ...userRows.slice(0, 100 - systemRows.length)];
@@ -696,16 +766,14 @@ function buildRestoredCategories(
   ];
 }
 
-function persistSettings(
-  state: PersistedSettings & {
-    settingsHydrated: boolean;
-    categories: CategoryEntry[];
-    themePreference: ThemeMode;
-  },
-): Promise<void> {
-  if (!state.settingsHydrated) return Promise.resolve();
-  syncNativeRules(state);
-  const payload: PersistedSettings = {
+type PersistState = PersistedSettings & {
+  settingsHydrated: boolean;
+  categories: CategoryEntry[];
+  themePreference: ThemeMode;
+};
+
+function buildSettingsPayload(state: PersistState): PersistedSettings {
+  return {
     monthlyLimitPaise: state.monthlyLimitPaise,
     categoryLimitsPaise: state.categoryLimitsPaise,
     themeMode: state.themePreference,
@@ -741,6 +809,12 @@ function persistSettings(
     numberFormat: state.numberFormat,
     dateFormat: state.dateFormat,
   };
+}
+
+function persistSettings(state: PersistState): Promise<void> {
+  if (!state.settingsHydrated) return Promise.resolve();
+  syncNativeRules(state);
+  const payload = buildSettingsPayload(state);
   persistQueue = persistQueue
     .catch(() => {})
     .then(async () => {
@@ -751,6 +825,30 @@ function persistSettings(
       }
     });
   return persistQueue;
+}
+
+/**
+ * Checked settings write for flows that commit the native ledger first
+ * (merge and its undo): the returned promise rejects when the storage
+ * write fails, so success is never reported against stale on-disk
+ * account metadata. The shared queue itself stays failure-proof for
+ * later writes. Callers retry once and, if it still fails, keep the
+ * JS state matching the committed ledger — the next successful persist
+ * (any later settings write) rewrites the full payload from that state
+ * and reconciles disk, instead of rolling JS back over a committed
+ * ledger.
+ */
+function persistSettingsChecked(state: PersistState): Promise<void> {
+  if (!state.settingsHydrated) return Promise.resolve();
+  syncNativeRules(state);
+  const payload = buildSettingsPayload(state);
+  const write = persistQueue
+    .catch(() => {})
+    .then(async () => {
+      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(payload));
+    });
+  persistQueue = write.catch(() => {});
+  return write;
 }
 
 function isNullableString(val: unknown): val is string | null {
@@ -1451,7 +1549,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       const updated: StoreTransaction[] = [];
       try {
         for (const tx of affected) {
-          await KharchaEngine.updateTransaction(tx.id, tx.merchant, newName, tx.note, tx.isIncome);
+          const preserved = await KharchaEngine.updateTransactionPreservingReview(
+            tx.id,
+            tx.merchant,
+            newName,
+            tx.note,
+            tx.isIncome,
+          );
+          if (!preserved) {
+            await KharchaEngine.updateTransaction(tx.id, tx.merchant, newName, tx.note, tx.isIncome);
+          }
           updated.push(tx);
         }
         // persistSettings also syncs the remapped rules to native — only now,
@@ -1463,7 +1570,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // Best-effort native revert of the rows already updated.
         for (const tx of updated) {
           try {
-            await KharchaEngine.updateTransaction(tx.id, tx.merchant, oldName, tx.note, tx.isIncome);
+            const preserved = await KharchaEngine.updateTransactionPreservingReview(
+              tx.id,
+              tx.merchant,
+              oldName,
+              tx.note,
+              tx.isIncome,
+            );
+            if (!preserved) {
+              await KharchaEngine.updateTransaction(tx.id, tx.merchant, oldName, tx.note, tx.isIncome);
+            }
           } catch {
             // Swallowed: the JS rollback below + rethrow still surface failure.
           }
@@ -1582,10 +1698,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const current = get().trackedBills;
     const existing = current.find((b) => b.id === id);
     if (!existing) return;
-    // Edits never overwrite the immutable anchor (the patch type already
-    // excludes it; forcing it here also guards runtime callers). An
-    // existing bill without one migrates in the sanitizer, once.
-    const [clean] = sanitizeTrackedBills([{ ...existing, ...patch, anchorMs: existing.anchorMs }]);
+    // The anchor is immutable for ordinary edits (the patch type already
+    // excludes it; forcing it here also guards runtime callers), BUT an
+    // explicit due-date or cadence change re-anchors to the edited
+    // schedule — otherwise the saved next due date is not the date the
+    // recurrence math generates next. Payment/skip paths never come
+    // through here and keep the original anchor. A bill without an
+    // anchor migrates in the sanitizer, once.
+    const [clean] = sanitizeTrackedBills([
+      { ...existing, ...patch, anchorMs: reconciledAnchorMs(existing, patch) },
+    ]);
     if (!clean) return;
     markSettingDirty('trackedBills', get().settingsHydrated);
     set({ trackedBills: current.map((b) => (b.id === id ? clean : b)) });
@@ -2138,13 +2260,22 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // Captures committed natively after the JS projection was read are not
     // in result.txs; carry them (re-keyed like the rest) into both the
     // payload and state so the bulk write below cannot delete them.
-    const extras = mergeAccountTxs(
-      await nativeLiveExtras([...result.txs, ...mergedDeleted]),
-      fromKey,
-      to,
-    );
+    const rawExtras = await nativeLiveExtras([...result.txs, ...mergedDeleted]);
+    // Preservation read failed: abort before publishing state or
+    // replacing the ledger; the merge stays retryable and nothing is lost.
+    if (rawExtras === null) {
+      throw new Error('Could not verify native transactions before merge');
+    }
+    const extras = mergeAccountTxs(rawExtras, fromKey, to);
     const finalTxs = [...(extras.txs as StoreTransaction[]), ...result.txs];
     const finalChangedCount = result.changedCount + extras.changedCount;
+    // Originals of the native-only rows this merge actually re-keyed:
+    // they ride in the undo snapshot so undo moves them back under the
+    // source key instead of stranding them under the target key.
+    // Genuinely post-merge rows are not in this snapshot and stay put.
+    const movedExtraOriginals = rawExtras.filter(
+      (tx, i) => extras.txs[i] !== tx,
+    ) as StoreTransaction[];
     set({
       transactions: finalTxs,
       accounts: nextAccounts,
@@ -2156,7 +2287,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       // util's readonly view of that same array so undo can restore the
       // reference itself. This replaces any prior undo (single-level).
       lastMergeUndo: {
-        snapshot: result.snapshot as StoreTransaction[],
+        snapshot: [...(result.snapshot as StoreTransaction[]), ...movedExtraOriginals],
         accountsSnapshot: prevAccounts,
         deletedSnapshot: prevDeleted,
         fromKey: fromCanonical,
@@ -2172,10 +2303,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       // ensureAccountsBackfilled is intentionally not called: hints derive
       // from txs, and merged txs carry only the target identity, so the
       // source key cannot be resurrected from history.
-      await KharchaEngine.replaceTransactions([...finalTxs, ...mergedDeleted]);
-      // Awaited so success is not reported before the account settings
-      // write has settled against the committed ledger.
-      await persistSettings(get());
+      await persistLedgerPatchOrReplace([...finalTxs, ...withDeletedFlag(mergedDeleted)]);
     } catch (err) {
       set({
         transactions: state.transactions,
@@ -2187,6 +2315,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       });
       throw err;
     }
+    // Checked settings write, retried once: the ledger has committed, so
+    // a settings failure must not roll JS back over it (that would pair
+    // rolled-back JS with the merged ledger) and must not report success
+    // against stale on-disk accounts. On persistent failure the merged
+    // JS state + undo payload stay in place (matching the ledger) and
+    // the error surfaces; the next successful settings persist rewrites
+    // the full payload from this state and reconciles disk.
+    try {
+      await persistSettingsChecked(get());
+    } catch {
+      await persistSettingsChecked(get());
+    }
     return { changedCount: finalChangedCount };
   },
 
@@ -2194,7 +2334,6 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const undo = get().lastMergeUndo;
     if (!undo) return false;
     const state = get();
-    markSettingDirty('accounts', get().settingsHydrated);
     // Targeted restore: snapshot rows (by id, live or deleted at merge
     // time) return to their pre-merge refs, but rows ADDED after the merge
     // keep their current rows instead of being erased by the undo write.
@@ -2204,7 +2343,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     for (const tx of [...undo.snapshot, ...undo.deletedSnapshot]) preMergeById.set(tx.id, tx);
     const targetedDeleted = state.deletedStack.map((tx) => preMergeById.get(tx.id) ?? tx);
     const targetedLive = state.transactions.map((tx) => preMergeById.get(tx.id) ?? tx);
-    const extras = (await nativeLiveExtras([...targetedLive, ...targetedDeleted])) as StoreTransaction[];
+    const rawExtras = await nativeLiveExtras([...targetedLive, ...targetedDeleted]);
+    // Preservation read failed: keep the payload and state untouched so
+    // the undo stays retryable instead of deleting the unseen row.
+    if (rawExtras === null) return false;
+    markSettingDirty('accounts', get().settingsHydrated);
+    const extras = rawExtras as StoreTransaction[];
     const finalLive = [...extras, ...targetedLive];
     set({
       transactions: finalLive,
@@ -2215,8 +2359,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastMergeUndo: null,
     });
     try {
-      await KharchaEngine.replaceTransactions([...finalLive, ...targetedDeleted]);
-      await persistSettings(get());
+      await persistLedgerPatchOrReplace([...finalLive, ...withDeletedFlag(targetedDeleted)]);
     } catch {
       // Roll back and keep the payload: the undo did not happen and the
       // caller may retry it.
@@ -2230,73 +2373,110 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       });
       return false;
     }
+    // Checked settings write (retried once): the ledger commit already
+    // happened, so on persistent failure do not clear the payload or
+    // report success — but also do not roll JS back over the committed
+    // ledger. Keep the payload for a retry (targeted restore is
+    // idempotent against the already-undone rows) with JS matching the
+    // ledger; the next successful persist reconciles disk accounts.
+    try {
+      await persistSettingsChecked(get());
+    } catch {
+      try {
+        await persistSettingsChecked(get());
+      } catch {
+        set({ lastMergeUndo: undo });
+        return false;
+      }
+    }
     return true;
   },
 
   // Apply-to-past commit (H4b), mirroring mergeAccounts: the pure
-  // transform (applyRulesToPast) computes the whole result before any
-  // write — blocked rows stay byte-identical refs, deleted rows are
-  // skipped by the util and ride along untouched in deletedStack. A
-  // zero-change apply writes nothing and leaves any prior undo payload
-  // intact. Otherwise ONE replaceTransactions commits, and failure
-  // rolls the in-memory state back to the exact pre-image and restores
-  // the previous undo payload before rethrowing.
+  // transform (applyRulesToPastTwoPass) computes the whole result before
+  // any write — blocked rows stay byte-identical refs, userEdited rows
+  // are skipped by the util on live AND deleted rows alike, and
+  // deletedStack rows transform through the same two-pass so they ride
+  // along in the one replaceTransactions payload (undo must never
+  // resurrect a pre-rule category from the stack). A zero-change apply
+  // writes nothing and leaves any prior undo payload intact. Otherwise
+  // ONE replaceTransactions commits, and failure rolls live + deleted
+  // state back to the exact pre-image and restores the previous undo
+  // payload before rethrowing.
   applyRulesToAll: async () => {
     const state = get();
     syncNativeRules(state);
-    // Two passes mirroring native capture: system templates enrich first,
-    // then user rules evaluate the enriched rows — so a template copy can
-    // never pre-empt a user rule (e.g. blockSave) the way a single
-    // priority-sorted pass would. Merchant renames from either pass apply.
-    const pass1 = applyRulesToPast(
-      state.rules.filter((r) => r.system === true),
-      state.transactions,
-    );
-    const pass2 = applyRulesToPast(
-      state.rules.filter((r) => r.system !== true),
-      pass1.txs,
-    );
+    // Shared two-pass transform (system enrich, then user rules on the
+    // enriched rows; a row blocked by either pass keeps its original
+    // object) — the same pure function the preview should use, so
+    // preview counts can never diverge from this commit. deletedStack
+    // rows carry no isDeleted flag in JS, so the same transform reaches
+    // them; the payload re-flags copies via withDeletedFlag.
+    const transformed = applyRulesToPastTwoPass(state.rules, state.transactions);
+    const deletedTransformed = applyRulesToPastTwoPass(state.rules, state.deletedStack);
     // Structural transfer guard (as in native capture): a transfer leg
     // keeps category "Transfer" through rule application, so it stays out
-    // of spending totals; merchant renames above still apply.
-    const guarded = pass2.txs.map((tx, i) => {
-      const pre = state.transactions[i];
-      const isTransfer =
-        pre.category === 'Transfer' || pre.paymentMethod?.trim().toUpperCase() === 'TRANSFER';
-      return isTransfer && tx.category !== 'Transfer' ? { ...tx, category: 'Transfer' } : tx;
-    });
-    const changedCount = guarded.filter(
-      (tx, i) =>
-        tx.category !== state.transactions[i].category ||
-        tx.merchant !== state.transactions[i].merchant,
-    ).length;
-    const blockedCount = pass1.blockedCount + pass2.blockedCount;
+    // of spending totals; merchant renames above still apply. Rows a rule
+    // actually changed also leave the review queue (needsReview=false);
+    // userEdited is preserved untouched.
+    const guardRows = <T extends StoreTransaction>(rows: T[], preRows: readonly T[]): T[] =>
+      rows.map((tx, i) => {
+        const pre = preRows[i];
+        const isTransfer =
+          pre.category === 'Transfer' || pre.paymentMethod?.trim().toUpperCase() === 'TRANSFER';
+        const fixed =
+          isTransfer && tx.category !== 'Transfer' ? { ...tx, category: 'Transfer' } : tx;
+        const changed = fixed.category !== pre.category || fixed.merchant !== pre.merchant;
+        return changed && fixed.needsReview ? { ...fixed, needsReview: false } : fixed;
+      });
+    const guarded = guardRows(transformed.txs, state.transactions);
+    const guardedDeleted = guardRows(deletedTransformed.txs, state.deletedStack);
+    const changedCount =
+      guarded.filter(
+        (tx, i) =>
+          tx.category !== state.transactions[i].category ||
+          tx.merchant !== state.transactions[i].merchant,
+      ).length +
+      guardedDeleted.filter(
+        (tx, i) =>
+          tx.category !== state.deletedStack[i].category ||
+          tx.merchant !== state.deletedStack[i].merchant,
+      ).length;
+    const blockedCount = transformed.blockedCount + deletedTransformed.blockedCount;
     if (changedCount === 0) {
       return { changedCount: 0, blockedCount };
     }
     const prevUndo = state.lastRuleApplyUndo;
     const preImage = state.transactions;
+    const prevDeleted = state.deletedStack;
     // Carry captures committed after the JS projection into the payload.
-    const extras = (await nativeLiveExtras([
-      ...guarded,
-      ...state.deletedStack,
-    ])) as StoreTransaction[];
+    // Preservation read failed: abort before publishing state or
+    // replacing the ledger; the apply stays retryable.
+    const rawExtras = await nativeLiveExtras([...guarded, ...guardedDeleted]);
+    if (rawExtras === null) {
+      throw new Error('Could not verify native transactions before applying rules');
+    }
+    const extras = rawExtras as StoreTransaction[];
     const finalTxs = [...extras, ...guarded];
     set({
       transactions: finalTxs,
+      deletedStack: guardedDeleted,
       balanceDiscrepancies: computeDiscrepancies(finalTxs),
       lastRuleApplyUndo: {
         snapshot: preImage,
+        deletedSnapshot: prevDeleted,
         changedCount,
         blockedCount,
       },
     });
     try {
-      await KharchaEngine.replaceTransactions([...finalTxs, ...state.deletedStack]);
+      await persistLedgerPatchOrReplace([...finalTxs, ...withDeletedFlag(guardedDeleted)]);
       await persistSettings(get());
+      await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
       set({
         transactions: preImage,
+        deletedStack: prevDeleted,
         balanceDiscrepancies: computeDiscrepancies(preImage),
         lastRuleApplyUndo: prevUndo,
       });
@@ -2309,34 +2489,40 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const undo = get().lastRuleApplyUndo;
     if (!undo) return false;
     const state = get();
-    // deletedStack was untouched by the apply, so the CURRENT stack is
-    // the right payload companion (unlike merge, which snapshots its
-    // re-keyed deleted rows). Targeted restore: snapshot rows return to
-    // their pre-apply refs, but rows ADDED after the apply keep their
-    // current rows instead of being erased by the undo write. Edits to
-    // pre-apply rows after the apply are discarded — this is an immediate,
-    // single-level undo.
+    // The apply transforms deletedStack too, so the undo restores it
+    // targeted from its pre-apply snapshot. Targeted restore: snapshot
+    // rows return to their pre-apply refs, but rows ADDED after the apply
+    // (live captures, later soft-deletes) keep their current rows instead
+    // of being erased by the undo write. Edits to pre-apply rows after
+    // the apply are discarded — this is an immediate, single-level undo.
     const snapshotById = new Map(undo.snapshot.map((tx) => [tx.id, tx]));
     const targetedLive = state.transactions.map((tx) => snapshotById.get(tx.id) ?? tx);
     const currentDeleted = get().deletedStack;
-    const extras = (await nativeLiveExtras([
-      ...targetedLive,
-      ...currentDeleted,
-    ])) as StoreTransaction[];
+    const deletedSnapshotById = new Map((undo.deletedSnapshot ?? []).map((tx) => [tx.id, tx]));
+    const targetedDeleted = currentDeleted.map(
+      (tx) => deletedSnapshotById.get(tx.id) ?? tx,
+    );
+    const rawExtras = await nativeLiveExtras([...targetedLive, ...currentDeleted]);
+    // Preservation read failed: keep payload + state untouched (retryable).
+    if (rawExtras === null) return false;
+    const extras = rawExtras as StoreTransaction[];
     const finalLive = [...extras, ...targetedLive];
     set({
       transactions: finalLive,
+      deletedStack: targetedDeleted,
       balanceDiscrepancies: computeDiscrepancies(finalLive),
       lastRuleApplyUndo: null,
     });
     try {
-      await KharchaEngine.replaceTransactions([...finalLive, ...get().deletedStack]);
+      await persistLedgerPatchOrReplace([...finalLive, ...withDeletedFlag(targetedDeleted)]);
       await persistSettings(get());
+      await refreshRecurringSlice((patch) => set(patch));
     } catch {
       // Roll back and keep the payload: the undo did not happen and the
       // caller may retry it.
       set({
         transactions: state.transactions,
+        deletedStack: currentDeleted,
         balanceDiscrepancies: computeDiscrepancies(state.transactions),
         lastRuleApplyUndo: undo,
       });
@@ -2604,10 +2790,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         return;
       }
       try {
-        const [txs, subs] = await Promise.all([
-          KharchaEngine.getTransactions(),
-          KharchaEngine.detectRecurring(),
-        ]);
+        const txs = await KharchaEngine.getTransactions();
         const editedSet = new Set(get().userEditedIds);
         // DB v7 outcome fields ride in on every native row; sanitize at
         // this boundary (manual/pre-v7 rows arrive null/absent -> null).
@@ -2619,11 +2802,11 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         const withLearned = applyLearnedCategories(unique, get().merchantCategories);
         set({
           transactions: withLearned,
-          recurring: subs,
           hydrated: true,
           errorMsg: null,
           balanceDiscrepancies: computeDiscrepancies(withLearned),
         });
+        await refreshRecurringSlice((patch) => set(patch));
         // Card bills load alongside txs (best-effort: a failed read keeps
         // the prior slice and never fails the tx hydrate).
         const bills = await loadCardBills();
@@ -2687,9 +2870,19 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     );
     const enrichedMerchant = systemResult.merchant ?? merchant;
     const enrichedCategory = systemResult.category ?? category;
+    // Structural Transfer goes into the user pass (merchant enrichment
+    // above still applies), mirroring native capture: a category-driven
+    // user rule (e.g. blockSave on Transfer) must see the structural
+    // category, not the system-enriched one. The final guard below
+    // still prevents any category rewrite for transfers.
     const ruleResult = applyRules(
       allRules.filter((r) => r.system !== true),
-      { amountPaise, isIncome, merchant: enrichedMerchant, category: enrichedCategory },
+      {
+        amountPaise,
+        isIncome,
+        merchant: enrichedMerchant,
+        category: category === 'Transfer' ? 'Transfer' : enrichedCategory,
+      },
     );
     const matchedRuleId = ruleResult.matchedRuleId ?? systemResult.matchedRuleId;
     if (matchedRuleId) get().bumpRuleUsage(matchedRuleId);
@@ -2708,6 +2901,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // regardless of any renaming the rule applied.
     const dedupeKey = `${amountPaise}:${merchant.trim().toLowerCase()}:${category}:${isIncome ? '1' : '0'}`;
     if (!manualTxDeduper.shouldAllow(dedupeKey)) return;
+    // Learn from the explicit manual entry as saved (final merchant /
+    // category after rules), mirroring updateTx semantics: placeholder
+    // merchants teach nothing, and an explicit Other entry clears any
+    // lesson for that merchant instead of leaving siblings to flip later.
+    const prevMerchantCategories = get().merchantCategories;
+    const nextMerchantCategories = isOtherCategory(finalCategory)
+      ? clearLearnedCategory(prevMerchantCategories, finalMerchant, isIncome)
+      : learnCategory(prevMerchantCategories, finalMerchant, finalCategory, isIncome);
+    if (nextMerchantCategories !== prevMerchantCategories) {
+      markSettingDirty('merchantCategories', get().settingsHydrated);
+    }
     try {
       const created = await KharchaEngine.addManualTransaction(amountPaise, finalMerchant, finalCategory, isIncome, trimmedNote);
       set((s) => {
@@ -2729,9 +2933,20 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           contentHash: '0',
           isDeleted: false,
         };
-        const next = [tx, ...s.transactions];
-        return { transactions: next, balanceDiscrepancies: computeDiscrepancies(next), errorMsg: null };
+        // Overlay applies the just-learned lesson to existing Other
+        // siblings in the same update (never to user-edited rows).
+        const next = applyLearnedCategories([tx, ...s.transactions], nextMerchantCategories);
+        return {
+          merchantCategories: nextMerchantCategories,
+          transactions: next,
+          balanceDiscrepancies: computeDiscrepancies(next),
+          errorMsg: null,
+        };
       });
+      if (nextMerchantCategories !== prevMerchantCategories) {
+        persistSettings(get());
+      }
+      await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
       manualTxDeduper.release(dedupeKey);
       set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transaction' });
@@ -2778,13 +2993,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           contentHash: '0',
           isDeleted: false,
         }));
-        const next = [...rows, ...s.transactions];
+        // Import overlay only (no rules engine here): imported Other rows
+        // pick up already-learned merchant categories immediately instead
+        // of waiting for the next hydrate overlay.
+        const overlaidRows = applyLearnedCategories(rows, s.merchantCategories);
+        const next = [...overlaidRows, ...s.transactions];
         return { transactions: next, balanceDiscrepancies: computeDiscrepancies(next), errorMsg: null };
       });
       // Statement imports arrive here with bank/mask identities not yet in
       // the accounts slice; backfill inferred rows (existing typed/inactive
       // rows win) so the imported account is manageable immediately.
       get().ensureAccountsBackfilled();
+      await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
       set({ errorMsg: err instanceof Error ? err.message : 'Failed to add transactions' });
       throw err;
@@ -2798,18 +3018,31 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const prevMerchantAliases = get().merchantAliases;
     const prevMerchantAliasesDirty = dirtySettingKeys.has('merchantAliases');
     const nextIsIncome = opts?.isIncome;
-    const nextEditedIds = prevEditedIds.includes(id) ? prevEditedIds : [...prevEditedIds, id];
     const currentTx = prev.find((t) => t.id === id);
     const finalIsIncome = nextIsIncome ?? currentTx?.isIncome ?? false;
-    const originalMerchantCategories = currentTx
-      ? learnCategory(prevMerchantCategories, currentTx.merchant, category, finalIsIncome)
+    // Explicit edit back to Other clears the lesson for BOTH merchant keys
+    // (old row merchant and the name typed in the editor), so siblings do
+    // not flip back to the old category on the next hydrate overlay.
+    const learnedBase = currentTx
+      ? isOtherCategory(category)
+        ? clearLearnedCategory(prevMerchantCategories, currentTx.merchant, finalIsIncome)
+        : learnCategory(prevMerchantCategories, currentTx.merchant, category, finalIsIncome)
       : prevMerchantCategories;
-    const nextMerchantCategories = learnCategory(
-      originalMerchantCategories,
-      merchant,
-      category,
-      finalIsIncome,
-    );
+    const nextMerchantCategories = isOtherCategory(category)
+      ? clearLearnedCategory(learnedBase, merchant, finalIsIncome)
+      : learnCategory(learnedBase, merchant, category, finalIsIncome);
+    // userEdited only when a tracked field actually changed (amount is not
+    // editable through updateTx); a no-change save is an approve-as-is and
+    // must not inflate the corrected count. needsReview still clears below
+    // on any explicit editor save.
+    const fieldChanged =
+      currentTx !== undefined &&
+      (merchant !== currentTx.merchant ||
+        category !== currentTx.category ||
+        note !== (currentTx.note ?? null) ||
+        (nextIsIncome !== undefined && nextIsIncome !== currentTx.isIncome));
+    const nextEditedIds =
+      fieldChanged && !prevEditedIds.includes(id) ? [...prevEditedIds, id] : prevEditedIds;
     // Alias lesson on the same user-edit path: raw merchant -> the clean
     // name the user typed. learnAlias itself drops blank/self-alias/no-op
     // edits and never mutates the previous map; placeholder/channel names
@@ -2821,7 +3054,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       !isPlaceholderMerchant(merchant)
         ? learnAlias(prevMerchantAliases, currentTx.merchant, merchant)
         : prevMerchantAliases;
-    markSettingDirty('userEditedIds', get().settingsHydrated);
+    if (nextEditedIds !== prevEditedIds) {
+      markSettingDirty('userEditedIds', get().settingsHydrated);
+    }
     if (nextMerchantCategories !== prevMerchantCategories) {
       markSettingDirty('merchantCategories', get().settingsHydrated);
     }
@@ -2829,7 +3064,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       markSettingDirty('merchantAliases', get().settingsHydrated);
     }
     set((s) => {
-      const next = s.transactions.map((t) =>
+      const mapped = s.transactions.map((t) =>
         t.id === id
           ? {
               ...t,
@@ -2837,11 +3072,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
               category,
               note,
               needsReview: false,
-              userEdited: true,
+              ...(fieldChanged ? { userEdited: true } : {}),
               ...(nextIsIncome !== undefined ? { isIncome: nextIsIncome } : {}),
             }
           : t
       );
+      // Retroactive overlay in the SAME update: Other siblings pick up the
+      // lesson just learned (and stay Other after a clear-on-Other). The
+      // edited row itself is safe: its explicit category is never Other-
+      // filled, and a changed row is userEdited. Rollback below restores
+      // the exact pre-image, overlay included.
+      const next = applyLearnedCategories(mapped, nextMerchantCategories);
       return {
         userEditedIds: nextEditedIds,
         merchantCategories: nextMerchantCategories,
@@ -2853,6 +3094,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     try {
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
       persistSettings(get());
+      await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
       if (prevMerchantAliasesDirty) {
         dirtySettingKeys.add('merchantAliases');
@@ -2885,6 +3127,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     try {
       await KharchaEngine.softDeleteTransaction(id);
+      await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
       set((s) => {
         const nextStack = s.deletedStack.filter((t) => t.id !== id);
@@ -3256,6 +3499,20 @@ if (!backupDueForegroundRegistered && typeof AppState.addEventListener === 'func
     if (nextState === 'active') {
       useKharchaStore.getState().checkBackupDue();
     }
+  });
+}
+
+// Realtime card-bill capture persists natively with no JS save, so the
+// hydrate-time cardBills slice goes stale. The native pipeline bumps a
+// revision and emits onCardBillChanged; refresh (read-only) on each event.
+// Guarded once at module init like the backup-due listener above; the
+// wrapper no-ops on binaries without the event API, and the store lives
+// for the app's lifetime so no cleanup.
+let cardBillChangedRegistered = false;
+if (!cardBillChangedRegistered && typeof KharchaEngine.addCardBillChangedListener === 'function') {
+  cardBillChangedRegistered = true;
+  KharchaEngine.addCardBillChangedListener(() => {
+    void useKharchaStore.getState().refreshCardBills();
   });
 }
 

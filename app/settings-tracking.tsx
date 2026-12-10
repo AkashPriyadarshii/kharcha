@@ -1,5 +1,5 @@
 import React, { useCallback, useState } from 'react';
-import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { AppState, Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, CaretRight, CheckCircle, Warning } from 'phosphor-react-native';
@@ -193,9 +193,20 @@ export default function CaptureStatusScreen() {
               tone={health === null ? 'unknown' : health.batteryExempt ? 'ok' : 'warn'}
             />
             {batteryRestricted ? (
-              <Text style={[Type.rowSub, { color: theme.ink2 }]}>
-                Allow unrestricted battery use in Android Settings so capture is not delayed in the background.
-              </Text>
+              <>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  Allow unrestricted battery use in Android Settings so capture is not delayed in the background.
+                </Text>
+                <PressableScale
+                  onPress={() => void Linking.openSettings().catch(() => {})}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open battery settings"
+                  hitSlop={8}
+                  style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Open battery settings</Text>
+                </PressableScale>
+              </>
             ) : null}
           </View>
 

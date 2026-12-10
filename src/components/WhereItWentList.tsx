@@ -12,6 +12,8 @@ export interface WhereItWentListProps {
   onSelectCategory: (category: string) => void;
   /** Aggregate-row tap receives every remaining category key (rows past the top 6). */
   onSelectOthers?: (categories: string[]) => void;
+  /** Explicit calendar-period label (e.g. "December 2026"). */
+  periodLabel?: string;
 }
 
 const TOP_COUNT = 6;
@@ -34,7 +36,7 @@ function flooredShare(spendPaise: number, totalPaise: number): number {
  * stays visible; the "%" text carries the exact floored share.
  * Empty rows render null — the caller mounts this conditionally by data.
  */
-export function WhereItWentList({ rows, totalPaise, onSelectCategory, onSelectOthers }: WhereItWentListProps) {
+export function WhereItWentList({ rows, totalPaise, onSelectCategory, onSelectOthers, periodLabel }: WhereItWentListProps) {
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
   const theme = Palette[themeMode];
@@ -127,7 +129,9 @@ export function WhereItWentList({ rows, totalPaise, onSelectCategory, onSelectOt
           </View>
         </PressableScale>
       ))}
-      <Text style={[Type.rowSub, styles.footnote, { color: theme.ink3 }]}>This month so far</Text>
+      <Text style={[Type.rowSub, styles.footnote, { color: theme.ink3 }]}>
+        {periodLabel ? `${periodLabel} so far` : 'This month so far'}
+      </Text>
     </View>
   );
 }

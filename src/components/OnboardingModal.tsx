@@ -3,6 +3,7 @@ import {
   ActivityIndicator,
   AppState,
   KeyboardAvoidingView,
+  Linking,
   Modal,
   Platform,
   Pressable,
@@ -173,22 +174,42 @@ export function OnboardingModal({ visible, onClose }: Props) {
     }, [visible, step, refreshHealth, refreshLatestRecord])
   );
 
+  // Accidental dismiss (X, backdrop, swipe, system back) must not
+  // permanently retire onboarding: the host marks dismissed=true on any
+  // close, so undo that here — only an explicit Skip/Finish (below)
+  // sets it for good.
   const handleDismiss = useCallback(() => {
+    onClose();
+    setOnboardingDismissed(false);
+  }, [setOnboardingDismissed, onClose]);
+
+  const handleExplicitDismiss = useCallback(() => {
     setOnboardingDismissed(true);
     onClose();
   }, [setOnboardingDismissed, onClose]);
 
+  const closeWithAnimation = useCallback(
+    (after: () => void) => {
+      if (reduced) {
+        after();
+        return;
+      }
+      translateY.set(
+        withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
+          if (done) scheduleOnRN(after);
+        })
+      );
+    },
+    [reduced, translateY, sheetHeight]
+  );
+
   const handleClose = useCallback(() => {
-    if (reduced) {
-      handleDismiss();
-      return;
-    }
-    translateY.set(
-      withTiming(sheetHeight.get(), { duration: TIMING.exitMs }, (done) => {
-        if (done) scheduleOnRN(handleDismiss);
-      })
-    );
-  }, [reduced, handleDismiss, translateY, sheetHeight]);
+    closeWithAnimation(handleDismiss);
+  }, [closeWithAnimation, handleDismiss]);
+
+  const handleFinish = useCallback(() => {
+    closeWithAnimation(handleExplicitDismiss);
+  }, [closeWithAnimation, handleExplicitDismiss]);
 
   const panGesture = Gesture.Pan()
     .onStart(() => {
@@ -385,6 +406,18 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   >
                     <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Continue</Text>
                   </PressableScale>
+
+                  <PressableScale
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      handleFinish();
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel="Skip onboarding setup"
+                    style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                  >
+                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Skip setup</Text>
+                  </PressableScale>
                 </View>
               ) : step === 2 ? (
                 <View style={styles.body}>
@@ -433,16 +466,32 @@ export function OnboardingModal({ visible, onClose }: Props) {
                       tone={health === null ? 'unknown' : batteryUnrestricted ? 'ok' : 'warn'}
                     >
                       {health !== null && !batteryUnrestricted ? (
-                        <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
-                          Allow unrestricted battery in Android Settings so alerts are not paused in
-                          the background.
-                        </Text>
+                        <>
+                          <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
+                            Allow unrestricted battery in Android Settings so alerts are not paused in
+                            the background.
+                          </Text>
+                          <PressableScale
+                            onPress={() => {
+                              triggerSelectionHaptic();
+                              void Linking.openSettings().catch(() => {});
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open battery settings"
+                            hitSlop={8}
+                            style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+                          >
+                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open battery settings</Text>
+                          </PressableScale>
+                        </>
                       ) : null}
                     </PermissionRow>
                   </View>
 
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    You can scan anyway; some messages may be missed.
+                    {health !== null && !listenerOn
+                      ? "Notification access is off: new alerts won't be captured as they arrive. You can scan anyway; some messages may be missed."
+                      : 'You can scan anyway; some messages may be missed.'}
                   </Text>
 
                   <PressableScale
@@ -626,7 +675,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   <PressableScale
                     onPress={() => {
                       triggerSelectionHaptic();
-                      handleClose();
+                      handleFinish();
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Start using Kharcha"

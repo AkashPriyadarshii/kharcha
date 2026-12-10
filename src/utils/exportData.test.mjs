@@ -177,6 +177,27 @@ test('buildExportCsv: round-trips through the Settings CSV importer (csvImport)'
   assert.equal(rows[0].upiRef, '123456789012');
 });
 
+test('buildExportCsv: transfer direction round-trips through the CSV importer', () => {
+  const incoming = tx({ category: 'Other', paymentMethod: 'TRANSFER', isIncome: true, merchant: 'Incoming Transfer' });
+  const outgoing = tx({ category: 'Other', paymentMethod: 'TRANSFER', isIncome: false, merchant: 'Outgoing Transfer' });
+  const { csv } = buildExportCsv([incoming, outgoing], 'all', NOW);
+  assert.ok(csv.includes('transfer,+1.05'));
+  assert.ok(csv.includes('transfer,-1.05'));
+  const { rows, errors } = parseTransactionsCsv(csv);
+  assert.deepEqual(errors, []);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].isIncome, true);
+  assert.equal(rows[1].isIncome, false);
+  // Re-exporting the imported rows keeps each transfer's sign.
+  const reCsv = buildExportCsv(
+    rows.map((r, i) => ({ ...r, id: i + 1, timestampMs: DEC_1 })),
+    'all',
+    NOW,
+  ).csv;
+  assert.ok(reCsv.includes('transfer,+1.05'));
+  assert.ok(reCsv.includes('transfer,-1.05'));
+});
+
 test('buildExportCsv: RFC4180 quoting for comma, quote and newline', () => {
   const tricky = tx({ merchant: 'ACME, Inc. "Best"\nSecond line', note: 'a,b' });
   const { csv, rowCount } = buildExportCsv([tricky, tx({ merchant: 'Plain' })], 'all', NOW);

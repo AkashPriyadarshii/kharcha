@@ -3,8 +3,13 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { Plus, Trash } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space } from '../theme/tokens';
-import { FIELD_SPECS, type RuleCondition, type RuleField } from '../utils/ruleEngine';
-import { parseRupeesToPaise } from '../utils/money';
+import {
+  FIELD_SPECS,
+  type RuleAction,
+  type RuleCondition,
+  type RuleField,
+} from '../utils/ruleEngine';
+import { formatPaise, parseRupeesToPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 
 /**
@@ -51,6 +56,71 @@ interface Props {
   conditions: RuleCondition[];
   onChange: (next: RuleCondition[]) => void;
   disabled?: boolean;
+  /** Current draft actions, used only for the live plain-English preview sentence. */
+  actions?: RuleAction[];
+  /** Per-condition inline validation messages, aligned by index (null = no error). */
+  fieldErrors?: (string | null)[];
+}
+
+function previewPaise(value: unknown): string {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
+    ? formatPaise(value)
+    : '…';
+}
+
+function previewConditionValue(cond: RuleCondition): string {
+  const kind = FIELD_SPECS[cond.field].valueKind;
+  if (kind === 'paise') {
+    if (cond.op === 'between') {
+      const range = cond.value;
+      const lo = Array.isArray(range) ? range[0] : undefined;
+      const hi = Array.isArray(range) ? range[1] : undefined;
+      return `${previewPaise(lo)} and ${previewPaise(hi)}`;
+    }
+    return previewPaise(cond.value);
+  }
+  if (kind === 'boolean') {
+    return typeof cond.value === 'boolean' ? (cond.value ? 'Yes' : 'No') : '…';
+  }
+  if (typeof cond.value !== 'string') return '…';
+  const trimmed = cond.value.trim();
+  if (cond.field === 'bank' && cond.op === 'eq' && trimmed === '') return '(no bank)';
+  return trimmed === '' ? '…' : `"${trimmed}"`;
+}
+
+function previewActionText(action: RuleAction): string {
+  const value = typeof action.value === 'string' ? action.value.trim() : '';
+  switch (action.type) {
+    case 'setCategory':
+      return value ? `set category to ${value}` : 'set category to …';
+    case 'renameMerchant':
+      return value ? `rename merchant to ${value}` : 'rename merchant to …';
+    case 'blockSave':
+      return 'block save';
+    default:
+      return action.type;
+  }
+}
+
+/**
+ * Live preview sentence derived from the draft chip values — display text
+ * only, mirroring the list formatting in rules.tsx; no matching/evaluation
+ * logic lives here. Incomplete values render as '…' so the sentence stays
+ * readable while the draft is still invalid.
+ */
+function previewSentence(conditions: RuleCondition[], actions?: RuleAction[]): string {
+  if (conditions.length === 0) return 'Add a condition to preview this rule.';
+  const conditionsText = conditions
+    .map((cond, idx) => {
+      const part = `${FIELD_LABELS[cond.field]} ${opLabel(cond.op)} ${previewConditionValue(cond)}`;
+      if (idx === 0) return part;
+      return `${cond.connector === 'OR' ? 'OR' : 'AND'} ${part}`;
+    })
+    .join(' ');
+  if (!actions) return conditionsText;
+  const actionsText =
+    actions.length === 0 ? 'add an action' : actions.map(previewActionText).join(' · ');
+  return `${conditionsText} → ${actionsText}`;
 }
 
 function opLabel(op: string): string {
@@ -211,11 +281,12 @@ interface RowProps {
   index: number;
   disabled?: boolean;
   canRemove: boolean;
+  error?: string | null;
   onChange: (next: RuleCondition) => void;
   onRemove: () => void;
 }
 
-function ConditionRow({ condition, index, disabled, canRemove, onChange, onRemove }: RowProps) {
+function ConditionRow({ condition, index, disabled, canRemove, error, onChange, onRemove }: RowProps) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const theme = Palette[themeMode];
   const spec = FIELD_SPECS[condition.field];
@@ -369,6 +440,12 @@ function ConditionRow({ condition, index, disabled, canRemove, onChange, onRemov
         </>
       )}
 
+      {error ? (
+        <Text accessibilityLiveRegion="polite" style={[styles.errorText, { color: theme.warn }]}>
+          {error}
+        </Text>
+      ) : null}
+
       <PressableScale
         disabled={disabled || !canRemove}
         onPress={onRemove}
@@ -391,7 +468,7 @@ function ConditionRow({ condition, index, disabled, canRemove, onChange, onRemov
   );
 }
 
-export function RuleConditionEditor({ conditions, onChange, disabled }: Props) {
+export function RuleConditionEditor({ conditions, onChange, disabled, actions, fieldErrors }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const theme = Palette[themeMode];
   const atMax = conditions.length >= MAX_CONDITIONS;
@@ -431,10 +508,21 @@ export function RuleConditionEditor({ conditions, onChange, disabled }: Props) {
           index={index}
           disabled={disabled}
           canRemove={conditions.length > 1}
+          error={fieldErrors?.[index] ?? null}
           onChange={(next) => updateAt(index, next)}
           onRemove={() => removeAt(index)}
         />
       ))}
+      <View
+        accessible
+        accessibilityLabel={`Preview: ${previewSentence(conditions, actions)}`}
+        style={[styles.previewCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+      >
+        <Text style={[styles.label, { color: theme.ink2 }]}>Preview</Text>
+        <Text accessibilityLiveRegion="polite" style={[styles.previewText, { color: theme.ink }]}>
+          {previewSentence(conditions, actions)}
+        </Text>
+      </View>
       <PressableScale
         disabled={disabled || atMax}
         onPress={addCondition}
@@ -505,6 +593,22 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: AlloFont.medium,
     marginBottom: Space[2],
+  },
+  errorText: {
+    fontSize: 12,
+    fontFamily: AlloFont.medium,
+    lineHeight: 17,
+    marginBottom: Space[2],
+  },
+  previewCard: {
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+  },
+  previewText: {
+    fontSize: 14,
+    fontFamily: AlloFont.medium,
+    lineHeight: 20,
   },
   removeBtn: {
     flexDirection: 'row',

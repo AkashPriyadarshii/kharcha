@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -15,6 +15,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  FadeIn,
   cancelAnimation,
   useAnimatedStyle,
   useReducedMotion,
@@ -23,7 +24,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { X } from 'phosphor-react-native';
+import { CheckCircle, X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
@@ -51,12 +52,22 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   const [merchant, setMerchant] = useState('');
   const [category, setCategory] = useState<string>('Food');
   const [saving, setSaving] = useState(false);
+  const [savedLabel, setSavedLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(440);
+  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const handleClose = () => {
-    if (saving) return;
+  const clearSavedTimer = () => {
+    if (savedTimerRef.current) {
+      clearTimeout(savedTimerRef.current);
+      savedTimerRef.current = null;
+    }
+  };
+
+  useEffect(() => clearSavedTimer, []);
+
+  const closeSheet = () => {
     if (reduced) {
       onClose();
       return;
@@ -68,6 +79,22 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
     );
   };
 
+  const handleClose = () => {
+    if (saving || savedLabel) return;
+    clearSavedTimer();
+    closeSheet();
+  };
+
+  // Mirrors the AddExpenseModal "Logged" pill: confirm in-sheet, then close.
+  const showSavedAndClose = (label: string) => {
+    setSavedLabel(label);
+    clearSavedTimer();
+    savedTimerRef.current = setTimeout(() => {
+      savedTimerRef.current = null;
+      closeSheet();
+    }, 1100);
+  };
+
   // Render adjustment: reset the form on the rising edge of `visible`.
   const [prevVisible, setPrevVisible] = useState(visible);
   if (visible !== prevVisible) {
@@ -77,6 +104,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
       setMerchant('');
       setCategory('Food');
       setSaving(false);
+      setSavedLabel(null);
       setError(null);
     }
   }
@@ -95,7 +123,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   }, [visible, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
-    .enabled(!saving)
+    .enabled(!saving && !savedLabel)
     .onStart(() => {
       cancelAnimation(translateY);
     })
@@ -143,7 +171,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
   const canSave = parsedPaise !== null && merchant.trim() !== '' && !saving;
 
   const handleSave = async () => {
-    if (parsedPaise === null || merchant.trim() === '' || saving) return;
+    if (parsedPaise === null || merchant.trim() === '' || saving || savedLabel) return;
     setSaving(true);
     setError(null);
     try {
@@ -152,7 +180,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      handleClose();
+      showSavedAndClose(`Saved · ${category}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save expense');
     } finally {
@@ -256,6 +284,41 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                   : 'Try 120+35 or 100*3'}
             </Text>
 
+            <Text style={[styles.label, { color: theme.ink2 }]}>Category · default Food</Text>
+            <ScrollView
+              overScrollMode="never"
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              contentContainerStyle={styles.chips}
+            >
+              {pickerCategories.map((cat) => {
+                const selected = category === cat;
+                return (
+                  <PressableScale
+                    key={cat}
+                    onPress={() => {
+                      triggerSelectionHaptic();
+                      setCategory(cat);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={cat}
+                    accessibilityState={{ selected }}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: selected ? theme.accent : theme.surface3,
+                        borderColor: selected ? theme.accent : theme.hairline,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
+                      {cat}
+                    </Text>
+                  </PressableScale>
+                );
+              })}
+
+
             <ScrollView
               overScrollMode="never"
               keyboardShouldPersistTaps="handled"
@@ -277,40 +340,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                 ]}
               />
 
-              <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
-              <ScrollView
-                overScrollMode="never"
-                horizontal
-                showsHorizontalScrollIndicator={false}
-                contentContainerStyle={styles.chips}
-              >
-                {pickerCategories.map((cat) => {
-                  const selected = category === cat;
-                  return (
-                    <PressableScale
-                      key={cat}
-                      onPress={() => {
-                        triggerSelectionHaptic();
-                        setCategory(cat);
-                      }}
-                      accessibilityRole="button"
-                      accessibilityLabel={cat}
-                      accessibilityState={{ selected }}
-                      style={[
-                        styles.chip,
-                        {
-                          backgroundColor: selected ? theme.accent : theme.surface3,
-                          borderColor: selected ? theme.accent : theme.hairline,
-                        },
-                      ]}
-                    >
-                      <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
-                        {cat}
-                      </Text>
-                    </PressableScale>
-                  );
-                })}
-              </ScrollView>
+            </ScrollView>
             </ScrollView>
 
             {error ? (
@@ -319,23 +349,37 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
               </Text>
             ) : null}
 
-            <PressableScale
-              disabled={!canSave}
-              onPress={handleSave}
-              accessibilityRole="button"
-              accessibilityLabel="Save expense"
-              accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
-              accessibilityState={{ disabled: !canSave, busy: saving }}
-              style={[
-                styles.saveBtn,
-                { backgroundColor: canSave ? theme.accent : theme.surface3 },
-              ]}
-            >
-              <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
-                {saving ? 'Adding...' : 'Save expense'}
-              </Text>
-            </PressableScale>
-            {onOpenFullForm ? (
+            {savedLabel ? (
+              <Animated.View
+                entering={reduced ? undefined : FadeIn.duration(180)}
+                accessibilityLiveRegion="polite"
+                style={[
+                  styles.savedPill,
+                  { backgroundColor: theme.accentTint, borderColor: theme.accentBorder },
+                ]}
+              >
+                <CheckCircle size={18} color={theme.accent} weight="fill" />
+                <Text style={[styles.savedPillText, { color: theme.accent }]}>{savedLabel}</Text>
+              </Animated.View>
+            ) : (
+              <PressableScale
+                disabled={!canSave}
+                onPress={handleSave}
+                accessibilityRole="button"
+                accessibilityLabel="Save expense"
+                accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
+                accessibilityState={{ disabled: !canSave, busy: saving }}
+                style={[
+                  styles.saveBtn,
+                  { backgroundColor: canSave ? theme.accent : theme.surface3 },
+                ]}
+              >
+                <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
+                  {saving ? 'Adding...' : 'Save expense'}
+                </Text>
+              </PressableScale>
+            )}
+            {onOpenFullForm && !savedLabel ? (
               <PressableScale
                 disabled={saving}
                 onPress={onOpenFullForm}
@@ -386,9 +430,9 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   closeBtn: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -398,7 +442,7 @@ const styles = StyleSheet.create({
     marginBottom: 6,
   },
   input: {
-    minHeight: 44,
+    minHeight: 48,
     borderRadius: Radius.sm,
     borderWidth: 1,
     paddingHorizontal: 12,
@@ -425,7 +469,7 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
   },
   chip: {
-    minHeight: 44,
+    minHeight: 48,
     paddingHorizontal: 14,
     borderRadius: Radius.pill,
     borderWidth: 1,
@@ -451,5 +495,20 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontFamily: AlloFont.medium,
     marginBottom: 10,
+  },
+  savedPill: {
+    width: '100%',
+    height: 48,
+    borderRadius: Radius.pill,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+  },
+  savedPillText: {
+    fontSize: 14,
+    fontFamily: AlloFont.bold,
+    lineHeight: 18,
   },
 });

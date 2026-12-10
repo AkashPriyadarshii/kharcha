@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatPaise,
+  formatPaiseWhole,
   formatPaiseWithGrouping,
   getNumberGroupingConfig,
   setNumberGroupingConfig,
@@ -81,6 +82,17 @@ test('formatPaise & splitRupeeParts: -0 -> ₹0, showPlus, and en-IN formatting'
   assert.equal(formatPaise(-50000), '-₹500');
   assert.deepEqual(splitRupeeParts(125050), { main: '₹1,250', paise: '.50' });
   assert.deepEqual(splitRupeeParts(Number.NaN), { main: '₹0', paise: '.00' });
+});
+
+test('formatPaiseWhole: rounds to whole rupees, sign/showPlus/non-finite mirror formatPaise', () => {
+  assert.equal(formatPaiseWhole(218650), '₹2,187');
+  assert.equal(formatPaiseWhole(218649), '₹2,186');
+  assert.equal(formatPaiseWhole(12500050), '₹1,25,001');
+  assert.equal(formatPaiseWhole(-50051), '-₹501');
+  assert.equal(formatPaiseWhole(50000, true), '+₹500');
+  assert.equal(formatPaiseWhole(0, true), '₹0');
+  assert.equal(formatPaiseWhole(Number.NaN), '₹0');
+  assert.equal(formatPaiseWhole(10000000, false, 'intl'), '₹100,000');
 });
 
 test('formatPaiseWithGrouping: Indian lakh/crore vs international thousands', () => {

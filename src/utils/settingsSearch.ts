@@ -123,6 +123,20 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     action: settingsSection('data'),
   },
   {
+    id: 'encrypted-backup',
+    title: 'Export encrypted backup',
+    keywords: ['encrypted backup', 'backup schedule', 'backup reminder', 'passphrase', 'schedule', 'remind'],
+    section: 'Data',
+    action: settingsSection('data'),
+  },
+  {
+    id: 'backup-reminder',
+    title: 'Remind me to back up',
+    keywords: ['backup schedule', 'backup reminder', 'encrypted backup', 'schedule', 'remind', 'due'],
+    section: 'Data',
+    action: settingsSection('data'),
+  },
+  {
     id: 'restore-json',
     title: 'Restore JSON',
     keywords: ['restore', 'backup', 'json', 'import'],

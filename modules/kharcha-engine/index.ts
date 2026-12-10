@@ -1,4 +1,4 @@
-import { requireOptionalNativeModule } from 'expo-modules-core';
+import { requireOptionalNativeModule, type EventSubscription } from 'expo-modules-core';
 
 export interface KharchaTransaction {
   id: number;
@@ -37,6 +37,12 @@ export interface CardBill {
   totalPaise?: number | null;
   mask?: string | null;
   createdMs?: number;
+}
+
+/** Payload of the native `onCardBillChanged` event (realtime bill persist). */
+export interface CardBillChangedEvent {
+  /** Monotonic native revision, bumped once per realtime bill persist. */
+  revision: number;
 }
 
 export interface SmartRuleInput {
@@ -139,6 +145,10 @@ interface NativeKharchaEngine {
   getUnrecognizedCount(): Promise<number>;
   getTransactions(): Promise<KharchaTransaction[]>;
   updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
+  /** Like updateTransaction but leaves needsReview untouched. Optional: stale binaries lack it. */
+  updateTransactionPreservingReview?: (id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null) => Promise<boolean>;
+  /** Atomic upsert+delete patch (one native transaction). Optional: stale binaries lack it. */
+  applyLedgerPatch?: (txs: KharchaTransaction[], deleteIds: number[]) => Promise<number>;
   softDeleteTransaction(id: number): Promise<void>;
   restoreTransaction(id: number): Promise<void>;
   replaceTransactions(txs: KharchaTransaction[]): Promise<void>;
@@ -150,6 +160,11 @@ interface NativeKharchaEngine {
   simplifyDebts(balances: { name: string; netBalancePaise: number }[]): DebtSettlement[];
   detectRecurring(): Promise<RecurringSubscription[]>;
   clearUnrecognized?: () => void;
+  /** Expo module event emitter (present only on binaries with Events()). */
+  addListener?: (
+    eventName: 'onCardBillChanged',
+    listener: (event: CardBillChangedEvent) => void,
+  ) => EventSubscription;
 }
 
 export interface UnrecognizedCapture {
@@ -254,6 +269,21 @@ export const KharchaEngine = {
     if (!Native) return;
     await Native.replaceTransactions(txs);
   },
+  /** Field edit that preserves needsReview; false when row missing or native unavailable/stale. */
+  async updateTransactionPreservingReview(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean): Promise<boolean> {
+    if (!Native || typeof Native.updateTransactionPreservingReview !== 'function') return false;
+    return Native.updateTransactionPreservingReview(id, merchant, category, note, isIncome ?? null);
+  },
+  /**
+   * Atomic ledger patch: upserts `txs` and deletes only ids in `deleteIds`
+   * (payload ids win) in one native transaction; unlisted rows — incl.
+   * post-snapshot inserts — stay untouched. Resolves applied count
+   * (upserted + deleted). 0 when native unavailable/stale means NOT applied.
+   */
+  async applyLedgerPatch(txs: KharchaTransaction[], deleteIds: number[]): Promise<number> {
+    if (!Native || typeof Native.applyLedgerPatch !== 'function') return 0;
+    return Native.applyLedgerPatch(txs, deleteIds);
+  },
   async wipeAllTransactions(): Promise<void> {
     if (!Native) return;
     await Native.wipeAllTransactions();
@@ -317,6 +347,23 @@ export const KharchaEngine = {
   async getCardBills(limit = 200): Promise<CardBill[]> {
     if (!Native || typeof Native.getCardBills !== 'function') return [];
     return Native.getCardBills(limit);
+  },
+  /**
+   * Subscribes to the native realtime card-bill persist event. Guarded like
+   * `clearUnrecognized`: a stale binary without the module event API gets a
+   * no-op subscription instead of a throw.
+   */
+  addCardBillChangedListener(
+    listener: (event: CardBillChangedEvent) => void,
+  ): EventSubscription {
+    if (!Native || typeof Native.addListener !== 'function') return { remove() {} };
+    try {
+      const subscription = Native.addListener('onCardBillChanged', listener);
+      if (subscription && typeof subscription.remove === 'function') return subscription;
+    } catch {
+      // Stale binary / emitter refusal: fall through to the no-op handle.
+    }
+    return { remove() {} };
   },
   async setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void> {
     if (!Native) return;

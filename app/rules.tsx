@@ -1,7 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import * as Clipboard from 'expo-clipboard';
 import { ArrowLeft, Copy, DownloadSimple, FunnelSimple, Play, Plus, Trash, UploadSimple, X } from 'phosphor-react-native';
@@ -12,7 +12,8 @@ import { useKharchaStore, type LastRuleApplyUndo, type StoredRule } from '../src
 import { useResolvedThemeMode } from '../src/theme/resolution';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { FIELD_SPECS, type RuleCondition, type RuleField } from '../src/utils/ruleEngine';
-import { applyRulesToPast, serializeRulesExport } from '../src/utils/ruleApplyPast';
+import { serializeRulesExport } from '../src/utils/ruleApplyPast';
+import { applyRulesToPastTwoPass } from '../src/utils/storeHelpers';
 import { formatPaise } from '../src/utils/money';
 
 /**
@@ -117,6 +118,19 @@ function actionsSummary(rule: StoredRule): string {
     .join(' · ');
 }
 
+/**
+ * Empty-state starter templates: each key prefills the rule editor draft
+ * (see draftForTemplate in rule-edit.tsx) — structure only, the user fills
+ * in their own merchant/amount/category values.
+ */
+const STARTER_TEMPLATES: { key: string; label: string }[] = [
+  { key: 'merchant-category', label: 'Try: merchant contains → category' },
+  { key: 'large-amount', label: 'Try: amount over a value → category' },
+];
+
+/** Delete-arm lifetime, matching the UndoToast auto-clear window. */
+const DELETE_ARM_TIMEOUT_MS = 4000;
+
 /** Usage is always shown (audit-lite): zero renders 'Not used yet' so dead rules stay discoverable. */
 function usageLabel(usageCount: number): string {
   if (usageCount <= 0) return 'Not used yet';
@@ -140,7 +154,21 @@ export default function RulesScreen() {
 
   // Two-tap delete arms exactly one row (GoalEditSheet pattern): the first
   // tap turns that row's button into 'Tap again to delete', the second deletes.
+  // The arm auto-disarms after DELETE_ARM_TIMEOUT_MS (UndoToast window),
+  // and leaving the screen disarms it too.
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!confirmDeleteId) return;
+    const timer = setTimeout(() => setConfirmDeleteId(null), DELETE_ARM_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [confirmDeleteId]);
+
+  useFocusEffect(
+    useCallback(() => {
+      return () => setConfirmDeleteId(null);
+    }, []),
+  );
 
   // Apply-to-past (H4b): two-tap arm like delete — the first tap reveals
   // the exact preview counts, the confirm tap commits through the store.
@@ -160,7 +188,24 @@ export default function RulesScreen() {
   const [undoBusy, setUndoBusy] = useState(false);
   const [undoError, setUndoError] = useState<string | null>(null);
 
-  const preview = useMemo(() => applyRulesToPast(rules, transactions), [rules, transactions]);
+  // Same transform the store commits (applyRulesToAll): the shared
+  // two-pass helper (system enrich, then user rules; a row blocked by
+  // either pass keeps its original object), followed by the identical
+  // structural Transfer guard and field-based changed count — so the
+  // counts below can never diverge from the commit.
+  const preview = useMemo(() => {
+    const transformed = applyRulesToPastTwoPass(rules, transactions);
+    const guarded = transformed.txs.map((tx, i) => {
+      const pre = transactions[i];
+      const isTransfer =
+        pre.category === 'Transfer' || pre.paymentMethod?.trim().toUpperCase() === 'TRANSFER';
+      return isTransfer && tx.category !== 'Transfer' ? { ...tx, category: 'Transfer' } : tx;
+    });
+    const changedCount = guarded.filter(
+      (tx, i) => tx.category !== transactions[i].category || tx.merchant !== transactions[i].merchant,
+    ).length;
+    return { changedCount, blockedCount: transformed.blockedCount };
+  }, [rules, transactions]);
 
   // Engine order, mirrored exactly from applyRules in ruleEngine.ts:
   // priority asc, then createdAtMs desc (newest wins), then id asc.
@@ -178,12 +223,20 @@ export default function RulesScreen() {
 
   const switchThumbColor = resolvedThemeMode === 'dark' ? theme.ink : theme.surface1;
 
-  // Row tap opens the editor for that rule; the header '+' opens it blank.
+  // Row tap opens the editor for that rule; the header '+' opens it blank;
+  // a starter template opens it prefilled via the template route param.
   // '/rule-edit' is not in the generated typed routes yet (registration is
-  // owned elsewhere), so both pushes use the cast pattern from accounts.tsx.
-  const openRuleEditor = (id?: string) => {
+  // owned elsewhere), so pushes use the cast pattern from accounts.tsx.
+  const openRuleEditor = (id?: string, templateKey?: string) => {
     if (id) {
       router.push({ pathname: '/rule-edit', params: { id } } as Parameters<typeof router.push>[0]);
+      return;
+    }
+    if (templateKey) {
+      router.push({
+        pathname: '/rule-edit',
+        params: { template: templateKey },
+      } as Parameters<typeof router.push>[0]);
       return;
     }
     router.push('/rule-edit' as Parameters<typeof router.push>[0]);
@@ -275,7 +328,12 @@ export default function RulesScreen() {
     try {
       await Clipboard.setStringAsync(serializeRulesExport(rules));
       if (hapticsEnabled) Haptics.selectionAsync();
-      setStatusText('Copied');
+      // serializeRulesExport includes every validated rule field: names,
+      // conditions (merchant patterns, amounts, bank, account digits) and
+      // actions — say so plainly instead of a bare 'Copied'.
+      setStatusText(
+        'Copied — includes rule names and conditions (merchant patterns, amounts, account digits). Keep it private.',
+      );
     } catch {
       setApplyError('Copy failed. Try again.');
     }
@@ -468,6 +526,25 @@ export default function RulesScreen() {
             title="No smart rules yet"
             subtitle="Rules you create will automatically categorise, rename or block matching transactions."
           />
+          <View style={styles.templateWrap}>
+            <Text style={[Type.body, { color: theme.ink2 }]}>Start from a template:</Text>
+            {STARTER_TEMPLATES.map((template) => (
+              <PressableScale
+                key={template.key}
+                onPress={() => openRuleEditor(undefined, template.key)}
+                accessibilityRole="button"
+                accessibilityLabel={template.label}
+                hitSlop={8}
+                style={[
+                  styles.templateBtn,
+                  { backgroundColor: theme.surface2, borderColor: theme.hairline },
+                ]}
+              >
+                <Plus size={15} color={theme.ink} />
+                <Text style={[styles.actionText, { color: theme.ink }]}>{template.label}</Text>
+              </PressableScale>
+            ))}
+          </View>
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
@@ -641,6 +718,17 @@ const styles = StyleSheet.create({
   undoText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
   undoError: { marginTop: Space[1] },
   emptyWrap: { paddingHorizontal: Space[5], gap: Space[4] },
+  templateWrap: { gap: Space[2] },
+  templateBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[2],
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[2],
+  },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[3] },
   flex: { flex: 1 },
   ruleCard: {

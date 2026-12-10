@@ -94,6 +94,15 @@ export default function ReviewInboxScreen() {
   );
   const checkedPool = outcomes.corrected + outcomes.pendingReview;
 
+  const balanceCount = items.filter((item) => item.source === 'balance').length;
+  const reviewCount = items.filter((item) => item.source === 'review').length;
+  const unparsedCount = items.filter((item) => item.source === 'unparsed').length;
+  const queueParts = [
+    balanceCount > 0 ? `${balanceCount} balance ${balanceCount === 1 ? 'check' : 'checks'}` : null,
+    reviewCount > 0 ? `${reviewCount} needs a look` : null,
+    unparsedCount > 0 ? `${unparsedCount} unrecognized` : null,
+  ].filter((part): part is string => part !== null);
+
   // Stealth-aware money: masked under stealth, real otherwise (sibling pattern).
   const money = (paise: number | null): string | null =>
     paise === null ? null : stealth ? '••••' : formatPaise(paise);
@@ -111,7 +120,7 @@ export default function ReviewInboxScreen() {
     } else if (item.source === 'balance') {
       router.push('/(tabs)/ledger');
     } else {
-      router.push('/unrecognized');
+      router.push({ pathname: '/unrecognized', params: { id: item.refId } });
     }
   };
 
@@ -162,11 +171,8 @@ export default function ReviewInboxScreen() {
       </View>
 
       <Text style={[styles.countLine, { color: theme.ink2 }]}>
-        {items.length} to review
+        {items.length} to review{queueParts.length > 0 ? `: ${queueParts.join(' · ')}` : ''}
         {checkedPool > 0 ? ` · ${outcomes.corrected} checked of ${checkedPool} flagged` : ''}
-        {outcomes.inboxTaught + outcomes.inboxDismissed > 0
-          ? ` · ${outcomes.inboxTaught} taught, ${outcomes.inboxDismissed} dismissed`
-          : ''}
       </Text>
 
       {loading ? (
@@ -198,7 +204,7 @@ export default function ReviewInboxScreen() {
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           <Text style={[styles.evidenceNote, { color: theme.ink3 }]}>
-            Booked items show their parsed details. Original message text is available only for
+            Saved entries show the details we worked out. Full message text is shown only for
             unrecognized messages.
           </Text>
           {SECTIONS.map((section) => {

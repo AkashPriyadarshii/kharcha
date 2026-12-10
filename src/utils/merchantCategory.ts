@@ -38,6 +38,10 @@ export function isPlaceholderMerchant(merchant: string): boolean {
   return key.length < 2 || PLACEHOLDER_KEYS.has(key);
 }
 
+export function isOtherCategory(category: string): boolean {
+  return category.trim().toLowerCase() === 'other';
+}
+
 /** Returns a new map with the lesson stored, or the same map when nothing is learnable. */
 export function learnCategory(
   map: MerchantCategoryMap,
@@ -46,11 +50,29 @@ export function learnCategory(
   isIncome: boolean,
 ): MerchantCategoryMap {
   const cleanCategory = category.trim();
-  if (!cleanCategory || cleanCategory.toLowerCase() === 'other') return map;
+  if (!cleanCategory || isOtherCategory(cleanCategory)) return map;
   if (isPlaceholderMerchant(merchant)) return map;
   const key = merchantCategoryKey(merchant, isIncome);
   if (map[key] === cleanCategory) return map;
   return { ...map, [key]: cleanCategory };
+}
+
+/**
+ * Removes one direction-scoped lesson (explicit edit back to "Other").
+ * Returns the same map when no lesson exists for that key. Placeholder
+ * merchants carry no learnable lesson, so clearing one is a no-op unless
+ * a backup-restored map happens to hold the key.
+ */
+export function clearLearnedCategory(
+  map: MerchantCategoryMap,
+  merchant: string,
+  isIncome: boolean,
+): MerchantCategoryMap {
+  const key = merchantCategoryKey(merchant, isIncome);
+  if (!Object.prototype.hasOwnProperty.call(map, key)) return map;
+  const next = { ...map };
+  delete next[key];
+  return next;
 }
 
 export function learnedCategoryFor(

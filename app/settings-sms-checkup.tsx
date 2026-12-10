@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Linking, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, ChatText, CheckCircle, Warning } from 'phosphor-react-native';
@@ -325,6 +325,22 @@ export default function SmsCheckupScreen() {
               text={health === null ? 'Unavailable' : health.batteryExempt ? 'Unrestricted' : 'Restricted'}
               tone={health === null ? 'unknown' : health.batteryExempt ? 'ok' : 'warn'}
             />
+            {health !== null && !health.batteryExempt ? (
+              <>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  Allow unrestricted battery use in Android Settings so capture is not delayed in the background.
+                </Text>
+                <PressableScale
+                  onPress={() => void Linking.openSettings().catch(() => {})}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open battery settings"
+                  hitSlop={8}
+                  style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Open battery settings</Text>
+                </PressableScale>
+              </>
+            ) : null}
           </View>
         </ScrollView>
       )}
@@ -380,5 +396,12 @@ const styles = StyleSheet.create({
   historyRowSpaced: { marginTop: Space[3] },
   healthRow: { flexDirection: 'row', alignItems: 'center', gap: Space[2] },
   healthLabel: { width: 72 },
+  actionBtn: {
+    alignSelf: 'flex-start',
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[4],
+    paddingVertical: Space[2],
+  },
   flex: { flex: 1 },
 });

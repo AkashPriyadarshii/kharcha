@@ -190,7 +190,8 @@ export default function AccountsScreen() {
   // computeNetWorth returns null (losing its partial flag) when no row
   // is counted — e.g. every active row's derived balance is null — so
   // the all-null partial case is derived here for the headline label.
-  // The a11y label stays 'Net worth not reported' for this case.
+  // The row renders on this flag alone (no derived total) and its a11y
+  // label carries the partial state too.
   const netWorthAllNullPartial =
     netWorthPaise == null &&
     accountRows.some((row) => row.active) &&
@@ -349,19 +350,21 @@ export default function AccountsScreen() {
         </View>
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          {hasDerived ? (
+          {hasDerived || netWorthAllNullPartial ? (
             <>
-              <View style={[styles.totalCard, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}>
-                <Bank size={22} color={theme.ink} weight="duotone" />
-                <Text style={[styles.totalLabel, { color: theme.ink2 }]}>In your accounts</Text>
-                <Text
-                  accessible
-                  accessibilityLabel={stealth ? 'Total balance hidden' : `In your accounts ${formatPaise(totalBalancePaise)}`}
-                  style={[styles.totalValue, { color: theme.ink }]}
-                >
-                  {money(totalBalancePaise)}
-                </Text>
-              </View>
+              {hasDerived ? (
+                <View style={[styles.totalCard, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}>
+                  <Bank size={22} color={theme.ink} weight="duotone" />
+                  <Text style={[styles.totalLabel, { color: theme.ink2 }]}>In your accounts</Text>
+                  <Text
+                    accessible
+                    accessibilityLabel={stealth ? 'Total balance hidden' : `In your accounts ${formatPaise(totalBalancePaise)}`}
+                    style={[styles.totalValue, { color: theme.ink }]}
+                  >
+                    {money(totalBalancePaise)}
+                  </Text>
+                </View>
+              ) : null}
 
               <View style={[styles.netWorthRow, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
                 <View style={[styles.netWorthIcon, { backgroundColor: theme.surface2 }]}>
@@ -371,7 +374,7 @@ export default function AccountsScreen() {
                   <Text style={[Type.rowTitle, { color: theme.ink }]}>Net worth</Text>
                   <Text style={[Type.rowSub, { color: theme.ink2 }]}>
                     What you own minus what you owe
-                    {netWorthResult?.partial ? ' · Partial' : ''}
+                    {netWorthResult?.partial || netWorthAllNullPartial ? ' · Partial' : ''}
                   </Text>
                 </View>
                 <Text
@@ -380,7 +383,9 @@ export default function AccountsScreen() {
                     stealth
                       ? 'Net worth hidden'
                       : netWorthPaise == null
-                        ? 'Net worth not reported'
+                        ? netWorthAllNullPartial
+                          ? 'Net worth not reported, partial estimate'
+                          : 'Net worth not reported'
                         : `Net worth ${formatPaise(netWorthPaise)}${netWorthResult?.partial ? ', partial estimate' : ''}`
                   }
                   style={[Type.amount, { color: theme.ink }]}

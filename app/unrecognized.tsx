@@ -1,9 +1,9 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, ChatText } from 'phosphor-react-native';
+import { ArrowLeft, ChatText, X } from 'phosphor-react-native';
 import { KharchaEngine, type InboxStatus, type UnrecognizedInboxItem } from '../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
@@ -47,11 +47,30 @@ export default function UnrecognizedScreen() {
   const [actionError, setActionError] = useState<string | null>(null);
   const [chip, setChip] = useState<InboxStatus>('pending');
   const [teachItem, setTeachItem] = useState<UnrecognizedInboxItem | null>(null);
+  const [undoInfo, setUndoInfo] = useState<{ item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' } | null>(null);
+  const [undoBusy, setUndoBusy] = useState(false);
+  const [undoError, setUndoError] = useState<string | null>(null);
+
+  // Deep-link target from review-inbox: only a plain positive integer id
+  // highlights; anything else (absent, non-numeric, array at runtime) is ignored.
+  const params = useLocalSearchParams<{ id?: string }>();
+  const highlightId = ((): number | null => {
+    const raw = typeof params.id === 'string' ? params.id.trim() : '';
+    const parsed = Number(raw);
+    return raw !== '' && Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  })();
+  const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const cardOffsetsRef = useRef(new Map<number, number>());
+  const scrolledHighlightRef = useRef<number | null>(null);
 
   const load = useCallback(async () => {
     try {
       const rows = await KharchaEngine.getUnrecognizedInbox(FETCH_LIMIT);
       setItems(rows);
+      if (highlightId !== null && scrolledHighlightRef.current !== highlightId) {
+        const target = rows.find((row) => row.id === highlightId);
+        if (target) setChip(target.status);
+      }
       setLoadError(false);
     } catch {
       // A bridge throw is an error state, never an empty inbox.
@@ -59,7 +78,7 @@ export default function UnrecognizedScreen() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [highlightId]);
 
   useFocusEffect(
     useCallback(() => {
@@ -79,14 +98,82 @@ export default function UnrecognizedScreen() {
 
   const visibleItems = useMemo(() => items.filter((row) => row.status === chip), [items, chip]);
 
-  const handleQuickDismiss = async (id: number) => {
+  // Land on the deep-linked card once: switch to its tab if needed, then
+  // scroll to its measured offset (double rAF, after layout settles).
+  useEffect(() => {
+    if (highlightId === null || loading || loadError) return;
+    const row = items.find((r) => r.id === highlightId);
+    if (!row) return;
+    if (chip !== row.status) return;
+    if (scrolledHighlightRef.current === highlightId) return;
+    let innerFrame = 0;
+    const outerFrame = requestAnimationFrame(() => {
+      innerFrame = requestAnimationFrame(() => {
+        const y = cardOffsetsRef.current.get(highlightId);
+        if (y !== undefined) {
+          scrollViewRef.current?.scrollTo({ y: Math.max(0, y - Space[3]), animated: false });
+        }
+        scrolledHighlightRef.current = highlightId;
+      });
+    });
+    return () => {
+      cancelAnimationFrame(outerFrame);
+      if (innerFrame) cancelAnimationFrame(innerFrame);
+    };
+  }, [highlightId, loading, loadError, items, chip]);
+
+  const handleQuickDismiss = async (item: UnrecognizedInboxItem) => {
     tick();
     setActionError(null);
     try {
-      await KharchaEngine.setUnrecognizedStatus(id, 'dismissed');
-      setItems((prev) => prev.map((row) => (row.id === id ? { ...row, status: 'dismissed' as InboxStatus } : row)));
+      await KharchaEngine.setUnrecognizedStatus(item.id, 'dismissed');
+      setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, status: 'dismissed' as InboxStatus } : row)));
+      setUndoInfo({ item, kind: 'dismissed' });
+      setUndoError(null);
     } catch {
       setActionError('Could not dismiss. Please try again.');
+    }
+  };
+
+  const handleTaught = (info: { item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' }) => {
+    setActionError(null);
+    setUndoInfo(info);
+    setUndoError(null);
+    void load();
+  };
+
+  const handleUndo = async () => {
+    if (!undoInfo || undoBusy) return;
+    const target = undoInfo;
+    tick();
+    setUndoBusy(true);
+    setUndoError(null);
+    try {
+      await KharchaEngine.setUnrecognizedStatus(target.item.id, 'pending');
+      setItems((prev) => prev.map((row) => (row.id === target.item.id ? { ...row, status: 'pending' as InboxStatus } : row)));
+      setChip('pending');
+      setUndoInfo(null);
+      if (target.kind === 'taught') {
+        setTeachItem({ ...target.item, status: 'pending' });
+      }
+    } catch {
+      setUndoError('Undo failed. Please try again.');
+    } finally {
+      setUndoBusy(false);
+    }
+  };
+
+  const handleMoveBackToWaiting = async (item: UnrecognizedInboxItem) => {
+    tick();
+    setActionError(null);
+    try {
+      await KharchaEngine.setUnrecognizedStatus(item.id, 'pending');
+      setItems((prev) => prev.map((row) => (row.id === item.id ? { ...row, status: 'pending' as InboxStatus } : row)));
+      setUndoInfo(null);
+      setUndoError(null);
+      setChip('pending');
+    } catch {
+      setActionError('Could not move back to Waiting. Please try again.');
     }
   };
 
@@ -109,6 +196,9 @@ export default function UnrecognizedScreen() {
 
       <Text style={[styles.countLine, { color: theme.ink2 }]}>
         {counts.pending} waiting · keeps newest 200 on this device
+      </Text>
+      <Text style={[styles.retentionLine, { color: theme.ink3 }]}>
+        Taught and dismissed messages stay on this device until only the newest 200 remain, or you wipe your data.
       </Text>
 
       <View style={styles.chipsRow}>
@@ -147,6 +237,51 @@ export default function UnrecognizedScreen() {
         </Text>
       ) : null}
 
+      {undoInfo ? (
+        <View
+          accessible
+          accessibilityLabel={`${undoInfo.kind === 'taught' ? 'Message taught' : 'Message dismissed'}. Undo available.`}
+          style={[styles.undoCard, { backgroundColor: theme.surface2, borderColor: theme.hairlineStrong }]}
+        >
+          <View style={styles.flex}>
+            <Text style={[Type.rowTitle, { color: theme.ink }]}>
+              {undoInfo.kind === 'taught' ? 'Message taught' : 'Message dismissed'}
+            </Text>
+            <Text style={[Type.rowSub, { color: theme.ink2 }]}>Moved out of Waiting</Text>
+            {undoError ? (
+              <Text accessibilityLiveRegion="polite" style={[Type.rowSub, styles.undoError, { color: theme.warn }]}>
+                {undoError}
+              </Text>
+            ) : null}
+          </View>
+          <PressableScale
+            disabled={undoBusy}
+            onPress={() => void handleUndo()}
+            accessibilityRole="button"
+            accessibilityLabel="Undo"
+            accessibilityState={{ disabled: undoBusy }}
+            hitSlop={12}
+            style={styles.undoBtn}
+          >
+            <Text style={[styles.undoText, { color: theme.accent }]}>{undoBusy ? 'Undoing…' : 'Undo'}</Text>
+          </PressableScale>
+          <PressableScale
+            disabled={undoBusy}
+            onPress={() => {
+              setUndoInfo(null);
+              setUndoError(null);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Dismiss undo"
+            accessibilityState={{ disabled: undoBusy }}
+            hitSlop={8}
+            style={styles.undoDismiss}
+          >
+            <X size={16} color={theme.ink2} />
+          </PressableScale>
+        </View>
+      ) : null}
+
       {loading ? (
         <Text style={[styles.plainEmpty, { color: theme.ink2 }]}>Loading messages…</Text>
       ) : loadError ? (
@@ -176,26 +311,31 @@ export default function UnrecognizedScreen() {
       ) : visibleItems.length === 0 ? (
         <Text style={[styles.plainEmpty, { color: theme.ink2 }]}>Nothing here yet.</Text>
       ) : (
-        <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+        <ScrollView ref={scrollViewRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           {visibleItems.map((row, idx) => (
             <View
               key={row.id}
+              onLayout={(e) => {
+                cardOffsetsRef.current.set(row.id, e.nativeEvent.layout.y);
+              }}
               style={[
                 styles.card,
                 { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                row.id === highlightId ? { borderColor: theme.accent, borderWidth: 2 } : null,
                 idx > 0 ? styles.cardSpaced : null,
               ]}
             >
               <PressableScale
                 onPress={() => {
-                  if (row.status !== 'pending') return;
-                  tick();
-                  setTeachItem(row);
+                  if (row.status === 'pending') {
+                    tick();
+                    setTeachItem(row);
+                  } else {
+                    void handleMoveBackToWaiting(row);
+                  }
                 }}
-                disabled={row.status !== 'pending'}
                 accessibilityRole="button"
-                accessibilityLabel={`${row.sender || 'Unknown sender'}, ${relativeTime(row.receivedMs)}${row.status !== 'pending' ? `, ${row.status}` : ''}`}
-                accessibilityState={{ disabled: row.status !== 'pending' }}
+                accessibilityLabel={`${row.sender || 'Unknown sender'}, ${relativeTime(row.receivedMs)}${row.status !== 'pending' ? `, ${row.status}, tap to move back to Waiting` : ''}`}
                 hitSlop={0}
                 style={styles.cardTap}
               >
@@ -204,7 +344,9 @@ export default function UnrecognizedScreen() {
                 </Text>
                 <Text style={[Type.rowSub, styles.metaLine, { color: theme.ink3 }]}>
                   {relativeTime(row.receivedMs)}
-                  {row.status !== 'pending' ? ` · ${row.status === 'taught' ? 'Taught' : 'Dismissed'}` : ''}
+                  {row.status !== 'pending'
+                    ? ` · ${row.status === 'taught' ? 'Taught' : 'Dismissed'} · Tap to move back to Waiting`
+                    : ''}
                 </Text>
                 <Text numberOfLines={2} style={[Type.body, styles.bodyPreview, { color: theme.ink2 }]}>
                   {row.body}
@@ -212,7 +354,7 @@ export default function UnrecognizedScreen() {
               </PressableScale>
               {row.status === 'pending' ? (
                 <PressableScale
-                  onPress={() => void handleQuickDismiss(row.id)}
+                  onPress={() => void handleQuickDismiss(row)}
                   accessibilityRole="button"
                   accessibilityLabel={`Dismiss message from ${row.sender || 'unknown sender'}`}
                   hitSlop={8}
@@ -230,7 +372,7 @@ export default function UnrecognizedScreen() {
         visible={teachItem !== null}
         item={teachItem}
         onClose={() => setTeachItem(null)}
-        onTaught={() => void load()}
+        onTaught={handleTaught}
       />
     </SafeAreaView>
   );
@@ -287,4 +429,20 @@ const styles = StyleSheet.create({
     marginTop: Space[3],
   },
   dismissText: { fontSize: 13, fontFamily: AlloFont.semiBold },
+  flex: { flex: 1 },
+  retentionLine: { fontSize: 12, lineHeight: 17, paddingHorizontal: Space[5], marginBottom: Space[3] },
+  undoCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Space[3],
+    borderWidth: 1,
+    borderRadius: Radius.lg,
+    padding: Space[4],
+    marginHorizontal: Space[5],
+    marginBottom: Space[3],
+  },
+  undoBtn: { paddingHorizontal: Space[2], paddingVertical: Space[2] },
+  undoDismiss: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  undoText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
+  undoError: { marginTop: Space[1] },
 });

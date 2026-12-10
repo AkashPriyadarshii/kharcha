@@ -19,6 +19,7 @@ import {
   insightDismissalKey,
   isInsightDismissed,
   sanitizeRules,
+  applyRulesToPastTwoPass,
   sanitizeTrackedBills,
   sanitizeEvidenceSnippet,
   sanitizeOutcomeKind,
@@ -1342,6 +1343,86 @@ test('sanitizeRules: system rows after 100 user rows survive the cap (reserved s
   // System toggles survive verbatim (not re-seeded enabled by a later ensure).
   assert.equal(capped[90].enabled, false);
   assert.equal(capped[89].id, 'r89');
+});
+
+test('sanitizeRules: non-template system-flagged rows do not consume template slots or evict an earlier user rule', () => {
+  const user = makeRule('user-first', {});
+  const bogus = Array.from({ length: 100 }, (_, i) => makeRule(`bogus${i}`, { system: true }));
+  const capped = sanitizeRules([user, ...bogus]);
+  assert.equal(capped.length, 90);
+  assert.equal(capped[0].id, 'user-first');
+  assert.equal(capped.some((r) => r.id === 'bogus99'), false);
+});
+
+test('sanitizeRules: recognized template ids keep reserved slots after a full user cap', () => {
+  const users = Array.from({ length: 95 }, (_, i) => makeRule(`u${i}`, {}));
+  const template = makeRule('system-builtin-b1', { system: true, enabled: false });
+  const capped = sanitizeRules([...users, template]);
+  assert.equal(capped.length, 91);
+  assert.equal(capped[capped.length - 1].id, 'system-builtin-b1');
+  assert.equal(capped[capped.length - 1].enabled, false);
+});
+
+const twoPassRule = (overrides = {}) => ({
+  id: 'tp1',
+  name: 'TP',
+  enabled: true,
+  priority: 1,
+  createdAtMs: 1000,
+  conditions: [{ field: 'merchant', op: 'contains', value: 'zomato' }],
+  actions: [{ type: 'setCategory', value: 'Food' }],
+  ...overrides,
+});
+const twoPassTx = (overrides = {}) => ({
+  id: 1,
+  amountPaise: 50000,
+  isIncome: false,
+  merchant: 'Zomato',
+  category: 'Other',
+  bankName: 'HDFC',
+  accountMask: '1234',
+  isDeleted: false,
+  ...overrides,
+});
+
+test('applyRulesToPastTwoPass: user rule sees the system-enriched row (commit transform)', () => {
+  const system = twoPassRule({ id: 'system-builtin-b5', system: true });
+  const user = twoPassRule({
+    id: 'user-rename',
+    conditions: [{ field: 'category', op: 'eq', value: 'Food' }],
+    actions: [{ type: 'renameMerchant', value: 'Zomato Ltd' }],
+  });
+  const t = twoPassTx({ category: 'Food' });
+  const out = applyRulesToPastTwoPass([system, user], [t]);
+  assert.equal(out.txs[0].merchant, 'Zomato Ltd');
+  assert.equal(out.changedCount, 1);
+});
+
+test('applyRulesToPastTwoPass: a user-rule block in pass 2 restores the original row, not the enriched one', () => {
+  const system = twoPassRule({ id: 'system-builtin-b5', system: true });
+  const blocker = twoPassRule({ id: 'blocker', actions: [{ type: 'blockSave' }] });
+  const t = twoPassTx();
+  const out = applyRulesToPastTwoPass([system, blocker], [t]);
+  assert.equal(out.txs[0], t);
+  assert.equal(out.changedCount, 0);
+  assert.ok(out.blockedCount >= 1);
+});
+
+test('applyRulesToPastTwoPass: a system-rule block in pass 1 restores the original row even if pass 2 would change it', () => {
+  const systemBlock = twoPassRule({
+    id: 'system-block',
+    system: true,
+    actions: [{ type: 'blockSave' }],
+  });
+  const user = twoPassRule({
+    id: 'user-rename',
+    actions: [{ type: 'renameMerchant', value: 'Zomato Ltd' }],
+  });
+  const t = twoPassTx();
+  const out = applyRulesToPastTwoPass([systemBlock, user], [t]);
+  assert.equal(out.txs[0], t);
+  assert.equal(out.changedCount, 0);
+  assert.ok(out.blockedCount >= 1);
 });
 
 test('sanitizeRules: usageCount kept only as a safe integer >= 0, else 0 (row itself kept)', () => {

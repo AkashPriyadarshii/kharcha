@@ -36,7 +36,7 @@ const EXPORT_SUCCESS_COPY =
 // not even a well-formed envelope gets its own distinct copy.
 const WRONG_PASSPHRASE_COPY = 'Wrong passphrase or damaged file — check the passphrase and try again.';
 const CORRUPT_COPY = 'This file is not a valid encrypted backup. Choose a kharcha-backup.enc.json file.';
-// Scheduled-backup presets stored as whole hours (0 = off); changing the
+// Backup-reminder presets stored as whole hours (0 = off); changing the
 // preset only updates the preference — exports stay manual, as in the store.
 const BACKUP_SCHEDULE_OPTIONS: readonly { label: string; hours: number }[] = [
   { label: 'Off', hours: 0 },
@@ -44,7 +44,8 @@ const BACKUP_SCHEDULE_OPTIONS: readonly { label: string; hours: number }[] = [
   { label: 'Weekly', hours: 168 },
   { label: 'Monthly', hours: 720 },
 ];
-const BACKUP_DUE_COPY = 'A scheduled backup is due — export to complete it.';
+const BACKUP_REMINDER_EXPLAINER = "Exporting stays manual — we'll remind you when a backup is due.";
+const BACKUP_DUE_COPY = 'A backup reminder is due — export to complete it.';
 
 /**
  * Passphrase-encrypted backup export/restore.
@@ -273,7 +274,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
             {isExport ? (
               <>
                 <Text style={[Type.meta, styles.sectionLabel, { color: theme.ink3 }]}>
-                  BACKUP SCHEDULE
+                  REMIND ME TO BACK UP
                 </Text>
                 <View style={styles.scheduleRow}>
                   {BACKUP_SCHEDULE_OPTIONS.map((option) => {
@@ -284,7 +285,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                         onPress={() => handleSelectSchedule(option.hours)}
                         disabled={busy}
                         accessibilityRole="radio"
-                        accessibilityLabel={`Backup schedule ${option.label}`}
+                        accessibilityLabel={`Backup reminder ${option.label}`}
                         accessibilityState={{ selected, disabled: busy }}
                         style={[
                           styles.scheduleBtn,
@@ -306,6 +307,9 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                     );
                   })}
                 </View>
+                <Text style={[Type.meta, styles.scheduleExplainer, { color: theme.ink3 }]}>
+                  {BACKUP_REMINDER_EXPLAINER}
+                </Text>
               </>
             ) : null}
 
@@ -517,6 +521,9 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: Radius.md,
     paddingVertical: Space[3],
+  },
+  scheduleExplainer: {
+    marginTop: Space[2],
   },
   dueNotice: {
     marginTop: Space[3],

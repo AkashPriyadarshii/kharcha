@@ -144,18 +144,41 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
 
   const handleSave = () => {
     if (!goal) return;
-    const linkedIds = new Set(goal.linkedTxIds);
     const candidateIds = new Set(candidates.map((tx) => String(tx.id)));
+    // Validate the full draft against live store state before moving
+    // anything: links not shown in the picker still count toward the
+    // 500-link cap, and a rejected save must not leave earlier moves
+    // (e.g. a cross-goal steal) persisted behind the error.
+    const liveGoal = useKharchaStore.getState().goals.find((g) => g.id === goal.id);
+    if (!liveGoal) {
+      setSaveError('This goal no longer exists. Close and try again.');
+      return;
+    }
+    const liveLinkedIds = new Set(liveGoal.linkedTxIds);
+    // Linked ids that are not counted candidates are never unlinked here,
+    // but they stay in the resulting count.
+    const removals = [...liveLinkedIds].filter(
+      (txId) => candidateIds.has(txId) && !draft.has(txId),
+    );
+    const additions = [...draft].filter((txId) => !liveLinkedIds.has(txId));
+    const resultingCount = liveLinkedIds.size - removals.length + additions.length;
+    if (additions.length > 0 && resultingCount > 500) {
+      setSaveError(
+        `${additions.length} ticked transaction${additions.length === 1 ? '' : 's'} could not be linked — this goal is at its limit. Untick some transactions and try again.`,
+      );
+      return;
+    }
+    if (additions.length > 0 && !liveGoal.active) {
+      setSaveError(
+        `${additions.length} ticked transaction${additions.length === 1 ? '' : 's'} could not be linked — this goal is inactive. Reactivate it and try again.`,
+      );
+      return;
+    }
     // Apply removals before additions so replacing a contribution at the
     // store's 500-link limit can succeed (additions first would be
-    // rejected while the goal is still full). Linked ids that are not
-    // counted candidates are never unlinked here.
-    for (const txId of goal.linkedTxIds) {
-      if (candidateIds.has(txId) && !draft.has(txId)) unlinkTxFromGoal(goal.id, txId);
-    }
-    for (const txId of draft) {
-      if (!linkedIds.has(txId)) linkTxToGoal(goal.id, txId);
-    }
+    // rejected while the goal is still full).
+    for (const txId of removals) unlinkTxFromGoal(goal.id, txId);
+    for (const txId of additions) linkTxToGoal(goal.id, txId);
     // Validate against live store state: if the limit blocked any ticked
     // row, keep the sheet open with an error instead of claiming success.
     const updatedGoal = useKharchaStore.getState().goals.find((g) => g.id === goal.id);

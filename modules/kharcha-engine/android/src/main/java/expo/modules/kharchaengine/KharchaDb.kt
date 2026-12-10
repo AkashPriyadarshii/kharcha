@@ -202,32 +202,105 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             val ownTransaction = !db.inTransaction()
             if (ownTransaction) db.beginTransaction()
             try {
-                // Live rows win over soft-deleted duplicates: drop a deleted
-                // row when a live row carries the same hash, before the
-                // MIN(id) pass below would keep the deleted earliest row.
-                db.execSQL(
-                    """
-                    DELETE FROM transactions
-                    WHERE content_hash <> '0' AND content_hash <> ''
-                      AND is_deleted <> 0
-                      AND EXISTS (
-                        SELECT 1 FROM transactions AS live_dup
-                        WHERE live_dup.content_hash = transactions.content_hash
-                          AND live_dup.is_deleted = 0
-                      )
-                    """.trimIndent()
-                )
-                db.execSQL(
-                    """
-                    DELETE FROM transactions
-                    WHERE content_hash <> '0' AND content_hash <> ''
-                      AND id NOT IN (
-                        SELECT MIN(id) FROM transactions
-                        WHERE content_hash <> '0' AND content_hash <> ''
-                        GROUP BY content_hash
-                      )
-                    """.trimIndent()
-                )
+                // Distinct ref-less repeats share one legacy hash and are
+                // real payments (hash gate is window-bound): disambiguate
+                // their stored hashes instead of deleting all but MIN(id).
+                // Only same-hash peers within the ±5min window (compatible
+                // refs) consolidate, live preferred over soft-deleted.
+                val rowIds = mutableListOf<Long>()
+                val rowHashes = mutableListOf<String>()
+                val rowTs = mutableListOf<Long>()
+                val rowRefs = mutableListOf<String?>()
+                val rowDeleted = mutableListOf<Boolean>()
+                db.rawQuery(
+                    "SELECT id, content_hash, timestamp_ms, upi_ref, is_deleted FROM transactions WHERE content_hash <> '0' AND content_hash <> '' ORDER BY id ASC",
+                    null
+                ).use { c ->
+                    while (c.moveToNext()) {
+                        rowIds.add(c.getLong(0))
+                        rowHashes.add(c.getString(1))
+                        rowTs.add(c.getLong(2))
+                        rowRefs.add(if (c.isNull(3)) null else c.getString(3))
+                        rowDeleted.add(c.getInt(4) != 0)
+                    }
+                }
+                val keptIdx = mutableListOf<Int>()
+                val keptStoredHashes = mutableListOf<String>()
+                val usedStoredHashes = mutableSetOf<String>()
+                val deleteIds = mutableListOf<Long>()
+                val rehashes = mutableListOf<Pair<Long, String>>()
+                for (i in rowIds.indices) {
+                    var dupPos = -1
+                    for (pos in keptIdx.indices) {
+                        val k = keptIdx[pos]
+                        if (rowHashes[k] == rowHashes[i] &&
+                            isSamePaymentWindow(rowTs[k], rowRefs[k], rowTs[i], rowRefs[i])
+                        ) {
+                            dupPos = pos
+                            break
+                        }
+                    }
+                    if (dupPos >= 0) {
+                        val peerIdx = keptIdx[dupPos]
+                        if (rowDeleted[peerIdx] && !rowDeleted[i]) {
+                            deleteIds.add(rowIds[peerIdx])
+                            val targetHash = keptStoredHashes[dupPos]
+                            if (rowHashes[i] != targetHash) {
+                                rehashes.add(rowIds[i] to targetHash)
+                            }
+                            keptIdx[dupPos] = i
+                            // E6 convergence: the replacement representative
+                            // must be rechecked against every other kept peer.
+                            // A later live peer within its window wins over it;
+                            // a later deleted peer is removed instead.
+                            var slot = dupPos
+                            var pos = 0
+                            while (pos < keptIdx.size) {
+                                if (pos == slot) {
+                                    pos++
+                                    continue
+                                }
+                                val k = keptIdx[pos]
+                                if (rowHashes[k] == rowHashes[i] &&
+                                    isSamePaymentWindow(rowTs[k], rowRefs[k], rowTs[i], rowRefs[i])
+                                ) {
+                                    if (rowDeleted[k] && !rowDeleted[i]) {
+                                        deleteIds.add(rowIds[k])
+                                        keptIdx.removeAt(pos)
+                                        keptStoredHashes.removeAt(pos)
+                                        if (pos < slot) slot--
+                                        continue
+                                    }
+                                    deleteIds.add(rowIds[i])
+                                    rehashes.removeAll { it.first == rowIds[i] }
+                                    keptIdx.removeAt(slot)
+                                    keptStoredHashes.removeAt(slot)
+                                    break
+                                }
+                                pos++
+                            }
+                        } else {
+                            deleteIds.add(rowIds[i])
+                        }
+                        continue
+                    }
+                    val storedHash = if (rowHashes[i] in usedStoredHashes) {
+                        uniqueDisambiguatedHash(rowHashes[i], rowTs[i], usedStoredHashes, rowIds[i].toString())
+                    } else {
+                        rowHashes[i]
+                    }
+                    if (storedHash != rowHashes[i]) rehashes.add(rowIds[i] to storedHash)
+                    usedStoredHashes.add(storedHash)
+                    keptIdx.add(i)
+                    keptStoredHashes.add(storedHash)
+                }
+                for (id in deleteIds) {
+                    db.delete("transactions", "id = ?", arrayOf(id.toString()))
+                }
+                for ((id, hash) in rehashes) {
+                    val cv = ContentValues().apply { put("content_hash", hash) }
+                    db.update("transactions", cv, "id = ?", arrayOf(id.toString()))
+                }
                 db.execSQL("DROP INDEX IF EXISTS idx_tx_hash")
                 db.execSQL("CREATE UNIQUE INDEX idx_tx_hash ON transactions(content_hash) WHERE content_hash <> '0' AND content_hash <> ''")
                 if (ownTransaction) db.setTransactionSuccessful()
@@ -448,6 +521,40 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return derived.toString()
     }
 
+    // Same-hash peers are one payment only inside the ±5min hash window
+    // with compatible refs (ARCH triple-signal); distinct non-empty refs
+    // or timestamps beyond the window are distinct payments.
+    private fun isSamePaymentWindow(tsA: Long, refA: String?, tsB: Long, refB: String?): Boolean {
+        val a = refA?.trim().orEmpty()
+        val b = refB?.trim().orEmpty()
+        if (a.isNotEmpty() && b.isNotEmpty() && !a.equals(b, ignoreCase = true)) return false
+        val delta = tsA - tsB
+        return delta in -300_000L..300_000L
+    }
+
+    private fun uniqueDisambiguatedHash(
+        contentHash: String,
+        timestampMs: Long,
+        usedHashes: Set<String>,
+        fallbackKey: String
+    ): String {
+        var candidate = disambiguatedHash(contentHash, timestampMs)
+        var attempt = 0L
+        while (candidate != null && (candidate == contentHash || candidate in usedHashes)) {
+            attempt++
+            candidate = disambiguatedHash(candidate, timestampMs + attempt)
+            if (attempt > 8L) break
+        }
+        if (candidate != null && candidate != contentHash && candidate !in usedHashes) return candidate
+        var fallback = "$contentHash#$fallbackKey"
+        var n = 0
+        while (fallback in usedHashes) {
+            n++
+            fallback = "$contentHash#$fallbackKey#$n"
+        }
+        return fallback
+    }
+
     fun insertTransaction(tx: StoredTransaction): Long = synchronized(writeLock) {
         insertRow(writableDatabase, tx)
     }
@@ -527,6 +634,30 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
+    /**
+     * Like [updateTransaction] but leaves needs_review untouched, so a
+     * field edit cannot silently clear a pending review. There is no
+     * native user_edited column (that flag is TS-only), so no other
+     * column is written either. Returns false when no row matches [id].
+     */
+    fun updateTransactionPreservingReview(
+        id: Long,
+        merchant: String,
+        category: String,
+        note: String?,
+        isIncome: Boolean? = null
+    ): Boolean = synchronized(writeLock) {
+        val cv = ContentValues().apply {
+            put("merchant", merchant)
+            put("category", category)
+            put("note", note)
+            if (isIncome != null) {
+                put("is_income", if (isIncome) 1 else 0)
+            }
+        }
+        writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString())) > 0
+    }
+
     fun wipeAllTransactions() = synchronized(writeLock) {
         val db = writableDatabase
         db.execSQL("DELETE FROM transactions")
@@ -554,25 +685,51 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
      * Wholesale-replace normalization (restore/merge/undo): legacy payloads
      * may repeat a non-placeholder capture hash (pre-v3 rows were booked
      * twice), which the unique index would reject wholesale. Consolidate
-     * like the v2->v3 migration: one row per hash, live preferred over
-     * soft-deleted, first otherwise; placeholder hashes stay exempt.
-     * Explicit-id repeats get the same treatment for the PK.
+     * like the v2->v3 migration: same-hash peers inside the ±5min window
+     * (compatible refs) are one payment, live preferred over soft-deleted;
+     * distinct repeats (far apart or distinct refs) keep their own rows
+     * under disambiguated hashes so restore reports what it kept.
+     * Placeholder hashes stay exempt. Explicit-id repeats get the same
+     * treatment for the PK.
      */
     private fun consolidateForReplace(txs: List<StoredTransaction>): List<StoredTransaction> {
         val kept = mutableListOf<StoredTransaction>()
-        val hashPos = mutableMapOf<String, Int>()
+        val keptOriginalHash = mutableListOf<String>()
+        val usedHashes = mutableSetOf<String>()
         for (tx in txs) {
             if (tx.contentHash.isEmpty() || tx.contentHash == "0") {
                 kept.add(tx)
+                keptOriginalHash.add(tx.contentHash)
                 continue
             }
-            val pos = hashPos[tx.contentHash]
-            if (pos == null) {
-                hashPos[tx.contentHash] = kept.size
-                kept.add(tx)
-            } else if (kept[pos].isDeleted && !tx.isDeleted) {
-                kept[pos] = tx
+            var duplicatePos = -1
+            for (i in kept.indices) {
+                if (keptOriginalHash[i] != tx.contentHash) continue
+                val peer = kept[i]
+                if (isSamePaymentWindow(peer.timestampMs, peer.upiRef, tx.timestampMs, tx.upiRef)) {
+                    duplicatePos = i
+                    break
+                }
             }
+            if (duplicatePos >= 0) {
+                val peer = kept[duplicatePos]
+                if (peer.isDeleted && !tx.isDeleted) {
+                    kept[duplicatePos] = tx.copy(contentHash = peer.contentHash)
+                }
+                continue
+            }
+            val stored = if (tx.contentHash in usedHashes) {
+                tx.copy(
+                    contentHash = uniqueDisambiguatedHash(
+                        tx.contentHash, tx.timestampMs, usedHashes, tx.id.toString()
+                    )
+                )
+            } else {
+                tx
+            }
+            usedHashes.add(stored.contentHash)
+            kept.add(stored)
+            keptOriginalHash.add(tx.contentHash)
         }
         val out = mutableListOf<StoredTransaction>()
         val idPos = mutableMapOf<Long, Int>()
@@ -605,6 +762,76 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             db.endTransaction()
         }
     }
+
+    /**
+     * Single-row upsert inside an already-open transaction (caller holds
+     * writeLock). id<=0 goes through [insertRow] (its capture-hash
+     * disambiguation included); explicit-id updates/inserts that collide
+     * on the unique content_hash index retry once under the same derived
+     * hash insertRow uses, so distinct payments keep their own rows. A
+     * second collision (or any other constraint failure) propagates so
+     * the caller's transaction rolls back as a whole.
+     */
+    private fun upsertRow(db: SQLiteDatabase, tx: StoredTransaction) {
+        if (tx.id <= 0L) {
+            insertRow(db, tx)
+            return
+        }
+        val exists = db.rawQuery(
+            "SELECT 1 FROM transactions WHERE id = ? LIMIT 1",
+            arrayOf(tx.id.toString())
+        ).use { it.moveToFirst() }
+        try {
+            if (exists) {
+                db.update("transactions", toContentValues(tx), "id = ?", arrayOf(tx.id.toString()))
+            } else {
+                db.insertOrThrow("transactions", null, toContentValues(tx))
+            }
+        } catch (e: SQLiteConstraintException) {
+            if (tx.contentHash.isEmpty() || tx.contentHash == "0") throw e
+            val derived = disambiguatedHash(tx.contentHash, tx.timestampMs) ?: throw e
+            val retried = tx.copy(contentHash = derived)
+            if (exists) {
+                db.update("transactions", toContentValues(retried), "id = ?", arrayOf(tx.id.toString()))
+            } else {
+                db.insertOrThrow("transactions", null, toContentValues(retried))
+            }
+        }
+    }
+
+    /**
+     * Atomic ledger patch: upsert [rows] and delete [deleteIds] in ONE
+     * transaction under writeLock. Every row not named by either list is
+     * left untouched, including rows inserted after the caller's snapshot
+     * (unlike [replaceTransactions], which rewrites the whole table). Ids
+     * present in [rows] win over [deleteIds]; deletes run first so an
+     * upsert can take a hash freed by this same patch. Any row failure
+     * rolls the whole patch back — no partial apply. Returns the applied
+     * count (rows upserted + rows actually deleted). Every persisted
+     * StoredTransaction field is written exactly as given; the TS-only
+     * userEdited flag has no native column and is not stored here.
+     */
+    fun applyLedgerPatch(rows: List<StoredTransaction>, deleteIds: List<Long>): Int =
+        synchronized(writeLock) {
+            val db = writableDatabase
+            val payloadIds = rows.mapNotNull { if (it.id > 0L) it.id else null }.toSet()
+            var applied = 0
+            db.beginTransaction()
+            try {
+                for (id in deleteIds.distinct()) {
+                    if (id <= 0L || id in payloadIds) continue
+                    applied += db.delete("transactions", "id = ?", arrayOf(id.toString()))
+                }
+                for (tx in rows) {
+                    upsertRow(db, tx)
+                    applied += 1
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+            applied
+        }
 
     fun insertCardBill(bill: StoredCardBill): Long =
         CardBillStore.insertCardBill(writableDatabase, bill)

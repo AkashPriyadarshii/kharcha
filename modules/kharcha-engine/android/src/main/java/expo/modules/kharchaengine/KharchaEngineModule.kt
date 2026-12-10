@@ -19,9 +19,62 @@ import uniffi.kharcha_core.detectRecurringSubscriptions
 import uniffi.kharcha_core.simplifyDebts
 import uniffi.kharcha_core.splitBill
 
+private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
+
+/** Validates one JS transaction map into a StoredTransaction (shared by replaceTransactions/applyLedgerPatch). Unknown keys (e.g. TS-only userEdited) are ignored. */
+private fun storedTransactionFromMap(raw: Map<String, Any?>): StoredTransaction {
+    val amountPaise = (raw["amountPaise"] as? Number)?.toLong()
+        ?: throw IllegalArgumentException("Missing or invalid amountPaise")
+    val merchant = (raw["merchant"] as? String)?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("Missing or invalid merchant")
+    val category = (raw["category"] as? String)?.takeIf { it.isNotBlank() }
+        ?: throw IllegalArgumentException("Missing or invalid category")
+    val isIncome = raw["isIncome"] as? Boolean ?: false
+    val timestampMs = (raw["timestampMs"] as? Number)?.toLong()
+        ?: throw IllegalArgumentException("Missing or invalid timestampMs")
+    val sender = (raw["sender"] as? String) ?: "IMPORT"
+    val contentHash = (raw["contentHash"] as? String) ?: "0"
+    val explicitId = (raw["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: 0L
+    return StoredTransaction(
+        id = explicitId,
+        amountPaise = amountPaise,
+        merchant = merchant,
+        category = category,
+        isIncome = isIncome,
+        upiRef = raw["upiRef"] as? String,
+        balancePaise = (raw["balancePaise"] as? Number)?.toLong(),
+        accountMask = raw["accountMask"] as? String,
+        bankName = raw["bankName"] as? String,
+        needsReview = raw["needsReview"] as? Boolean ?: false,
+        paymentMethod = raw["paymentMethod"] as? String,
+        note = raw["note"] as? String,
+        sender = sender,
+        timestampMs = timestampMs,
+        contentHash = contentHash,
+        isDeleted = raw["isDeleted"] as? Boolean ?: false,
+        evidenceSnippet = (raw["evidenceSnippet"] as? String)?.takeIf { it.isNotBlank() },
+        outcomeKind = raw["outcomeKind"] as? String,
+        confidence = (raw["confidence"] as? Number)?.toDouble(),
+        reviewReason = raw["reviewReason"] as? String,
+        groupId = raw["groupId"] as? String
+    )
+}
+
 class KharchaEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
+
+        Events(EVENT_CARD_BILL_CHANGED)
+
+        // Capture runs in receiver/listener services with no module handle,
+        // so the pipeline notifies this listener and the module (the only
+        // sendEvent-capable surface) re-emits it for the JS store to
+        // refresh its cardBills slice after a realtime bill capture.
+        OnCreate {
+            KharchaCapturePipeline.setOnCardBillChangedListener { revision ->
+                sendEvent(EVENT_CARD_BILL_CHANGED, mapOf("revision" to revision))
+            }
+        }
 
         Function("isAvailable") { true }
 
@@ -252,6 +305,11 @@ class KharchaEngineModule : Module() {
             null
         }
 
+        AsyncFunction("updateTransactionPreservingReview") { id: Long, merchant: String, category: String, note: String?, isIncome: Boolean? ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction false
+            KharchaDb.getInstance(ctx).updateTransactionPreservingReview(id, merchant, category, note, isIncome)
+        }
+
         AsyncFunction("wipeAllTransactions") {
             val ctx = appContext.reactContext ?: return@AsyncFunction null
             KharchaDb.getInstance(ctx).wipeAllTransactions()
@@ -272,45 +330,15 @@ class KharchaEngineModule : Module() {
 
         AsyncFunction("replaceTransactions") { txs: List<Map<String, Any?>> ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
-            val validated = txs.map { raw ->
-                val amountPaise = (raw["amountPaise"] as? Number)?.toLong()
-                    ?: throw IllegalArgumentException("Missing or invalid amountPaise")
-                val merchant = (raw["merchant"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("Missing or invalid merchant")
-                val category = (raw["category"] as? String)?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalArgumentException("Missing or invalid category")
-                val isIncome = raw["isIncome"] as? Boolean ?: false
-                val timestampMs = (raw["timestampMs"] as? Number)?.toLong()
-                    ?: throw IllegalArgumentException("Missing or invalid timestampMs")
-                val sender = (raw["sender"] as? String) ?: "IMPORT"
-                val contentHash = (raw["contentHash"] as? String) ?: "0"
-                val explicitId = (raw["id"] as? Number)?.toLong()?.takeIf { it > 0L } ?: 0L
-                StoredTransaction(
-                    id = explicitId,
-                    amountPaise = amountPaise,
-                    merchant = merchant,
-                    category = category,
-                    isIncome = isIncome,
-                    upiRef = raw["upiRef"] as? String,
-                    balancePaise = (raw["balancePaise"] as? Number)?.toLong(),
-                    accountMask = raw["accountMask"] as? String,
-                    bankName = raw["bankName"] as? String,
-                    needsReview = raw["needsReview"] as? Boolean ?: false,
-                    paymentMethod = raw["paymentMethod"] as? String,
-                    note = raw["note"] as? String,
-                    sender = sender,
-                    timestampMs = timestampMs,
-                    contentHash = contentHash,
-                    isDeleted = raw["isDeleted"] as? Boolean ?: false,
-                    evidenceSnippet = (raw["evidenceSnippet"] as? String)?.takeIf { it.isNotBlank() },
-                    outcomeKind = raw["outcomeKind"] as? String,
-                    confidence = (raw["confidence"] as? Number)?.toDouble(),
-                    reviewReason = raw["reviewReason"] as? String,
-                    groupId = raw["groupId"] as? String
-                )
-            }
+            val validated = txs.map { storedTransactionFromMap(it) }
             KharchaDb.getInstance(ctx).replaceTransactions(validated)
             null
+        }
+
+        AsyncFunction("applyLedgerPatch") { txs: List<Map<String, Any?>>, deleteIds: List<Long> ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction 0
+            val validated = txs.map { storedTransactionFromMap(it) }
+            KharchaDb.getInstance(ctx).applyLedgerPatch(validated, deleteIds)
         }
 
         AsyncFunction("addManualTransaction") { amountPaise: Long, merchant: String, category: String, isIncome: Boolean, note: String? ->

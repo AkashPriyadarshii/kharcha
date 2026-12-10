@@ -37,6 +37,8 @@ import {
   Export,
   Eye,
   EyeSlash,
+  FunnelSimple,
+  Heartbeat,
   Lock,
   MagnifyingGlass,
   Moon,
@@ -677,12 +679,12 @@ const [listenerBound, setListenerBound] = useState(false);
                     setShowUnrecognizedSms(true);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="Unrecognized SMS"
+                  accessibilityLabel="Unrecognized messages"
                   style={styles.row}
                 >
                   <View style={styles.rowLeft}>
                     <ChatText size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized SMS</Text>
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized messages</Text>
                   </View>
                   <View style={styles.rowRight}>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
@@ -709,6 +711,69 @@ const [listenerBound, setListenerBound] = useState(false);
                         Balance checks, unsure entries and unrecognized messages
                       </Text>
                     </View>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    onClose();
+                    router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="SMS check-up"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Heartbeat size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>SMS check-up</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    onClose();
+                    router.push('/settings-tracking' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Capture status"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <ShieldCheck size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Capture status</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    onClose();
+                    router.push('/rules' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Smart rules"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <FunnelSimple size={18} color={theme.ink2} weight="regular" />
+                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Smart rules</Text>
                   </View>
                   <View style={styles.rowRight}>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
@@ -911,6 +976,13 @@ const [listenerBound, setListenerBound] = useState(false);
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </View>
                 </PressableScale>
+
+                <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                  Plain backup is unencrypted — anyone with the file can read every transaction,
+                  its message excerpt (up to 120 characters), merchant names and notes,
+                  tracked-bill amounts, and credit limits. Use Export encrypted backup to protect
+                  it.
+                </Text>
 
                 <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
@@ -1279,6 +1351,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 >
                   Privacy &amp; Data Policy
                 </Text>
+                <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
                   {'\n\n'}• Notifications &amp; SMS: Notification Listener and optional 30-day SMS
@@ -1306,6 +1379,7 @@ const [listenerBound, setListenerBound] = useState(false);
                   contents. You can erase everything anytime via Wipe Local Data — inbox messages,
                   excerpts and card bills included.
                 </Text>
+                </ScrollView>
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();

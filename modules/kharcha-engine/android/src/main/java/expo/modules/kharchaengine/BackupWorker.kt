@@ -31,10 +31,11 @@ class BackupWorker(appContext: Context, params: WorkerParameters) : Worker(appCo
     override fun doWork(): Result {
         val prefs = BackupSchedule.prefs(applicationContext)
         val intervalHours = prefs.getLong(BackupSchedule.KEY_INTERVAL_HOURS, 0L)
-        if (intervalHours > 0L) {
+        val now = System.currentTimeMillis()
+        if (intervalHours > 0L && BackupSchedule.isIntervalElapsed(prefs, intervalHours, now)) {
             prefs.edit()
                 .putBoolean(BackupSchedule.KEY_BACKUP_DUE, true)
-                .putLong(BackupSchedule.KEY_LAST_RUN_MS, System.currentTimeMillis())
+                .putLong(BackupSchedule.KEY_LAST_RUN_MS, now)
                 .apply()
         }
         return Result.success()
@@ -47,6 +48,7 @@ object BackupSchedule {
     const val KEY_INTERVAL_HOURS = "backup_interval_hours"
     const val KEY_BACKUP_DUE = "backup_due"
     const val KEY_LAST_RUN_MS = "backup_last_run_ms"
+    const val KEY_LAST_EXPORTED_MS = "backup_last_exported_ms"
     const val WORK_NAME = "kharcha_backup"
 
     /** Mirror of the JS cap (storeHelpers BACKUP_INTERVAL_MAX_HOURS). */
@@ -89,9 +91,36 @@ object BackupSchedule {
         prefs(ctx).edit().putLong(KEY_INTERVAL_HOURS, clean).apply()
     }
 
-    fun isDue(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_BACKUP_DUE, false)
+    /**
+     * True when the configured interval has elapsed since the last
+     * successful export. No stamp (never exported, or exported before
+     * stamping existed) counts as elapsed, mirroring the JS computed due;
+     * a future stamp counts as not elapsed.
+     */
+    fun isIntervalElapsed(prefs: SharedPreferences, intervalHours: Long, nowMs: Long): Boolean {
+        val clean = intervalHours.coerceIn(0L, MAX_INTERVAL_HOURS)
+        if (clean <= 0L) return false
+        val lastExportedMs = prefs.getLong(KEY_LAST_EXPORTED_MS, 0L)
+        if (lastExportedMs <= 0L) return true
+        return nowMs - lastExportedMs >= clean * 3_600_000L
+    }
+
+    fun isDue(ctx: Context): Boolean {
+        val prefs = prefs(ctx)
+        if (!prefs.getBoolean(KEY_BACKUP_DUE, false)) return false
+        // Suppress a stale/racing stamp: never surface due before the
+        // interval has elapsed since the last successful export.
+        val intervalHours = prefs.getLong(KEY_INTERVAL_HOURS, 0L)
+        return isIntervalElapsed(prefs, intervalHours, System.currentTimeMillis())
+    }
 
     fun clearDue(ctx: Context) {
-        prefs(ctx).edit().putBoolean(KEY_BACKUP_DUE, false).apply()
+        // Sole caller is the JS module's clearBackupDue, invoked only from
+        // markBackupExported after a successful export: stamp that moment
+        // so the worker gates the next due on elapsed time since it.
+        prefs(ctx).edit()
+            .putBoolean(KEY_BACKUP_DUE, false)
+            .putLong(KEY_LAST_EXPORTED_MS, System.currentTimeMillis())
+            .apply()
     }
 }
