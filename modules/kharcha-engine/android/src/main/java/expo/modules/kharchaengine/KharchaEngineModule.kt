@@ -85,12 +85,49 @@ class KharchaEngineModule : Module() {
             KharchaCapturePipeline.getLiveRuleUsage(ctx)
         }
 
+        // Scheduled-backup surface: schedule/cancel + due-flag query/clear.
+        // The worker only stamps the due flag; JS runs the existing export.
+        Function("setBackupSchedule") { intervalHours: Long ->
+            val ctx = appContext.reactContext ?: return@Function null
+            BackupSchedule.schedule(ctx, intervalHours)
+            null
+        }
+
+        Function("getBackupDue") {
+            val ctx = appContext.reactContext ?: return@Function false
+            BackupSchedule.isDue(ctx)
+        }
+
+        Function("clearBackupDue") {
+            val ctx = appContext.reactContext ?: return@Function null
+            BackupSchedule.clearDue(ctx)
+            null
+        }
+
         AsyncFunction("getUnrecognizedInbox") { limit: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
-            InboxQueue.listUnrecognized(
-                KharchaDb.getInstance(ctx).writableDatabase,
-                limit.coerceIn(1L, 200L).toInt()
-            ).map { it.toMap() }
+            val db = KharchaDb.getInstance(ctx).writableDatabase
+            val items = InboxQueue.listUnrecognized(db, limit.coerceIn(1L, 200L).toInt())
+            // v7 kind/reason live on the row; merge here so InboxItem's map
+            // shape stays unchanged for pre-v7 rows (null kind/reason).
+            val outcomes = mutableMapOf<Long, Pair<String?, String?>>()
+            runCatching {
+                db.rawQuery("SELECT id, kind, reason FROM unrecognized_inbox", null).use { c ->
+                    while (c.moveToNext()) {
+                        outcomes[c.getLong(0)] = (if (c.isNull(1)) null else c.getString(1)) to
+                            (if (c.isNull(2)) null else c.getString(2))
+                    }
+                }
+            }
+            items.map { item ->
+                val (kind, reason) = outcomes[item.id] ?: (null to null)
+                item.toMap() + mapOf("kind" to kind, "reason" to reason)
+            }
+        }
+
+        AsyncFunction("getCardBills") { limit: Long ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
+            KharchaDb.getInstance(ctx).getCardBills(limit.coerceIn(1L, 200L).toInt()).map { it.toMap() }
         }
 
         AsyncFunction("setUnrecognizedStatus") { id: Long, status: String ->
@@ -264,7 +301,12 @@ class KharchaEngineModule : Module() {
                     sender = sender,
                     timestampMs = timestampMs,
                     contentHash = contentHash,
-                    isDeleted = raw["isDeleted"] as? Boolean ?: false
+                    isDeleted = raw["isDeleted"] as? Boolean ?: false,
+                    evidenceSnippet = (raw["evidenceSnippet"] as? String)?.takeIf { it.isNotBlank() },
+                    outcomeKind = raw["outcomeKind"] as? String,
+                    confidence = (raw["confidence"] as? Number)?.toDouble(),
+                    reviewReason = raw["reviewReason"] as? String,
+                    groupId = raw["groupId"] as? String
                 )
             }
             KharchaDb.getInstance(ctx).replaceTransactions(validated)
@@ -290,7 +332,12 @@ class KharchaEngineModule : Module() {
                 sender = "MANUAL",
                 timestampMs = System.currentTimeMillis(),
                 contentHash = "0",
-                isDeleted = false
+                isDeleted = false,
+                evidenceSnippet = null,
+                outcomeKind = null,
+                confidence = null,
+                reviewReason = null,
+                groupId = null
             )
             val id = KharchaDb.getInstance(ctx).insertTransaction(row)
             row.copy(id = id).toMap()
@@ -328,7 +375,12 @@ class KharchaEngineModule : Module() {
                     sender = sender,
                     timestampMs = timestampMs,
                     contentHash = "0",
-                    isDeleted = false
+                    isDeleted = false,
+                    evidenceSnippet = null,
+                    outcomeKind = null,
+                    confidence = null,
+                    reviewReason = null,
+                    groupId = null
                 )
             }
             val ids = KharchaDb.getInstance(ctx).insertTransactionsBatch(rows)

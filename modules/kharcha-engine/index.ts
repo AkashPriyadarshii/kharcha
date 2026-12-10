@@ -17,6 +17,26 @@ export interface KharchaTransaction {
   timestampMs: number;
   contentHash: string; // u64 stored as string to prevent JS float64 truncation
   isDeleted: boolean;
+  evidenceSnippet?: string | null;
+  outcomeKind?: string | null;
+  confidence?: number | null;
+  reviewReason?: string | null;
+  groupId?: string | null;
+}
+
+export interface CardBill {
+  id: number;
+  sender: string;
+  bankName: string | null;
+  accountMask: string | null;
+  totalDuePaise: number | null;
+  minDuePaise: number | null;
+  dueMs: number | null;
+  receivedMs: number;
+  issuer?: string | null;
+  totalPaise?: number | null;
+  mask?: string | null;
+  createdMs?: number;
 }
 
 export interface SmartRuleInput {
@@ -101,11 +121,18 @@ interface NativeKharchaEngine {
   setSystemRuleEnabled(key: string, enabled: boolean): void;
   /** Live-only cumulative rule-match counts keyed by rule id (drain excluded). */
   getLiveRuleUsage(): Record<string, number>;
+  /** Periodic backup-due schedule: 0 cancels, >=1 is whole hours (native caps at 720). Sync. */
+  setBackupSchedule(intervalHours: number): void;
+  /** True when the periodic worker has stamped a backup due. Sync. */
+  getBackupDue(): boolean;
+  /** Clears the stamped due flag (called after a successful manual export). Sync. */
+  clearBackupDue(): void;
   drainSmsInbox(sinceMs: number, rulesJson: string): Promise<DrainSmsResult>;
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
   getCaptureHealth(): Promise<CaptureHealth | null>;
   getUnrecognizedInbox(limit: number): Promise<UnrecognizedInboxItem[]>;
+  getCardBills(limit: number): Promise<CardBill[]>;
   setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void>;
   clearUnrecognizedInbox(): Promise<void>;
   /** Counts only `pending` rows; `taught` and `dismissed` are excluded. */
@@ -131,6 +158,7 @@ export interface UnrecognizedCapture {
   timestampMs: number;
   recordedAtMs?: number;
   reason: string;
+  kind?: string | null;
 }
 
 export type InboxStatus = 'pending' | 'taught' | 'dismissed';
@@ -141,6 +169,8 @@ export interface UnrecognizedInboxItem {
   body: string;
   receivedMs: number;
   status: InboxStatus;
+  kind?: string | null;
+  reason?: string | null;
 }
 
 const Native = requireOptionalNativeModule<NativeKharchaEngine>('KharchaEngine');
@@ -175,6 +205,18 @@ export const KharchaEngine = {
   getLiveRuleUsage(): Record<string, number> {
     if (!Native || typeof Native.getLiveRuleUsage !== 'function') return {};
     return Native.getLiveRuleUsage() ?? {};
+  },
+  setBackupSchedule(intervalHours: number): void {
+    if (!Native || typeof Native.setBackupSchedule !== 'function') return;
+    Native.setBackupSchedule(intervalHours);
+  },
+  getBackupDue(): boolean {
+    if (!Native || typeof Native.getBackupDue !== 'function') return false;
+    return Native.getBackupDue() ?? false;
+  },
+  clearBackupDue(): void {
+    if (!Native || typeof Native.clearBackupDue !== 'function') return;
+    Native.clearBackupDue();
   },
   async drainSmsInbox(sinceMs: number, rulesJson: string = '[]'): Promise<DrainSmsResult> {
     if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [], ran: false };
@@ -271,6 +313,10 @@ export const KharchaEngine = {
   async getUnrecognizedInbox(limit = 200): Promise<UnrecognizedInboxItem[]> {
     if (!Native) return [];
     return Native.getUnrecognizedInbox(limit);
+  },
+  async getCardBills(limit = 200): Promise<CardBill[]> {
+    if (!Native || typeof Native.getCardBills !== 'function') return [];
+    return Native.getCardBills(limit);
   },
   async setUnrecognizedStatus(id: number, status: InboxStatus): Promise<void> {
     if (!Native) return;

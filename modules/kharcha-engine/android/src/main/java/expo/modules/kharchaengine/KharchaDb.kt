@@ -23,7 +23,13 @@ data class StoredTransaction(
     val sender: String,
     val timestampMs: Long,
     val contentHash: String,
-    val isDeleted: Boolean
+    val isDeleted: Boolean,
+    // DB v7 (ParseOutcome §1d): null on pre-v7/manual rows.
+    val evidenceSnippet: String? = null,
+    val outcomeKind: String? = null,
+    val confidence: Double? = null,
+    val reviewReason: String? = null,
+    val groupId: String? = null
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "id" to id,
@@ -41,11 +47,45 @@ data class StoredTransaction(
         "sender" to sender,
         "timestampMs" to timestampMs,
         "contentHash" to contentHash,
-        "isDeleted" to isDeleted
+        "isDeleted" to isDeleted,
+        "evidenceSnippet" to evidenceSnippet,
+        "outcomeKind" to outcomeKind,
+        "confidence" to confidence,
+        "reviewReason" to reviewReason,
+        "groupId" to groupId
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 6) {
+data class StoredCardBill(
+    val id: Long,
+    val sender: String,
+    val bankName: String?,
+    val accountMask: String?,
+    val totalDuePaise: Long?,
+    val minDuePaise: Long?,
+    val dueMs: Long?,
+    val receivedMs: Long
+) {
+    fun toMap(): Map<String, Any?> = mapOf(
+        "id" to id,
+        "sender" to sender,
+        "bankName" to bankName,
+        "accountMask" to accountMask,
+        "totalDuePaise" to totalDuePaise,
+        "minDuePaise" to minDuePaise,
+        "dueMs" to dueMs,
+        "receivedMs" to receivedMs,
+        // Aliases for the short field names used in the v7 build brief.
+        // issuer is bank_name only (null when unknown); sender stays in its
+        // own field and must never be presented as a bank name.
+        "issuer" to bankName,
+        "totalPaise" to totalDuePaise,
+        "mask" to accountMask,
+        "createdMs" to receivedMs
+    )
+}
+
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 7) {
 
     private val writeLock = Any()
 
@@ -84,7 +124,12 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 sender TEXT NOT NULL,
                 timestamp_ms INTEGER NOT NULL,
                 content_hash TEXT NOT NULL,
-                is_deleted INTEGER NOT NULL DEFAULT 0
+                is_deleted INTEGER NOT NULL DEFAULT 0,
+                evidence_snippet TEXT,
+                outcome_kind TEXT,
+                confidence REAL,
+                review_reason TEXT,
+                group_id TEXT
             )
             """.trimIndent()
         )
@@ -120,7 +165,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 sender TEXT NOT NULL,
                 body TEXT NOT NULL,
                 received_ms INTEGER NOT NULL,
-                status TEXT NOT NULL DEFAULT 'pending'
+                status TEXT NOT NULL DEFAULT 'pending',
+                kind TEXT,
+                reason TEXT
             )
             """.trimIndent()
         )
@@ -129,6 +176,19 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         // separate from the transaction-level content_hash unique index:
         // unrecognized bodies have no hash, so rescans must not re-enqueue.
         db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_dedupe ON unrecognized_inbox(sender, body, received_ms)")
+        createCardBillsTables(db)
+    }
+
+    private fun createCardBillsTables(db: SQLiteDatabase) {
+        // v7 §2 DDL (verbatim): parsed fields only, no snippet/body retained.
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS card_bills (id INTEGER PRIMARY KEY AUTOINCREMENT, sender TEXT NOT NULL, bank_name TEXT, account_mask TEXT, total_due_paise INTEGER, min_due_paise INTEGER, due_ms INTEGER, received_ms INTEGER NOT NULL)
+            """.trimIndent()
+        )
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_cardbills_received ON card_bills(received_ms DESC)")
+        db.execSQL("CREATE INDEX IF NOT EXISTS idx_cardbills_due ON card_bills(due_ms)")
+        db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_cardbills_dedupe ON card_bills(sender,account_mask,total_due_paise,min_due_paise,due_ms,received_ms)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -226,6 +286,30 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             )
             db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS idx_inbox_dedupe ON unrecognized_inbox(sender, body, received_ms)")
         }
+        if (oldVersion < 7) {
+            // v6 -> v7: additive only; legacy rows keep NULL in new columns.
+            // Guarded: a downgrade to v6 leaves these columns in place (onDowngrade
+            // does not drop columns), so a re-upgrade must only add missing ones
+            // or ALTER throws duplicate-column and crash-loops.
+            addColumnIfMissing(db, "transactions", "evidence_snippet", "TEXT")
+            addColumnIfMissing(db, "transactions", "outcome_kind", "TEXT")
+            addColumnIfMissing(db, "transactions", "confidence", "REAL")
+            addColumnIfMissing(db, "transactions", "review_reason", "TEXT")
+            addColumnIfMissing(db, "transactions", "group_id", "TEXT")
+            addColumnIfMissing(db, "unrecognized_inbox", "kind", "TEXT")
+            addColumnIfMissing(db, "unrecognized_inbox", "reason", "TEXT")
+            createCardBillsTables(db)
+        }
+    }
+
+    // table/column are internal constants only (never user input).
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, type: String) {
+        db.rawQuery("PRAGMA table_info($table)", null).use { c ->
+            while (c.moveToNext()) {
+                if (c.getString(1) == column) return
+            }
+        }
+        db.execSQL("ALTER TABLE $table ADD COLUMN $column $type")
     }
 
     override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -236,6 +320,17 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         // rejects v6 on its own; that path stays pre-upgrade/forward-fix.
         if (newVersion < 3) db.execSQL("DROP INDEX IF EXISTS idx_tx_hash")
         if (newVersion < 6) db.execSQL("DROP INDEX IF EXISTS idx_inbox_dedupe")
+        if (newVersion < 7) {
+            db.execSQL("DROP INDEX IF EXISTS idx_cardbills_dedupe")
+            // Drop card_bills entirely: an orphaned table would resurrect
+            // wiped bills on re-upgrade if a v6 wipe ran while downgraded.
+            // Downgrade data-loss for card_bills is acceptable: a v6 binary
+            // cannot serve them anyway. Re-upgrade recreates the table +
+            // indexes empty via createCardBillsTables (CREATE IF NOT EXISTS);
+            // v7 columns on transactions/unrecognized_inbox are left in place
+            // and addColumnIfMissing guards the re-upgrade ALTERs.
+            db.execSQL("DROP TABLE IF EXISTS card_bills")
+        }
     }
 
     /**
@@ -298,6 +393,11 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         put("timestamp_ms", tx.timestampMs)
         put("content_hash", tx.contentHash)
         put("is_deleted", if (tx.isDeleted) 1 else 0)
+        if (tx.evidenceSnippet != null) put("evidence_snippet", tx.evidenceSnippet) else putNull("evidence_snippet")
+        if (tx.outcomeKind != null) put("outcome_kind", tx.outcomeKind) else putNull("outcome_kind")
+        if (tx.confidence != null) put("confidence", tx.confidence) else putNull("confidence")
+        if (tx.reviewReason != null) put("review_reason", tx.reviewReason) else putNull("review_reason")
+        if (tx.groupId != null) put("group_id", tx.groupId) else putNull("group_id")
     }
 
     /**
@@ -376,7 +476,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     fun getAllLive(): List<StoredTransaction> {
         val out = mutableListOf<StoredTransaction>()
         readableDatabase.rawQuery(
-            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted FROM transactions WHERE is_deleted = 0 ORDER BY timestamp_ms DESC",
+            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted, evidence_snippet, outcome_kind, confidence, review_reason, group_id FROM transactions WHERE is_deleted = 0 ORDER BY timestamp_ms DESC",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -396,7 +496,12 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                     sender = c.getString(12),
                     timestampMs = c.getLong(13),
                     contentHash = c.getString(14),
-                    isDeleted = c.getInt(15) != 0
+                    isDeleted = c.getInt(15) != 0,
+                    evidenceSnippet = if (c.isNull(16)) null else c.getString(16),
+                    outcomeKind = if (c.isNull(17)) null else c.getString(17),
+                    confidence = if (c.isNull(18)) null else c.getDouble(18),
+                    reviewReason = if (c.isNull(19)) null else c.getString(19),
+                    groupId = if (c.isNull(20)) null else c.getString(20)
                 )
             }
         }
@@ -428,6 +533,8 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         // Wipe deletes queued unrecognized bodies too (before VACUUM below,
         // so no queued body lingers in freed pages).
         InboxQueue.clearInbox(db)
+        // v7 sharp edge: card bills must die with the wipe, before VACUUM.
+        CardBillStore.clearCardBills(db)
         db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
         db.execSQL("VACUUM")
         KharchaCapturePipeline.clearUnrecognized()
@@ -497,5 +604,84 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         } finally {
             db.endTransaction()
         }
+    }
+
+    fun insertCardBill(bill: StoredCardBill): Long =
+        CardBillStore.insertCardBill(writableDatabase, bill)
+
+    fun getCardBills(limit: Int): List<StoredCardBill> =
+        CardBillStore.listCardBills(readableDatabase, limit)
+
+    fun setInboxOutcome(id: Long, kind: String?, reason: String?) = synchronized(writeLock) {
+        val cv = ContentValues().apply {
+            if (kind != null) put("kind", kind) else putNull("kind")
+            if (reason != null) put("reason", reason) else putNull("reason")
+        }
+        writableDatabase.update("unrecognized_inbox", cv, "id = ?", arrayOf(id.toString()))
+    }
+}
+
+/**
+ * Parsed-fields-only card-bill store (v7 §2). Dedupe key is the memo unique
+ * index; the pre-check uses `IS` so rows with NULL figures (distinct under
+ * a plain UNIQUE index in SQLite) still dedupe across drain rescans.
+ */
+object CardBillStore {
+
+    private const val MAX_LIST_LIMIT = 200
+    private val lock = Any()
+
+    fun insertCardBill(db: SQLiteDatabase, bill: StoredCardBill): Long = synchronized(lock) {
+        db.rawQuery(
+            "SELECT id FROM card_bills WHERE sender = ? AND account_mask IS ? AND total_due_paise IS ? AND min_due_paise IS ? AND due_ms IS ? AND received_ms IS ? LIMIT 1",
+            arrayOf(
+                bill.sender,
+                bill.accountMask,
+                bill.totalDuePaise?.toString(),
+                bill.minDuePaise?.toString(),
+                bill.dueMs?.toString(),
+                bill.receivedMs.toString()
+            )
+        ).use { c ->
+            if (c.moveToFirst()) return c.getLong(0)
+        }
+        val cv = ContentValues().apply {
+            put("sender", bill.sender)
+            if (bill.bankName != null) put("bank_name", bill.bankName) else putNull("bank_name")
+            if (bill.accountMask != null) put("account_mask", bill.accountMask) else putNull("account_mask")
+            if (bill.totalDuePaise != null) put("total_due_paise", bill.totalDuePaise) else putNull("total_due_paise")
+            if (bill.minDuePaise != null) put("min_due_paise", bill.minDuePaise) else putNull("min_due_paise")
+            if (bill.dueMs != null) put("due_ms", bill.dueMs) else putNull("due_ms")
+            put("received_ms", bill.receivedMs)
+        }
+        db.insertWithOnConflict("card_bills", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun listCardBills(db: SQLiteDatabase, limit: Int): List<StoredCardBill> {
+        val clamped = limit.coerceIn(1, MAX_LIST_LIMIT)
+        val out = mutableListOf<StoredCardBill>()
+        db.rawQuery(
+            "SELECT id, sender, bank_name, account_mask, total_due_paise, min_due_paise, due_ms, received_ms FROM card_bills ORDER BY received_ms DESC, id DESC LIMIT ?",
+            arrayOf(clamped.toString())
+        ).use { c ->
+            while (c.moveToNext()) {
+                out += StoredCardBill(
+                    id = c.getLong(0),
+                    sender = c.getString(1),
+                    bankName = if (c.isNull(2)) null else c.getString(2),
+                    accountMask = if (c.isNull(3)) null else c.getString(3),
+                    totalDuePaise = if (c.isNull(4)) null else c.getLong(4),
+                    minDuePaise = if (c.isNull(5)) null else c.getLong(5),
+                    dueMs = if (c.isNull(6)) null else c.getLong(6),
+                    receivedMs = c.getLong(7)
+                )
+            }
+        }
+        return out
+    }
+
+    fun clearCardBills(db: SQLiteDatabase) = synchronized(lock) {
+        db.delete("card_bills", null, null)
+        Unit
     }
 }

@@ -10,7 +10,7 @@ import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
 import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
-import uniffi.kharcha_core.parseCapture
+import uniffi.kharcha_core.parseCaptureOutcome
 import uniffi.kharcha_core.senderTrustClass
 
 data class IngestOutcome(
@@ -24,14 +24,16 @@ data class UnrecognizedCapture(
     val sender: String,
     val timestampMs: Long,
     val recordedAtMs: Long,
-    val reason: String
+    val reason: String,
+    val kind: String? = null
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "body" to body,
         "sender" to sender,
         "timestampMs" to timestampMs,
         "recordedAtMs" to recordedAtMs,
-        "reason" to reason
+        "reason" to reason,
+        "kind" to kind
     )
 }
 
@@ -129,7 +131,26 @@ object KharchaCapturePipeline {
         RegexOption.IGNORE_CASE
     )
 
-    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String): Boolean {
+    /**
+     * §1c re-validation only: core already builds the snippet (≤120 scalars,
+     * single-line). Kotlin takes codepoint-wise (never String.take, which can
+     * split surrogates) and maps blank to null; None stays NULL in DB.
+     */
+    internal fun sanitizeEvidenceSnippet(raw: String?): String? {
+        if (raw.isNullOrBlank()) return null
+        val sb = StringBuilder()
+        var codePoints = 0
+        var i = 0
+        while (i < raw.length && codePoints < 120) {
+            val cp = raw.codePointAt(i)
+            sb.appendCodePoint(cp)
+            i += Character.charCount(cp)
+            codePoints++
+        }
+        return sb.toString().takeIf { it.isNotBlank() }
+    }
+
+    private fun recordUnrecognized(body: String, sender: String, timestampMs: Long, reason: String, kind: String? = null): Boolean {
         if (body.isBlank()) return false
         if (sender.equals("com.whatsapp", ignoreCase = true)) return false
         if (KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(body)) return false
@@ -142,7 +163,8 @@ object KharchaCapturePipeline {
                     sender = sender,
                     timestampMs = clampIngestTimestampMs(timestampMs),
                     recordedAtMs = System.currentTimeMillis(),
-                    reason = reason
+                    reason = reason,
+                    kind = kind
                 )
             )
             while (unrecognizedBuffer.size > MAX_UNRECOGNIZED_ENTRIES) {
@@ -158,15 +180,23 @@ object KharchaCapturePipeline {
     // filtered by recordUnrecognized above and are NOT queued. SMS has no
     // sender allowlist, so any other parser miss is queued here (bounded,
     // InboxQueue) instead of vanishing. Booked transactions never carry bodies.
-    private fun queueUnrecognized(context: Context, body: String, sender: String, timestampMs: Long, reason: String) {
+    private fun queueUnrecognized(context: Context, body: String, sender: String, timestampMs: Long, reason: String, kind: String? = null) {
         val safeTimestampMs = clampIngestTimestampMs(timestampMs)
-        if (!recordUnrecognized(body, sender, safeTimestampMs, reason)) return
-        InboxQueue.enqueueUnrecognized(
-            KharchaDb.getInstance(context.applicationContext).writableDatabase,
+        if (!recordUnrecognized(body, sender, safeTimestampMs, reason, kind)) return
+        val db = KharchaDb.getInstance(context.applicationContext)
+        val inboxId = InboxQueue.enqueueUnrecognized(
+            db.writableDatabase,
             sender,
             body,
             safeTimestampMs
         )
+        // v7: persist outcome kind/reason on the queued row (existing dedupe
+        // key (sender, body, received_ms) governs re-enqueue; a rescan
+        // re-stamps the same kind/reason on the existing row). Persist even
+        // when kind is null so reason is never in-memory-only.
+        if (inboxId > 0L) {
+            db.setInboxOutcome(inboxId, kind, reason)
+        }
     }
 
     fun getRecentUnrecognized(): List<UnrecognizedCapture> = synchronized(unrecognizedBuffer) {
@@ -327,29 +357,89 @@ object KharchaCapturePipeline {
                 senderTrustClass(sender)
             } catch (e: Exception) {
                 // Fail closed, but keep the miss reviewable.
-                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}")
+                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}", kind = "sender_trust")
                 return none
             }
             when (trust) {
                 "bank", "commercial" -> Unit
                 "untrusted" -> {
-                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted")
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted", kind = "sender_trust")
                     return none
                 }
                 else -> {
-                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust")
+                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust", kind = "sender_trust")
                     return none
                 }
             }
         }
-        val hit = try {
-            parseCapture(body, sender, safeTimestampMs)
+        val outcome = try {
+            parseCaptureOutcome(body, sender, safeTimestampMs)
         } catch (e: Exception) {
-            queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}")
+            queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}", kind = "parse_error")
             return none
         }
+        // Structured outcome (§1b closed kinds). Core parity: for
+        // debit/credit, outcome.payment is the legacy parseCapture result,
+        // so booking below reads payment fields verbatim (never re-derived).
+        when (outcome.kind) {
+            "card_bill" -> {
+                val cb = outcome.cardBill
+                val db = KharchaDb.getInstance(context.applicationContext)
+                db.insertCardBill(
+                    StoredCardBill(
+                        id = 0L,
+                        sender = sender,
+                        bankName = cb?.bankName,
+                        accountMask = cb?.accountMask,
+                        totalDuePaise = cb?.totalDuePaise,
+                        minDuePaise = cb?.minDuePaise,
+                        dueMs = cb?.dueMs,
+                        receivedMs = safeTimestampMs
+                    )
+                )
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
+                return none
+            }
+            "upcoming", "financial_unparsed" -> {
+                val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: outcome.infoReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                    ?: "unknown"
+                queueUnrecognized(
+                    context, body, sender, safeTimestampMs,
+                    "parse_outcome:${outcome.kind}:$primary",
+                    kind = outcome.kind
+                )
+                return none
+            }
+            "non_financial" -> {
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
+                return none
+            }
+            "debit", "credit" -> Unit
+            else -> {
+                val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+                queueUnrecognized(
+                    context, body, sender, safeTimestampMs,
+                    "parse_outcome:${outcome.kind}:$primary",
+                    kind = outcome.kind
+                )
+                return none
+            }
+        }
+        val hit = outcome.payment
         if (hit == null) {
-            queueUnrecognized(context, body, sender, safeTimestampMs, "unrecognized")
+            // Defensive: debit/credit without a payment breaks the core
+            // invariant; keep the miss reviewable instead of booking.
+            val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+            queueUnrecognized(
+                context, body, sender, safeTimestampMs,
+                "parse_outcome:${outcome.kind}:$primary",
+                kind = outcome.kind
+            )
             return none
         }
         val safeHitTimestampMs = clampIngestTimestampMs(hit.timestampMs)
@@ -467,7 +557,12 @@ object KharchaCapturePipeline {
                         sender = hit.sender,
                         timestampMs = safeHitTimestampMs,
                         contentHash = hit.contentHash.toString(),
-                        isDeleted = false
+                        isDeleted = false,
+                        evidenceSnippet = sanitizeEvidenceSnippet(outcome.evidenceSnippet),
+                        outcomeKind = outcome.kind,
+                        confidence = outcome.confidence,
+                        reviewReason = outcome.reviewReasons.firstOrNull(),
+                        groupId = null
                     )
                     val id = try {
                         db.insertTransaction(row)
