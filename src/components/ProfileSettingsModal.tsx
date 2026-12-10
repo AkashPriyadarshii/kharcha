@@ -71,11 +71,12 @@ import { ProfileAboutSection } from './ProfileAboutSection';
 
 interface Props {
   visible: boolean;
+  asScreen?: boolean;
   onClose: () => void;
   onOpenBudget: () => void;
 }
 
-export function ProfileSettingsModal({ visible, onClose, onOpenBudget }: Props) {
+export function ProfileSettingsModal({ visible, asScreen = false, onClose, onOpenBudget }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -530,14 +531,7 @@ const [listenerBound, setListenerBound] = useState(false);
   const restoreBackupCount =
     restorePreview && 'count' in restorePreview ? restorePreview.count : null;
 
-  return (
-    <Modal
-      visible={visible}
-      transparent
-      statusBarTranslucent={true}
-      animationType="none"
-      onRequestClose={handleCloseSheet}
-    >
+  const content = (
       <GestureHandlerRootView style={styles.flex}>
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
@@ -696,7 +690,6 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
-                    onClose();
                     router.push('/review-inbox' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityRole="button"
@@ -722,7 +715,6 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
-                    onClose();
                     router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityRole="button"
@@ -743,7 +735,6 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
-                    onClose();
                     router.push('/settings-tracking' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityRole="button"
@@ -764,7 +755,6 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
-                    onClose();
                     router.push('/rules' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityRole="button"
@@ -1676,6 +1666,19 @@ const [listenerBound, setListenerBound] = useState(false);
           )}
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
+  );
+
+  if (asScreen) return content;
+
+  return (
+    <Modal
+      visible={visible}
+      transparent
+      statusBarTranslucent={true}
+      animationType="none"
+      onRequestClose={handleCloseSheet}
+    >
+      {content}
     </Modal>
   );
 }

@@ -6,7 +6,6 @@ import * as Haptics from 'expo-haptics';
 import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
 import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
 import { PressableScale } from '../src/components/PressableScale';
-import { ProfileSettingsModal } from '../src/components/ProfileSettingsModal';
 import { useKharchaStore, type ConsciencePrefs } from '../src/store/useKharchaStore';
 import { useResolvedThemeMode } from '../src/theme/resolution';
 import { AlloFont, Palette, Radius, Space, Type, type ThemeMode } from '../src/theme/tokens';
@@ -99,7 +98,6 @@ export default function ProfileScreen() {
   const setDateFormat = useKharchaStore((s) => s.setDateFormat);
   const theme = Palette[resolvedThemeMode];
   const [query, setQuery] = useState('');
-  const [settingsVisible, setSettingsVisible] = useState(false);
   const [budgetVisible, setBudgetVisible] = useState(false);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState('');
@@ -182,7 +180,7 @@ export default function ProfileScreen() {
       // whose search rows repeat the same links. Clear the search so
       // the underlying screen is back at its ordinary state on close.
       setQuery('');
-      setSettingsVisible(true);
+      router.push('/settings');
     }
   };
 
@@ -649,11 +647,6 @@ export default function ProfileScreen() {
         )}
       </ScrollView>
 
-      <ProfileSettingsModal
-        visible={settingsVisible}
-        onClose={() => setSettingsVisible(false)}
-        onOpenBudget={() => setBudgetVisible(true)}
-      />
       <BudgetLimitModal visible={budgetVisible} onClose={() => setBudgetVisible(false)} />
     </SafeAreaView>
   );
