@@ -1,16 +1,52 @@
-# Kharcha architecture — v1.0.2 programme snapshot (2026-12-09)
+# Kharcha architecture — v1.0.2 programme snapshot (2026-12-10)
 
 Contract guide for `kharcha` (Expo / React Native, SDK 58) and sibling
 `kharcha-core` (Rust crate `kharcha-core` **0.2.0**, UniFFI **0.33.0**).
 The app `package.json` version measured at this snapshot is **1.0.1**;
 “v1.0.2” names the programme, not a released app version.
 
-Snapshot is factual and measured at `kharcha` `a7175b4` and `kharcha-core`
-`9b00efd` (local only; no push/PR/tag). K1 regex migration, K2-1 money-truth,
-K2-trust `sender_trust_class` FFI export, and K4 partial are committed in
+Snapshot is factual and measured at `kharcha` `b998fb4`
+(`feat/v10full-b1-foundation`, 109 ahead of `main`, local only) and
+`kharcha-core` `d5895c1` (`main`, 6 ahead of `origin/main`, local only; no
+push/PR/tag). Measured in this docs pass: kharcha JS tests 985 pass
+(`npm test`), kharcha-core `cargo test` 213 pass. K1 regex migration, K2-1
+money-truth, K2-1b money-truth bypass fixes (G8 could-not-debited forms, G9
+prospective refunds, MED outstanding-spend), K2-trust `sender_trust_class`
+FFI export, and the K4 CI remainder (unconditional cargo test/clippy/fmt/audit
+CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin) are committed in
 kharcha-core; kharcha consumes the rebuilt `.so` + regenerated bindings on the
-local branch. Pending work (not claimed landed): K2-1b HIGH bypass fixes, K4
-CI/16KB/hash-sync remainder, v1.1.0 leftovers, final device loop on user go.
+local branch.
+
+**Vendored sibling, not a submodule:** kharcha-core is a separate sibling
+repo whose built `.so` + UniFFI-generated Kotlin bindings are copied into
+`modules/kharcha-engine` and hash-sync gated (see kharcha-core
+`docs/INTEGRATION.md`); there is no `.gitmodules`, and submodule conversion
+would need an owner decision + remote.
+
+Pending work (not claimed landed): structured
+`ParseOutcome`/K2-2 + DB v7 + card-bill extraction (native B, blocked on the
+owner privacy decision re SMS evidence on booked transactions); cargo-fuzz
+CI proof (scaffold landed, first proof on ubuntu CI after owner-approved
+push); final device loop on user go.
+
+**Landed since the previous snapshot (`a7175b4`/`9b00efd`):**
+
+- K2-1b bypass fixes and the K4 CI/16 KB/hash-sync remainder in kharcha-core
+  (`ad62643`), plus the cargo-fuzz scaffold (`d5895c1`: standalone `fuzz/`
+  crate + Linux nightly CI; **not compiled locally** — first proof on ubuntu
+  CI after an owner-approved push).
+- NB category suggester: `categoryModel` + `categorySuggestion` wired into
+  Add/Edit/Unsorted/Teach, precedence rules > exact > hardcoded > NB.
+- Merchant-alias store slice: sanitize-on-load persistence, learn on merchant
+  edit, wipe clears.
+- Unified inbox v0: `app/review-inbox.tsx` + `reviewInbox` util merging
+  balance/`needsReview`/unrecognized items, read-only deep-links, entry in
+  Profile settings.
+- Alias UI overlay: `resolveMerchantAlias` display-only in
+  TransactionRow/UnsortedWalk/CategoryDetailSheet/AddToGoalSheet, a11y label
+  preserves the original merchant.
+- XLSX sheet/column picker UI; review outcome counters util (snapshot proxy
+  limits documented); date-format threading complete at all sites incl. Teach.
 
 ## Layers
 
@@ -52,7 +88,9 @@ TypeScript store + pure utils
                                  capture drain, transactions, rules, backup
   src/utils/*.ts                 balances, bills, goals, budgets, insights,
                                  accounts, rules, import/export, formatting,
-                                 shareCard (stealth masking)
+                                 shareCard (stealth masking), categoryModel +
+                                 categorySuggestion (NB), review outcome
+                                 counters; merchant-alias store slice in store
   modules/kharcha-engine/index.ts Expo bridge; safe web fallbacks
         |
         v
@@ -152,7 +190,9 @@ commercial or app senders; `untrusted` = empty, promo `-P`, numeric-only,
 personal-number senders. `commercial` and `untrusted` are classification, not
 auto-book permission. kharcha uses the FFI trust class in the DLT booking gate;
 `is_known_bank_sender` requires exact sender-core match, not substring
-containment. Full K2-1b bypass closure remains pending.
+containment. K2-1b bypass closure has since landed (G8 could-not-debited
+forms, G9 prospective refunds, MED outstanding-spend); structured
+`ParseOutcome`/K2-2 remains pending (see snapshot header).
 
 **Round-2 payment typing:** investment wording (SIP, ELSS, IPO, demat, folio,
 broker, mutual fund, digital/sovereign gold, clearing corporation, etc.) is
@@ -360,13 +400,13 @@ tests inject `node:crypto`. Encrypted restore wrong-passphrase is not
 
 | Task | Command | Source / verification at snapshot |
 |---|---|---|
-| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured at `a7175b4`: `922/922` pass (`node --test`), tsc 0, lint 0. |
+| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured at `b998fb4`: `985/985` pass (`node --test`, re-measured in this docs pass); tsc/lint/Gradle green at that commit. |
 | kharcha exact test command | `node --test src/utils/*.test.mjs src/theme/*.test.mjs` | `package.json` `scripts.test`. `npm test` is preferred exact project command. |
 | kharcha typecheck | `npx tsc --noEmit` | `package.json` `typecheck`, `AGENTS.md`; measured **exit 0** at snapshot. |
 | kharcha lint | `npx expo lint` | `package.json` `lint`, `AGENTS.md`; measured **exit 0** at snapshot. |
 | kharcha start | `npx expo start` | `AGENTS.md`. |
 | kharcha Android dev | `npx expo run:android` | package `android`; local `arm64-v8a`; needs generated Android project + native module build. |
-| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured at `9b00efd`: **202 passed, 0 failed**. |
+| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured at `d5895c1`: **213 passed, 0 failed** (36+0+11+50+9+16+44+6+29+12+0), re-measured in this docs pass. CI runs cargo test/clippy/fmt/audit unconditionally, plus 16 KB ELF and hash-sync gates (NDK r28 pinned). |
 | kharcha-core test suites | `cargo test --test parity`, `cargo test --test notifications`, `cargo test --test never_book`, `cargo test --test reverse_round2`, `cargo test --test timing_probes` | test files; `timing_probes` K1. |
 | kharcha-core formatting/lint | `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo build` | kharcha-core README + `docs/AGENT-INTEGRATION.md`. |
 | kharcha-core CLI smoke | `cargo run --bin demo -- "INR 340.00 debited from A/C **1234 to ZOMATO UPI:623829102812. Bal: INR 12,400.00"` | README. |

@@ -54,6 +54,9 @@ export function CategoryDetailSheet({
   const stealth = useKharchaStore((s) => s.stealth);
   const themeMode = useKharchaStore((s) => s.themeMode);
   const dateFormat = useKharchaStore((s) => s.dateFormat);
+  const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
+  // Resolver reads live state; subscribe to the map so learned aliases refresh.
+  useKharchaStore((s) => s.merchantAliases);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
   const masked = (paise: number) => (stealth ? STEALTH_MASK : formatPaise(paise));
@@ -125,7 +128,8 @@ export function CategoryDetailSheet({
             >
               {sorted.map((tx, idx) => {
                 const merchant = typeof tx.merchant === 'string' ? tx.merchant.trim() : '';
-                const primary = merchant !== '' ? merchant : displayCategory(tx.category);
+                const aliasedMerchant = merchant !== '' ? resolveMerchantAlias(merchant) : null;
+                const primary = aliasedMerchant ?? (merchant !== '' ? merchant : displayCategory(tx.category));
                 const date = Number.isFinite(tx.timestampMs) ? formatDateDefault(tx.timestampMs, dateFormat) : '';
                 return (
                   <PressableScale
@@ -133,7 +137,7 @@ export function CategoryDetailSheet({
                     hitSlop={0}
                     onPress={() => handleRowPress(tx.id)}
                     accessibilityRole="button"
-                    accessibilityLabel={`Edit ${primary}, ${date}, ${stealth ? 'hidden amount' : formatPaise(tx.amountPaise)}`}
+                    accessibilityLabel={`Edit ${primary}${aliasedMerchant && aliasedMerchant !== merchant ? `, ${merchant}` : ''}, ${date}, ${stealth ? 'hidden amount' : formatPaise(tx.amountPaise)}`}
                     style={[
                       styles.row,
                       idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.hairline },

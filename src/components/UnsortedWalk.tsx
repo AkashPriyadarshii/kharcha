@@ -67,6 +67,10 @@ export function UnsortedWalk({ visible, onClose }: Props) {
   const categories = useKharchaStore((s) => s.categories);
   const updateTx = useKharchaStore((s) => s.updateTx);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
+  const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
+  // Resolver reads live state; subscribe to the map so a learned alias
+  // refreshes the card on the next render.
+  useKharchaStore((s) => s.merchantAliases);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
@@ -244,6 +248,9 @@ export function UnsortedWalk({ visible, onClose }: Props) {
     [current, categoryModel, visibleNames],
   );
 
+  const currentMerchantLabel = current ? resolveMerchantLabel(current) : '';
+  const aliasedMerchant = current ? resolveMerchantAlias(current.merchant) : null;
+  const displayMerchant = aliasedMerchant ?? currentMerchantLabel;
   const currentIconKey = current ? resolveCategoryIconKey(current.category, current.merchant) : 'other';
   const CurrentIcon = CATEGORY_ICONS[currentIconKey] ?? Tag;
   const amountLabel = current
@@ -341,8 +348,16 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                     <CurrentIcon size={20} color={theme.ink2} weight="duotone" />
                   </View>
                   <View style={styles.cardMain}>
-                    <Text style={[styles.merchant, { color: theme.ink }]} numberOfLines={2}>
-                      {resolveMerchantLabel(current)}
+                    <Text
+                      style={[styles.merchant, { color: theme.ink }]}
+                      numberOfLines={2}
+                      accessibilityLabel={
+                        aliasedMerchant && aliasedMerchant !== currentMerchantLabel
+                          ? `${displayMerchant}, ${currentMerchantLabel}`
+                          : undefined
+                      }
+                    >
+                      {displayMerchant}
                     </Text>
                     <Text style={[styles.meta, { color: theme.ink3 }]} numberOfLines={1}>
                       {formatDateDefault(current.timestampMs, dateFormat)} · {current.category}

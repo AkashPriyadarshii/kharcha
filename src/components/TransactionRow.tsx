@@ -142,6 +142,10 @@ export const TransactionRow = React.memo(function TransactionRow({
 }: Props) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const dateFormat = useKharchaStore((s) => s.dateFormat);
+  const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
+  // The resolver reads live state, so its stable identity alone would not
+  // refresh memoized rows when an alias is learned; subscribe to the map.
+  useKharchaStore((s) => s.merchantAliases);
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
@@ -343,6 +347,8 @@ export const TransactionRow = React.memo(function TransactionRow({
   );
 
   const merchantLabel = resolveMerchantLabel(tx);
+  const aliasedMerchant = resolveMerchantAlias(tx.merchant);
+  const displayMerchant = aliasedMerchant ?? merchantLabel;
   const iconKey = resolveCategoryIconKey(tx.category, tx.merchant);
   const visual = Object.hasOwn(CATEGORY_VISUALS, iconKey)
     ? CATEGORY_VISUALS[iconKey]
@@ -370,7 +376,7 @@ export const TransactionRow = React.memo(function TransactionRow({
       onLongPress={onLongPress ? handleLongPress : undefined}
       accessibilityRole="button"
       accessibilityState={{ selected }}
-      accessibilityLabel={`${merchantLabel}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
+      accessibilityLabel={`${displayMerchant}${aliasedMerchant && aliasedMerchant !== merchantLabel ? `, ${merchantLabel}` : ''}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
       accessibilityActions={onDelete ? [{ name: 'delete', label: 'Delete transaction' }] : undefined}
       onAccessibilityAction={onDelete ? handleAccessibilityAction : undefined}
       style={[
@@ -418,7 +424,7 @@ export const TransactionRow = React.memo(function TransactionRow({
 
       <View style={styles.mid}>
         <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1} ellipsizeMode="middle">
-          {merchantLabel}
+          {displayMerchant}
         </Text>
         <Text style={[Type.rowSub, { color: theme.ink2, marginTop: 2 }]} numberOfLines={1} ellipsizeMode="middle">
           {sub}

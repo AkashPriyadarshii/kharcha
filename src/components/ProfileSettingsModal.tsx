@@ -16,6 +16,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
@@ -39,6 +40,7 @@ import {
   Lock,
   MagnifyingGlass,
   Moon,
+  Receipt,
   ShieldCheck,
   Sun,
   Trash,
@@ -681,6 +683,32 @@ const [listenerBound, setListenerBound] = useState(false);
                   <View style={styles.rowLeft}>
                     <ChatText size={18} color={theme.ink2} weight="regular" />
                     <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized SMS</Text>
+                  </View>
+                  <View style={styles.rowRight}>
+                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                  </View>
+                </PressableScale>
+
+                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+
+                <PressableScale
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    onClose();
+                    router.push('/review-inbox' as Parameters<typeof router.push>[0]);
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel="Review inbox, balance checks, unsure entries and unrecognized messages"
+                  style={styles.row}
+                >
+                  <View style={styles.rowLeft}>
+                    <Receipt size={18} color={theme.ink2} weight="regular" />
+                    <View style={{ flex: 1 }}>
+                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Review inbox</Text>
+                      <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                        Balance checks, unsure entries and unrecognized messages
+                      </Text>
+                    </View>
                   </View>
                   <View style={styles.rowRight}>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />

@@ -70,6 +70,9 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
   const dateFormat = useKharchaStore((s) => s.dateFormat);
   const linkTxToGoal = useKharchaStore((s) => s.linkTxToGoal);
   const unlinkTxFromGoal = useKharchaStore((s) => s.unlinkTxFromGoal);
+  const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
+  // Resolver reads live state; subscribe to the map so learned aliases refresh.
+  useKharchaStore((s) => s.merchantAliases);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
 
@@ -242,12 +245,14 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
                 const checked = draft.has(txId);
                 const otherGoalName = otherGoalByTxId.get(txId);
                 const dateText = dateTextOf(tx, dateFormat);
+                const aliasedMerchant = resolveMerchantAlias(tx.merchant);
+                const displayMerchant = aliasedMerchant ?? (tx.merchant || tx.category);
                 return (
                   <PressableScale
                     key={txId}
                     onPress={() => toggleTx(txId)}
                     accessibilityRole="checkbox"
-                    accessibilityLabel={`${tx.merchant}, ${tx.category}, ${dateText}, ${
+                    accessibilityLabel={`${displayMerchant}${aliasedMerchant && aliasedMerchant !== tx.merchant ? `, ${tx.merchant}` : ''}, ${tx.category}, ${dateText}, ${
                       stealth ? 'amount hidden' : formatPaise(tx.amountPaise)
                     }${checked ? ', linked to this goal' : ''}${
                       otherGoalName ? `, currently linked to ${otherGoalName}` : ''
@@ -272,7 +277,7 @@ export function AddToGoalSheet({ visible, goal, transactions, goals, onClose }: 
                     </View>
                     <View style={styles.flex}>
                       <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
-                        {tx.merchant || tx.category}
+                        {displayMerchant}
                       </Text>
                       <View style={styles.subRow}>
                         <Text style={[Type.rowSub, { color: theme.ink2 }]}>
