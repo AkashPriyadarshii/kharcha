@@ -802,12 +802,17 @@ export function applyRulesToPastTwoPass<T extends RulePastTx>(
   const systemRules = rules.filter((r) => r.system === true);
   const userRules = rules.filter((r) => r.system !== true);
   const pass1 = applyRulesToPast(systemRules, txs);
-  const pass2 = applyRulesToPast(userRules, pass1.txs);
+  const pass2Input = pass1.txs.map((tx, i) =>
+    txs[i].category === 'Transfer' && tx.category !== 'Transfer'
+      ? { ...tx, category: 'Transfer' }
+      : tx,
+  );
+  const pass2 = applyRulesToPast(userRules, pass2Input);
   const wasBlocked = (passRules: readonly StoredRule[], tx: T): boolean =>
     applyRulesToPast(passRules, [tx]).blockedCount > 0;
   const out = pass2.txs.map((tx, i) => {
     const original = txs[i];
-    const enriched = pass1.txs[i];
+    const enriched = pass2Input[i];
     if (enriched !== original && tx === enriched && wasBlocked(userRules, enriched)) {
       return original;
     }

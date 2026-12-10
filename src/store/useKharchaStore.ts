@@ -2733,7 +2733,26 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         const rulesBefore = patch.rules ?? get().rules;
         const rulesWithSystem = ensureSystemRules(rulesBefore);
         const mergedRules = mergeLiveRuleUsage(rulesWithSystem);
-        set({ ...patch, rules: mergedRules, settingsHydrated: true });
+        const nextEditedIds = patch.userEditedIds ?? get().userEditedIds;
+        const editedSet = new Set(nextEditedIds);
+        const reconcileEdited = (list: StoreTransaction[]) => {
+          let changed = false;
+          const next = list.map((tx) => {
+            if (editedSet.has(tx.id) && !tx.userEdited) {
+              changed = true;
+              return { ...tx, userEdited: true };
+            }
+            return tx;
+          });
+          return changed ? next : list;
+        };
+        set((s) => ({
+          ...patch,
+          rules: mergedRules,
+          settingsHydrated: true,
+          transactions: reconcileEdited(s.transactions),
+          deletedStack: reconcileEdited(s.deletedStack),
+        }));
         // Every formatPaise call now reads the hydrated grouping.
         setNumberGroupingConfig(get().numberFormat);
         syncNativeRules(get());
@@ -2906,9 +2925,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // merchants teach nothing, and an explicit Other entry clears any
     // lesson for that merchant instead of leaving siblings to flip later.
     const prevMerchantCategories = get().merchantCategories;
-    const nextMerchantCategories = isOtherCategory(finalCategory)
-      ? clearLearnedCategory(prevMerchantCategories, finalMerchant, isIncome)
-      : learnCategory(prevMerchantCategories, finalMerchant, finalCategory, isIncome);
+    const nextMerchantCategories =
+      finalCategory === 'Transfer'
+        ? prevMerchantCategories
+        : isOtherCategory(finalCategory)
+          ? clearLearnedCategory(prevMerchantCategories, finalMerchant, isIncome)
+          : learnCategory(prevMerchantCategories, finalMerchant, finalCategory, isIncome);
     if (nextMerchantCategories !== prevMerchantCategories) {
       markSettingDirty('merchantCategories', get().settingsHydrated);
     }

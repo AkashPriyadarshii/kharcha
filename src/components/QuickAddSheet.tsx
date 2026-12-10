@@ -317,7 +317,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                   </PressableScale>
                 );
               })}
-
+            </ScrollView>
 
             <ScrollView
               overScrollMode="never"
@@ -340,7 +340,6 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                 ]}
               />
 
-            </ScrollView>
             </ScrollView>
 
             {error ? (
