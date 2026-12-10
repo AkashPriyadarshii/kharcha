@@ -5,9 +5,9 @@ Contract guide for `kharcha` (Expo / React Native, SDK 58) and sibling
 The app `package.json` version measured at this snapshot is **1.0.1**;
 “v1.0.2” names the programme, not a released app version.
 
-Snapshot is factual and measured at `kharcha` `2c75d73`
-(`feat/v10full-b1-foundation`, 110 ahead of `main`, local only) and
-`kharcha-core` `6f0ec08` (`main`, 7 ahead of `origin/main`, local only;
+Snapshot is factual and measured at `kharcha` `517aaf9`
+(`feat/v10full-b1-foundation`, 111 ahead of `main`, local only) and
+`kharcha-core` `9455a8b` (`main`, 8 ahead of `origin/main`, local only;
 latest tag `v0.2.0` at `af2e27e`, verified local + remote). Measured in
 this docs pass: kharcha JS tests 999 pass
 (`npm test`), kharcha-core `cargo test` 253 pass. K1 regex migration, K2-1
@@ -27,15 +27,23 @@ would need an owner decision + remote.
 Pending work (not claimed landed): structured
 `ParseOutcome`/K2-2 + DB v7 + card-bill extraction (native B, blocked on the
 owner privacy decision re SMS evidence on booked transactions); cargo-fuzz
-CI proof (scaffold landed, first proof on ubuntu CI after owner-approved
+GitHub CI proof (scaffold compiles and runs locally under WSL Ubuntu —
+cargo-fuzz regression PASS, nightly 1.102 / clang 21 / cargo-fuzz 0.13.2,
+`CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig`
+2 GB/2 CPU/1 GB swap written, applies on next restart — while the GitHub
+`ubuntu-latest` nightly job remains unverified until an owner-approved
 push); final device loop on user go.
 
 **Landed since the previous snapshot (`a7175b4`/`9b00efd`):**
 
 - K2-1b bypass fixes and the K4 CI/16 KB/hash-sync remainder in kharcha-core
   (`ad62643`), plus the cargo-fuzz scaffold (`d5895c1`: standalone `fuzz/`
-  crate + Linux nightly CI; **not compiled locally** — first proof on ubuntu
-  CI after an owner-approved push).
+  crate + Linux nightly CI; compiles and runs locally under WSL Ubuntu —
+  cargo-fuzz regression PASS, nightly 1.102 / clang 21 / cargo-fuzz 0.13.2,
+  `CARGO_BUILD_JOBS=2`, corpus replay exit 0, cov 8692; `.wslconfig`
+  2 GB/2 CPU/1 GB swap written, applies on next restart — while the GitHub
+  `ubuntu-latest` nightly job remains unverified until an owner-approved
+  push).
 - NB category suggester: `categoryModel` + `categorySuggestion` wired into
   Add/Edit/Unsorted/Teach, precedence rules > exact > hardcoded > NB.
 - Merchant-alias store slice: sanitize-on-load persistence, learn on merchant
