@@ -51,6 +51,11 @@ object KharchaCapturePipeline {
     private const val RULES_PREFS_NAME = "kharcha_engine"
     private const val RULES_PREF_KEY = "kharcha_rules_json"
     private const val RULE_USAGE_PREF_PREFIX = "rule_usage:"
+    // Builtin gate contract: boolean pref `system_rule_enabled_<id>` in the
+    // `kharcha_engine` prefs file, where <id> is the builtin rule id
+    // (`b1`..`b10`). Absent pref means enabled (default true), matching the
+    // pre-gate unconditional pass. JS writes it via setSystemRuleEnabled.
+    internal const val SYSTEM_RULE_ENABLED_PREF_PREFIX = "system_rule_enabled_"
 
     private val rulePrefsLock = Any()
 
@@ -215,6 +220,46 @@ object KharchaCapturePipeline {
     }
 
     /**
+     * Live-only rule-match counts from [incrementRuleUsage], keyed by rule id.
+     * Incremented only in [ingestLive]; the SMS drain bumps JS-side usage from
+     * its own matchedRuleIds and never writes these prefs, so reading them
+     * here cannot double-count drain matches.
+     */
+    fun getLiveRuleUsage(appContext: Context): Map<String, Long> {
+        val out = linkedMapOf<String, Long>()
+        for ((key, value) in prefs(appContext).all) {
+            if (!key.startsWith(RULE_USAGE_PREF_PREFIX)) continue
+            val ruleId = key.removePrefix(RULE_USAGE_PREF_PREFIX)
+            if (ruleId.isBlank()) continue
+            val count = (value as? Number)?.toLong() ?: continue
+            if (count > 0L) out[ruleId] = count
+        }
+        return out
+    }
+
+    /** Canonical builtin suffix (`b1`..`b10`); accepts a full JS system id too. */
+    private fun canonicalSystemRuleKey(key: String): String? {
+        val suffix = key.trim().removePrefix("system-builtin-")
+        return suffix.takeIf { id -> BUILTIN_RULES.any { it.id == id } }
+    }
+
+    fun setSystemRuleEnabled(appContext: Context, key: String, enabled: Boolean) {
+        val canonical = canonicalSystemRuleKey(key) ?: return
+        synchronized(rulePrefsLock) {
+            prefs(appContext).edit()
+                .putBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$canonical", enabled)
+                .apply()
+        }
+    }
+
+    private fun enabledBuiltinRules(appContext: Context): List<SmartRule> {
+        val sharedPrefs = prefs(appContext)
+        return BUILTIN_RULES.filter {
+            sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX${it.id}", true)
+        }
+    }
+
+    /**
      * Android 15 can replace OTP-bearing notification content with a
      * localized `redacted_notification_message`. Detect that system marker
      * (plus its English placeholder); redacted bodies are skipped entirely,
@@ -369,7 +414,9 @@ object KharchaCapturePipeline {
                 // user category conditions see the builtin-derived category.
                 // Empty rulesJson short-circuits inside the evaluator, keeping
                 // builtin-only behaviour identical to before this slice.
-                val ruleMatch = applySmartRules(hit.payment.merchant, BUILTIN_RULES)
+                // Builtins are gated per-rule by the
+                // `system_rule_enabled_<id>` prefs (default true).
+                val ruleMatch = applySmartRules(hit.payment.merchant, enabledBuiltinRules(context))
                 val builtinMerchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
                 // Own-transfer legs must store category "Transfer": JS spend /
                 // income filters key on it, so a rule category (or "Other")

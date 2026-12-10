@@ -74,6 +74,17 @@ class KharchaEngineModule : Module() {
             null
         }
 
+        Function("setSystemRuleEnabled") { key: String, enabled: Boolean ->
+            val ctx = appContext.reactContext ?: return@Function null
+            KharchaCapturePipeline.setSystemRuleEnabled(ctx, key, enabled)
+            null
+        }
+
+        Function("getLiveRuleUsage") {
+            val ctx = appContext.reactContext ?: return@Function emptyMap<String, Long>()
+            KharchaCapturePipeline.getLiveRuleUsage(ctx)
+        }
+
         AsyncFunction("getUnrecognizedInbox") { limit: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction emptyList<Map<String, Any?>>()
             InboxQueue.listUnrecognized(
@@ -164,8 +175,11 @@ class KharchaEngineModule : Module() {
                 ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
                 return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
             }
-            ScanRecords.recordScanEnd(scanDb, scanId, "done", examined, 0L, inserted, 0L, failed)
-            drainResult(inserted, blocked, matchedRuleIds.toList(), true)
+            // Per-row failures stay in the retry window: ran=false keeps the
+            // JS watermark unadvanced, so the next drain re-examines them.
+            val complete = failed == 0L
+            ScanRecords.recordScanEnd(scanDb, scanId, if (complete) "done" else "failed", examined, 0L, inserted, 0L, failed)
+            drainResult(inserted, blocked, matchedRuleIds.toList(), complete)
         }
 
         AsyncFunction("getLatestScanRecord") {

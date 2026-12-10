@@ -323,6 +323,12 @@ export interface BackupSettingsSnapshot {
  * persisted settings and backup payloads: drops invalid rows, caps at 200
  * bills, merchant 1-60 chars, amount safe-int > 0, cadence enum, finite
  * timestamps. A bill whose paymentsMade reaches totalPayments is ended.
+ * `anchorMs` (immutable recurrence anchor) is preserved when valid
+ * (finite number > 0, rounded like nextDueMs); a present-but-invalid
+ * anchor is dropped (omitted), never fabricated. Legacy rows with NO
+ * anchorMs migrate once from nextDueMs (the billSchedule fallback) —
+ * idempotent, because the derived value is present and valid on
+ * re-sanitize, so later nextDueMs changes never move it.
  */
 export function sanitizeTrackedBills(raw: unknown): TrackedBill[] {
   if (!Array.isArray(raw)) return [];
@@ -351,12 +357,26 @@ export function sanitizeTrackedBills(raw: unknown): TrackedBill[] {
     const ended = totalPayments !== null && paymentsMade >= totalPayments;
     const fundingRaw = typeof b.fundingAccountKey === 'string' ? b.fundingAccountKey.trim() : '';
     const noteRaw = typeof b.note === 'string' ? b.note.trim() : '';
+    const nextDueRounded = Math.round(b.nextDueMs);
+    const validAnchor =
+      typeof b.anchorMs === 'number' && Number.isFinite(b.anchorMs) && b.anchorMs > 0
+        ? Math.round(b.anchorMs)
+        : null;
+    // Valid anchor: preserve. Absent anchor (legacy row): migrate once
+    // from nextDueMs. Present-but-invalid: drop (omit), never fabricate.
+    const anchorMs =
+      validAnchor !== null && validAnchor > 0
+        ? validAnchor
+        : b.anchorMs === undefined
+          ? nextDueRounded
+          : null;
     out.push({
       id,
       merchant,
       amountPaise: b.amountPaise,
       cadence: b.cadence,
-      nextDueMs: Math.round(b.nextDueMs),
+      nextDueMs: nextDueRounded,
+      ...(anchorMs !== null ? { anchorMs } : {}),
       lastPaidMs:
         typeof b.lastPaidMs === 'number' && Number.isFinite(b.lastPaidMs) && b.lastPaidMs > 0
           ? Math.round(b.lastPaidMs)
@@ -651,6 +671,19 @@ export function sanitizeAccounts(raw: unknown): AccountRow[] {
   return out;
 }
 
+/** Total persisted-rule rows, mirroring the store's 100-row slice cap. */
+const RULES_MAX_TOTAL = 100;
+/**
+ * Slots reserved for system templates inside that total, mirroring
+ * `SYSTEM_BUILTIN_RULES.length` (templates b1..b10) in useKharchaStore:
+ * ensureSystemRules there slices user rows to `100 - systemRows.length`.
+ * Mirrored rather than imported because the store imports this module
+ * (a value import back would be a cycle; the store import above is
+ * type-only for the same reason).
+ */
+const RULES_SYSTEM_RESERVED = 10;
+const RULES_MAX_USER = RULES_MAX_TOTAL - RULES_SYSTEM_RESERVED;
+
 /**
  * Boundary sanitizer for persisted settings and backup payloads. The store
  * boundary IS the rule validation table: every row must pass validateRule
@@ -660,20 +693,34 @@ export function sanitizeAccounts(raw: unknown): AccountRow[] {
  * unknown, so it is stripped before validation and re-attached after:
  * kept only as a safe integer >= 0, else 0. `system` needs no workaround:
  * validateRule round-trips a boolean system flag, preserved exactly
- * (true/false kept, absent stays absent). Unique ids, first VALID wins;
- * capped at the first 100 valid rows in input order.
+ * (true/false kept, absent stays absent). Unique ids, first VALID wins.
+ * Cap mirrors the store total (see RULES_SYSTEM_RESERVED): system rows
+ * are kept wherever they appear (never crowded out by earlier user
+ * rows), user rows cap at 100 minus the reserved system slots, and the
+ * 100-row total itself is enforced last (an excess of system-flagged
+ * rows rebuilds system-first, as ensureSystemRules does).
  */
 export function sanitizeRules(raw: unknown): StoredRule[] {
   if (!Array.isArray(raw)) return [];
   const seenIds = new Set<string>();
   const out: StoredRule[] = [];
+  let userCount = 0;
+  let systemCount = 0;
   for (const item of raw) {
-    if (out.length >= 100) break;
+    if (userCount >= RULES_MAX_USER && systemCount >= RULES_MAX_TOTAL) break;
     if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
     const { usageCount, ...candidate } = item as Record<string, unknown>;
     const res = validateRule(candidate);
     if (!res.ok) continue;
     if (seenIds.has(res.rule.id)) continue;
+    const isSystem = res.rule.system === true;
+    if (isSystem) {
+      if (systemCount >= RULES_MAX_TOTAL) continue;
+      systemCount += 1;
+    } else {
+      if (userCount >= RULES_MAX_USER) continue;
+      userCount += 1;
+    }
     seenIds.add(res.rule.id);
     out.push({
       ...res.rule,
@@ -683,7 +730,10 @@ export function sanitizeRules(raw: unknown): StoredRule[] {
           : 0,
     });
   }
-  return out;
+  if (out.length <= RULES_MAX_TOTAL) return out;
+  const systemRows = out.filter((rule) => rule.system === true);
+  const userRows = out.filter((rule) => rule.system !== true);
+  return [...systemRows, ...userRows.slice(0, RULES_MAX_TOTAL - systemRows.length)];
 }
 
 /** Minimal hint shape backfill needs (accountHintsFromTxs output minus counts). */

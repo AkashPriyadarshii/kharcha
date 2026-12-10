@@ -2,6 +2,7 @@ package expo.modules.kharchaengine
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import uniffi.kharcha_core.ExistingRow
@@ -91,6 +92,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         db.execSQL("CREATE INDEX idx_tx_ref ON transactions(upi_ref COLLATE NOCASE)")
         // Unique for real capture hashes; '0'/'' are manual-entry placeholders
         // (many legitimate manual rows share them), so they are exempt.
+        // Ref-less repeats far apart share one hash (core returns Insert),
+        // so insertRow derives a timestamp-bound stored hash on collision
+        // instead of dropping the distinct payment.
         db.execSQL("CREATE UNIQUE INDEX idx_tx_hash ON transactions(content_hash) WHERE content_hash <> '0' AND content_hash <> ''")
         db.execSQL(
             """
@@ -138,6 +142,21 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             val ownTransaction = !db.inTransaction()
             if (ownTransaction) db.beginTransaction()
             try {
+                // Live rows win over soft-deleted duplicates: drop a deleted
+                // row when a live row carries the same hash, before the
+                // MIN(id) pass below would keep the deleted earliest row.
+                db.execSQL(
+                    """
+                    DELETE FROM transactions
+                    WHERE content_hash <> '0' AND content_hash <> ''
+                      AND is_deleted <> 0
+                      AND EXISTS (
+                        SELECT 1 FROM transactions AS live_dup
+                        WHERE live_dup.content_hash = transactions.content_hash
+                          AND live_dup.is_deleted = 0
+                      )
+                    """.trimIndent()
+                )
                 db.execSQL(
                     """
                     DELETE FROM transactions
@@ -209,6 +228,16 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         }
     }
 
+    override fun onDowngrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        // transactions columns are unchanged since v1/v2, so a lower-version
+        // build of this code keeps the ledger readable; drop only unique
+        // indexes the target version does not have (extra v4-v6 tables are
+        // ignored by older builds). An already-released v2 binary still
+        // rejects v6 on its own; that path stays pre-upgrade/forward-fix.
+        if (newVersion < 3) db.execSQL("DROP INDEX IF EXISTS idx_tx_hash")
+        if (newVersion < 6) db.execSQL("DROP INDEX IF EXISTS idx_inbox_dedupe")
+    }
+
     /**
      * Returns rows (INCLUDING soft-deleted) matching `upiRef` (any time), exact
      * `contentHash` (any time), OR within ±5 min of `txnMs`, newest-first.
@@ -271,8 +300,56 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         put("is_deleted", if (tx.isDeleted) 1 else 0)
     }
 
+    /**
+     * Capture inserts reach here only after core dedupe decided Insert, so a
+     * hash collision means a distinct ref-less repeat (same FNV hash, far
+     * apart in time), not a true duplicate. Store it under a deterministic
+     * hash derived from the original hash + timestampMs: a rescan of the
+     * same capture derives the same value and still collides (no
+     * resurrection of a deleted row), while later distinct repeats keep
+     * their own timestamps and hashes. One retry only; a second collision
+     * propagates as before. Placeholder hashes and explicit ids rethrow.
+     */
+    private fun insertRow(db: SQLiteDatabase, tx: StoredTransaction): Long {
+        // Deleted-row gate must not depend on the orig-hash holder still
+        // existing: if this capture's derived-hash row is present at any
+        // status (incl. soft-deleted), fail exactly as the derived-insert
+        // collision below would (callers catch SQLiteConstraintException
+        // and drop the capture) instead of resurrecting it under orig hash.
+        if (tx.id <= 0L && tx.contentHash.isNotEmpty() && tx.contentHash != "0") {
+            val derived = disambiguatedHash(tx.contentHash, tx.timestampMs)
+            if (derived != null && hashExists(db, derived)) {
+                throw SQLiteConstraintException("UNIQUE constraint failed: transactions.content_hash")
+            }
+        }
+        try {
+            return db.insertOrThrow("transactions", null, toContentValues(tx))
+        } catch (e: SQLiteConstraintException) {
+            if (tx.id > 0L || tx.contentHash.isEmpty() || tx.contentHash == "0") throw e
+            val derived = disambiguatedHash(tx.contentHash, tx.timestampMs) ?: throw e
+            return db.insertOrThrow("transactions", null, toContentValues(tx.copy(contentHash = derived)))
+        }
+    }
+
+    private fun hashExists(db: SQLiteDatabase, contentHash: String): Boolean =
+        db.rawQuery("SELECT 1 FROM transactions WHERE content_hash = ? LIMIT 1", arrayOf(contentHash)).use { it.moveToFirst() }
+
+    // Accepted residual: same origHash + same timestampMs for distinct
+    // payments derives the same hash, so the later one still collides and
+    // is dropped. Largely unreachable: hash=input amount/merchant/ref and
+    // the ±5min core Skip catches same-window repeats upstream.
+    private fun disambiguatedHash(contentHash: String, timestampMs: Long): String? {
+        val original = contentHash.toULongOrNull() ?: return null
+        var derived = original xor (timestampMs.toULong() * 0x9E3779B97F4A7C15uL)
+        derived = derived xor (derived shr 33)
+        if (derived == 0uL || derived == original) {
+            derived = if (original == ULong.MAX_VALUE) original - 1uL else original + 1uL
+        }
+        return derived.toString()
+    }
+
     fun insertTransaction(tx: StoredTransaction): Long = synchronized(writeLock) {
-        writableDatabase.insertOrThrow("transactions", null, toContentValues(tx))
+        insertRow(writableDatabase, tx)
     }
 
     fun insertTransactionsBatch(txs: List<StoredTransaction>): List<Long> = synchronized(writeLock) {
@@ -282,7 +359,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         db.beginTransaction()
         try {
             for (tx in txs) {
-                ids.add(db.insertOrThrow("transactions", null, toContentValues(tx)))
+                ids.add(insertRow(db, tx))
             }
             db.setTransactionSuccessful()
         } finally {
@@ -366,12 +443,54 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
+    /**
+     * Wholesale-replace normalization (restore/merge/undo): legacy payloads
+     * may repeat a non-placeholder capture hash (pre-v3 rows were booked
+     * twice), which the unique index would reject wholesale. Consolidate
+     * like the v2->v3 migration: one row per hash, live preferred over
+     * soft-deleted, first otherwise; placeholder hashes stay exempt.
+     * Explicit-id repeats get the same treatment for the PK.
+     */
+    private fun consolidateForReplace(txs: List<StoredTransaction>): List<StoredTransaction> {
+        val kept = mutableListOf<StoredTransaction>()
+        val hashPos = mutableMapOf<String, Int>()
+        for (tx in txs) {
+            if (tx.contentHash.isEmpty() || tx.contentHash == "0") {
+                kept.add(tx)
+                continue
+            }
+            val pos = hashPos[tx.contentHash]
+            if (pos == null) {
+                hashPos[tx.contentHash] = kept.size
+                kept.add(tx)
+            } else if (kept[pos].isDeleted && !tx.isDeleted) {
+                kept[pos] = tx
+            }
+        }
+        val out = mutableListOf<StoredTransaction>()
+        val idPos = mutableMapOf<Long, Int>()
+        for (tx in kept) {
+            if (tx.id <= 0L) {
+                out.add(tx)
+                continue
+            }
+            val pos = idPos[tx.id]
+            if (pos == null) {
+                idPos[tx.id] = out.size
+                out.add(tx)
+            } else if (out[pos].isDeleted && !tx.isDeleted) {
+                out[pos] = tx
+            }
+        }
+        return out
+    }
+
     fun replaceTransactions(txs: List<StoredTransaction>) = synchronized(writeLock) {
         val db = writableDatabase
         db.beginTransaction()
         try {
             db.delete("transactions", null, null)
-            for (tx in txs) {
+            for (tx in consolidateForReplace(txs)) {
                 db.insertOrThrow("transactions", null, toContentValues(tx))
             }
             db.setTransactionSuccessful()

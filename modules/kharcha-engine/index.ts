@@ -93,6 +93,14 @@ interface NativeKharchaEngine {
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   /** Stores validated enabled rules JSON in local native SharedPreferences. */
   setNativeRulesJson(json: string): void;
+  /**
+   * Gates one native builtin rule. `key` is the builtin suffix (`b1`..`b10`)
+   * or the full JS system id (`system-builtin-b1`..); persisted natively as
+   * boolean pref `system_rule_enabled_<suffix>` (default true when absent).
+   */
+  setSystemRuleEnabled(key: string, enabled: boolean): void;
+  /** Live-only cumulative rule-match counts keyed by rule id (drain excluded). */
+  getLiveRuleUsage(): Record<string, number>;
   drainSmsInbox(sinceMs: number, rulesJson: string): Promise<DrainSmsResult>;
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
@@ -159,6 +167,14 @@ export const KharchaEngine = {
   },
   setNativeRulesJson(json: string): void {
     Native?.setNativeRulesJson(json);
+  },
+  setSystemRuleEnabled(key: string, enabled: boolean): void {
+    if (!Native || typeof Native.setSystemRuleEnabled !== 'function') return;
+    Native.setSystemRuleEnabled(key, enabled);
+  },
+  getLiveRuleUsage(): Record<string, number> {
+    if (!Native || typeof Native.getLiveRuleUsage !== 'function') return {};
+    return Native.getLiveRuleUsage() ?? {};
   },
   async drainSmsInbox(sinceMs: number, rulesJson: string = '[]'): Promise<DrainSmsResult> {
     if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [], ran: false };

@@ -19,6 +19,7 @@ import {
   insightDismissalKey,
   isInsightDismissed,
   sanitizeRules,
+  sanitizeTrackedBills,
   HOME_SECTION_IDS,
   HOME_LOCKED_SECTION_IDS,
   HOME_SECTION_LABELS,
@@ -1301,20 +1302,36 @@ test('sanitizeRules: duplicate ids dropped, first valid wins (ids compared after
   assert.equal(out[0].name, 'First');
 });
 
-test('sanitizeRules: caps at first 100 valid rows in input order; invalid rows consume no slots', () => {
+test('sanitizeRules: caps user rows at 90 (10 slots reserved for system templates, store total 100); invalid rows consume no slots', () => {
   const many = Array.from({ length: 105 }, (_, i) => makeRule(`r${i}`, {}));
   const capped = sanitizeRules(many);
-  assert.equal(capped.length, 100);
-  assert.equal(capped[99].id, 'r99');
+  assert.equal(capped.length, 90);
+  assert.equal(capped[89].id, 'r89');
 
   const withInvalidFirst = [
     ...Array.from({ length: 5 }, (_, i) => makeRule(`bad${i}`, { conditions: [] })),
     ...Array.from({ length: 100 }, (_, i) => makeRule(`v${i}`, {})),
   ];
   const kept = sanitizeRules(withInvalidFirst);
-  assert.equal(kept.length, 100);
+  assert.equal(kept.length, 90);
   assert.equal(kept[0].id, 'v0');
-  assert.equal(kept[99].id, 'v99');
+  assert.equal(kept[89].id, 'v89');
+});
+
+test('sanitizeRules: system rows after 100 user rows survive the cap (reserved slots); user rows fill the rest', () => {
+  const users = Array.from({ length: 100 }, (_, i) => makeRule(`r${i}`, {}));
+  const systems = Array.from({ length: 10 }, (_, i) =>
+    makeRule(`system-builtin-b${i + 1}`, { system: true, enabled: i !== 0 }),
+  );
+  const capped = sanitizeRules([...users, ...systems]);
+  assert.equal(capped.length, 100);
+  assert.deepEqual(
+    capped.slice(90).map((r) => r.id),
+    systems.map((r) => r.id),
+  );
+  // System toggles survive verbatim (not re-seeded enabled by a later ensure).
+  assert.equal(capped[90].enabled, false);
+  assert.equal(capped[89].id, 'r89');
 });
 
 test('sanitizeRules: usageCount kept only as a safe integer >= 0, else 0 (row itself kept)', () => {
@@ -1745,4 +1762,74 @@ test('formats backup round-trip: non-defaults survive payload -> patch; defaults
   const preserved = extractBackupSettingsPatch(defaultsPayload, current);
   assert.equal(preserved.numberFormat, undefined);
   assert.equal(preserved.dateFormat, undefined);
+});
+
+// --- Tracked-bill anchorMs persistence ------------------------------------
+
+function makeBill(overrides = {}) {
+  return {
+    id: 'bill-1',
+    merchant: 'Rent',
+    amountPaise: 1_200_000,
+    cadence: 'Monthly',
+    nextDueMs: 1_700_000_000_000 + 28 * DAY_MS,
+    lastPaidMs: null,
+    paymentsMade: 0,
+    totalPayments: null,
+    fundingAccountKey: null,
+    active: true,
+    note: null,
+    ...overrides,
+  };
+}
+
+test('sanitizeTrackedBills: valid anchorMs preserved (rounded), even when nextDueMs has advanced', () => {
+  const anchor = 1_700_000_000_000;
+  const out = sanitizeTrackedBills([makeBill({ anchorMs: anchor + 0.4 })]);
+  assert.equal(out.length, 1);
+  assert.equal(out[0].anchorMs, anchor);
+  assert.equal(out[0].nextDueMs, anchor + 28 * DAY_MS);
+});
+
+test('sanitizeTrackedBills: present-but-invalid anchorMs dropped (omitted), never fabricated', () => {
+  for (const bad of [null, 0, -5, Number.NaN, Number.POSITIVE_INFINITY, '1700000000000', true]) {
+    const out = sanitizeTrackedBills([makeBill({ anchorMs: bad })]);
+    assert.equal(out.length, 1);
+    assert.equal('anchorMs' in out[0], false, `anchorMs=${String(bad)} must omit the field`);
+  }
+});
+
+test('sanitizeTrackedBills: absent anchorMs migrates once from nextDueMs (idempotent under later due changes)', () => {
+  const legacy = makeBill();
+  const first = sanitizeTrackedBills([legacy]);
+  assert.equal(first[0].anchorMs, legacy.nextDueMs);
+  // Second sanitize with an advanced nextDueMs keeps the first derived anchor.
+  const second = sanitizeTrackedBills([{ ...first[0], nextDueMs: legacy.nextDueMs + 30 * DAY_MS }]);
+  assert.equal(second[0].anchorMs, legacy.nextDueMs);
+  assert.equal(second[0].nextDueMs, legacy.nextDueMs + 30 * DAY_MS);
+});
+
+test('backup round-trip: bill anchorMs survives buildBackupPayload -> extractBackupSettingsPatch', () => {
+  const anchor = 1_700_000_000_000;
+  const bill = makeBill({ anchorMs: anchor });
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    trackedBills: [bill],
+    transactions: [],
+  });
+  assert.deepEqual(payload.trackedBills, [bill]);
+  const current = {
+    monthlyLimitPaise: 3_000_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    trackedBills: [],
+  };
+  const restored = extractBackupSettingsPatch(payload, current);
+  assert.deepEqual(restored.trackedBills, [bill]);
 });
