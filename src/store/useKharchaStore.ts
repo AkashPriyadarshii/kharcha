@@ -2411,11 +2411,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const nextIsIncome = opts?.isIncome;
     const nextEditedIds = prevEditedIds.includes(id) ? prevEditedIds : [...prevEditedIds, id];
     const currentTx = prev.find((t) => t.id === id);
+    const finalIsIncome = nextIsIncome ?? currentTx?.isIncome ?? false;
+    const originalMerchantCategories = currentTx
+      ? learnCategory(prevMerchantCategories, currentTx.merchant, category, finalIsIncome)
+      : prevMerchantCategories;
     const nextMerchantCategories = learnCategory(
-      prevMerchantCategories,
+      originalMerchantCategories,
       merchant,
       category,
-      nextIsIncome ?? currentTx?.isIncome ?? false,
+      finalIsIncome,
     );
     // Alias lesson on the same user-edit path: raw merchant -> the clean
     // name the user typed. learnAlias itself drops blank/self-alias/no-op
