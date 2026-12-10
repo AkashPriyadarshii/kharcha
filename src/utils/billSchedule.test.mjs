@@ -81,6 +81,17 @@ test('occurrencesBetween caps at 64 occurrences', () => {
   assert.equal(out[63], anchor + 63 * 7 * DAY);
 });
 
+test('occurrencesBetween stops at the final unpaid installment', () => {
+  const b = bill({ totalPayments: 5, paymentsMade: 3 });
+  const firstDue = d(2026, 0, 31);
+  const finalDue = d(2026, 1, 28);
+  const afterSchedule = d(2026, 3, 30);
+
+  assert.deepEqual(occurrencesBetween(b, firstDue, afterSchedule), [firstDue, finalDue]);
+  assert.deepEqual(occurrencesBetween(b, finalDue, afterSchedule), [finalDue]);
+  assert.deepEqual(occurrencesBetween(b, finalDue + 1, afterSchedule), []);
+});
+
 test('nextDueAfter returns null past the 400-step cap', () => {
   const b = bill({ cadence: 'Weekly', nextDueMs: d(2020, 0, 6) });
   assert.equal(nextDueAfter(b, d(2035, 0, 1)), null);

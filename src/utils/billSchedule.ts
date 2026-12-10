@@ -67,11 +67,14 @@ export function nextDueAfter(bill: TrackedBill, fromMs: number): number | null {
   return null;
 }
 
-/** Every occurrence in [startMs, endMs] ascending, capped at 64. */
+/** Occurrences in [startMs, endMs] ascending, bounded by the remaining payments and capped at 64. */
 export function occurrencesBetween(bill: TrackedBill, startMs: number, endMs: number): number[] {
   if (!hasValidAnchor(bill) || isBillEnded(bill) || endMs < startMs) return [];
+  const stepLimit = bill.totalPayments === null
+    ? MAX_STEPS + 1
+    : Math.min(MAX_STEPS + 1, bill.totalPayments - bill.paymentsMade);
   const out: number[] = [];
-  for (let steps = 0; steps <= MAX_STEPS && out.length < MAX_OCCURRENCES; steps += 1) {
+  for (let steps = 0; steps < stepLimit && out.length < MAX_OCCURRENCES; steps += 1) {
     const dueMs = occurrenceAtStep(bill, steps);
     if (dueMs > endMs) break;
     if (dueMs >= startMs) out.push(dueMs);
