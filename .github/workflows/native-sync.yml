@@ -13,6 +13,12 @@ on:
       - ".github/workflows/native-sync.yml"
       - "scripts/verify_so_sync.py"
   workflow_dispatch:
+    inputs:
+      core_ref:
+        description: "kharcha-core ref for manual dispatch only (PR/push auto-resolve below)"
+        required: false
+        type: string
+        default: feat/v102-core
 
 permissions:
   contents: read
@@ -28,11 +34,41 @@ jobs:
         with:
           persist-credentials: false
           path: kharcha
+      # kharcha-core work lands on feat/v102-core until its PR #1 merges to main.
+      # Auto (PR/push): feat branch while it carries commits not on main, else main
+      # (covers merge + branch deletion with no workflow edit; manual dispatch
+      # overrides via core_ref input, e.g. pass "main" after the core PR merges).
+      - name: Resolve kharcha-core ref
+        id: core-ref
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CORE_EVENT: ${{ github.event_name }}
+          CORE_INPUT_REF: ${{ inputs.core_ref }}
+        run: |
+          if [ "$CORE_EVENT" = "workflow_dispatch" ] && [ -n "$CORE_INPUT_REF" ]; then
+            ref="$CORE_INPUT_REF"
+          else
+            status=$(gh api "repos/AkashPriyadarshii/kharcha-core/compare/main...feat/v102-core" --jq .status 2>/dev/null || true)
+            case "$status" in
+              ahead|diverged) ref="feat/v102-core" ;;
+              behind|identical) ref="main" ;;
+              *)
+                if git ls-remote "https://github.com/AkashPriyadarshii/kharcha-core.git" "refs/heads/feat/v102-core" | grep -q .; then
+                  ref="feat/v102-core"
+                else
+                  ref="main"
+                fi
+                ;;
+            esac
+          fi
+          echo "kharcha-core ref: $ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
       - name: Checkout kharcha-core
         uses: actions/checkout@v4
         with:
           repository: AkashPriyadarshii/kharcha-core
-          ref: main
+          ref: ${{ steps.core-ref.outputs.ref }}
           persist-credentials: false
           path: kharcha-core
       - uses: dtolnay/rust-toolchain@stable
