@@ -10,13 +10,33 @@ import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
-import { parseStatementCsv, type ParseStatementResult, type StatementRow } from '../src/utils/statementTable';
+import {
+  parseStatementCsv,
+  type ParseStatementResult,
+  type StatementHeaderMapping,
+  type StatementRow,
+} from '../src/utils/statementTable';
 import {
   buildStatementPreview,
   type DraftTx,
   type StatementPreviewEntry,
 } from '../src/utils/statementPreview';
-import { xlsxArrayBufferToCsvText } from '../src/utils/statementXlsx';
+import {
+  COLUMN_ROLES,
+  assignColumnToRole,
+  defaultSheetCandidate,
+  initialColumnDraft,
+  isSheetManuallyMappable,
+  listXlsxSheetCandidates,
+  mappableSheets,
+  needsSheetPicker,
+  parseStatementCsvWithMapping,
+  usableHeaderSheets,
+  validateColumnMapping,
+  type ColumnMappingDraft,
+  type ColumnRole,
+  type SheetCandidate,
+} from '../src/utils/statementSheetPick';
 import type { ManualTransactionInput } from '../modules/kharcha-engine';
 
 const STEALTH_MASK = '••••';
@@ -46,6 +66,24 @@ function verdictLabel(entry: StatementPreviewEntry): string {
 
 const PDF_GUIDANCE =
   "PDF statements aren't supported yet — export a CSV from your bank app instead, then import it here.";
+
+const COLUMN_ROLE_LABELS: Record<ColumnRole, string> = {
+  dateCol: 'Date',
+  descriptionCol: 'Description',
+  debitCol: 'Debit',
+  creditCol: 'Credit',
+  signedAmountCol: 'Signed amount',
+  balanceCol: 'Balance (optional)',
+};
+
+const COLUMN_ERROR_LABELS: Record<string, string> = {
+  'missing-date': 'Pick a Date column.',
+  'missing-description': 'Pick a Description column.',
+  'missing-amount': 'Pick a Debit, Credit, or Signed amount column.',
+  'conflicting-amount': 'Use either Debit/Credit columns or a Signed amount column, not both.',
+  'duplicate-column': 'Each column can be used only once.',
+  'out-of-range': 'That column is no longer in this sheet — pick another.',
+};
 
 function pickedFileKind(asset: { name: string; mimeType?: string }): 'pdf' | 'spreadsheet' | 'csv' {
   const mime = (asset.mimeType ?? '').toLowerCase();
@@ -88,6 +126,11 @@ export default function ImportStatementScreen() {
   const [commitNotice, setCommitNotice] = useState<string | null>(null);
   const [done, setDone] = useState<{ imported: number; skippedDuplicates: number } | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [sheetCandidates, setSheetCandidates] = useState<SheetCandidate[] | null>(null);
+  const [selectedSheetName, setSelectedSheetName] = useState<string | null>(null);
+  const [columnDraft, setColumnDraft] = useState<ColumnMappingDraft | null>(null);
+  const [activeColumnRole, setActiveColumnRole] = useState<ColumnRole>('dateCol');
+  const [appliedMapping, setAppliedMapping] = useState<StatementHeaderMapping | null>(null);
 
   const bankName = bankNameInput.trim() || null;
   const accountMask = accountMaskInput.replace(/\D/g, '').slice(0, 4) || null;
@@ -122,6 +165,10 @@ export default function ImportStatementScreen() {
         setDone(null);
         setCommitError(null);
         setCommitNotice(null);
+        setSheetCandidates(null);
+        setSelectedSheetName(null);
+        setColumnDraft(null);
+        setAppliedMapping(null);
         setShowPdfGuidance(true);
         return;
       }
@@ -129,18 +176,48 @@ export default function ImportStatementScreen() {
       if (kind === 'spreadsheet') {
         // SDK 58 File.arrayBuffer() (Blob API): binary read for XLSX.read.
         const buf = await new File(asset.uri).arrayBuffer();
-        const converted = xlsxArrayBufferToCsvText(buf);
-        if ('error' in converted) {
+        const listed = listXlsxSheetCandidates(buf);
+        if ('error' in listed) {
           setParsed(null);
+          setFileName('');
+          setSheetCandidates(null);
+          setSelectedSheetName(null);
+          setColumnDraft(null);
+          setAppliedMapping(null);
           setPickError(
-            converted.error === 'no-sheet'
+            listed.error === 'no-sheet'
               ? 'That spreadsheet has no readable sheet. Try the sheet with your statement rows, or export a CSV instead.'
               : 'That spreadsheet could not be read. It may be corrupt or password-protected — export a CSV instead.',
           );
           return;
         }
-        text = converted.csvText;
+        const defaultSheet = defaultSheetCandidate(listed.candidates);
+        if (!defaultSheet) {
+          setParsed(null);
+          setFileName('');
+          setSheetCandidates(null);
+          setSelectedSheetName(null);
+          setColumnDraft(null);
+          setAppliedMapping(null);
+          setPickError(
+            'That spreadsheet has no readable sheet. Try the sheet with your statement rows, or export a CSV instead.',
+          );
+          return;
+        }
+        // Multi-mappable workbooks get the sheet picker (default = first
+        // mappable sheet); an unmappable sheet gets the column picker.
+        // A single mappable sheet flows through exactly as before.
+        setSheetCandidates(listed.candidates);
+        setSelectedSheetName(defaultSheet.name);
+        setColumnDraft(initialColumnDraft(defaultSheet.headerRow));
+        setActiveColumnRole('dateCol');
+        setAppliedMapping(null);
+        text = defaultSheet.csvText;
       } else {
+        setSheetCandidates(null);
+        setSelectedSheetName(null);
+        setColumnDraft(null);
+        setAppliedMapping(null);
         text = await new File(asset.uri).text();
       }
       const next = parseStatementCsv(text);
@@ -152,11 +229,65 @@ export default function ImportStatementScreen() {
       setCommitError(null);
       setCommitNotice(null);
     } catch (e) {
+      setParsed(null);
+      setFileName('');
+      setSheetCandidates(null);
+      setSelectedSheetName(null);
+      setColumnDraft(null);
+      setAppliedMapping(null);
       setPickError(e instanceof Error ? e.message : 'Could not read that file.');
     } finally {
       setPicking(false);
     }
   }, [picking]);
+
+  const selectedCandidate = useMemo(
+    () => sheetCandidates?.find((c) => c.name === selectedSheetName) ?? null,
+    [sheetCandidates, selectedSheetName],
+  );
+
+  const onSelectSheet = useCallback(
+    (candidate: SheetCandidate) => {
+      if (!isSheetManuallyMappable(candidate)) return;
+      if (candidate.name === selectedSheetName) return;
+      setSelectedSheetName(candidate.name);
+      setColumnDraft(initialColumnDraft(candidate.headerRow));
+      setActiveColumnRole('dateCol');
+      setAppliedMapping(null);
+      setParsed(parseStatementCsv(candidate.csvText));
+      setUnticked([]);
+      setDone(null);
+      setCommitError(null);
+      setCommitNotice(null);
+      setNowMs(Date.now());
+    },
+    [selectedSheetName],
+  );
+
+  const onAssignColumn = useCallback(
+    (col: number) => {
+      if (!columnDraft) return;
+      const current = columnDraft[activeColumnRole];
+      setColumnDraft(assignColumnToRole(columnDraft, activeColumnRole, current === col ? null : col));
+    },
+    [columnDraft, activeColumnRole],
+  );
+
+  const onApplyColumnMapping = useCallback(() => {
+    if (!selectedCandidate || !columnDraft) return;
+    const validated = validateColumnMapping(selectedCandidate.headerRow, columnDraft);
+    if (!validated.ok) return;
+    const next = parseStatementCsvWithMapping(selectedCandidate.csvText, columnDraft);
+    if (!next) return;
+    if (hapticsEnabled) void Haptics.selectionAsync();
+    setAppliedMapping(validated.mapping);
+    setParsed(next);
+    setUnticked([]);
+    setDone(null);
+    setCommitError(null);
+    setCommitNotice(null);
+    setNowMs(Date.now());
+  }, [selectedCandidate, columnDraft, hapticsEnabled]);
 
   const preview = useMemo(() => {
     if (!parsed || parsed.header === null) return null;
@@ -290,7 +421,17 @@ export default function ImportStatementScreen() {
     return '—';
   };
 
-  const unrecognized = parsed !== null && parsed.header === null;
+  const showSheetPicker =
+    sheetCandidates !== null &&
+    (needsSheetPicker(sheetCandidates) ||
+      (mappableSheets(sheetCandidates).length === 0 && usableHeaderSheets(sheetCandidates).length > 1));
+  const showColumnPicker =
+    selectedCandidate !== null && columnDraft !== null && !selectedCandidate.mappable;
+  const columnValidation =
+    selectedCandidate && columnDraft
+      ? validateColumnMapping(selectedCandidate.headerRow, columnDraft)
+      : null;
+  const unrecognized = parsed !== null && parsed.header === null && !showColumnPicker;
   const rejectedTotal = preview && parsed ? preview.rejectedCount + parsed.rejected.length : 0;
 
   return (
@@ -373,6 +514,154 @@ export default function ImportStatementScreen() {
                   <Text style={[Type.rowTitle, { color: theme.ink }]}>PDF not supported yet</Text>
                 </View>
                 <Text style={[Type.rowSub, { color: theme.ink2 }]}>{PDF_GUIDANCE}</Text>
+              </View>
+            ) : null}
+
+            {showSheetPicker && sheetCandidates ? (
+              <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                <Text style={[Type.sectionTitle, { color: theme.ink2 }]}>SHEET</Text>
+                {sheetCandidates.map((candidate) => {
+                  const selected = candidate.name === selectedSheetName;
+                  const manuallyMappable = isSheetManuallyMappable(candidate);
+                  return (
+                    <PressableScale
+                      key={candidate.name}
+                      onPress={() => onSelectSheet(candidate)}
+                      disabled={!manuallyMappable}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Sheet ${candidate.name}${selected ? ', selected' : ''}${manuallyMappable ? '' : ', not enough columns'}`}
+                      accessibilityState={{ selected, disabled: !manuallyMappable }}
+                      hitSlop={8}
+                      style={[styles.row, manuallyMappable ? null : styles.rowLocked]}
+                    >
+                      {selected ? (
+                        <CheckCircle size={20} color={theme.accent} weight="fill" />
+                      ) : (
+                        <View
+                          style={[
+                            styles.checkboxEmpty,
+                            { borderColor: theme.ink3, backgroundColor: theme.surface2 },
+                          ]}
+                        />
+                      )}
+                      <View style={styles.flex}>
+                        <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                          {candidate.name}
+                        </Text>
+                        <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                          {candidate.mappable
+                            ? `${candidate.dataRows} rows`
+                            : manuallyMappable
+                              ? 'Columns not recognised — map them below'
+                              : 'Not enough columns'}
+                        </Text>
+                      </View>
+                    </PressableScale>
+                  );
+                })}
+              </View>
+            ) : null}
+
+            {showColumnPicker && selectedCandidate && columnDraft ? (
+              <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                <Text style={[Type.sectionTitle, { color: theme.ink2 }]}>
+                  MAP COLUMNS — {selectedCandidate.name.toUpperCase()}
+                </Text>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  This sheet&apos;s headers weren&apos;t recognised. Tap a field, then tap its column.
+                </Text>
+                <View style={styles.chipRow}>
+                  {COLUMN_ROLES.map((role) => {
+                    const col = columnDraft[role];
+                    const active = role === activeColumnRole;
+                    const assignedHeader =
+                      col !== null ? selectedCandidate.headerRow[col]?.trim() || `Column ${col + 1}` : null;
+                    return (
+                      <PressableScale
+                        key={role}
+                        onPress={() => setActiveColumnRole(role)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`${COLUMN_ROLE_LABELS[role]} field${assignedHeader ? `, column ${assignedHeader}` : ', not assigned'}`}
+                        accessibilityState={{ selected: active }}
+                        hitSlop={8}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accent : theme.surface2,
+                            borderColor: active ? theme.accent : theme.hairline,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? theme.accentInk : theme.ink },
+                          ]}
+                        >
+                          {assignedHeader ? `${COLUMN_ROLE_LABELS[role]}: ${assignedHeader}` : COLUMN_ROLE_LABELS[role]}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+                <View style={styles.chipRow}>
+                  {selectedCandidate.headerRow.map((header, idx) => {
+                    const assignedRole = COLUMN_ROLES.find((role) => columnDraft[role] === idx);
+                    const active = assignedRole === activeColumnRole;
+                    return (
+                      <PressableScale
+                        key={`${header}-${idx}`}
+                        onPress={() => onAssignColumn(idx)}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Column ${header.trim() || idx + 1}${assignedRole ? `, assigned to ${COLUMN_ROLE_LABELS[assignedRole]}` : ''}`}
+                        accessibilityState={{ selected: active }}
+                        hitSlop={8}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: active ? theme.accent : theme.surface2,
+                            borderColor: active ? theme.accent : theme.hairline,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.chipText,
+                            { color: active ? theme.accentInk : theme.ink },
+                          ]}
+                        >
+                          {header.trim() || `Column ${idx + 1}`}
+                          {assignedRole ? ` · ${COLUMN_ROLE_LABELS[assignedRole]}` : ''}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+                {columnValidation && !columnValidation.ok ? (
+                  <Text
+                    accessible
+                    accessibilityLabel={COLUMN_ERROR_LABELS[columnValidation.error] ?? 'Mapping incomplete.'}
+                    style={[Type.rowSub, { color: theme.warn }]}
+                  >
+                    {COLUMN_ERROR_LABELS[columnValidation.error] ?? 'Mapping incomplete.'}
+                  </Text>
+                ) : null}
+                <PressableScale
+                  onPress={onApplyColumnMapping}
+                  disabled={!columnValidation?.ok}
+                  accessibilityRole="button"
+                  accessibilityLabel={appliedMapping ? 'Update preview with these columns' : 'Preview with these columns'}
+                  accessibilityState={{ disabled: !columnValidation?.ok }}
+                  hitSlop={8}
+                  style={[
+                    styles.primaryBtn,
+                    { backgroundColor: theme.accent, opacity: columnValidation?.ok ? 1 : 0.5 },
+                  ]}
+                >
+                  <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                    {appliedMapping ? 'Update preview' : 'Preview with these columns'}
+                  </Text>
+                </PressableScale>
               </View>
             ) : null}
 
@@ -579,4 +868,12 @@ const styles = StyleSheet.create({
   rowSpacer: { width: 20 },
   checkboxEmpty: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5 },
   flex: { flex: 1 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: Space[2] },
+  chip: {
+    borderWidth: 1,
+    borderRadius: Radius.pill,
+    paddingHorizontal: Space[3],
+    paddingVertical: Space[2],
+  },
+  chipText: { fontSize: 13, fontFamily: AlloFont.bold, letterSpacing: -0.2 },
 });

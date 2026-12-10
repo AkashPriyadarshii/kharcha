@@ -6,9 +6,19 @@ import { Check, X } from 'phosphor-react-native';
 import { KharchaEngine, type UnrecognizedInboxItem } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { isPlaceholderMerchant, learnCategory, learnedCategoryFor } from '../utils/merchantCategory';
 import { PressableScale } from './PressableScale';
+
+function timestampTextOf(ms: number, dateFormat: DateFormatPref): string {
+  const date = formatDateDefault(ms, dateFormat);
+  if (!date) return '';
+  const d = new Date(ms);
+  const pad2 = (value: number): string => String(value).padStart(2, '0');
+  return `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
 
 interface Props {
   visible: boolean;
@@ -19,8 +29,11 @@ interface Props {
 
 export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const merchantCategories = useKharchaStore((s) => s.merchantCategories);
   const categories = useKharchaStore((s) => s.categories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const addRule = useKharchaStore((s) => s.addRule);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
@@ -49,6 +62,19 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
     () => visibleCategories(categories).map((e) => e.name).filter((name) => name !== 'Other'),
     [categories],
   );
+
+  // Sender-only hint, and only when the exact learned map has no lesson for
+  // this sender. The message body is never parsed for a suggestion.
+  const categoryModel = useMemo(() => buildCategoryModel(transactions), [transactions]);
+  const suggestion = useMemo(() => {
+    if (!item) return null;
+    if (learnedCategoryFor(merchantCategories, item.sender, false)) return null;
+    return suggestFor(
+      { merchant: item.sender, amountPaise: 0, isIncome: false },
+      categoryModel,
+      categoryNames,
+    );
+  }, [item, merchantCategories, categoryModel, categoryNames]);
 
   const tick = () => {
     if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
@@ -174,7 +200,7 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
                 {item.sender || 'Unknown sender'}
               </Text>
               <Text style={[Type.rowSub, styles.dateLine, { color: theme.ink3 }]}>
-                {new Date(item.receivedMs).toLocaleString()}
+                {timestampTextOf(item.receivedMs, dateFormat)}
               </Text>
               <View style={[styles.bodyBox, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
                 <Text selectable style={[Type.body, { color: theme.ink2 }]}>
@@ -186,6 +212,32 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
               </Text>
 
               <Text style={[styles.label, { color: theme.ink2 }]}>Category for this sender</Text>
+              {suggestion && suggestion.category !== selected ? (
+                <View style={[styles.chipsRow, { marginBottom: 8 }]}>
+                  <PressableScale
+                    hitSlop={6}
+                    disabled={busy}
+                    onPress={() => {
+                      tick();
+                      setSelected(suggestion.category);
+                    }}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Use suggested category ${suggestion.category}`}
+                    accessibilityState={{ disabled: busy }}
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: theme.surface1,
+                        borderColor: theme.accent,
+                      },
+                    ]}
+                  >
+                    <Text style={[styles.chipText, { color: theme.ink2 }]}>
+                      Suggested · {suggestion.category}
+                    </Text>
+                  </PressableScale>
+                </View>
+              ) : null}
               <View style={styles.chipsRow}>
                 {categoryNames.map((name) => {
                   const isSelected = selected === name;

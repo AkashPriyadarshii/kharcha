@@ -48,10 +48,17 @@ import { isBillEnded, nextDueAfter, type TrackedBill } from '../utils/billSchedu
 import { dedupeTransactions } from '../utils/txDedupe';
 import {
   applyLearnedCategories,
+  isPlaceholderMerchant,
   learnCategory,
   sanitizeMerchantCategoryMap,
   type MerchantCategoryMap,
 } from '../utils/merchantCategory';
+import {
+  learnAlias,
+  resolveAlias,
+  sanitizeAliasMap,
+  type MerchantAliasMap,
+} from '../utils/merchantAlias';
 import {
   BUILTIN_CATEGORIES,
   ensureCustomCategory,
@@ -355,6 +362,9 @@ interface PersistedSettings {
   lastBackupAtMs: number | null;
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
+  // Optional on read: settings written before merchant aliases existed lack
+  // this and hydrate to {} untouched.
+  merchantAliases?: MerchantAliasMap;
   // Optional on read: settings written before the registry existed lack these.
   customCategories?: CategoryEntry[];
   hiddenCategoryIds?: string[];
@@ -584,6 +594,7 @@ function persistSettings(
     lastBackupAtMs: state.lastBackupAtMs,
     userEditedIds: state.userEditedIds,
     merchantCategories: state.merchantCategories,
+    merchantAliases: state.merchantAliases ?? {},
     customCategories: state.categories.filter((e) => !e.system),
     hiddenCategoryIds: state.categories.filter((e) => e.hidden).map((e) => e.id),
     trackedBills: state.trackedBills,
@@ -677,6 +688,7 @@ interface KharchaState {
   categoryLimitsPaise: Record<string, number>;
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
+  merchantAliases: MerchantAliasMap;
   categories: CategoryEntry[];
   trackedBills: TrackedBill[];
   goals: Goal[];
@@ -731,6 +743,7 @@ interface KharchaState {
   setCategoryParent: (id: string, parentId: string | null) => boolean;
   setCategoryHidden: (id: string, hidden: boolean) => void;
   forgetMerchantCategory: (key: string) => void;
+  resolveMerchantAlias: (rawMerchant: string) => string | null;
   addTrackedBill: (input: {
     merchant: string;
     amountPaise: number;
@@ -844,6 +857,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   categoryLimitsPaise: {},
   userEditedIds: [],
   merchantCategories: {},
+  merchantAliases: {},
   categories: BUILTIN_CATEGORIES,
   trackedBills: [],
   goals: [],
@@ -1274,6 +1288,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     persistSettings(get());
   },
+  resolveMerchantAlias: (rawMerchant) => resolveAlias(get().merchantAliases, rawMerchant),
 
   addTrackedBill: (input) => {
     const current = get().trackedBills;
@@ -2110,6 +2125,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           const cleanMap = sanitizeMerchantCategoryMap(parsed.merchantCategories);
           if (cleanMap) patch.merchantCategories = cleanMap;
         }
+        // Optional-tolerant: settings written before merchant aliases existed
+        // lack this key and hydrate to {} untouched. A present object is
+        // sanitised (garbage entries dropped, never throws); a non-object
+        // persisted value is ignored like an absent key.
+        if (
+          !dirtySettingKeys.has('merchantAliases') &&
+          parsed.merchantAliases &&
+          typeof parsed.merchantAliases === 'object' &&
+          !Array.isArray(parsed.merchantAliases)
+        ) {
+          patch.merchantAliases = sanitizeAliasMap(parsed.merchantAliases);
+        }
         // Either field dirty means an in-memory registry edit predates hydration; keep it whole.
         if (!dirtySettingKeys.has('customCategories') && !dirtySettingKeys.has('hiddenCategoryIds')) {
           const hiddenIds = new Set(sanitizeHiddenCategoryIds(parsed.hiddenCategoryIds));
@@ -2380,6 +2407,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const prev = get().transactions;
     const prevEditedIds = get().userEditedIds;
     const prevMerchantCategories = get().merchantCategories;
+    const prevMerchantAliases = get().merchantAliases;
+    const prevMerchantAliasesDirty = dirtySettingKeys.has('merchantAliases');
     const nextIsIncome = opts?.isIncome;
     const nextEditedIds = prevEditedIds.includes(id) ? prevEditedIds : [...prevEditedIds, id];
     const currentTx = prev.find((t) => t.id === id);
@@ -2389,9 +2418,23 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       category,
       nextIsIncome ?? currentTx?.isIncome ?? false,
     );
+    // Alias lesson on the same user-edit path: raw merchant -> the clean
+    // name the user typed. learnAlias itself drops blank/self-alias/no-op
+    // edits and never mutates the previous map; placeholder/channel names
+    // on either side teach nothing (no merchant signal, mirrors
+    // learnCategory).
+    const nextMerchantAliases =
+      currentTx &&
+      !isPlaceholderMerchant(currentTx.merchant) &&
+      !isPlaceholderMerchant(merchant)
+        ? learnAlias(prevMerchantAliases, currentTx.merchant, merchant)
+        : prevMerchantAliases;
     markSettingDirty('userEditedIds', get().settingsHydrated);
     if (nextMerchantCategories !== prevMerchantCategories) {
       markSettingDirty('merchantCategories', get().settingsHydrated);
+    }
+    if (nextMerchantAliases !== prevMerchantAliases) {
+      markSettingDirty('merchantAliases', get().settingsHydrated);
     }
     set((s) => {
       const next = s.transactions.map((t) =>
@@ -2410,6 +2453,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       return {
         userEditedIds: nextEditedIds,
         merchantCategories: nextMerchantCategories,
+        merchantAliases: nextMerchantAliases,
         transactions: next,
         balanceDiscrepancies: computeDiscrepancies(next),
       };
@@ -2418,10 +2462,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
       persistSettings(get());
     } catch (err) {
+      if (prevMerchantAliasesDirty) {
+        dirtySettingKeys.add('merchantAliases');
+      } else {
+        dirtySettingKeys.delete('merchantAliases');
+      }
       set({
         transactions: prev,
         userEditedIds: prevEditedIds,
         merchantCategories: prevMerchantCategories,
+        merchantAliases: prevMerchantAliases,
         balanceDiscrepancies: computeDiscrepancies(prev),
       });
       throw err;
@@ -2545,33 +2595,38 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
 
   exportJsonBackup: () => {
     const s = get();
+    const payload = buildBackupPayload({
+      monthlyLimitPaise: s.monthlyLimitPaise,
+      categoryLimitsPaise: s.categoryLimitsPaise,
+      themeMode: s.themePreference,
+      stealth: s.stealth,
+      hapticsEnabled: s.hapticsEnabled,
+      merchantCategories: s.merchantCategories,
+      customCategories: s.categories.filter((e) => !e.system),
+      hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
+      profileName: s.profileName,
+      lockTimeoutMs: s.lockTimeoutMs,
+      homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
+      trackedBills: s.trackedBills,
+      goals: s.goals,
+      challenges: s.challenges,
+      budgets: s.budgets,
+      accounts: s.accounts,
+      consciencePrefs: s.consciencePrefs,
+      insightDismissals: s.insightDismissals,
+      rules: s.rules,
+      homeSectionOrder: s.homeSectionOrder,
+      homeHiddenSections: s.homeHiddenSections,
+      numberFormat: s.numberFormat,
+      dateFormat: s.dateFormat,
+      transactions: s.transactions,
+    });
+    // merchantAliases rides along only when non-empty (the merchantCategories
+    // pattern, store-side): buildBackupPayload predates the field, so it is
+    // merged here and sanitised again on restore/hydrate.
+    const cleanAliases = sanitizeAliasMap(s.merchantAliases);
     return JSON.stringify(
-      buildBackupPayload({
-        monthlyLimitPaise: s.monthlyLimitPaise,
-        categoryLimitsPaise: s.categoryLimitsPaise,
-        themeMode: s.themePreference,
-        stealth: s.stealth,
-        hapticsEnabled: s.hapticsEnabled,
-        merchantCategories: s.merchantCategories,
-        customCategories: s.categories.filter((e) => !e.system),
-        hiddenCategoryIds: s.categories.filter((e) => e.hidden).map((e) => e.id),
-        profileName: s.profileName,
-        lockTimeoutMs: s.lockTimeoutMs,
-        homeBannerDismissedForPeriod: s.homeBannerDismissedForPeriod,
-        trackedBills: s.trackedBills,
-        goals: s.goals,
-        challenges: s.challenges,
-        budgets: s.budgets,
-        accounts: s.accounts,
-        consciencePrefs: s.consciencePrefs,
-        insightDismissals: s.insightDismissals,
-        rules: s.rules,
-        homeSectionOrder: s.homeSectionOrder,
-        homeHiddenSections: s.homeHiddenSections,
-        numberFormat: s.numberFormat,
-        dateFormat: s.dateFormat,
-        transactions: s.transactions,
-      })
+      Object.keys(cleanAliases).length ? { ...payload, merchantAliases: cleanAliases } : payload,
     );
   },
 
@@ -2583,6 +2638,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   },
 
   restoreFromJson: async (raw) => {
+    // Lossy by design: the reviver drops constructor/prototype keys at all
+    // levels (pollution guard wins), so a learned "constructor" alias is
+    // lost on restore; single-key alias loss is acceptable.
     const parsed = JSON.parse(raw, (key, value) =>
       key === '__proto__' || key === 'constructor' || key === 'prototype' ? undefined : value
     ) as {
@@ -2592,6 +2650,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       themeMode?: unknown;
       stealth?: unknown;
       hapticsEnabled?: unknown;
+      merchantAliases?: unknown;
       customCategories?: unknown;
       hiddenCategoryIds?: unknown;
       profileName?: unknown;
@@ -2660,12 +2719,23 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         : {};
     const restoredCategories = buildRestoredCategories(s.categories, { customCategories, hiddenCategoryIds });
     const categoriesPatch = restoredCategories ? { categories: restoredCategories } : {};
+    // merchantAliases is store-side (not in extractBackupSettingsPatch):
+    // surface it only when the backup carries a present object, sanitised
+    // the same way as hydrate, so older backups leave this device's
+    // aliases untouched and garbage entries never crash or leak through.
+    const merchantAliasesPatch: Partial<KharchaState> =
+      parsed.merchantAliases &&
+      typeof parsed.merchantAliases === 'object' &&
+      !Array.isArray(parsed.merchantAliases)
+        ? { merchantAliases: sanitizeAliasMap(parsed.merchantAliases) }
+        : {};
     if (KharchaEngine.isNativeAvailable()) {
       await KharchaEngine.replaceTransactions(validTxs);
       set({
         ...restPatch,
         ...themePatch,
         ...categoriesPatch,
+        ...merchantAliasesPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
@@ -2683,6 +2753,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ...restPatch,
         ...themePatch,
         ...categoriesPatch,
+        ...merchantAliasesPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
@@ -2729,6 +2800,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastBackupAtMs: null,
       userEditedIds: [],
       merchantCategories: {},
+      merchantAliases: {},
       categories: BUILTIN_CATEGORIES,
       trackedBills: [],
       goals: [],

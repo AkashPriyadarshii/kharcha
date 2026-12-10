@@ -5,12 +5,12 @@ Contract guide for `kharcha` (Expo / React Native, SDK 58) and sibling
 The app `package.json` version measured at this snapshot is **1.0.1**;
 “v1.0.2” names the programme, not a released app version.
 
-This is a doc-only pass. **Committed baseline** below means `kharcha` HEAD
-without concurrent K2 working-tree edits. **Current working tree** also has
-K1 work in `kharcha-core` and K2 work in `kharcha`; those changes are not
-claimed shipped or committed by this document. K1 regex migration is complete
-in `kharcha-core` working tree; consumer rebuilding is verified separately,
-not claimed as a shipped `.so` update. K2 pipeline work is pending.
+Snapshot is factual and measured at `kharcha` `a7175b4` and `kharcha-core`
+`9b00efd` (local only; no push/PR/tag). K1 regex migration, K2-1 money-truth,
+K2-trust `sender_trust_class` FFI export, and K4 partial are committed in
+kharcha-core; kharcha consumes the rebuilt `.so` + regenerated bindings on the
+local branch. Pending work (not claimed landed): K2-1b HIGH bypass fixes, K4
+CI/16KB/hash-sync remainder, v1.1.0 leftovers, final device loop on user go.
 
 ## Layers
 
@@ -23,11 +23,10 @@ Kotlin engine — modules/kharcha-engine/android/.../expo/modules/kharchaengine/
   KharchaNotificationListenerService.kt
                                  23 UPI packages, title/text/bigText/ticker
   KharchaCapturePipeline.kt      ingest(): OTP/drop -> parse_capture ->
-                                 dedupe -> inbox -> builtins -> rules -> insert
-                                 user rules: committed baseline = SMS drain;
-                                 K2 pending = live/native rules
-  KharchaDb.kt                   SQLite kharcha_core.db, WAL, committed v5;
-                                 K2 working tree targets additive v6
+                                 dedupe -> inbox -> builtins -> rules -> insert;
+                                 DLT trust gate uses core sender_trust_class FFI
+  KharchaDb.kt                   SQLite kharcha_core.db, WAL, committed v6
+                                 (v6 inbox dedupe/indexes)
   InboxQueue.kt                  bounded durable unrecognized queue
   ScanRecords.kt                 native scan records
   KharchaEngineModule.kt         Expo Modules API
@@ -37,7 +36,7 @@ Rust core shared library — sibling kharcha-core
   FFI: parse_capture(body, sender, timestamp_ms) -> Option<ParsedTransaction>
        UniFFI generated Kotlin bindings; cdylib libkharcha_core.so
   parser.rs                      UPI/bank text -> ParsedPayment
-  dlt.rs                         TRAI DLT sender gate + bank recognition
+  dlt.rs                         TRAI DLT sender gate + bank recognition + trust class
   money.rs                       exact i64 paise parsing
   engine.rs                      single entry, FNV-1a64 content hash, caps
   non_transaction.rs             spam, OTP, promo, bill/EMI/voucher, PDN
@@ -45,14 +44,15 @@ Rust core shared library — sibling kharcha-core
   rules.rs                       priority smart rules
   dedupe.rs                      ref -> hash -> 300 s window + ref backfill
   recurring.rs / filter.rs / split.rs
-  ffi.rs                         owned types only; 17 exports
+  ffi.rs                         owned types only; 18 exports (measured)
         |
         v
 TypeScript store + pure utils
   src/store/useKharchaStore.ts   Zustand; settings JSON + hydration;
                                  capture drain, transactions, rules, backup
   src/utils/*.ts                 balances, bills, goals, budgets, insights,
-                                 accounts, rules, import/export, formatting
+                                 accounts, rules, import/export, formatting,
+                                 shareCard (stealth masking)
   modules/kharcha-engine/index.ts Expo bridge; safe web fallbacks
         |
         v
@@ -61,7 +61,7 @@ Expo Router UI — app/
   Stack: Plan, Accounts (+add/detail), Profile, Categories, Rules,
          Rule edit, Reviews, Calendar, Learned categories, Achievements,
          Net worth, Import statement, Unrecognized, SMS check-up,
-         Tracking
+         Tracking, Share card
 ```
 
 ### Kotlin capture contract
@@ -91,7 +91,7 @@ Committed order inside `CaptureDecision.Insert`:
 6. Insert `StoredTransaction`; DB unique content-hash conflict returns
    no insert. Raw body is not stored on booked transactions.
 
-**Unrecognized filters (committed v5):** blank bodies drop; OTP-like bodies
+**Unrecognized filters (committed v6):** blank bodies drop; OTP-like bodies
 drop; WhatsApp sender drops; dot-sender notifications without an amount hint
 drop; SMS has no sender allowlist. Queue cap is **200**, oldest-first
 eviction inside the enqueue transaction. List/search returns newest first;
@@ -99,8 +99,7 @@ limits clamp 1–200. Status `pending`, `taught`, `dismissed`. Full bodies
 persist **only** in `unrecognized_inbox`, not on booked transactions; wipe
 clears them. A separate in-memory diagnostic buffer holds at most 50 entries
 and is also filtered. Retention is local, bounded, and full evidence for
-queued misses; it is not encryption. K2 pending items must recheck this
-section at land.
+queued misses; it is not encryption. v6 adds inbox dedupe/indexes (additive).
 
 **Scan records (DB v4):** one `scan_records` row per scan; status `running`,
 then `done` or `failed`; fields `started_ms`, `ended_ms`, `examined`,
@@ -112,8 +111,7 @@ IDs are tracked; `parsed`/`duplicates` are recorded `0`, not inferred.
 History returns at most 50 rows. `drainSmsInbox(sinceMs, rulesJson)` reads
 `Telephony.Sms.Inbox`, scans `DATE >= sinceMs` newest first, requires
 `READ_SMS`, passes validated enabled rules supplied by JS, and returns
-`saved`, `blocked`, `matchedRuleIds`. Live receiver/listener seams and live
-rules are K2 pending in current working tree, not claimed in committed v5.
+`saved`, `blocked`, `matchedRuleIds`.
 
 ## Data contracts
 
@@ -141,23 +139,20 @@ rules are K2 pending in current working tree, not claimed in committed v5.
 | `payment_method` | `Option<String>` | Channel/type tag when known: `UPI`, `UPI_LITE`, `UPI_CIRCLE`, `TRANSFER`, `INVESTMENT`, `CREDIT_CARD`, `DEBIT_CARD`, `CARD`, `RUPAY_CC`, `CREDIT_LINE`, `INTERNATIONAL_UPI`; possibly others; absence ≠ error. |
 | `note` | `Option<String>` | Optional narration / provenance note; never raw-body retention on booked rows. |
 
-**Round-2 corrected `needs_review` (committed `8301ffd` + current K1 working
-tree):** `used_contextual_amount || used_fallback_merchant || (merchant ==
+**Round-2 corrected `needs_review` (committed, K1/K2-1 era):**
+`used_contextual_amount || used_fallback_merchant || (merchant ==
 "Unknown" && account_mask.is_none() && balance_paise.is_none())`. Contextual
 amount means amount without a currency symbol; fallback merchant means
 fallback extraction. Merchant, account mask, or stated balance can corroborate
-a bare amount; otherwise `needs_review` remains `true`. Earlier v0.2.0
-wording in `docs/INTEGRATION.md` listing exactly two causes is superseded by
-this additive correction.
+a bare amount; otherwise `needs_review` remains `true`.
 
-**Round-2 sender trust classes (internal `dlt::sender_trust_class`, not FFI
-exported in `ffi.rs`):** `bank` = exact registered known bank/UPI sender core;
-`commercial` = other alphabetic / commercial or app senders; `untrusted` =
-empty, promo `-P`, numeric-only, personal-number senders. `commercial` and
-`untrusted` are classification, not auto-book permission. Committed engine
-applies the `-P` promotional gate; full trusted-sender enforcement is K2
-programme work, not claimed shipped. `is_known_bank_sender` requires exact
-sender-core match, not substring containment.
+**Sender trust (core `dlt`, FFI exported as `sender_trust_class`):** `bank` =
+exact registered known bank/UPI sender core; `commercial` = other alphabetic /
+commercial or app senders; `untrusted` = empty, promo `-P`, numeric-only,
+personal-number senders. `commercial` and `untrusted` are classification, not
+auto-book permission. kharcha uses the FFI trust class in the DLT booking gate;
+`is_known_bank_sender` requires exact sender-core match, not substring
+containment. Full K2-1b bypass closure remains pending.
 
 **Round-2 payment typing:** investment wording (SIP, ELSS, IPO, demat, folio,
 broker, mutual fund, digital/sovereign gold, clearing corporation, etc.) is
@@ -209,9 +204,8 @@ rows still participate in ref + window matching.
 
 ### Native DB versions (`KharchaDb.kt`)
 
-Committed baseline helper version: **5**. Current concurrent K2 working tree
-reads **6 pending**; no K2 commit/work from this pass. Historical schema
-changes are additive; no remote release is implied.
+Committed helper version: **6** (measured). Historical schema changes are
+additive; no remote release is implied.
 
 | Version | Change |
 |---|---|
@@ -220,7 +214,7 @@ changes are additive; no remote release is implied.
 | v3 | Unique partial `content_hash` index; in one transaction remove exact-hash duplicates except `MIN(id)` per hash; placeholders exempt. |
 | v4 | Additive `scan_records`; native-sourced scan counts + scan window. |
 | v5 | Additive `unrecognized_inbox(sender, body, received_ms, status='pending')`; `idx_inbox_received`; cap 200; body retained only here. |
-| v6 **pending K2** | Additive work in concurrent working tree; committed v5 remains baseline. K2 reports targeting queue-level `(sender, body, received_ms)` dedupe; final schema/migration must be read at K2 landing. |
+| v6 | Additive inbox dedupe/indexes for unrecognized queue (queue-level dedupe guard; additive migration). |
 
 Other Kotlin enrichment (not removing core fields): `StoredTransaction`
 adds row id + assigned values; `KharchaTransaction` exposes the same
@@ -321,7 +315,8 @@ tests inject `node:crypto`. Encrypted restore wrong-passphrase is not
 9. **DB compatibility.** Additive versioned migrations; no destructive
    migration beyond exact-hash duplicate cleanup in v3; backup restore
    tolerates older/newer fields; `content_hash` uniqueness excludes
-   manual placeholders. K2 v6 pending must verify upgrade + fresh create.
+   manual placeholders. v6 is committed additive (inbox dedupe/indexes);
+   fresh create/upgrade should be device-verified on user go.
 10. **Capture trust.** Silent parser misses are not acceptable: unrecognized
     captures go to bounded review inbox where filters allow; inbox status
     changes don't rewrite booked transactions; diagnostic counts are not
@@ -329,13 +324,12 @@ tests inject `node:crypto`. Encrypted restore wrong-passphrase is not
     OTP-like bodies are skipped before queue. User corrections teach only
     where explicitly wired; no silent learned-map rewrites.
 
-## K1 regex migration contract (kharcha-core, current working tree)
+## K1 regex migration contract (kharcha-core, committed)
 
 - `fancy-regex = "0.21.0"` → `regex = "1"` in `Cargo.toml`; no
-  `fancy-regex` in `Cargo.toml`, `Cargo.lock`, `src`, `tests`. Current
-  lock resolves `regex` **1.13.2**. K1 is complete in kharcha-core working
-  tree; no commit made. Historical CHANGELOG entries remain unchanged;
-  additive Unreleased entry records migration.
+  `fancy-regex` in `Cargo.toml`, `Cargo.lock`, `src`, `tests`. Lock resolves
+  `regex` **1.13.2**. K1 is complete and committed in kharcha-core. Historical
+  CHANGELOG entries remain unchanged; Unreleased entry records migration.
 - `regex::Regex` replaces `fancy_regex::Regex`. `is_match`, `captures`,
   `find_all`, `replace_all`, `CaptureDecision` handling need no runtime
   `Err` unwrapping for matching: standard `regex` matching is infallible
@@ -358,27 +352,27 @@ tests inject `node:crypto`. Encrypted restore wrong-passphrase is not
   catastrophic backtracking exposure from these patterns. Bounded 16 KB
   inputs remain. Honesty: this proves engine class + compiles + regression
   tests here; it does **not** prove practical speed for every pattern on
-  every input, nor benchmarks. Added `tests/timing_probes.rs` adversarial
-  long-input probes + post-filter pins; no claim every possible ReDoS
-  shape was exhausted. Existing test totals are measured in `docs/LOOP.md`.
+  every input, nor benchmarks. `tests/timing_probes.rs` adversarial long-input
+  probes + post-filter pins exist; no claim every possible ReDoS shape was
+  exhausted. Measured totals are in `docs/LOOP.md`.
 
 ## Build / run commands (verified commands, sources, measured status)
 
 | Task | Command | Source / verification at snapshot |
 |---|---|---|
-| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured output `tests=871 pass=871 fail=0` before concurrent K2 changes; recheck in LOOP final. |
+| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured at `a7175b4`: `922/922` pass (`node --test`), tsc 0, lint 0. |
 | kharcha exact test command | `node --test src/utils/*.test.mjs src/theme/*.test.mjs` | `package.json` `scripts.test`. `npm test` is preferred exact project command. |
-| kharcha typecheck | `npx tsc --noEmit` | `package.json` `typecheck`, `AGENTS.md`; measured **exit 0**. Script alias `npm run typecheck`. |
-| kharcha lint | `npx expo lint` | `package.json` `lint`, `AGENTS.md`; recheck measured status in LOOP; script alias `npm run lint`. |
+| kharcha typecheck | `npx tsc --noEmit` | `package.json` `typecheck`, `AGENTS.md`; measured **exit 0** at snapshot. |
+| kharcha lint | `npx expo lint` | `package.json` `lint`, `AGENTS.md`; measured **exit 0** at snapshot. |
 | kharcha start | `npx expo start` | `AGENTS.md`. |
 | kharcha Android dev | `npx expo run:android` | package `android`; local `arm64-v8a`; needs generated Android project + native module build. |
-| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured current working tree output in LOOP. Clean committed HEAD recheck: **133 passed**. K1 working-tree check: **145 passed** at measurement. |
+| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured at `9b00efd`: **202 passed, 0 failed**. |
 | kharcha-core test suites | `cargo test --test parity`, `cargo test --test notifications`, `cargo test --test never_book`, `cargo test --test reverse_round2`, `cargo test --test timing_probes` | test files; `timing_probes` K1. |
 | kharcha-core formatting/lint | `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo build` | kharcha-core README + `docs/AGENT-INTEGRATION.md`. |
 | kharcha-core CLI smoke | `cargo run --bin demo -- "INR 340.00 debited from A/C **1234 to ZOMATO UPI:623829102812. Bal: INR 12,400.00"` | README. |
 | Android `.so` build | `cargo ndk -t arm64-v8a -t x86_64 -o <out> build --release` | `kharcha-core/build-android.ps1` line `cargo ndk -t arm64-v8a -t x86_64 -o $OutDir build --release`. **Executed** with temporary output; exit 0; arm64-v8a + x86_64 `libkharcha_core.so` produced. `cargo-ndk` measured **4.1.2**; targets `aarch64-linux-android`, `x86_64-linux-android`; NDK `28.2.13676358`. |
 | Android `.so` arm64 device only | `cargo ndk -t arm64-v8a -o <out> build --release` | kharcha `AGENTS.md` arm64 rule; choose arm64-only output for device; release wrapper builds x86_64 too. |
-| Android `.so` wrapper | `.\build-android.ps1` in kharcha-core; `.\build-android.ps1 -SyncToKharchaRn ..\kharcha\modules\kharcha-engine` | verified script `build-android.ps1`. Requires `cargo-ndk`, `NDK_HOME` / `ANDROID_NDK_HOME`, `aarch64-linux-android`, `x86_64-linux-android`. Runs `cargo test` unless `-SkipTests`; builds; prints byte length + SHA256; sync copies `.so` pair + generated `kharcha_core.kt`. Default `OutDir=.\target\jniLibs`. `-SyncToKharchaRn` destination expects `modules/kharcha-engine`; docs example `kharcha-rn` name not kharcha. |
+| Android `.so` wrapper | `.\build-android.ps1` in kharcha-core; `.\build-android.ps1 -SyncToKharchaRn ..\kharcha\modules\kharcha-engine` | verified script `build-android.ps1`. Requires `cargo-ndk`, `NDK_HOME` / `ANDROID_NDK_HOME`, `aarch64-linux-android`, `x86_64-linux-android`. Runs `cargo test` unless `-SkipTests`; builds; prints byte length + SHA256; sync copies `.so` pair + generated `kharcha_core.kt`. Default `OutDir=.\target\jniLibs`. `-SyncToKharchaRn` parameter name is historical; destination should be the `kharcha` module path. |
 | Kotlin compile arm64 | from `android/`: `.\gradlew.bat :kharcha-engine:compileDebugKotlin -PreactNativeArchitectures=arm64-v8a` | kharcha `AGENTS.md`; executed; `BUILD SUCCESSFUL`; concurrent K2 tree. |
 | Regenerate kharcha-core Kotlin | `cargo build`, then `uniffi-bindgen generate --library target/debug/kharcha_core.dll --language kotlin --out-dir ./bindings/kotlin` | `docs/INTEGRATION.md`. `.dll` on Windows; `.so` Linux; `.dylib` macOS; pin bindgen **0.33.0**. Copy generated `bindings/kotlin/uniffi/kharcha_core/kharcha_core.kt` to `modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt`, plus `.so` per ABI, in kharcha. |
 | Consumer native libs | `modules/kharcha-engine/android/src/main/jniLibs/{arm64-v8a,x86_64}/libkharcha_core.so` | verified working-tree artifacts; shipped arm64 file measured but **not rebuilt by K1 doc pass**. |

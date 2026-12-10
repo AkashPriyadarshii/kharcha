@@ -29,7 +29,9 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import type { TrackedBill } from '../utils/billSchedule';
+import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
+import { learnedCategoryFor } from '../utils/merchantCategory';
 import { formatPaise, parseRupeesToPaise } from '../utils/money';
 import {
   MANUAL_ENTRY_MODES,
@@ -119,7 +121,7 @@ const MERCHANT_CATEGORY_RULES: readonly { category: string; pattern: RegExp }[] 
   },
 ];
 
-function inferCategoryFromMerchant(merchant: string): string | null {
+export function inferCategoryFromMerchant(merchant: string): string | null {
   const trimmed = merchant.trim();
   if (!trimmed) return null;
   for (const rule of MERCHANT_CATEGORY_RULES) {
@@ -141,6 +143,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
   const transactions = useKharchaStore((s) => s.transactions);
   const categories = useKharchaStore((s) => s.categories);
+  const merchantCategories = useKharchaStore((s) => s.merchantCategories);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
@@ -280,12 +283,25 @@ export function AddExpenseModal({ visible, onClose }: Props) {
     [categories],
   );
 
+  const categoryModel = useMemo(() => buildCategoryModel(transactions), [transactions]);
+
   const handleMerchantChange = (text: string) => {
     setMerchant(text);
     if (categoryTouched || mode !== 'expense') return;
     const inferred = inferCategoryFromMerchant(text);
     if (inferred && visibleCategoryNames.includes(inferred)) {
       setCategory(inferred);
+      return;
+    }
+    if (inferred) return;
+    if (learnedCategoryFor(merchantCategories, text, false)) return;
+    const suggestion = suggestFor(
+      { merchant: text, amountPaise: parseRupeesToPaise(amount) ?? 0, isIncome: false },
+      categoryModel,
+      visibleCategoryNames,
+    );
+    if (suggestion?.tier === 'preselect') {
+      setCategory(suggestion.category);
     }
   };
 
@@ -313,6 +329,16 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   }, [transactions, category]);
 
   const parsedPaise = parseRupeesToPaise(amount);
+  const nbSuggestion = useMemo(() => {
+    if (mode !== 'expense') return null;
+    if (inferCategoryFromMerchant(merchant)) return null;
+    if (learnedCategoryFor(merchantCategories, merchant, false)) return null;
+    return suggestFor(
+      { merchant, amountPaise: parsedPaise ?? 0, isIncome: false },
+      categoryModel,
+      visibleCategoryNames,
+    );
+  }, [mode, merchant, parsedPaise, categoryModel, visibleCategoryNames, merchantCategories]);
   const trimmedMerchant = merchant.trim();
   const subMerchantValid = trimmedMerchant.length >= 1 && trimmedMerchant.length <= 60;
   const trimmedSubTotal = subTotalPayments.trim();
@@ -706,6 +732,33 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               {mode !== 'transfer' && !isSubscription ? (
                 <>
                   <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
+                  {!categoryTouched &&
+                  nbSuggestion?.tier === 'hint' &&
+                  nbSuggestion.category !== category ? (
+                    <View style={styles.chips}>
+                      <PressableScale
+                        hitSlop={6}
+                        onPress={() => {
+                          triggerSelectionHaptic();
+                          setCategoryTouched(true);
+                          setCategory(nbSuggestion.category);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Use suggested category ${nbSuggestion.category}`}
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: theme.surface3,
+                            borderColor: theme.accent,
+                          },
+                        ]}
+                      >
+                        <Text style={[styles.chipText, { color: theme.ink2 }]}>
+                          Suggested · {nbSuggestion.category}
+                        </Text>
+                      </PressableScale>
+                    </View>
+                  ) : null}
                   <ScrollView overScrollMode="never"
                     horizontal
                     showsHorizontalScrollIndicator={false}

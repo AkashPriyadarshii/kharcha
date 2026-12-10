@@ -1,0 +1,62 @@
+﻿name: Native Sync (Rust .so hash)
+
+on:
+  pull_request:
+    paths:
+      - "modules/kharcha-engine/android/src/main/jniLibs/**"
+      - ".github/workflows/native-sync.yml"
+      - "scripts/verify_so_sync.py"
+  push:
+    branches: [main]
+    paths:
+      - "modules/kharcha-engine/android/src/main/jniLibs/**"
+      - ".github/workflows/native-sync.yml"
+      - "scripts/verify_so_sync.py"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-so-sync:
+    name: Verify .so hash vs kharcha-core main
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout kharcha
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: kharcha
+      - name: Checkout kharcha-core
+        uses: actions/checkout@v4
+        with:
+          repository: AkashPriyadarshii/kharcha-core
+          ref: main
+          persist-credentials: false
+          path: kharcha-core
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+      - name: Setup Android NDK r28
+        uses: nttld/setup-ndk@afb4c9964b521afb97c864b7d40b11e6911bd410 # v1.5.0
+        id: setup-ndk
+        with:
+          ndk-version: r28.1.13356709
+          add-to-path: false
+      - run: cargo install cargo-ndk --locked
+      - name: Build core .so pair (release)
+        working-directory: kharcha-core
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: cargo ndk -t arm64-v8a -t x86_64 -o ./target/jniLibs build --release
+      - name: 16KB ELF alignment gate (core build)
+        run: python3 kharcha-core/scripts/check_16kb_elf.py --dir kharcha-core/target/jniLibs
+      - name: 16KB ELF alignment gate (committed app .so)
+        run: python3 kharcha-core/scripts/check_16kb_elf.py --dir kharcha/modules/kharcha-engine/android/src/main/jniLibs
+      - name: Hash-sync gate (core target vs app jniLibs)
+        run: |
+          python3 kharcha-core/scripts/verify_so_sync.py \
+            --core-jni kharcha-core/target/jniLibs \
+            --app-jni kharcha/modules/kharcha-engine/android/src/main/jniLibs

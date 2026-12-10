@@ -13,9 +13,18 @@ import { ChatText, ShareNetwork, Trash, X } from 'phosphor-react-native';
 import { KharchaEngine, type UnrecognizedCapture } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Radius, Space, Type, type ThemeTokens } from '../theme/tokens';
+import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { redactSensitiveSms } from '../utils/smsTeach';
 import { ExpressiveEmptyState } from './ExpressiveEmptyState';
 import { PressableScale } from './PressableScale';
+
+function timestampTextOf(ms: number, dateFormat: DateFormatPref): string {
+  const date = formatDateDefault(ms, dateFormat);
+  if (!date) return '';
+  const d = new Date(ms);
+  const pad2 = (value: number): string => String(value).padStart(2, '0');
+  return `${date} ${pad2(d.getHours())}:${pad2(d.getMinutes())}:${pad2(d.getSeconds())}`;
+}
 
 export interface UnrecognizedSmsModalProps {
   visible: boolean;
@@ -26,6 +35,7 @@ export interface UnrecognizedSmsModalProps {
 export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSmsModalProps) {
   const insets = useSafeAreaInsets();
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const [entries, setEntries] = useState<UnrecognizedCapture[]>([]);
 
   // Render adjustment: reload from the native buffer on the rising edge.
@@ -138,7 +148,7 @@ export function UnrecognizedSmsModal({ visible, onClose, theme }: UnrecognizedSm
                 <Text style={[styles.body, { color: theme.ink2 }]}>{entry.body}</Text>
                 <View style={styles.cardFooter}>
                   <Text style={[styles.timestamp, { color: theme.ink3 }]}>
-                    {new Date(entry.timestampMs).toLocaleString()}
+                    {timestampTextOf(entry.timestampMs, dateFormat)}
                   </Text>
                   <PressableScale
                     onPress={() => handleShareRedacted(entry)}

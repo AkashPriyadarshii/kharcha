@@ -29,9 +29,12 @@ import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { formatPaise } from '../utils/money';
+import { learnedCategoryFor } from '../utils/merchantCategory';
 import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
+import { inferCategoryFromMerchant } from './AddExpenseModal';
 import { PressableScale } from './PressableScale';
 
 const SPECIAL_CATEGORY_NAMES = ['Transfer', 'Income', 'Refund', 'Loan'] as const;
@@ -45,6 +48,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const transactions = useKharchaStore((s) => s.transactions);
   const categories = useKharchaStore((s) => s.categories);
+  const merchantCategories = useKharchaStore((s) => s.merchantCategories);
   const updateTx = useKharchaStore((s) => s.updateTx);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -57,6 +61,8 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const [category, setCategory] = useState(() => tx?.category || 'Other');
   const [isIncome, setIsIncome] = useState(() => tx?.isIncome ?? false);
   const [note, setNote] = useState(() => tx?.note ?? '');
+  const [categoryTouched, setCategoryTouched] = useState(false);
+  const [preselectAppliedFor, setPreselectAppliedFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -103,11 +109,22 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       setCategory(tx.category || 'Other');
       setIsIncome(tx.isIncome);
       setNote(tx.note ?? '');
+      setCategoryTouched(false);
+      setPreselectAppliedFor(null);
       setSaving(false);
       setConfirmDelete(false);
       setError(null);
     }
   }
+
+  // On the render where tx changes, form state still holds the previous tx.
+  // Derive suggestion inputs from the incoming tx so any queued preselect is
+  // computed for, and tagged with, the current tx only.
+  const isReseeding = tx !== null && tx !== prevTx;
+  const effectiveMerchant = isReseeding ? tx.merchant : merchant;
+  const effectiveIsIncome = isReseeding ? tx.isIncome : isIncome;
+  const effectiveCategoryTouched = isReseeding ? false : categoryTouched;
+  const effectiveCategory = isReseeding ? tx.category || 'Other' : category;
 
   useEffect(() => {
     if (!tx) {
@@ -211,14 +228,78 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setConfirmDelete(true);
   };
 
+  const visibleCategoryNames = useMemo(
+    () => visibleCategories(categories).map((e) => e.name),
+    [categories],
+  );
+
   const pickerCategories = useMemo(() => {
-    const out = visibleCategories(categories).map((e) => e.name);
+    const out = [...visibleCategoryNames];
     if (category && !out.includes(category)) out.push(category);
     for (const special of SPECIAL_CATEGORY_NAMES) {
       if (!out.includes(special)) out.push(special);
     }
     return out;
-  }, [categories, category]);
+  }, [visibleCategoryNames, category]);
+
+  const categoryModel = useMemo(
+    () => buildCategoryModel(transactions, { excludeId: tx?.id }),
+    [transactions, tx?.id],
+  );
+  // Exact learned map and hardcoded merchant infer outrank the NB suggestion
+  // (same pattern as AddExpenseModal): NB runs only when neither gives a
+  // category. This editor has no preselect flow for those sources, so NB is
+  // simply suppressed when either one applies.
+  const exactLearnedCategory = tx
+    ? learnedCategoryFor(merchantCategories, effectiveMerchant, effectiveIsIncome)
+    : null;
+  const hardcodedCategory = tx ? inferCategoryFromMerchant(effectiveMerchant) : null;
+  const hasHigherPrecedenceCategory =
+    exactLearnedCategory !== null ||
+    (hardcodedCategory !== null && hardcodedCategory !== 'Other');
+  const suggestion = useMemo(
+    () =>
+      tx && !hasHigherPrecedenceCategory
+        ? suggestFor(
+            { merchant: effectiveMerchant, amountPaise: tx.amountPaise, isIncome: effectiveIsIncome },
+            categoryModel,
+            visibleCategoryNames,
+          )
+        : null,
+    [
+      tx,
+      effectiveMerchant,
+      effectiveIsIncome,
+      categoryModel,
+      visibleCategoryNames,
+      hasHigherPrecedenceCategory,
+    ],
+  );
+
+  // Auto-preselect only for a seeded "Other" the user has not touched yet;
+  // every other case surfaces the suggestion as a tappable hint chip.
+  // Render adjustment (same pattern as the reseed above): apply each
+  // preselect suggestion at most once per tx/merchant/amount key. The key is
+  // tagged with the tx id it was computed for and dropped when that id is no
+  // longer the current tx.
+  const preselectKey =
+    tx && !hasHigherPrecedenceCategory && suggestion?.tier === 'preselect'
+      ? `${tx.id}:${suggestion.category}:${effectiveMerchant}:${tx.amountPaise}`
+      : null;
+  if (
+    preselectKey !== null &&
+    tx !== null &&
+    preselectKey.startsWith(`${tx.id}:`) &&
+    preselectAppliedFor !== preselectKey &&
+    !effectiveCategoryTouched &&
+    !hasHigherPrecedenceCategory &&
+    tx.category === 'Other' &&
+    effectiveCategory === 'Other' &&
+    suggestion?.tier === 'preselect'
+  ) {
+    setPreselectAppliedFor(preselectKey);
+    setCategory(suggestion.category);
+  }
 
   const amountLabel = tx
     ? isIncome
@@ -337,6 +418,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                             { category, isIncome, note },
                             opt.id,
                           );
+                          setCategoryTouched(true);
                           setCategory(next.category);
                           setIsIncome(next.isIncome);
                           setNote(next.note);
@@ -366,6 +448,32 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 </ScrollView>
 
                 <Text style={[styles.label, { color: theme.ink2 }]}>Category</Text>
+                {suggestion && suggestion.category !== category ? (
+                  <View style={styles.chips}>
+                    <PressableScale
+                      hitSlop={6}
+                      onPress={() => {
+                        if (hapticsEnabled) Haptics.selectionAsync();
+                        setCategoryTouched(true);
+                        setCategory(suggestion.category);
+                      }}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Use suggested category ${suggestion.category}`}
+                      style={[
+                        styles.chip,
+                        {
+                          backgroundColor: theme.surface3,
+                          borderColor: theme.accent,
+                          alignSelf: 'flex-start',
+                        },
+                      ]}
+                    >
+                      <Text style={[styles.chipText, { color: theme.ink2 }]}>
+                        Suggested · {suggestion.category}
+                      </Text>
+                    </PressableScale>
+                  </View>
+                ) : null}
                 <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
@@ -379,6 +487,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                         hitSlop={6}
                         onPress={() => {
                           if (hapticsEnabled) Haptics.selectionAsync();
+                          setCategoryTouched(true);
                           setCategory(cat);
                           if (cat === 'Income' || cat === 'Refund') {
                             setIsIncome(true);

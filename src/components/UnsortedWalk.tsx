@@ -29,6 +29,7 @@ import {
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
+import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { formatDateDefault } from '../utils/dateFormat';
 import { formatPaise } from '../utils/money';
@@ -213,11 +214,35 @@ export function UnsortedWalk({ visible, onClose }: Props) {
     markDone(current.id);
   };
 
+  const visibleNames = useMemo(
+    () => visibleCategories(categories).map((e) => e.name),
+    [categories],
+  );
   const pickerCategories = useMemo(() => {
-    const visible = visibleCategories(categories).map((e) => e.name);
-    if (current && !visible.includes(current.category)) visible.push(current.category);
-    return visible;
-  }, [categories, current]);
+    const picker = [...visibleNames];
+    if (current && !picker.includes(current.category)) picker.push(current.category);
+    return picker;
+  }, [visibleNames, current]);
+
+  // Hint only in this explicit-tap walk: highlight the suggested chip, never auto-apply.
+  // The suggester only sees picker-visible names: a hidden current.category
+  // appended above for display must not become a suggestable category.
+  const categoryModel = useMemo(() => buildCategoryModel(transactions), [transactions]);
+  const suggestion = useMemo(
+    () =>
+      current
+        ? suggestFor(
+            {
+              merchant: current.merchant,
+              amountPaise: current.amountPaise,
+              isIncome: current.isIncome,
+            },
+            categoryModel,
+            visibleNames,
+          )
+        : null,
+    [current, categoryModel, visibleNames],
+  );
 
   const currentIconKey = current ? resolveCategoryIconKey(current.category, current.merchant) : 'other';
   const CurrentIcon = CATEGORY_ICONS[currentIconKey] ?? Tag;
@@ -338,6 +363,7 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                 <View style={styles.grid}>
                   {pickerCategories.map((cat) => {
                     const Icon = CATEGORY_ICONS[resolveCategoryIconKey(cat)] ?? Tag;
+                    const isSuggested = suggestion?.category === cat;
                     return (
                       <PressableScale
                         key={cat}
@@ -345,11 +371,14 @@ export function UnsortedWalk({ visible, onClose }: Props) {
                         hitSlop={4}
                         onPress={() => void pickCategory(cat)}
                         accessibilityRole="button"
-                        accessibilityLabel={`Categorize as ${cat}`}
+                        accessibilityLabel={`Categorize as ${cat}${isSuggested ? ', suggested' : ''}`}
                         accessibilityState={{ disabled: busy, busy }}
                         style={[
                           styles.chip,
-                          { backgroundColor: theme.surface3, borderColor: theme.hairline },
+                          {
+                            backgroundColor: theme.surface3,
+                            borderColor: isSuggested ? theme.accent : theme.hairline,
+                          },
                         ]}
                       >
                         <Icon size={16} color={theme.ink2} weight="duotone" />
