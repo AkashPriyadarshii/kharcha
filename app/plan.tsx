@@ -1,7 +1,7 @@
-import React, { useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, Flame, Plus, Receipt, Target, Wallet } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
 import { BudgetEditSheet } from '../src/components/BudgetEditSheet';
@@ -132,7 +132,36 @@ export default function PlanScreen() {
   const [budgetSheetVisible, setBudgetSheetVisible] = useState(false);
   const [editingBudget, setEditingBudget] = useState<BudgetRow | null>(null);
   const [selectedBillForPaid, setSelectedBillForPaid] = useState<TrackedBill | null>(null);
-  const [nowMs] = useState(() => Date.now());
+  const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const timer = setTimeout(() => setNowMs(Date.now()), 0);
+    return () => clearTimeout(timer);
+  }, [tab, goals, challenges, transactions]);
+
+  useFocusEffect(
+    useCallback(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const refresh = () => {
+        clearTimeout(timer);
+        const now = new Date();
+        setNowMs(now.getTime());
+        // Use the local calendar so short and long days roll over at midnight.
+        const midnight = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
+        timer = setTimeout(refresh, midnight.getTime() - now.getTime());
+      };
+
+      refresh();
+      const subscription = AppState.addEventListener('change', (state) => {
+        if (state === 'active') refresh();
+        else clearTimeout(timer);
+      });
+      return () => {
+        clearTimeout(timer);
+        subscription.remove();
+      };
+    }, []),
+  );
 
   const groups = useMemo(() => {
     const todayStartMs = startOfDayMs(nowMs);
