@@ -45,6 +45,13 @@ export interface CardBillChangedEvent {
   revision: number;
 }
 
+export interface RuleFieldPatch {
+  id: number;
+  merchant?: string;
+  category?: string;
+  needsReview?: boolean;
+}
+
 export interface SmartRuleInput {
   id: string;
   conditionType: 'contains' | 'startsWith' | 'exact';
@@ -147,6 +154,8 @@ interface NativeKharchaEngine {
   updateTransaction(id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null): Promise<void>;
   /** Like updateTransaction but leaves needsReview untouched. Optional: stale binaries lack it. */
   updateTransactionPreservingReview?: (id: number, merchant: string, category: string, note: string | null, isIncome?: boolean | null) => Promise<boolean>;
+  /** Scoped per-id field patch (one native transaction). Optional: stale binaries lack it. */
+  applyRuleFieldsPatch?: (patches: RuleFieldPatch[]) => Promise<number>;
   /** Atomic upsert+delete patch (one native transaction). Optional: stale binaries lack it. */
   applyLedgerPatch?: (txs: KharchaTransaction[], deleteIds: number[]) => Promise<number>;
   softDeleteTransaction(id: number): Promise<void>;
@@ -280,6 +289,11 @@ export const KharchaEngine = {
    * post-snapshot inserts — stay untouched. Resolves applied count
    * (upserted + deleted). 0 when native unavailable/stale means NOT applied.
    */
+  /** Scoped per-id field patch. -1 when native unavailable/stale means NOT applied. */
+  async applyRuleFieldsPatch(patches: RuleFieldPatch[]): Promise<number> {
+    if (!Native || typeof Native.applyRuleFieldsPatch !== 'function') return -1;
+    return Native.applyRuleFieldsPatch(patches);
+  },
   async applyLedgerPatch(txs: KharchaTransaction[], deleteIds: number[]): Promise<number> {
     if (!Native || typeof Native.applyLedgerPatch !== 'function') return 0;
     return Native.applyLedgerPatch(txs, deleteIds);

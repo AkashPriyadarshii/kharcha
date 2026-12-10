@@ -9,7 +9,7 @@ colors:
   surface3: "#202029"
   hairline: "rgba(255, 255, 255, 0.075)"
   hairlineStrong: "rgba(255, 255, 255, 0.14)"
-  specularTop: "rgba(255, 255, 255, 0.09)"
+  specularTop: "rgba(255, 255, 255, 0.14)"
   ink: "#F4F4F6"
   ink2: "#A1A1AA"
   ink3: "#8A8A96"
@@ -24,7 +24,7 @@ colors:
   warnInk: "#111115"
   warnTint: "rgba(251, 191, 36, 0.12)"
   backdrop: "rgba(0, 0, 0, 0.56)"
-  tabBarBg: "rgba(20, 20, 26, 0.94)"
+  tabBarBg: "rgba(20, 20, 26, 0.97)"
 typography:
   heroRupees:
     fontFamily: Allo-Bold
@@ -119,7 +119,7 @@ Startup theme follows `Appearance.getColorScheme()` (`Paper Alabaster` when `'li
 | `surface3` | `#202029` | `#E2DDD2` |
 | `hairline` | `rgba(255, 255, 255, 0.075)` | `rgba(17, 17, 20, 0.08)` |
 | `hairlineStrong` | `rgba(255, 255, 255, 0.14)` | `rgba(17, 17, 20, 0.15)` |
-| `specularTop` | `rgba(255, 255, 255, 0.09)` | `rgba(255, 255, 255, 0.95)` |
+| `specularTop` | `rgba(255, 255, 255, 0.14)` | `rgba(255, 255, 255, 0.96)` |
 | `ink` | `#F4F4F6` | `#111114` |
 | `ink2` | `#A1A1AA` | `#52525B` |
 | `ink3` | `#8A8A96` | `#5C5C66` |
@@ -134,7 +134,14 @@ Startup theme follows `Appearance.getColorScheme()` (`Paper Alabaster` when `'li
 | `warnInk` | `#111115` | `#FFFFFF` |
 | `warnTint` | `rgba(251, 191, 36, 0.12)` | `rgba(180, 83, 9, 0.09)` |
 | `backdrop` | `rgba(0, 0, 0, 0.56)` | `rgba(0, 0, 0, 0.45)` |
-| `tabBarBg` | `rgba(20, 20, 26, 0.94)` | `rgba(255, 255, 255, 0.95)` |
+| `tabBarBg` | `rgba(20, 20, 26, 0.97)` | `rgba(255, 255, 255, 0.97)` |
+| `glassSurface` | `rgba(20, 20, 26, 0.78)` | `rgba(255, 255, 255, 0.82)` |
+| `glassSurfaceElevated` | `rgba(24, 24, 32, 0.86)` | `rgba(255, 255, 255, 0.90)` |
+| `glassRim` | `rgba(255, 255, 255, 0.14)` | `rgba(17, 17, 20, 0.10)` |
+| `glassSpecular` | `rgba(255, 255, 255, 0.20)` | `rgba(255, 255, 255, 0.98)` |
+| `glassInnerShadow` | `rgba(0, 0, 0, 0.36)` | `rgba(17, 17, 20, 0.06)` |
+| `glassPillBg` | `rgba(255, 255, 255, 0.10)` | `rgba(11, 110, 79, 0.10)` |
+| `glassPillRim` | `rgba(255, 255, 255, 0.18)` | `rgba(11, 110, 79, 0.22)` |
 | `ringColors` | `#22C58B`, `#60A5FA`, `#FBBF24`, `#FB7185`, `#A78BFA` | `#0B6E4F`, `#2563EB`, `#D97706`, `#DC2626`, `#7C3AED` |
 
 ## Typography

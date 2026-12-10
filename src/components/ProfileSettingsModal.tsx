@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
   AppState,
+  BackHandler,
   KeyboardAvoidingView,
   Modal,
   PermissionsAndroid,
@@ -406,12 +407,12 @@ const [listenerBound, setListenerBound] = useState(false);
     setConfirmRestore(true);
   };
 
-  const handleCancelRestore = () => {
+  const handleCancelRestore = useCallback(() => {
     if (restoring) return;
     if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmRestore(false);
     setConfirmRestoreError(null);
-  };
+  }, [hapticsEnabled, restoring]);
 
   const handleConfirmRestore = async () => {
     if (restoring || restoreText.trim().length === 0) return;
@@ -439,12 +440,12 @@ const [listenerBound, setListenerBound] = useState(false);
     setConfirmWipe(true);
   };
 
-  const handleCancelWipe = () => {
+  const handleCancelWipe = useCallback(() => {
     if (wiping) return;
     if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmWipe(false);
     setWipeInput('');
-  };
+  }, [hapticsEnabled, wiping]);
 
   const handleConfirmWipe = async () => {
     if (wipeInput !== 'DELETE' || wiping) return;
@@ -464,7 +465,7 @@ const [listenerBound, setListenerBound] = useState(false);
 
   // Hardware Back / backdrop / X must dismiss only the top inner dialog,
   // and never close the sheet while a destructive commit is in flight.
-  const handleCloseSheet = () => {
+  const handleCloseSheet = useCallback(() => {
     if (restoring || wiping || csvBusy || biometricBusy || closingSv.get()) return;
     if (confirmRestore) {
       handleCancelRestore();
@@ -496,7 +497,33 @@ const [listenerBound, setListenerBound] = useState(false);
         if (done) scheduleOnRN(onClose);
       })
     );
-  };
+  }, [
+    biometricBusy,
+    closingSv,
+    confirmRestore,
+    confirmSmsDisclosure,
+    confirmWipe,
+    csvBusy,
+    handleCancelRestore,
+    handleCancelWipe,
+    onClose,
+    reduced,
+    restoring,
+    sheetHeight,
+    showLicenses,
+    showPrivacyPolicy,
+    translateY,
+    wiping,
+  ]);
+
+  useEffect(() => {
+    if (!asScreen || !visible) return undefined;
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      handleCloseSheet();
+      return true;
+    });
+    return () => subscription.remove();
+  }, [asScreen, visible, handleCloseSheet]);
 
   const handleToggleBiometric = async (next: boolean) => {
     if (biometricBusy) return;
@@ -781,7 +808,7 @@ const [listenerBound, setListenerBound] = useState(false);
                 <PressableScale
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
-                    onClose();
+                    if (!asScreen) onClose();
                     onOpenBudget();
                   }}
                   accessibilityRole="button"

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
   type AccessibilityActionEvent,
   Platform,
@@ -10,11 +10,14 @@ import {
 import * as Haptics from 'expo-haptics';
 import Animated, {
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { SPRING, TIMING } from '../theme/motion';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {
   AirplaneTilt,
@@ -195,6 +198,7 @@ export const TransactionRow = React.memo(function TransactionRow({
     getNumberGroupingConfig,
     getNumberGroupingConfig,
   );
+  const reduced = useReducedMotion();
   const translateX = useSharedValue(0);
   const startX = useSharedValue(0);
   const isOpenRef = useRef(false);
@@ -205,11 +209,11 @@ export const TransactionRow = React.memo(function TransactionRow({
   const closeSwipe = useCallback(() => {
     isOpenRef.current = false;
     setPanelOpen(false);
-    translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+    translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, SPRING.snap)));
     if (activeCloseSwipe === closeRef.current) {
       activeCloseSwipe = null;
     }
-  }, [translateX]);
+  }, [reduced, translateX]);
   closeRef.current = closeSwipe;
 
   useEffect(() => {
@@ -235,13 +239,34 @@ export const TransactionRow = React.memo(function TransactionRow({
     onLongPress?.(tx);
   }, [onLongPress, tx]);
 
+  // Swipe-only actions must also be reachable without a gesture: VoiceOver and
+  // TalkBack users cannot swipe a row sideways, so expose approve/split/delete
+  // through the accessibility actions rotor instead.
+  const accessibilityActions = useMemo(() => {
+    const actions: { name: string; label: string }[] = [];
+    if (tx.needsReview && onApprove) actions.push({ name: 'approve', label: 'Approve transaction' });
+    if (onSplit) actions.push({ name: 'split', label: 'Split transaction' });
+    if (onDelete) actions.push({ name: 'delete', label: 'Delete transaction' });
+    return actions.length > 0 ? actions : undefined;
+  }, [onApprove, onDelete, onSplit, tx.needsReview]);
+
   const handleAccessibilityAction = useCallback(
     (event: AccessibilityActionEvent) => {
-      if (event.nativeEvent.actionName === 'delete') {
-        onDelete?.(tx.id);
+      switch (event.nativeEvent.actionName) {
+        case 'delete':
+          onDelete?.(tx.id);
+          break;
+        case 'approve':
+          onApprove?.(tx.id);
+          break;
+        case 'split':
+          onSplit?.(tx);
+          break;
+        default:
+          break;
       }
     },
-    [onDelete, tx.id]
+    [onDelete, onApprove, onSplit, tx]
   );
 
   const handleDeletePress = useCallback(() => {
@@ -366,13 +391,13 @@ export const TransactionRow = React.memo(function TransactionRow({
           endedRef.current = true;
           const tx = translateX.get();
           if (tx < -OPEN_THRESHOLD && onDelete) {
-            translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, SPRING.snap)));
             scheduleOnRN(handleSwipeOpened);
           } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
-            translateX.set(withSpring(OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, SPRING.snap)));
             scheduleOnRN(handleSwipeOpened);
           } else {
-            translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, SPRING.snap)));
             scheduleOnRN(closeSwipe);
           }
         })
@@ -380,17 +405,17 @@ export const TransactionRow = React.memo(function TransactionRow({
           if (endedRef.current) return;
           const tx = translateX.get();
           if (tx < -OPEN_THRESHOLD && onDelete) {
-            translateX.set(withSpring(-OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, SPRING.snap)));
             scheduleOnRN(handleSwipeOpened);
           } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
-            translateX.set(withSpring(OPEN_WIDTH, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, SPRING.snap)));
             scheduleOnRN(handleSwipeOpened);
           } else {
-            translateX.set(withSpring(0, { damping: 20, stiffness: 300 }));
+            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, SPRING.snap)));
             scheduleOnRN(closeSwipe);
           }
         }),
-    [closeSwipe, handleSwipeOpened, hasLeftAction, onDelete, startX, translateX]
+    [closeSwipe, handleSwipeOpened, hasLeftAction, onDelete, reduced, startX, translateX]
   );
 
   const merchantLabel = resolveMerchantLabel(tx);
@@ -424,8 +449,8 @@ export const TransactionRow = React.memo(function TransactionRow({
       accessibilityRole="button"
       accessibilityState={{ selected }}
       accessibilityLabel={`${displayMerchant}${aliasedMerchant && aliasedMerchant !== merchantLabel ? `, ${merchantLabel}` : ''}, ${tx.category}, ${priceText}${tx.needsReview ? ', Needs review' : ''}`}
-      accessibilityActions={onDelete ? [{ name: 'delete', label: 'Delete transaction' }] : undefined}
-      onAccessibilityAction={onDelete ? handleAccessibilityAction : undefined}
+      accessibilityActions={accessibilityActions}
+      onAccessibilityAction={accessibilityActions ? handleAccessibilityAction : undefined}
       style={[
         styles.row,
         { backgroundColor: rowBg },

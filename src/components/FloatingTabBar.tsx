@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -58,8 +58,12 @@ export function FloatingTabBar({
   const bottomInset = tabBarInsets?.bottom ?? safeInsets.bottom;
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
-  const reviewCount = useKharchaStore((s) =>
-    s.transactions.reduce((n, t) => n + (t.needsReview && !t.isDeleted ? 1 : 0), 0)
+  const transactions = useKharchaStore((s) => s.transactions);
+  // Reduce only when the transaction list actually changes; the previous
+  // selector re-summed every transaction on every unrelated store update.
+  const reviewCount = useMemo(
+    () => transactions.reduce((n, t) => n + (t.needsReview && !t.isDeleted ? 1 : 0), 0),
+    [transactions]
   );
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
@@ -102,17 +106,16 @@ export function FloatingTabBar({
   const activePillBg = theme.glassPillBg;
   const activePillBorder = theme.glassPillRim;
 
-  if (keyboardVisible) {
-    return null;
-  }
-
   return (
     <View
-      pointerEvents="box-none"
+      pointerEvents={keyboardVisible ? 'none' : 'box-none'}
       style={[
         styles.outer,
         {
           bottom: Math.max(bottomInset, 10) + 6,
+          // Keep the bar mounted while the keyboard is open. Unmounting reset
+          // the active-pill transform, so it flew in from x=0 on dismiss.
+          opacity: keyboardVisible ? 0 : 1,
         },
       ]}
     >
@@ -235,6 +238,7 @@ export function FloatingTabBar({
               </View>
               <Text
                 numberOfLines={1}
+                maxFontSizeMultiplier={1.3}
                 style={[
                   styles.label,
                   {

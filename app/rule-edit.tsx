@@ -715,7 +715,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[2] },
   missingWrap: { paddingHorizontal: Space[5], gap: Space[4], alignItems: 'flex-start' },
   backToListBtn: {

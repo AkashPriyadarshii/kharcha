@@ -396,7 +396,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   countLine: { fontSize: 12, fontFamily: AlloFont.semiBold, paddingHorizontal: Space[5], marginBottom: Space[3] },
   chipsRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, paddingHorizontal: Space[5], marginBottom: Space[3] },
   chip: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.pill, borderWidth: 1, justifyContent: 'center' },

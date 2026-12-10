@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, ArrowsLeftRight, Bank, Plus, TrendUp, Warning, X } from 'phosphor-react-native';
@@ -366,7 +366,12 @@ export default function AccountsScreen() {
                 </View>
               ) : null}
 
-              <View style={[styles.netWorthRow, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+              <Pressable
+                onPress={() => router.push('/networth' as Parameters<typeof router.push>[0])}
+                accessibilityRole="button"
+                accessibilityLabel="View net worth details"
+                style={[styles.netWorthRow, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              >
                 <View style={[styles.netWorthIcon, { backgroundColor: theme.surface2 }]}>
                   <TrendUp size={20} color={theme.accent} />
                 </View>
@@ -396,7 +401,7 @@ export default function AccountsScreen() {
                       : '—'
                     : money(netWorthPaise)}
                 </Text>
-              </View>
+              </Pressable>
             </>
           ) : null}
 
@@ -552,7 +557,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   emptyWrap: { paddingHorizontal: Space[5], gap: Space[4] },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   totalCard: {
@@ -562,7 +567,7 @@ const styles = StyleSheet.create({
     gap: Space[2],
   },
   totalLabel: { fontSize: 14, fontFamily: AlloFont.semiBold },
-  totalValue: { fontSize: 34, fontFamily: AlloFont.bold, letterSpacing: -0.8 },
+  totalValue: { ...Type.display },
   netWorthRow: {
     flexDirection: 'row',
     alignItems: 'center',

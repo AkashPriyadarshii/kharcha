@@ -28,6 +28,7 @@ function initialOf(category: string): string {
  */
 export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const stealth = useKharchaStore((s) => s.stealth);
   const budgets = useKharchaStore((s) => s.budgets);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
@@ -51,8 +52,8 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
 
   const money = (paise: number) => (stealth ? '••••' : formatPaise(paise));
   const goToPlan = () => {
-    Haptics.selectionAsync().catch(() => {});
-    router.push('/plan');
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+    router.push({ pathname: '/plan', params: { tab: 'budgets' } });
   };
 
   if (rows.length === 0) {
@@ -119,7 +120,7 @@ export function HomeBudgetsPreview({ nowMs }: { nowMs: number }) {
                   <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
                     {budget.category}
                   </Text>
-                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  <Text style={[Type.amount, { color: theme.ink2 }]}>
                     {money(spentPaise)} of {money(limitPaise)}
                     {statusText ? (
                       <Text style={{ color: theme.warn }}>{` · ${statusText}`}</Text>

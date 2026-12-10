@@ -491,6 +491,18 @@ export default function ImportStatementScreen() {
             >
               <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>Done</Text>
             </PressableScale>
+            <PressableScale
+              onPress={() => router.push('/(tabs)/ledger')}
+              accessibilityRole="button"
+              accessibilityLabel="View imported transactions in the ledger"
+              hitSlop={8}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: theme.surface2, borderWidth: 1, borderColor: theme.hairline },
+              ]}
+            >
+              <Text style={[styles.primaryBtnText, { color: theme.ink }]}>View in Ledger</Text>
+            </PressableScale>
           </View>
         ) : (
           <>
@@ -873,7 +885,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   card: { borderWidth: 1, borderRadius: Radius.lg, padding: Space[4], gap: Space[2] },
   errorCard: { borderWidth: 1, borderRadius: Radius.lg, padding: Space[4], gap: Space[2] },

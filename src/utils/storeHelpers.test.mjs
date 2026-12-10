@@ -1425,6 +1425,34 @@ test('applyRulesToPastTwoPass: a system-rule block in pass 1 restores the origin
   assert.ok(out.blockedCount >= 1);
 });
 
+test('applyRulesToPastTwoPass: Transfer preservation between rule passes', () => {
+  const system = twoPassRule({ id: 'system-builtin-b5', system: true });
+  const blocker = twoPassRule({
+    id: 'block-transfer',
+    conditions: [{ field: 'category', op: 'eq', value: 'Transfer' }],
+    actions: [{ type: 'blockSave' }],
+  });
+  const original = twoPassTx({ category: 'Transfer' });
+  const blocked = applyRulesToPastTwoPass([system, blocker], [original]);
+  assert.equal(blocked.txs[0], original);
+  assert.equal(blocked.changedCount, 0);
+  assert.ok(blocked.blockedCount >= 1);
+
+  const rename = twoPassRule({
+    id: 'rename-transfer',
+    conditions: [{ field: 'category', op: 'eq', value: 'Transfer' }],
+    actions: [{ type: 'renameMerchant', value: 'Zomato Ltd' }],
+  });
+  const renamed = applyRulesToPastTwoPass([system, rename], [original]);
+  assert.equal(renamed.txs[0].merchant, 'Zomato Ltd');
+  assert.equal(renamed.txs[0].category, 'Transfer');
+  assert.equal(renamed.changedCount, 1);
+
+  const unchanged = applyRulesToPastTwoPass([system], [original]);
+  assert.equal(unchanged.txs[0], original);
+  assert.equal(unchanged.changedCount, 0);
+});
+
 test('sanitizeRules: usageCount kept only as a safe integer >= 0, else 0 (row itself kept)', () => {
   assert.equal(sanitizeRules([makeRule('r', { usageCount: 42 })])[0].usageCount, 42);
   assert.equal(sanitizeRules([makeRule('r', { usageCount: 0 })])[0].usageCount, 0);

@@ -1,5 +1,6 @@
 import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
+import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -75,6 +76,9 @@ function RootLayoutNav() {
     <SafeAreaProvider>
       <GestureHandlerRootView style={{ flex: 1 }}>
         <ThemeProvider value={themeMode === 'dark' ? DarkTheme : DefaultTheme}>
+          {/* Single themed status bar at the root so screens outside (tabs)
+              (plan, settings, import, …) don't fall back to `auto`. */}
+          <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
           <Stack>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="accounts" options={{ headerShown: false }} />

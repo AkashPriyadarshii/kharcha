@@ -266,7 +266,7 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
                 {timestampTextOf(item.receivedMs, dateFormat)}
               </Text>
               <View style={[styles.bodyBox, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-                <Text selectable style={[Type.body, { color: theme.ink2 }]}>
+                <Text selectable style={[Type.mono, { color: theme.ink2 }]}>
                   {item.body}
                 </Text>
               </View>

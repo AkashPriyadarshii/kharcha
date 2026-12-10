@@ -255,7 +255,7 @@ const styles = StyleSheet.create({
     fontSize: 12,
   },
   body: {
-    ...Type.body,
+    ...Type.mono,
   },
   cardFooter: {
     flexDirection: 'row',

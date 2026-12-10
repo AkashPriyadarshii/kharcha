@@ -60,7 +60,16 @@ private fun storedTransactionFromMap(raw: Map<String, Any?>): StoredTransaction 
     )
 }
 
+private fun smsRuleMatchKey(sender: String, body: String, receivedMs: Long, ruleId: String): String {
+    val raw = listOf(sender, body, receivedMs.toString(), ruleId).joinToString("\u001F")
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
+}
+
 class KharchaEngineModule : Module() {
+    /** SMS+rule matches already counted in this app session; blocked rows have no ledger dedupe. */
+    private val countedSmsRuleMatches = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
 
@@ -253,7 +262,10 @@ class KharchaEngineModule : Module() {
                             if (outcome.blocked) {
                                 blocked += 1
                             }
-                            outcome.matchedRuleId?.let { matchedRuleIds.add(it) }
+                            outcome.matchedRuleId?.let { ruleId ->
+                                val matchKey = smsRuleMatchKey(sender, body, dateMs, ruleId)
+                                if (countedSmsRuleMatches.add(matchKey)) matchedRuleIds.add(ruleId)
+                            }
                         } catch (e: SecurityException) {
                             throw e
                         } catch (_: Exception) {
@@ -333,6 +345,19 @@ class KharchaEngineModule : Module() {
             val validated = txs.map { storedTransactionFromMap(it) }
             KharchaDb.getInstance(ctx).replaceTransactions(validated)
             null
+        }
+
+        AsyncFunction("applyRuleFieldsPatch") { patches: List<Map<String, Any?>> ->
+            val ctx = appContext.reactContext ?: return@AsyncFunction 0
+            val scoped = patches.map { p ->
+                StoredRuleFieldPatch(
+                    id = (p["id"] as? Number)?.toLong() ?: 0L,
+                    merchant = p["merchant"] as? String,
+                    category = p["category"] as? String,
+                    needsReview = p["needsReview"] as? Boolean
+                )
+            }
+            KharchaDb.getInstance(ctx).applyRuleFieldsPatch(scoped)
         }
 
         AsyncFunction("applyLedgerPatch") { txs: List<Map<String, Any?>>, deleteIds: List<Long> ->

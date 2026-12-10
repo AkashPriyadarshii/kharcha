@@ -670,7 +670,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8] },
   searchWrap: { position: 'relative', justifyContent: 'center', marginBottom: Space[2] },
   searchIcon: { position: 'absolute', left: 14, zIndex: 1 },

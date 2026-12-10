@@ -7,6 +7,13 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import uniffi.kharcha_core.ExistingRow
 
+data class StoredRuleFieldPatch(
+    val id: Long,
+    val merchant: String? = null,
+    val category: String? = null,
+    val needsReview: Boolean? = null
+)
+
 data class StoredTransaction(
     val id: Long,
     val amountPaise: Long,
@@ -234,7 +241,10 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                     for (pos in keptIdx.indices) {
                         val k = keptIdx[pos]
                         if (rowHashes[k] == rowHashes[i] &&
-                            isSamePaymentWindow(rowTs[k], rowRefs[k], rowTs[i], rowRefs[i])
+                            canMatchConsolidationPeers(
+                                rowHashes, rowTs, rowRefs, rowHashes[i],
+                                rowTs[k], rowRefs[k], rowTs[i], rowRefs[i]
+                            )
                         ) {
                             dupPos = pos
                             break
@@ -262,7 +272,10 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                                 }
                                 val k = keptIdx[pos]
                                 if (rowHashes[k] == rowHashes[i] &&
-                                    isSamePaymentWindow(rowTs[k], rowRefs[k], rowTs[i], rowRefs[i])
+                                    canMatchConsolidationPeers(
+                                        rowHashes, rowTs, rowRefs, rowHashes[i],
+                                        rowTs[k], rowRefs[k], rowTs[i], rowRefs[i]
+                                    )
                                 ) {
                                     if (rowDeleted[k] && !rowDeleted[i]) {
                                         deleteIds.add(rowIds[k])
@@ -532,6 +545,49 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return delta in -300_000L..300_000L
     }
 
+    private fun hasConflictingReferenceAmongPeers(
+        hashes: List<String>,
+        timestamps: List<Long>,
+        refs: List<String?>,
+        matchHash: String,
+        matchTs: Long,
+        requiredRef: String
+    ): Boolean {
+        for (c in refs.indices) {
+            if (hashes[c] != matchHash) continue
+            if (!isSamePaymentWindow(matchTs, null, timestamps[c], null)) continue
+            val other = refs[c]?.trim().orEmpty()
+            if (other.isNotEmpty() && !other.equals(requiredRef, ignoreCase = true)) return true
+        }
+        return false
+    }
+
+    /**
+     * Consolidation matching adds a group-level check for blank-reference
+     * rows: a blank ref can merge only into one unambiguous match, never
+     * when another conflicting non-blank ref shares the hash/window.
+     */
+    private fun canMatchConsolidationPeers(
+        hashes: List<String>,
+        timestamps: List<Long>,
+        refs: List<String?>,
+        matchHash: String,
+        tsA: Long,
+        refA: String?,
+        tsB: Long,
+        refB: String?
+    ): Boolean {
+        if (!isSamePaymentWindow(tsA, refA, tsB, refB)) return false
+        val a = refA?.trim().orEmpty()
+        val b = refB?.trim().orEmpty()
+        if (a.isNotEmpty() == b.isNotEmpty()) return true
+        val requiredRef = if (a.isNotEmpty()) a else b
+        if (requiredRef.isEmpty()) return true
+        val matchTs = if (a.isNotEmpty()) tsB else tsA
+        return !hasConflictingReferenceAmongPeers(hashes, timestamps, refs, matchHash, matchTs, requiredRef) &&
+            !hasConflictingReferenceAmongPeers(hashes, timestamps, refs, matchHash, if (a.isNotEmpty()) tsA else tsB, requiredRef)
+    }
+
     private fun uniqueDisambiguatedHash(
         contentHash: String,
         timestampMs: Long,
@@ -696,6 +752,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         val kept = mutableListOf<StoredTransaction>()
         val keptOriginalHash = mutableListOf<String>()
         val usedHashes = mutableSetOf<String>()
+        val allHashes = txs.map { it.contentHash }
+        val allTimestamps = txs.map { it.timestampMs }
+        val allRefs = txs.map { it.upiRef }
         for (tx in txs) {
             if (tx.contentHash.isEmpty() || tx.contentHash == "0") {
                 kept.add(tx)
@@ -706,7 +765,11 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             for (i in kept.indices) {
                 if (keptOriginalHash[i] != tx.contentHash) continue
                 val peer = kept[i]
-                if (isSamePaymentWindow(peer.timestampMs, peer.upiRef, tx.timestampMs, tx.upiRef)) {
+                if (canMatchConsolidationPeers(
+                        allHashes, allTimestamps, allRefs, tx.contentHash,
+                        peer.timestampMs, peer.upiRef, tx.timestampMs, tx.upiRef
+                    )
+                ) {
                     duplicatePos = i
                     break
                 }
@@ -797,6 +860,34 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 db.insertOrThrow("transactions", null, toContentValues(retried))
             }
         }
+    }
+
+    /**
+     * Scoped bulk-rule patch: update ONLY supplied fields on matching ids.
+     * Rows and columns not named by a patch are left untouched (including
+     * native backfills, unrelated rows, and is_deleted). Returns the number
+     * of existing rows updated. One transaction; any failure rolls back all.
+     */
+    fun applyRuleFieldsPatch(patches: List<StoredRuleFieldPatch>): Int = synchronized(writeLock) {
+        val db = writableDatabase
+        var applied = 0
+        db.beginTransaction()
+        try {
+            for (patch in patches) {
+                if (patch.id <= 0L) continue
+                val cv = ContentValues().apply {
+                    patch.merchant?.let { put("merchant", it) }
+                    patch.category?.let { put("category", it) }
+                    patch.needsReview?.let { put("needs_review", if (it) 1 else 0) }
+                }
+                if (cv.size() == 0) continue
+                applied += db.update("transactions", cv, "id = ?", arrayOf(patch.id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        applied
     }
 
     /**

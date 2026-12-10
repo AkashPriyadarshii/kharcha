@@ -125,7 +125,7 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
                   {event.label}
                 </Text>
                 {event.kind === 'bill' ? (
-                  <Text numberOfLines={1} style={[Type.rowSub, { color: theme.ink }]}>
+                  <Text numberOfLines={1} style={[Type.amount, { color: theme.ink }]}>
                     {`${masked(event.amountPaise)} due`}
                   </Text>
                 ) : (

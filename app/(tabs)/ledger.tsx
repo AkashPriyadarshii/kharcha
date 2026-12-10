@@ -53,6 +53,7 @@ export default function LedgerScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const hydrated = useKharchaStore((s) => s.hydrated);
   const theme = Palette[themeMode];
   const { filter, category, q } = useLocalSearchParams<{ filter?: string; category?: string; q?: string }>();
   const [query, setQuery] = useState('');
@@ -245,7 +246,7 @@ export default function LedgerScreen() {
                 accessibilityRole="button"
                 accessibilityLabel="Clear search"
                 hitSlop={6}
-                style={styles.searchClearBtn}
+                containerStyle={styles.searchClearBtn}
               >
                 <X size={16} color={theme.ink3} weight="bold" />
               </PressableScale>
@@ -431,6 +432,7 @@ export default function LedgerScreen() {
           contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}
           renderItem={renderItem}
           ListEmptyComponent={
+            hydrated ? (
             <ExpressiveEmptyState
               theme={theme}
               icon={
@@ -472,6 +474,7 @@ export default function LedgerScreen() {
                     : undefined
               }
             />
+            ) : null
           }
         />
       </KeyboardAvoidingView>

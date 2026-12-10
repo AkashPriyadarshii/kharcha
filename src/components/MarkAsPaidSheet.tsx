@@ -94,7 +94,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
   };
 
   const handleConfirm = () => {
-    if (!bill || selectedMs === null) return;
+    if (!bill || selectedMs === null || !effectiveClaim) return;
     buzz();
     onConfirmPaid(selectedMs);
   };
@@ -116,7 +116,9 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
         : summary.dueLabelKind === 'soon'
           ? `Due soon · ${dueDateText}`
           : `Due ${dueDateText}`;
-  const canConfirm = selectedMs !== null;
+  // Never advance a bill without a matching expense: the ledger entry is what
+  // keeps safe-to-spend honest. When no charge matches, the primary is blocked.
+  const canConfirm = selectedMs !== null && effectiveClaim !== null;
   const claimLine = !effectiveClaim
     ? 'No matching charge found — confirm if you already paid this bill'
     : effectiveClaim.kind === 'exact'

@@ -114,12 +114,10 @@ export function alloType(
     },
     opts
   );
-  // Allo line-box metrics can measure ~0 height on Android 17 at small sizes,
-  // clipping text inside height-constrained containers (pills/buttons). Give
-  // every allo style a sane default line box unless the caller pinned one.
-  if (style.lineHeight === undefined) {
-    style.lineHeight = Math.ceil(fontSize * 1.35);
-  }
+  // Do not pin a default lineHeight: RN scales fontSize with Dynamic Type but
+  // not an explicit lineHeight, so a fixed box clips glyphs at large text sizes
+  // (WCAG 1.4.4). Let the platform compute the line box; callers that need a
+  // fixed metric (pills, buttons) pass lineHeight explicitly.
   return style;
 }
 

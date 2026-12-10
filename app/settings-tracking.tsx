@@ -272,7 +272,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingVertical: Space[8] },
   card: { borderWidth: 1, borderRadius: Radius.lg, padding: Space[4], gap: Space[2] },

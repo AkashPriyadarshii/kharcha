@@ -146,7 +146,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   {
     id: 'import-csv',
     title: 'Import CSV',
-    keywords: ['csv', 'upload', 'import', 'spreadsheet'],
+    keywords: ['csv', 'upload', 'import', 'spreadsheet', 'ledger'],
     section: 'Data',
     action: settingsSection('data'),
   },
@@ -263,6 +263,13 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
     keywords: ['learned', 'merchant', 'forget merchant', 'remembered category', 'auto category'],
     section: 'Accounts & categories',
     action: { type: 'route', route: '/learned-categories' },
+  },
+  {
+    id: 'review-inbox',
+    title: 'Review inbox',
+    keywords: ['review', 'inbox', 'queue', 'needs review', 'unsorted', 'unrecognized', 'low confidence'],
+    section: 'Planning',
+    action: { type: 'route', route: '/review-inbox' },
   },
   {
     id: 'period-reviews',

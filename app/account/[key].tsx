@@ -951,7 +951,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[5] },
   balanceCard: {
     borderWidth: 1,
@@ -959,7 +959,7 @@ const styles = StyleSheet.create({
     padding: Space[5],
     gap: Space[2],
   },
-  balanceValue: { fontSize: 34, fontFamily: AlloFont.bold, letterSpacing: -0.8 },
+  balanceValue: { ...Type.display },
   section: { gap: Space[3] },
   sectionTitle: { textTransform: 'uppercase' },
   chipRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: Space[2] },

@@ -801,31 +801,52 @@ export function applyRulesToPastTwoPass<T extends RulePastTx>(
 ): { txs: T[]; changedCount: number; blockedCount: number } {
   const systemRules = rules.filter((r) => r.system === true);
   const userRules = rules.filter((r) => r.system !== true);
-  const pass1 = applyRulesToPast(systemRules, txs);
-  const pass2Input = pass1.txs.map((tx, i) =>
-    txs[i].category === 'Transfer' && tx.category !== 'Transfer'
-      ? { ...tx, category: 'Transfer' }
-      : tx,
-  );
-  const pass2 = applyRulesToPast(userRules, pass2Input);
-  const wasBlocked = (passRules: readonly StoredRule[], tx: T): boolean =>
-    applyRulesToPast(passRules, [tx]).blockedCount > 0;
-  const out = pass2.txs.map((tx, i) => {
-    const original = txs[i];
-    const enriched = pass2Input[i];
-    if (enriched !== original && tx === enriched && wasBlocked(userRules, enriched)) {
-      return original;
+  const isTransferRow = (tx: T): boolean =>
+    tx.category === 'Transfer' ||
+    (tx as { paymentMethod?: string | null }).paymentMethod?.trim().toUpperCase() === 'TRANSFER';
+  const out: T[] = [];
+  let changedCount = 0;
+  let blockedCount = 0;
+
+  for (const original of txs) {
+    if (original.isDeleted || original.userEdited) {
+      out.push(original);
+      continue;
     }
-    if (tx !== enriched && enriched === original && wasBlocked(systemRules, original)) {
-      return original;
+
+    const systemPass = applyRulesToPast(systemRules, [original]);
+    blockedCount += systemPass.blockedCount;
+    if (systemPass.blockedCount > 0) {
+      out.push(original);
+      continue;
     }
-    return tx;
-  });
-  return {
-    txs: out,
-    changedCount: out.filter((tx, i) => tx !== txs[i]).length,
-    blockedCount: pass1.blockedCount + pass2.blockedCount,
-  };
+
+    let enriched = systemPass.txs[0];
+    if (isTransferRow(original) && enriched.category !== 'Transfer') {
+      enriched = { ...enriched, category: 'Transfer' };
+    }
+
+    const userPass = applyRulesToPast(userRules, [enriched]);
+    blockedCount += userPass.blockedCount;
+    if (userPass.blockedCount > 0) {
+      out.push(original);
+      continue;
+    }
+
+    let result = userPass.txs[0];
+    if (isTransferRow(original) && result.category !== 'Transfer') {
+      result = { ...result, category: 'Transfer' };
+    }
+
+    if (result.merchant === original.merchant && result.category === original.category) {
+      out.push(original);
+    } else {
+      out.push(result);
+      changedCount += 1;
+    }
+  }
+
+  return { txs: out, changedCount, blockedCount };
 }
 
 /** Minimal hint shape backfill needs (accountHintsFromTxs output minus counts). */

@@ -5,6 +5,7 @@ import { router } from 'expo-router';
 import { ArrowLeft, CaretLeft, CaretRight } from 'phosphor-react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { PressableScale } from '../src/components/PressableScale';
+import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
@@ -201,9 +202,12 @@ export default function ReviewsScreen() {
             What changed most
           </Text>
           {review.entries.length === 0 ? (
-            <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-              No spending changes in this period yet.
-            </Text>
+            <ExpressiveEmptyState
+              theme={theme}
+              icon={<CaretLeft size={24} color={theme.ink3} weight="duotone" />}
+              title="No spending changes"
+              subtitle="Nothing shifted in this period. Try another period."
+            />
           ) : (
             review.entries.slice(0, 5).map((entry, idx) => {
               const tileColor = theme.ringColors[idx % theme.ringColors.length];

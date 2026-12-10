@@ -83,6 +83,7 @@ function resolveAccountDisplay(key: string, row: AccountRow | undefined): Accoun
 export default function PulseScreen() {
   const insets = useSafeAreaInsets();
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const stealth = useKharchaStore((s) => s.stealth);
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
   const categoryLimitsPaise = useKharchaStore((s) => s.categoryLimitsPaise);
@@ -107,7 +108,7 @@ export default function PulseScreen() {
   const [listenerOn, setListenerOn] = useState(
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerEnabled()
   );
-  const [listenerBound, setListenerBound] = useState(
+  const [, setListenerBound] = useState(
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerBound()
   );
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -454,9 +455,9 @@ export default function PulseScreen() {
   }, [setOnboardingDismissed]);
 
   const openEditHome = useCallback(() => {
-    Haptics.selectionAsync();
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
     setShowEditHome(true);
-  }, []);
+  }, [hapticsEnabled]);
 
   // Edit-home: sections render generically from the persisted order
   // (visible ids only; the store sanitizer guarantees hero stays first
@@ -478,7 +479,7 @@ export default function PulseScreen() {
           <>
             <PressableScale
               onPress={() => {
-                Haptics.selectionAsync();
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 setSheet({ kind: 'budget' });
               }}
               accessibilityRole="button"
@@ -595,7 +596,7 @@ export default function PulseScreen() {
             {safeToSpend ? (
               <PressableScale
                 onPress={() => {
-                  Haptics.selectionAsync();
+                  if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                   setShowSafeSheet(true);
                 }}
                 accessibilityRole="button"
@@ -647,7 +648,7 @@ export default function PulseScreen() {
                 </PressableScale>
                 <PressableScale
                   onPress={() => {
-                    Haptics.selectionAsync();
+                    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                     dismissHomeBanner(bannerPeriodKey);
                   }}
                   accessibilityRole="button"
@@ -680,18 +681,11 @@ export default function PulseScreen() {
           </>
         );
       case 'budgets': {
-        // The hero already shows the monthly limit, so the preview's
-        // "Set a budget…" promo is redundant whenever any budget/limit
-        // exists. Render the preview only for real LIMIT rows, or when
-        // no limit is set at all (then the promo is the call to action).
-        const hasActiveLimitBudget = effectiveBudgets(budgets, categoryLimitsPaise).some(
-          (b) => b.active && b.kind === 'LIMIT',
-        );
+        // Always render the preview: monthly-limit-only users previously had no
+        // home entry to budgets at all when no per-category LIMIT row existed.
         return (
           <>
-            {hasActiveLimitBudget || monthlyLimitPaise <= 0 ? (
-              <HomeBudgetsPreview nowMs={nowMs} />
-            ) : null}
+            <HomeBudgetsPreview nowMs={nowMs} />
           </>
         );
       }
@@ -768,7 +762,7 @@ export default function PulseScreen() {
                 subtitle="Tap + to add an expense or enable notification capture."
                 actionLabel="Add expense"
                 onAction={() => {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
                   setSheet({ kind: 'add' });
                 }}
               />
@@ -832,54 +826,11 @@ export default function PulseScreen() {
         <View style={styles.topBar}>
           <View style={styles.brandRow}>
             <Text accessibilityRole="header" style={[styles.brandTitle, { color: theme.ink }]}>Kharcha</Text>
-            {!listenerOn ? (
-              <PressableScale
-                onPress={() => {
-                  Haptics.selectionAsync();
-                  setSheet({ kind: 'onboarding' });
-                }}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel="Enable notification capture"
-                style={[styles.setupPill, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
-              >
-                <Text style={[styles.setupPillText, { color: theme.warn }]}>Enable capture</Text>
-              </PressableScale>
-            ) : !listenerBound ? (
-              <PressableScale
-                onPress={() => {
-                  Haptics.selectionAsync();
-                  KharchaEngine.rebindNotificationListener();
-                  setTimeout(
-                    () =>
-                      setListenerBound(
-                        !KharchaEngine.isNativeAvailable() ||
-                          KharchaEngine.isNotificationListenerBound()
-                      ),
-                    600
-                  );
-                  setTimeout(
-                    () =>
-                      setListenerBound(
-                        !KharchaEngine.isNativeAvailable() ||
-                          KharchaEngine.isNotificationListenerBound()
-                      ),
-                    1600
-                  );
-                }}
-                hitSlop={12}
-                accessibilityRole="button"
-                accessibilityLabel="Notification capture reconnecting, tap to retry"
-                style={[styles.setupPill, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}
-              >
-                <Text style={[styles.setupPillText, { color: theme.warn }]}>Reconnecting…</Text>
-              </PressableScale>
-            ) : null}
           </View>
           <View style={styles.topActions}>
             <PressableScale
               onPress={() => {
-                Haptics.selectionAsync();
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 toggleStealth();
               }}
               accessibilityLabel={stealth ? 'Stealth on, show balances' : 'Stealth off, hide balances'}
@@ -898,7 +849,7 @@ export default function PulseScreen() {
             </PressableScale>
             <PressableScale
               onPress={() => {
-                Haptics.selectionAsync();
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 toggleTheme();
               }}
               accessibilityLabel="Switch theme"
@@ -909,7 +860,7 @@ export default function PulseScreen() {
             </PressableScale>
             <PressableScale
               onPress={() => {
-                Haptics.selectionAsync();
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 router.push('/profile');
               }}
               accessibilityLabel="Profile and settings"
@@ -920,7 +871,7 @@ export default function PulseScreen() {
             </PressableScale>
             <PressableScale
               onPress={() => {
-                Haptics.selectionAsync();
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 setShowMore(true);
               }}
               accessibilityLabel="More options"
@@ -937,7 +888,7 @@ export default function PulseScreen() {
       </ScrollView>
       <PressableScale
         onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           setShowQuickAdd(true);
         }}
         accessibilityLabel="Add expense"

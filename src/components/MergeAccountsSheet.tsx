@@ -55,6 +55,7 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const planMergeAccounts = useKharchaStore((s) => s.planMergeAccounts);
   const mergeAccounts = useKharchaStore((s) => s.mergeAccounts);
+  const retryPendingMergeSettings = useKharchaStore((s) => s.retryPendingMergeSettings);
   // Subscribed so this sheet re-renders (and re-plans below) when
   // transactions change underneath it (e.g. a background sync) — the
   // plan then reflects current rows instead of the rows seen when a
@@ -67,6 +68,7 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
   const [targetKey, setTargetKey] = useState<string | null>(null);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
+  const [mergeFailed, setMergeFailed] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
 
   // Reset the guided flow every time the sheet opens (GoalEditSheet pattern).
@@ -78,6 +80,7 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
       setTargetKey(null);
       setQuery('');
       setBusy(false);
+      setMergeFailed(false);
       setErrorText(null);
     }
   }
@@ -171,6 +174,7 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
       return;
     }
     setBusy(true);
+    setMergeFailed(false);
     setErrorText(null);
     try {
       const result = await mergeAccounts(sourceRow.key, to);
@@ -183,8 +187,31 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
       onClose();
     } catch (err) {
       fireHaptic('error');
+      setMergeFailed(true);
       setErrorText(
         err instanceof Error && err.message ? `Merge failed: ${err.message}` : 'Merge failed. Try again.',
+      );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRetryPendingSettings = async () => {
+    if (busy) return;
+    setBusy(true);
+    setErrorText(null);
+    try {
+      const saved = await retryPendingMergeSettings();
+      if (!saved) throw new Error('No pending merge settings were found.');
+      fireHaptic('success');
+      onMerged();
+      onClose();
+    } catch (err) {
+      fireHaptic('error');
+      setErrorText(
+        err instanceof Error && err.message
+          ? `Could not save merge settings: ${err.message}`
+          : 'Could not save merge settings. Try again.',
       );
     } finally {
       setBusy(false);
@@ -346,6 +373,21 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
                 {busy ? 'Merging…' : 'Merge accounts'}
               </Text>
             </PressableScale>
+
+            {mergeFailed ? (
+              <PressableScale
+                disabled={busy}
+                onPress={() => void handleRetryPendingSettings()}
+                accessibilityRole="button"
+                accessibilityLabel="Retry saving merge"
+                accessibilityState={{ disabled: busy }}
+                style={[styles.mergeBtn, { marginTop: 8, backgroundColor: theme.surface3 }]}
+              >
+                <Text style={[styles.mergeText, { color: theme.ink }]}>
+                  {busy ? 'Saving…' : 'Retry saving'}
+                </Text>
+              </PressableScale>
+            ) : null}
           </ScrollView>
         </View>
       </KeyboardAvoidingView>

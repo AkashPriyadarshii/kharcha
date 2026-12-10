@@ -293,7 +293,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   countLine: { fontSize: 12, fontFamily: AlloFont.semiBold, paddingHorizontal: Space[5], marginBottom: Space[3] },
   plainEmpty: { textAlign: 'center', paddingVertical: Space[8] },
   plainEmptyWrap: { alignItems: 'center', gap: Space[4], paddingVertical: Space[8] },

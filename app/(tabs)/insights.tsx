@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -149,6 +149,7 @@ function suggestedBudgetRupees(
 export default function InsightsScreen() {
   const insets = useSafeAreaInsets();
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
   const recurring = useKharchaStore((s) => s.recurring);
@@ -162,6 +163,7 @@ export default function InsightsScreen() {
   const setCategoryLimit = useKharchaStore((s) => s.setCategoryLimit);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
+  const hydrated = useKharchaStore((s) => s.hydrated);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>('30d');
@@ -669,14 +671,14 @@ export default function InsightsScreen() {
   }, [transactions, visibleRecurring, nowMs]);
 
   const dismissRecurring = useCallback((key: string) => {
-    Haptics.selectionAsync().catch(() => {});
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
     setDismissedRecurringKeys((prev) => {
       const next = new Set(prev);
       next.add(key);
       AsyncStorage.setItem(DISMISSED_RECURRING_STORAGE_KEY, JSON.stringify([...next])).catch(() => {});
       return next;
     });
-  }, []);
+  }, [hapticsEnabled]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
@@ -833,7 +835,7 @@ export default function InsightsScreen() {
 
   const openBudgetModal = useCallback(
     (category: string) => {
-      Haptics.selectionAsync().catch(() => {});
+      if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
       const existing = categoryLimitsPaise[category];
       const suggested = suggestedBudgetRupees(transactions, category, nowMs);
       setLimitInput(
@@ -842,7 +844,7 @@ export default function InsightsScreen() {
       setLimitError(null);
       setEditingCategory(category);
     },
-    [categoryLimitsPaise, transactions, nowMs],
+    [categoryLimitsPaise, transactions, nowMs, hapticsEnabled],
   );
 
   const closeBudgetModal = useCallback(() => {
@@ -935,7 +937,7 @@ export default function InsightsScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={shareCardLabel}
                 onPress={() => {
-                  Haptics.selectionAsync().catch(() => {});
+                  if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                   router.push({ pathname: '/share-card', params: { period: shareCardPeriod } });
                 }}
                 hitSlop={8}
@@ -955,7 +957,7 @@ export default function InsightsScreen() {
                   accessibilityLabel={`${opt.label} period`}
                   accessibilityState={{ selected: active }}
                   onPress={() => {
-                    Haptics.selectionAsync().catch(() => {});
+                    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                     setPeriod(opt.key);
                   }}
                   hitSlop={0}
@@ -979,7 +981,7 @@ export default function InsightsScreen() {
               theme={theme}
               actionLabel="Go to Pulse"
               onAction={() => {
-                Haptics.selectionAsync().catch(() => {});
+                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                 router.push('/(tabs)');
               }}
               style={styles.emptyDonutState}
@@ -1232,7 +1234,7 @@ export default function InsightsScreen() {
                   <PressableScale
                     hitSlop={6}
                     onPress={() => {
-                      Haptics.selectionAsync().catch(() => {});
+                      if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
                       dismissInsight(row.dismissKey);
                     }}
                     accessibilityRole="button"
@@ -1295,10 +1297,10 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled]);
 
   const handleScanSms = useCallback(async () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setScanning(true);
     try {
       const count = await drainSms();
@@ -1308,7 +1310,7 @@ export default function InsightsScreen() {
     } finally {
       setScanning(false);
     }
-  }, [drainSms]);
+  }, [drainSms, hapticsEnabled]);
 
   const footer = useMemo(
     () => (
@@ -1402,6 +1404,18 @@ export default function InsightsScreen() {
   );
 
   const listBottomPad = Math.max(insets.bottom, 10) + 124;
+
+  // Never paint a zeroed dashboard before the store finishes hydrating: every
+  // module would flash "0" / an empty donut, which reads as "no data".
+  if (!hydrated) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+        <View style={styles.loadingGate}>
+          <ActivityIndicator color={theme.accent} />
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
@@ -1508,6 +1522,7 @@ export default function InsightsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   flex: { flex: 1 },
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },

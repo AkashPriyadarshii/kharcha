@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   emptyWrap: { paddingHorizontal: Space[5], gap: Space[4] },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   headlineCard: {
@@ -324,7 +324,7 @@ const styles = StyleSheet.create({
     gap: Space[2],
   },
   headlineLabel: { fontSize: 14, fontFamily: AlloFont.semiBold },
-  headlineValue: { fontSize: 34, fontFamily: AlloFont.bold, letterSpacing: -0.8 },
+  headlineValue: { ...Type.display },
   noticeCard: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -143,6 +143,7 @@ export default function SpendingCalendarScreen() {
                     accessibilityRole="button"
                     accessibilityLabel={`${WEEKDAY_FMT.format(new Date(cursor.year, cursor.month, cell.day))}, ${formatDateDefault(new Date(cursor.year, cursor.month, cell.day).getTime(), dateFormat)}, ${stealth ? 'hidden amount' : `${formatPaise(cell.spentPaise)} spent`}${isToday ? ', today' : ''}${isDue ? ', bill due' : ''}`}
                     accessibilityState={{ selected: isSelected }}
+                    hitSlop={6}
                     style={[
                       styles.cell,
                       {
@@ -258,6 +259,8 @@ const styles = StyleSheet.create({
   },
   cell: {
     flex: 1,
+    minHeight: 44,
+    minWidth: 40,
     aspectRatio: 1,
     borderRadius: Radius.md,
     alignItems: 'center',

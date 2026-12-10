@@ -5,7 +5,7 @@ import { router } from 'expo-router';
 import { ArrowLeft, LockSimple, Trophy } from 'phosphor-react-native';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
-import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
+import { Palette, Radius, Space, Type } from '../src/theme/tokens';
 import {
   detectAchievements,
   type AchievementTxLike,
@@ -275,7 +275,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8], gap: Space[4] },
   summaryCard: {
     borderWidth: 1,

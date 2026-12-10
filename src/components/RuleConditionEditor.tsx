@@ -62,22 +62,23 @@ interface Props {
   fieldErrors?: (string | null)[];
 }
 
-function previewPaise(value: unknown): string {
+function previewPaise(value: unknown, stealth = false): string {
+  if (stealth) return typeof value === 'number' ? '••••' : '…';
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0
     ? formatPaise(value)
     : '…';
 }
 
-function previewConditionValue(cond: RuleCondition): string {
+function previewConditionValue(cond: RuleCondition, stealth = false): string {
   const kind = FIELD_SPECS[cond.field].valueKind;
   if (kind === 'paise') {
     if (cond.op === 'between') {
       const range = cond.value;
       const lo = Array.isArray(range) ? range[0] : undefined;
       const hi = Array.isArray(range) ? range[1] : undefined;
-      return `${previewPaise(lo)} and ${previewPaise(hi)}`;
+      return `${previewPaise(lo, stealth)} and ${previewPaise(hi, stealth)}`;
     }
-    return previewPaise(cond.value);
+    return previewPaise(cond.value, stealth);
   }
   if (kind === 'boolean') {
     return typeof cond.value === 'boolean' ? (cond.value ? 'Yes' : 'No') : '…';
@@ -108,11 +109,11 @@ function previewActionText(action: RuleAction): string {
  * logic lives here. Incomplete values render as '…' so the sentence stays
  * readable while the draft is still invalid.
  */
-function previewSentence(conditions: RuleCondition[], actions?: RuleAction[]): string {
+function previewSentence(conditions: RuleCondition[], actions?: RuleAction[], stealth = false): string {
   if (conditions.length === 0) return 'Add a condition to preview this rule.';
   const conditionsText = conditions
     .map((cond, idx) => {
-      const part = `${FIELD_LABELS[cond.field]} ${opLabel(cond.op)} ${previewConditionValue(cond)}`;
+      const part = `${FIELD_LABELS[cond.field]} ${opLabel(cond.op)} ${previewConditionValue(cond, stealth)}`;
       if (idx === 0) return part;
       return `${cond.connector === 'OR' ? 'OR' : 'AND'} ${part}`;
     })
@@ -470,6 +471,7 @@ function ConditionRow({ condition, index, disabled, canRemove, error, onChange, 
 
 export function RuleConditionEditor({ conditions, onChange, disabled, actions, fieldErrors }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const stealth = useKharchaStore((s) => s.stealth);
   const theme = Palette[themeMode];
   const atMax = conditions.length >= MAX_CONDITIONS;
 
@@ -515,12 +517,12 @@ export function RuleConditionEditor({ conditions, onChange, disabled, actions, f
       ))}
       <View
         accessible
-        accessibilityLabel={`Preview: ${previewSentence(conditions, actions)}`}
+        accessibilityLabel={`Preview: ${previewSentence(conditions, actions, stealth)}`}
         style={[styles.previewCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
       >
         <Text style={[styles.label, { color: theme.ink2 }]}>Preview</Text>
         <Text accessibilityLiveRegion="polite" style={[styles.previewText, { color: theme.ink }]}>
-          {previewSentence(conditions, actions)}
+          {previewSentence(conditions, actions, stealth)}
         </Text>
       </View>
       <PressableScale

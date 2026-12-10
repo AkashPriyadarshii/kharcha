@@ -3,7 +3,7 @@ import { Modal, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ChartLine, ChatText, PencilSimple, Receipt, Trophy, X } from 'phosphor-react-native';
+import { ChartLine, ChatText, PencilSimple, Receipt, Trophy, Wallet, X } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
@@ -31,8 +31,6 @@ type RescanGate = 'checking' | 'running' | 'ready';
  * callback opening EditHomeSheet; rendered only when wired), "Money
  * insights" (Insights tab), "Reviews" (the home review banner's target:
  * Ledger filtered to needs-review rows), "Achievements".
- *
- * Omitted on purpose: "Share card" is not built yet.
  */
 export function HomeMoreSheet({ visible, onClose, onEditHome }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
@@ -147,11 +145,18 @@ export function HomeMoreSheet({ visible, onClose, onEditHome }: Props) {
     },
     {
       key: 'reviews',
-      label: 'Reviews',
+      label: 'Needs review',
       hint: 'Open transactions needing review',
       icon: <Receipt size={18} color={theme.ink2} />,
       onPress: () =>
         go(() => router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } })),
+    },
+    {
+      key: 'plan',
+      label: 'Plan',
+      hint: 'Open bills, budgets, goals and challenges',
+      icon: <Wallet size={18} color={theme.ink2} />,
+      onPress: () => go(() => router.push('/plan')),
     },
     {
       key: 'achievements',

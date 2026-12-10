@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { AppState, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { router, useFocusEffect } from 'expo-router';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { ArrowLeft, Flame, Plus, Receipt, Target, Wallet } from 'phosphor-react-native';
 import { BillEditSheet } from '../src/components/BillEditSheet';
 import { BudgetEditSheet } from '../src/components/BudgetEditSheet';
@@ -121,7 +121,20 @@ export default function PlanScreen() {
   const skipBillOccurrence = useKharchaStore((s) => s.skipBillOccurrence);
   const theme = Palette[themeMode];
 
-  const [tab, setTab] = useState<PlanTab>('Bills');
+  const params = useLocalSearchParams<{ tab?: string }>();
+  const paramTab = (() => {
+    const raw = typeof params.tab === 'string' ? params.tab.toLowerCase() : '';
+    return TABS.find((t) => t.toLowerCase() === raw) ?? 'Bills';
+  })();
+  const [tab, setTab] = useState<PlanTab>(paramTab);
+  // React's documented "adjust state when a prop changes" pattern: a deep link
+  // can arrive while Plan is already mounted, and an effect would cascade an
+  // extra render. Sync during render instead, and let taps override afterwards.
+  const [lastParamTab, setLastParamTab] = useState<PlanTab>(paramTab);
+  if (paramTab !== lastParamTab) {
+    setLastParamTab(paramTab);
+    setTab(paramTab);
+  }
   const [sheetVisible, setSheetVisible] = useState(false);
   const [editingBill, setEditingBill] = useState<TrackedBill | null>(null);
   const [goalSheetVisible, setGoalSheetVisible] = useState(false);
@@ -734,11 +747,7 @@ export default function PlanScreen() {
             {renderBudgetGroup('Target', budgetGroups.target)}
           </ScrollView>
         )
-      ) : (
-        <View style={styles.centered}>
-          <ExpressiveEmptyState theme={theme} title="Coming in a later update" />
-        </View>
-      )}
+      ) : null}
 
       <BillEditSheet
         visible={sheetVisible}
@@ -810,7 +819,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  title: { flex: 1, fontSize: 28, fontFamily: AlloFont.bold, letterSpacing: -0.6 },
+  title: { flex: 1, ...Type.screenTitle },
   segmentedWrap: { paddingHorizontal: Space[5] },
   segmented: {
     flexDirection: 'row',

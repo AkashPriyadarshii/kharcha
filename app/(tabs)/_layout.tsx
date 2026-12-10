@@ -1,11 +1,8 @@
 import React, { useCallback } from 'react';
 import { Tabs } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
 import { FloatingTabBar } from '../../src/components/FloatingTabBar';
-import { useKharchaStore } from '../../src/store/useKharchaStore';
 
 export default function TabLayout() {
-  const themeMode = useKharchaStore((s) => s.themeMode);
   const renderTabBar = useCallback(
     (props: React.ComponentProps<typeof FloatingTabBar>) => <FloatingTabBar {...props} />,
     [],
@@ -13,7 +10,6 @@ export default function TabLayout() {
 
   return (
     <>
-      <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
       <Tabs
         tabBar={renderTabBar}
         screenOptions={{

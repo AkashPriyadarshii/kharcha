@@ -7,6 +7,7 @@ import {
   type KharchaTransaction,
   type ManualTransactionInput,
   type RecurringSubscription,
+  type RuleFieldPatch,
 } from '../../modules/kharcha-engine';
 import { resolveThemeMode, type ResolvedThemeMode, type ThemeMode } from '../theme/tokens';
 import { disableBiometricLock } from '../utils/biometric';
@@ -228,14 +229,18 @@ export interface LastRuleApplyUndo {
   snapshot: StoreTransaction[];
   /** Pre-apply deletedStack (exact refs); the apply transforms deleted rows too. */
   deletedSnapshot: StoreTransaction[];
+  /** Per-id fields changed by Apply, restoring originals without touching other native fields. */
+  restoreFields?: RuleFieldPatch[];
   changedCount: number;
   blockedCount: number;
 }
 
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
+const PENDING_MERGE_SETTINGS_KEY = 'kharcha.pendingMergeSettings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
 let hydratePromise: Promise<void> | null = null;
 let persistQueue: Promise<void> = Promise.resolve();
+let pendingMergeSettingsMemory: { accounts: AccountRow[] } | null = null;
 const dirtySettingKeys = new Set<keyof PersistedSettings>();
 let trackedBillIdCounter = 0;
 let goalIdCounter = 0;
@@ -393,6 +398,38 @@ async function persistLedgerPatchOrReplace(
   if (applied === 0 && KharchaEngine.isNativeAvailable()) {
     await KharchaEngine.replaceTransactions(payload);
   }
+}
+
+/** Scoped per-id patch; never rewrites unrelated fields or rows. */
+async function persistRuleFieldsPatch(patches: RuleFieldPatch[]): Promise<void> {
+  if (patches.length === 0 || !KharchaEngine.isNativeAvailable()) return;
+  const applied = await KharchaEngine.applyRuleFieldsPatch(patches);
+  if (applied === -1) throw new Error('Scoped rule patch unavailable on this native build');
+}
+
+function collectRuleFieldChanges(
+  originals: readonly StoreTransaction[],
+  appliedRows: readonly StoreTransaction[],
+): { patches: RuleFieldPatch[]; restores: RuleFieldPatch[] } {
+  const patches: RuleFieldPatch[] = [];
+  const restores: RuleFieldPatch[] = [];
+  const keys = ['merchant', 'category', 'needsReview'] as const;
+  for (let i = 0; i < originals.length; i += 1) {
+    const original = originals[i];
+    const applied = appliedRows[i];
+    const patch: RuleFieldPatch = { id: original.id };
+    const restore: RuleFieldPatch = { id: original.id };
+    for (const key of keys) {
+      if (original[key] === applied[key]) continue;
+      Object.assign(patch, { [key]: applied[key] });
+      Object.assign(restore, { [key]: original[key] });
+    }
+    if (keys.some((key) => Object.prototype.hasOwnProperty.call(patch, key))) {
+      patches.push(patch);
+      restores.push(restore);
+    }
+  }
+  return { patches, restores };
 }
 
 /**
@@ -851,6 +888,64 @@ function persistSettingsChecked(state: PersistState): Promise<void> {
   return write;
 }
 
+async function savePendingMergeSettings(accounts: readonly AccountRow[]): Promise<void> {
+  const pending = { accounts: [...accounts] };
+  pendingMergeSettingsMemory = pending;
+  try {
+    await AsyncStorage.setItem(PENDING_MERGE_SETTINGS_KEY, JSON.stringify(pending));
+  } catch {
+    // Keep in-memory retry; a failing pending key must not roll back a committed ledger.
+  }
+}
+
+async function clearPendingMergeSettings(): Promise<void> {
+  pendingMergeSettingsMemory = null;
+  try {
+    await AsyncStorage.removeItem(PENDING_MERGE_SETTINGS_KEY);
+  } catch {
+    // A stale pending key retries an already-applied accounts patch; harmless.
+  }
+}
+
+async function readPendingMergeSettings(): Promise<{ accounts: AccountRow[] } | null> {
+  if (pendingMergeSettingsMemory) return pendingMergeSettingsMemory;
+  try {
+    const raw = await AsyncStorage.getItem(PENDING_MERGE_SETTINGS_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { accounts?: unknown };
+    if (!parsed || typeof parsed !== 'object') return null;
+    return { accounts: sanitizeAccounts(parsed.accounts ?? []) };
+  } catch {
+    return pendingMergeSettingsMemory;
+  }
+}
+
+/** Retry only the pending `accounts` field; preserve every other persisted setting. */
+async function retryPendingMergeSettingsOnly(): Promise<boolean> {
+  const pending = await readPendingMergeSettings();
+  if (!pending) return false;
+
+  let current: Record<string, unknown> = {};
+  const rawCurrent = await AsyncStorage.getItem(SETTINGS_STORAGE_KEY);
+  if (rawCurrent) {
+    const parsed = JSON.parse(rawCurrent) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Persisted settings are invalid; cannot retry merge settings');
+    }
+    current = parsed as Record<string, unknown>;
+  }
+  const next = { ...current, accounts: pending.accounts };
+  const write = persistQueue
+    .catch(() => {})
+    .then(async () => {
+      await AsyncStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    });
+  persistQueue = write.catch(() => {});
+  await write;
+  await clearPendingMergeSettings();
+  return true;
+}
+
 function isNullableString(val: unknown): val is string | null {
   return val === null || typeof val === 'string';
 }
@@ -1064,6 +1159,8 @@ interface KharchaState {
     to: AccountMergeTarget,
   ) => { affectedCount: number; targetKey: string | null } | null;
   mergeAccounts: (fromKey: string, to: AccountMergeTarget) => Promise<{ changedCount: number }>;
+  /** Retry a persistently failed merge settings commit without repeating the ledger merge. */
+  retryPendingMergeSettings: () => Promise<boolean>;
   undoLastMerge: () => Promise<boolean>;
   applyRulesToAll: () => Promise<{ changedCount: number; blockedCount: number }>;
   undoRuleApply: () => Promise<boolean>;
@@ -2319,16 +2416,19 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // a settings failure must not roll JS back over it (that would pair
     // rolled-back JS with the merged ledger) and must not report success
     // against stale on-disk accounts. On persistent failure the merged
-    // JS state + undo payload stay in place (matching the ledger) and
-    // the error surfaces; the next successful settings persist rewrites
-    // the full payload from this state and reconciles disk.
+    // JS state + undo payload stay in place (matching the ledger), and
+    // `retryPendingMergeSettings` rewrites ONLY the pending accounts field.
+    await savePendingMergeSettings(get().accounts);
     try {
       await persistSettingsChecked(get());
     } catch {
       await persistSettingsChecked(get());
     }
+    await clearPendingMergeSettings();
     return { changedCount: finalChangedCount };
   },
+
+  retryPendingMergeSettings: async () => retryPendingMergeSettingsOnly(),
 
   undoLastMerge: async () => {
     const undo = get().lastMergeUndo;
@@ -2458,6 +2558,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     }
     const extras = rawExtras as StoreTransaction[];
     const finalTxs = [...extras, ...guarded];
+    const liveFieldChanges = collectRuleFieldChanges(preImage, guarded);
+    const deletedFieldChanges = collectRuleFieldChanges(prevDeleted, guardedDeleted);
+    const applyPatches = [...liveFieldChanges.patches, ...deletedFieldChanges.patches];
+    const restoreFields = [...liveFieldChanges.restores, ...deletedFieldChanges.restores];
     set({
       transactions: finalTxs,
       deletedStack: guardedDeleted,
@@ -2465,12 +2569,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lastRuleApplyUndo: {
         snapshot: preImage,
         deletedSnapshot: prevDeleted,
+        restoreFields,
         changedCount,
         blockedCount,
       },
     });
     try {
-      await persistLedgerPatchOrReplace([...finalTxs, ...withDeletedFlag(guardedDeleted)]);
+      await persistRuleFieldsPatch(applyPatches);
       await persistSettings(get());
       await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
@@ -2489,6 +2594,49 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const undo = get().lastRuleApplyUndo;
     if (!undo) return false;
     const state = get();
+
+    // Scoped restore for applies recorded with per-field changes. Current
+    // native row + deletion status are preserved; unrelated rows/fields and
+    // rows added after Apply are left alone. Works whether the row is live,
+    // deleted, or moved between those states before Undo.
+    if (undo.restoreFields && undo.restoreFields.length > 0) {
+      const restoreById = new Map(undo.restoreFields.map((patch) => [patch.id, patch]));
+      const currentDeleted = get().deletedStack;
+      const restoreRows = <T extends StoreTransaction>(rows: readonly T[]): T[] =>
+        rows.map((tx) => {
+          const patch = restoreById.get(tx.id);
+          if (!patch) return tx;
+          return {
+            ...tx,
+            ...(patch.merchant !== undefined ? { merchant: patch.merchant } : {}),
+            ...(patch.category !== undefined ? { category: patch.category } : {}),
+            ...(patch.needsReview !== undefined ? { needsReview: patch.needsReview } : {}),
+          };
+        });
+      const nextTransactions = restoreRows(state.transactions);
+      const nextDeleted = restoreRows(currentDeleted);
+      set({
+        transactions: nextTransactions,
+        deletedStack: nextDeleted,
+        balanceDiscrepancies: computeDiscrepancies(nextTransactions),
+        lastRuleApplyUndo: null,
+      });
+      try {
+        await persistRuleFieldsPatch(undo.restoreFields);
+        await persistSettings(get());
+        await refreshRecurringSlice((patch) => set(patch));
+        return true;
+      } catch {
+        set({
+          transactions: state.transactions,
+          deletedStack: currentDeleted,
+          balanceDiscrepancies: computeDiscrepancies(state.transactions),
+          lastRuleApplyUndo: undo,
+        });
+        return false;
+      }
+    }
+    // The apply transforms deletedStack too, so the undo restores it
     // The apply transforms deletedStack too, so the undo restores it
     // targeted from its pre-apply snapshot. Targeted restore: snapshot
     // rows return to their pre-apply refs, but rows ADDED after the apply

@@ -292,11 +292,11 @@ export default function SplitScreen() {
                 disabled={Boolean(loggingKey)}
                 onPress={() => setBalances([createBalanceRow(), createBalanceRow()])}
                 accessibilityRole="button"
-                accessibilityLabel="Clear participants"
+                accessibilityLabel="Reset participants"
                 hitSlop={10}
                 style={styles.clearBtn}
               >
-                <Text style={[styles.clearBtnText, { color: theme.accent }]}>Clear</Text>
+                <Text style={[styles.clearBtnText, { color: theme.accent }]}>Reset</Text>
               </PressableScale>
             </View>
             {balances.map((b, idx) => {

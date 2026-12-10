@@ -103,6 +103,7 @@ export function BudgetEditSheet({ visible, row, transactions, onClose }: Props) 
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const categories = useKharchaStore((s) => s.categories);
+  const stealth = useKharchaStore((s) => s.stealth);
   const budgets = useKharchaStore((s) => s.budgets);
   const upsertBudget = useKharchaStore((s) => s.upsertBudget);
   const updateBudgetRow = useKharchaStore((s) => s.updateBudgetRow);
@@ -338,12 +339,12 @@ export function BudgetEditSheet({ visible, row, transactions, onClose }: Props) 
               <PressableScale
                 onPress={() => setAmount(rupeesText(suggestionPaise))}
                 accessibilityRole="button"
-                accessibilityLabel={`Use suggested budget ${formatPaise(suggestionPaise)}`}
+                accessibilityLabel={`Use suggested budget ${stealth ? 'a hidden amount' : formatPaise(suggestionPaise)}`}
                 hitSlop={8}
                 style={[styles.suggestionBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
               >
                 <Text style={[styles.suggestionText, { color: theme.ink2 }]}>
-                  Suggested {formatPaise(suggestionPaise)} — tap to use
+                  Suggested {stealth ? '••••' : formatPaise(suggestionPaise)} — tap to use
                 </Text>
               </PressableScale>
             ) : null}
