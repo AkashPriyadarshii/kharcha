@@ -11,7 +11,12 @@ import {
 } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
-import { accountKeyFor, parseAccountKey } from '../../src/utils/accountKey';
+import {
+  accountKeyFor,
+  normalizeBankName,
+  normalizeMask,
+  parseAccountKey,
+} from '../../src/utils/accountKey';
 import {
   REFUND_WORDS,
   cardAvailablePaise,
@@ -47,6 +52,23 @@ function prettifyBankName(name: string): string {
     .filter(Boolean)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
     .join(' ');
+}
+
+/**
+ * Compare-only fold for the card-bill bank guard below: repeatedly drop
+ * trailing legal/role tokens so 'hdfc' matches 'hdfc bank' and 'hdfc bank
+ * limited' matches 'hdfc'. Local to this screen and this guard only —
+ * accountKey identity semantics stay strict for every other caller
+ * (normalizeBankName there is deliberately untouched).
+ */
+const BANK_MATCH_SUFFIX_TOKENS = new Set(['bank', 'limited', 'ltd', 'co', 'company']);
+
+function foldBankNameForMatch(normalized: string): string {
+  const tokens = normalized.split(' ').filter(Boolean);
+  while (tokens.length > 0 && BANK_MATCH_SUFFIX_TOKENS.has(tokens[tokens.length - 1])) {
+    tokens.pop();
+  }
+  return tokens.join(' ');
 }
 
 /**
@@ -189,6 +211,7 @@ export default function AccountDetailScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const cardBills = useKharchaStore((s) => s.cardBills);
   const accounts = useKharchaStore((s) => s.accounts);
   const upsertAccountRow = useKharchaStore((s) => s.upsertAccountRow);
   const removeAccountRow = useKharchaStore((s) => s.removeAccountRow);
@@ -379,6 +402,31 @@ export default function AccountDetailScreen() {
       )
       .sort((a, b) => b.timestampMs - a.timestampMs || b.id - a.id);
   }, [transactions, canonicalKey]);
+
+  // Native card bills for this account: the canonical key carries a
+  // normalized last-4 mask, so matching is determinable — a bill matches
+  // when its normalized mask equals this screen's mask and its bank
+  // (when both sides name one) does not contradict this account's bank.
+  // Bills without a mask, or on a mask-less (bank-only) account, cannot
+  // be attributed and are left out. Newest received first.
+  const matchingCardBills = useMemo(() => {
+    const screenMask = normalizeMask(mask);
+    if (!screenMask) return [];
+    const screenBank =
+      normalizeBankName(row?.bankName) ||
+      (canonicalKey ? parseAccountKey(canonicalKey)?.bank || '' : '');
+    return cardBills
+      .filter((bill) => {
+        if (normalizeMask(bill.accountMask) !== screenMask) return false;
+        const billBank = normalizeBankName(bill.bankName);
+        return (
+          !billBank ||
+          !screenBank ||
+          foldBankNameForMatch(billBank) === foldBankNameForMatch(screenBank)
+        );
+      })
+      .sort((a, b) => b.receivedMs - a.receivedMs || b.id - a.id);
+  }, [cardBills, canonicalKey, mask, row]);
 
   const money = (paise: number) => (stealth ? '•••••' : formatPaise(paise));
 
@@ -715,6 +763,71 @@ export default function AccountDetailScreen() {
                   {cardCycle ? ' Due date is approximated as the next statement day.' : ''}
                 </Text>
               </View>
+            </View>
+          ) : null}
+
+          {matchingCardBills.length > 0 ? (
+            <View style={styles.section}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}>
+                Card bills from messages
+              </Text>
+              {matchingCardBills.map((bill) => {
+                // A message-routing id is never an issuer name: heading/
+                // a11y use the bank name when present, else generic.
+                const issuer = bill.bankName ? prettifyBankName(bill.bankName.trim()) : '';
+                const heading = issuer || 'Card bill';
+                const displayMask = normalizeMask(bill.accountMask);
+                return (
+                  <View
+                    key={bill.id}
+                    accessible
+                    accessibilityLabel={`${heading}${issuer ? ' card bill' : ''}${
+                      displayMask ? `, card ending ${displayMask}` : ''
+                    }${bill.dueMs != null ? `, due ${HISTORY_DATE_FMT.format(new Date(bill.dueMs))}` : ''}`}
+                    style={[
+                      styles.cardSection,
+                      { backgroundColor: theme.surface1, borderColor: theme.hairline },
+                    ]}
+                  >
+                    <View>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>{heading}</Text>
+                      {displayMask ? (
+                        <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                          Card ••{displayMask}
+                        </Text>
+                      ) : null}
+                    </View>
+                    {billRow(
+                      'Total due',
+                      bill.totalDuePaise == null ? '—' : money(bill.totalDuePaise),
+                      theme.ink,
+                      bill.totalDuePaise == null
+                        ? 'Total due not reported'
+                        : stealth
+                          ? 'Total due, amount hidden'
+                          : `Total due ${formatPaise(bill.totalDuePaise)}`,
+                    )}
+                    {bill.minDuePaise != null
+                      ? billRow(
+                          'Minimum due',
+                          money(bill.minDuePaise),
+                          theme.ink,
+                          stealth
+                            ? 'Minimum due, amount hidden'
+                            : `Minimum due ${formatPaise(bill.minDuePaise)}`,
+                        )
+                      : null}
+                    {bill.dueMs != null
+                      ? billRow(
+                          'Due date',
+                          HISTORY_DATE_FMT.format(new Date(bill.dueMs)),
+                          theme.ink,
+                          `Due date ${HISTORY_DATE_FMT.format(new Date(bill.dueMs))}`,
+                        )
+                      : null}
+                  </View>
+                );
+              })}
             </View>
           ) : null}
 

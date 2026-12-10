@@ -1,0 +1,97 @@
+package expo.modules.kharchaengine
+
+import android.content.Context
+import android.content.SharedPreferences
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import java.util.concurrent.TimeUnit
+
+/**
+ * Periodic backup-due marker (scheduled backup, honest delivery semantics).
+ *
+ * This worker deliberately does NOT build or encrypt a backup: the full
+ * backup payload needs JS-only settings (goals/rules/limits live in
+ * AsyncStorage, not the native DB) and the encrypted envelope needs a
+ * user passphrase that existing secret hygiene never persists
+ * (EncryptedBackupSheet/backupCrypto keep it in memory for one export
+ * only). A native DB-only file would be a misleading partial backup.
+ *
+ * So the worker only stamps `backup_due` + `backup_last_run_ms` in the
+ * shared `kharcha_engine` prefs. JS reads that flag via
+ * KharchaEngine.getBackupDue in checkBackupDue, which runs after settings
+ * hydration and on AppState 'active' (foreground) transitions registered
+ * at store module init; the existing manual plain/encrypted
+ * export flow completes the backup; a successful export clears the flag
+ * (markBackupExported -> clearBackupDue).
+ */
+class BackupWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
+    override fun doWork(): Result {
+        val prefs = BackupSchedule.prefs(applicationContext)
+        val intervalHours = prefs.getLong(BackupSchedule.KEY_INTERVAL_HOURS, 0L)
+        if (intervalHours > 0L) {
+            prefs.edit()
+                .putBoolean(BackupSchedule.KEY_BACKUP_DUE, true)
+                .putLong(BackupSchedule.KEY_LAST_RUN_MS, System.currentTimeMillis())
+                .apply()
+        }
+        return Result.success()
+    }
+}
+
+/** Schedule/due-flag helpers shared by [BackupWorker] and the module surface. */
+object BackupSchedule {
+    const val PREFS_NAME = "kharcha_engine"
+    const val KEY_INTERVAL_HOURS = "backup_interval_hours"
+    const val KEY_BACKUP_DUE = "backup_due"
+    const val KEY_LAST_RUN_MS = "backup_last_run_ms"
+    const val WORK_NAME = "kharcha_backup"
+
+    /** Mirror of the JS cap (storeHelpers BACKUP_INTERVAL_MAX_HOURS). */
+    const val MAX_INTERVAL_HOURS = 720L
+
+    fun prefs(ctx: Context): SharedPreferences =
+        ctx.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /**
+     * intervalHours <= 0 cancels the periodic work and clears any pending
+     * due flag and last-run stamp (schedule off). Positive values enqueue/refresh a periodic
+     * request; WorkManager enforces its own 15-minute minimum interval,
+     * and JS sanitizes to whole hours >= 1 (or 0=off), so the first run
+     * lands one full interval after scheduling, not immediately.
+     */
+    fun schedule(ctx: Context, intervalHours: Long) {
+        val clean = intervalHours.coerceIn(0L, MAX_INTERVAL_HOURS)
+        // Idempotent re-assert: JS re-schedules from the hydrated pref on
+        // every launch. Re-enqueuing the SAME interval would reset the
+        // next-run time each launch and could starve the worker forever
+        // on a frequently-opened app, so only (re)enqueue on a change.
+        if (clean > 0L && prefs(ctx).getLong(KEY_INTERVAL_HOURS, 0L) == clean) return
+        if (clean <= 0L) {
+            // Schedule off (incl. wipe): persist interval 0, clear any due
+            // flag and last-run stamp, then cancel the periodic work.
+            prefs(ctx).edit()
+                .putLong(KEY_INTERVAL_HOURS, clean)
+                .putBoolean(KEY_BACKUP_DUE, false)
+                .remove(KEY_LAST_RUN_MS)
+                .apply()
+            WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(WORK_NAME)
+            return
+        }
+        // Enqueue BEFORE persisting the interval pref: if enqueue throws,
+        // the pref still differs from `clean`, so the equality guard above
+        // does not block a later retry from enqueueing.
+        val request = PeriodicWorkRequestBuilder<BackupWorker>(clean, TimeUnit.HOURS).build()
+        WorkManager.getInstance(ctx.applicationContext)
+            .enqueueUniquePeriodicWork(WORK_NAME, ExistingPeriodicWorkPolicy.UPDATE, request)
+        prefs(ctx).edit().putLong(KEY_INTERVAL_HOURS, clean).apply()
+    }
+
+    fun isDue(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_BACKUP_DUE, false)
+
+    fun clearDue(ctx: Context) {
+        prefs(ctx).edit().putBoolean(KEY_BACKUP_DUE, false).apply()
+    }
+}

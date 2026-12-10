@@ -36,6 +36,15 @@ const EXPORT_SUCCESS_COPY =
 // not even a well-formed envelope gets its own distinct copy.
 const WRONG_PASSPHRASE_COPY = 'Wrong passphrase or damaged file — check the passphrase and try again.';
 const CORRUPT_COPY = 'This file is not a valid encrypted backup. Choose a kharcha-backup.enc.json file.';
+// Scheduled-backup presets stored as whole hours (0 = off); changing the
+// preset only updates the preference — exports stay manual, as in the store.
+const BACKUP_SCHEDULE_OPTIONS: readonly { label: string; hours: number }[] = [
+  { label: 'Off', hours: 0 },
+  { label: 'Daily', hours: 24 },
+  { label: 'Weekly', hours: 168 },
+  { label: 'Monthly', hours: 720 },
+];
+const BACKUP_DUE_COPY = 'A scheduled backup is due — export to complete it.';
 
 /**
  * Passphrase-encrypted backup export/restore.
@@ -53,6 +62,9 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
   const markBackupExported = useKharchaStore((s) => s.markBackupExported);
   const restoreFromJson = useKharchaStore((s) => s.restoreFromJson);
+  const backupIntervalHours = useKharchaStore((s) => s.backupIntervalHours);
+  const backupDue = useKharchaStore((s) => s.backupDue);
+  const setBackupIntervalHours = useKharchaStore((s) => s.setBackupIntervalHours);
   const theme = Palette[themeMode];
 
   const [passphrase, setPassphrase] = useState('');
@@ -91,6 +103,12 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
     if (busy) return;
     clearSecrets();
     onClose();
+  };
+
+  const handleSelectSchedule = (hours: number) => {
+    if (busy || hours === backupIntervalHours) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setBackupIntervalHours(hours);
   };
 
   const handleExport = async () => {
@@ -252,6 +270,45 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
               </Text>
             )}
 
+            {isExport ? (
+              <>
+                <Text style={[Type.meta, styles.sectionLabel, { color: theme.ink3 }]}>
+                  BACKUP SCHEDULE
+                </Text>
+                <View style={styles.scheduleRow}>
+                  {BACKUP_SCHEDULE_OPTIONS.map((option) => {
+                    const selected = option.hours === backupIntervalHours;
+                    return (
+                      <PressableScale
+                        key={option.label}
+                        onPress={() => handleSelectSchedule(option.hours)}
+                        disabled={busy}
+                        accessibilityRole="radio"
+                        accessibilityLabel={`Backup schedule ${option.label}`}
+                        accessibilityState={{ selected, disabled: busy }}
+                        style={[
+                          styles.scheduleBtn,
+                          selected
+                            ? { backgroundColor: theme.accent, borderColor: 'transparent' }
+                            : { backgroundColor: theme.surface2, borderColor: theme.hairline },
+                          busy ? { opacity: 0.5 } : null,
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            Type.rowTitle,
+                            { color: selected ? theme.accentInk : theme.ink },
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </PressableScale>
+                    );
+                  })}
+                </View>
+              </>
+            ) : null}
+
             {!isExport ? (
               <>
                 <PressableScale
@@ -334,6 +391,15 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 accessibilityLiveRegion="polite"
               >
                 {status}
+              </Text>
+            ) : null}
+
+            {isExport && backupDue ? (
+              <Text
+                style={[Type.meta, styles.dueNotice, { color: theme.ink2 }]}
+                accessibilityLiveRegion="polite"
+              >
+                {BACKUP_DUE_COPY}
               </Text>
             ) : null}
 
@@ -438,6 +504,21 @@ const styles = StyleSheet.create({
     marginTop: Space[3],
   },
   status: {
+    marginTop: Space[3],
+  },
+  scheduleRow: {
+    flexDirection: 'row',
+    gap: Space[2],
+  },
+  scheduleBtn: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderRadius: Radius.md,
+    paddingVertical: Space[3],
+  },
+  dueNotice: {
     marginTop: Space[3],
   },
   actions: {
