@@ -1285,15 +1285,25 @@ const [listenerBound, setListenerBound] = useState(false);
                   scan parse bank/UPI payment alerts locally. Messages the parser can’t recognise
                   are kept — newest 200, on this device only — in your Unrecognized messages inbox.
                   Teaching or dismissing changes only the message status; the body stays on this device
-                  until the 200-message cap evicts it or you wipe the inbox/local data. OTPs are never kept. Recognised transactions
-                  store structured fields only (amount, merchant, category), never the message text.
+                  until the 200-message cap evicts it or you wipe the inbox/local data. OTPs are never kept. Recognised (booked)
+                  transactions may also keep a short one-line excerpt of the SMS — at most 120 characters, on this device only —
+                  alongside their structured fields (amount, merchant, category); the full message text is never stored on a
+                  booked transaction. Excerpts stay on this device with the transaction — including
+                  soft-deleted or hidden ones — until you wipe all local data.
                   {'\n'}• Storage &amp; Security: Transactions and preferences stay on your phone;
                   biometric lock protects a hardware-keystore token requiring OS biometric
                   authentication.
+                  {'\n'}• Backups &amp; exports: Excerpts above ride along only in JSON backups you
+                  export yourself (plain or encrypted). Parsed card-bill details (issuer, total,
+                  minimum due, due date, card mask) are stored only on this device, are NOT
+                  included in any backup, carry no message excerpt, and are deleted when you
+                  wipe local data.
+                  Excerpts are excluded from CSV and share exports.
                   {'\n'}• Your Control: Data leaves your phone only when you export CSV/JSON, open
                   an external link, or send a report you start yourself. Reports carry only
                   version, device and capture status — never amounts, merchants or message
-                  contents. You can erase everything anytime via Wipe Local Data — inbox messages included.
+                  contents. You can erase everything anytime via Wipe Local Data — inbox messages,
+                  excerpts and card bills included.
                 </Text>
                 <PressableScale
                   onPress={() => {

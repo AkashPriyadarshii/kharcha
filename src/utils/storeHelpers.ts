@@ -1,4 +1,4 @@
-import type { KharchaTransaction } from '../../modules/kharcha-engine';
+import type { CardBill, KharchaTransaction } from '../../modules/kharcha-engine';
 import type { ThemeMode } from '../theme/tokens';
 import { sanitizeMerchantCategoryMap, type MerchantCategoryMap } from './merchantCategory.ts';
 import {
@@ -47,6 +47,45 @@ export function sanitizeProfileName(raw: unknown): string | null {
 export function sanitizeLockTimeoutMs(raw: unknown): number | null {
   if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
   return Math.min(LOCK_TIMEOUT_MAX_MS, Math.max(0, raw));
+}
+
+/**
+ * Scheduled-backup interval cap: 720h (30 days). 0 = off (the default);
+ * positive values are whole hours >= 1 after rounding. Mirrored natively
+ * in BackupSchedule.MAX_INTERVAL_HOURS (native pref `backup_interval_hours`).
+ */
+export const BACKUP_INTERVAL_MAX_HOURS = 720;
+
+export function sanitizeBackupIntervalHours(raw: unknown): number | null {
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return null;
+  const rounded = Math.round(raw);
+  if (rounded <= 0) return 0;
+  return Math.min(rounded, BACKUP_INTERVAL_MAX_HOURS);
+}
+
+/**
+ * JS-side due computation (the fallback when the periodic worker has not
+ * run yet/is delayed): off -> never due; never backed up (null/invalid
+ * lastBackupAtMs) -> due once a schedule is on; otherwise due when the
+ * interval has elapsed since the last successful export. Non-finite
+ * nowMs falls back to Date.now().
+ */
+export function isScheduledBackupDue(
+  lastBackupAtMs: number | null | undefined,
+  intervalHours: unknown,
+  nowMs: number = Date.now(),
+): boolean {
+  const clean = sanitizeBackupIntervalHours(intervalHours);
+  if (!clean) return false;
+  if (
+    typeof lastBackupAtMs !== 'number' ||
+    !Number.isFinite(lastBackupAtMs) ||
+    lastBackupAtMs <= 0
+  ) {
+    return true;
+  }
+  const now = Number.isFinite(nowMs) ? nowMs : Date.now();
+  return now - lastBackupAtMs >= clean * 3_600_000;
 }
 
 export function sanitizeThemeMode(raw: unknown): ThemeMode | null {
@@ -782,6 +821,137 @@ export function backfillAccountsFromHints(
   return out;
 }
 
+/**
+ * DB v7 transaction outcome fields (ParseOutcome consumption). Native keys
+ * are evidenceSnippet/outcomeKind/confidence/reviewReason/groupId
+ * (KharchaDb StoredTransaction.toMap); manual/pre-v7 rows carry null.
+ * These sanitizers are the JS defence layer at every boundary (native
+ * hydrate, backup build, backup restore): invalid outcome fields degrade
+ * to null and NEVER reject the transaction itself.
+ */
+export const EVIDENCE_SNIPPET_MAX_CODEPOINTS = 120;
+
+/** Closed ParseOutcome kinds core actually emits (transfer is a paymentMethod/category, never a kind). */
+export const TX_OUTCOME_KINDS = [
+  'debit',
+  'credit',
+  'card_bill',
+  'upcoming',
+  'financial_unparsed',
+  'non_financial',
+] as const;
+export type TxOutcomeKind = (typeof TX_OUTCOME_KINDS)[number];
+const TX_OUTCOME_KIND_SET: ReadonlySet<string> = new Set(TX_OUTCOME_KINDS);
+const TX_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f]/;
+
+/**
+ * Snippet: string only, single-line (any control char incl. newline/tab
+ * drops it to null — never partial-scrubbed), trimmed, blank -> null.
+ * Overlong input truncates to 120 CODEPOINTS via [...str] (never slice,
+ * which can split a surrogate pair) as defence; core/Kotlin already cap.
+ */
+export function sanitizeEvidenceSnippet(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  if (TX_CONTROL_CHARS.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const chars = [...trimmed];
+  if (chars.length <= EVIDENCE_SNIPPET_MAX_CODEPOINTS) return trimmed;
+  const cut = chars.slice(0, EVIDENCE_SNIPPET_MAX_CODEPOINTS).join('').trimEnd();
+  return cut ? cut : null;
+}
+
+/** Outcome kind: closed whitelist, exact match, else null. */
+export function sanitizeOutcomeKind(raw: unknown): string | null {
+  return typeof raw === 'string' && TX_OUTCOME_KIND_SET.has(raw) ? raw : null;
+}
+
+/** Confidence: finite number in [0, 1], else null. */
+export function sanitizeTxConfidence(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 1 ? raw : null;
+}
+
+/** Shared code-field sanitizer (reviewReason, groupId): non-blank single-line string, capped at 120 codepoints, else null. */
+function sanitizeTxCode(raw: unknown): string | null {
+  if (typeof raw !== 'string' || TX_CONTROL_CHARS.test(raw)) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const chars = [...trimmed];
+  if (chars.length <= EVIDENCE_SNIPPET_MAX_CODEPOINTS) return trimmed;
+  const cut = chars.slice(0, EVIDENCE_SNIPPET_MAX_CODEPOINTS).join('').trimEnd();
+  return cut ? cut : null;
+}
+
+export function sanitizeReviewReason(raw: unknown): string | null {
+  return sanitizeTxCode(raw);
+}
+
+export function sanitizeTxGroupId(raw: unknown): string | null {
+  return sanitizeTxCode(raw);
+}
+
+/**
+ * Returns a fresh tx with the five DB v7 outcome fields sanitized (absent
+ * -> null); every other field rides along verbatim. Never throws, never
+ * drops the row.
+ */
+export function withSanitizedOutcomeFields(tx: KharchaTransaction): KharchaTransaction {
+  if (!tx) return tx;
+  return {
+    ...tx,
+    evidenceSnippet: sanitizeEvidenceSnippet(tx.evidenceSnippet),
+    outcomeKind: sanitizeOutcomeKind(tx.outcomeKind),
+    confidence: sanitizeTxConfidence(tx.confidence),
+    reviewReason: sanitizeReviewReason(tx.reviewReason),
+    groupId: sanitizeTxGroupId(tx.groupId),
+  };
+}
+
+function nullableCardBillPaise(raw: unknown): number | null {
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : null;
+}
+
+function nullableCardBillString(raw: unknown): string | null {
+  return typeof raw === 'string' && raw.trim() ? raw : null;
+}
+
+/**
+ * Boundary sanitizer for native card bills (getCardBills): drops rows
+ * without a safe-integer id, non-empty sender, or finite receivedMs;
+ * amounts are safe-int paise >= 0 else null; a min-due above the total
+ * is dropped to null (core already guards min <= total). Canonical
+ * fields only — the native map's short aliases (issuer/totalPaise/mask/
+ * createdMs) are not carried. Caps at 200, mirroring the native limit.
+ */
+export function sanitizeCardBills(raw: unknown): CardBill[] {
+  if (!Array.isArray(raw)) return [];
+  const out: CardBill[] = [];
+  for (const item of raw) {
+    if (out.length >= 200) break;
+    if (!item || typeof item !== 'object') continue;
+    const b = item as Record<string, unknown>;
+    if (typeof b.id !== 'number' || !Number.isSafeInteger(b.id)) continue;
+    const sender = nullableCardBillString(b.sender);
+    if (sender === null) continue;
+    if (typeof b.receivedMs !== 'number' || !Number.isFinite(b.receivedMs)) continue;
+    const totalDuePaise = nullableCardBillPaise(b.totalDuePaise);
+    const minRaw = nullableCardBillPaise(b.minDuePaise);
+    const minDuePaise = totalDuePaise !== null && minRaw !== null && minRaw > totalDuePaise ? null : minRaw;
+    out.push({
+      id: b.id,
+      sender,
+      bankName: nullableCardBillString(b.bankName),
+      accountMask: nullableCardBillString(b.accountMask),
+      totalDuePaise,
+      minDuePaise,
+      dueMs:
+        typeof b.dueMs === 'number' && Number.isFinite(b.dueMs) ? Math.round(b.dueMs) : null,
+      receivedMs: Math.round(b.receivedMs),
+    });
+  }
+  return out;
+}
+
 export function buildBackupPayload(
   snapshot: BackupSettingsSnapshot & { transactions: KharchaTransaction[] }
 ) {
@@ -848,7 +1018,10 @@ export function buildBackupPayload(
     ...(cleanDateFormat !== null && cleanDateFormat !== DEFAULT_DATE_FORMAT
       ? { dateFormat: cleanDateFormat }
       : {}),
-    transactions: snapshot.transactions,
+    // Wholesale like before, but each row passes the outcome-field
+    // sanitizer so snippet/kind/confidence round-trip while a corrupt
+    // in-memory value can never poison the backup (restore re-sanitizes).
+    transactions: snapshot.transactions.map(withSanitizedOutcomeFields),
   };
 }
 

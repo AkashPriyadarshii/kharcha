@@ -20,12 +20,22 @@ import {
   isInsightDismissed,
   sanitizeRules,
   sanitizeTrackedBills,
+  sanitizeEvidenceSnippet,
+  sanitizeOutcomeKind,
+  sanitizeTxConfidence,
+  sanitizeReviewReason,
+  sanitizeTxGroupId,
+  withSanitizedOutcomeFields,
+  sanitizeCardBills,
   HOME_SECTION_IDS,
   HOME_LOCKED_SECTION_IDS,
   HOME_SECTION_LABELS,
   sanitizeHomeLayout,
   sanitizeNumberFormat,
   sanitizeDateFormat,
+  sanitizeBackupIntervalHours,
+  isScheduledBackupDue,
+  BACKUP_INTERVAL_MAX_HOURS,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -1832,4 +1842,221 @@ test('backup round-trip: bill anchorMs survives buildBackupPayload -> extractBac
   };
   const restored = extractBackupSettingsPatch(payload, current);
   assert.deepEqual(restored.trackedBills, [bill]);
+});
+
+// --- DB v7 outcome fields (snippet / kind / confidence / card bills) -------
+
+function makeTx(overrides = {}) {
+  return {
+    id: 7,
+    amountPaise: 12_500,
+    merchant: 'Zomato',
+    category: 'Food',
+    isIncome: false,
+    upiRef: null,
+    balancePaise: null,
+    accountMask: '1234',
+    bankName: 'HDFC',
+    needsReview: false,
+    paymentMethod: 'UPI',
+    note: null,
+    sender: 'AD-HDFCBK-S',
+    timestampMs: 1_700_000_000_000,
+    contentHash: '42',
+    isDeleted: false,
+    ...overrides,
+  };
+}
+
+test('sanitizeEvidenceSnippet: keeps a clean one-liner (trimmed), null for non-strings/blank', () => {
+  assert.equal(sanitizeEvidenceSnippet('Rs 125 debited to Zomato'), 'Rs 125 debited to Zomato');
+  assert.equal(sanitizeEvidenceSnippet('  padded snippet  '), 'padded snippet');
+  assert.equal(sanitizeEvidenceSnippet(''), null);
+  assert.equal(sanitizeEvidenceSnippet('   '), null);
+  assert.equal(sanitizeEvidenceSnippet(null), null);
+  assert.equal(sanitizeEvidenceSnippet(undefined), null);
+  assert.equal(sanitizeEvidenceSnippet(42), null);
+  assert.equal(sanitizeEvidenceSnippet({}), null);
+});
+
+test('sanitizeEvidenceSnippet: any control char (incl. newline/tab) drops to null, never partial-scrubbed', () => {
+  assert.equal(sanitizeEvidenceSnippet('line one\nline two'), null);
+  assert.equal(sanitizeEvidenceSnippet('tab\there'), null);
+  assert.equal(sanitizeEvidenceSnippet('bell\u0007ring'), null);
+  assert.equal(sanitizeEvidenceSnippet('del\u007fchar'), null);
+});
+
+test('sanitizeEvidenceSnippet: overlong truncates to 120 codepoints at a char boundary (emoji-safe)', () => {
+  const out = sanitizeEvidenceSnippet('a'.repeat(119) + '\u{1F600}' + 'b'.repeat(10));
+  assert.equal([...out].length, 120);
+  assert.ok(out.endsWith('\u{1F600}'), 'surrogate pair must survive intact, never sliced');
+  assert.equal(sanitizeEvidenceSnippet('x'.repeat(121)), 'x'.repeat(120));
+  assert.equal(sanitizeEvidenceSnippet('x'.repeat(120)), 'x'.repeat(120));
+});
+
+test('sanitizeOutcomeKind: closed whitelist only, exact match', () => {
+  for (const kind of ['debit', 'credit', 'card_bill', 'upcoming', 'financial_unparsed', 'non_financial']) {
+    assert.equal(sanitizeOutcomeKind(kind), kind);
+  }
+  for (const bad of ['DEBIT', 'transfer', 'foo', '', null, undefined, 1, {}]) {
+    assert.equal(sanitizeOutcomeKind(bad), null, `kind=${String(bad)}`);
+  }
+});
+
+test('sanitizeTxConfidence: finite 0..1 kept, everything else null', () => {
+  assert.equal(sanitizeTxConfidence(0), 0);
+  assert.equal(sanitizeTxConfidence(0.85), 0.85);
+  assert.equal(sanitizeTxConfidence(1), 1);
+  for (const bad of [-0.1, 1.1, Number.NaN, Number.POSITIVE_INFINITY, '0.5', null, undefined]) {
+    assert.equal(sanitizeTxConfidence(bad), null, `confidence=${String(bad)}`);
+  }
+});
+
+test('sanitizeReviewReason/sanitizeTxGroupId: clean codes kept, garbage null', () => {
+  assert.equal(sanitizeReviewReason('uncorroborated'), 'uncorroborated');
+  assert.equal(sanitizeReviewReason('bad\ncode'), null);
+  assert.equal(sanitizeReviewReason('  '), null);
+  assert.equal(sanitizeReviewReason(7), null);
+  assert.equal(sanitizeTxGroupId('trip-goa'), 'trip-goa');
+  assert.equal(sanitizeTxGroupId(null), null);
+});
+
+test('withSanitizedOutcomeFields: sanitizes outcome fields, preserves the rest, absent -> null', () => {
+  const clean = withSanitizedOutcomeFields(
+    makeTx({ evidenceSnippet: 'ok snippet', outcomeKind: 'debit', confidence: 0.9, reviewReason: 'uncorroborated', groupId: null }),
+  );
+  assert.equal(clean.evidenceSnippet, 'ok snippet');
+  assert.equal(clean.outcomeKind, 'debit');
+  assert.equal(clean.confidence, 0.9);
+  assert.equal(clean.merchant, 'Zomato');
+  const dirty = withSanitizedOutcomeFields(
+    makeTx({ evidenceSnippet: 'bad\nsnippet', outcomeKind: 'bogus', confidence: 9, reviewReason: 3, groupId: '' }),
+  );
+  assert.equal(dirty.evidenceSnippet, null);
+  assert.equal(dirty.outcomeKind, null);
+  assert.equal(dirty.confidence, null);
+  assert.equal(dirty.reviewReason, null);
+  assert.equal(dirty.groupId, null);
+  const bare = withSanitizedOutcomeFields(makeTx());
+  assert.equal(bare.evidenceSnippet, null);
+  assert.equal(bare.outcomeKind, null);
+  assert.equal(bare.confidence, null);
+});
+
+test('backup round-trip: snippet/kind/confidence survive JSON backup; garbage degrades, row kept', () => {
+  const payload = buildBackupPayload({
+    monthlyLimitPaise: 500_000,
+    categoryLimitsPaise: {},
+    themeMode: 'dark',
+    stealth: false,
+    hapticsEnabled: true,
+    transactions: [
+      makeTx({ evidenceSnippet: 'Rs 125 debited', outcomeKind: 'debit', confidence: 0.75 }),
+      makeTx({ id: 8, evidenceSnippet: 'evil\n'.repeat(50), outcomeKind: 'nope', confidence: 'high' }),
+      makeTx({ id: 9 }),
+    ],
+  });
+  const roundTripped = JSON.parse(JSON.stringify(payload.transactions));
+  assert.equal(roundTripped.length, 3);
+  assert.equal(roundTripped[0].evidenceSnippet, 'Rs 125 debited');
+  assert.equal(roundTripped[0].outcomeKind, 'debit');
+  assert.equal(roundTripped[0].confidence, 0.75);
+  assert.equal(roundTripped[1].evidenceSnippet, null);
+  assert.equal(roundTripped[1].outcomeKind, null);
+  assert.equal(roundTripped[1].confidence, null);
+  assert.equal(roundTripped[2].evidenceSnippet, null);
+  assert.equal(roundTripped[2].merchant, 'Zomato');
+});
+
+test('sanitizeCardBills: canonical rows kept, bad rows dropped, min>total nulled, aliases dropped', () => {
+  const out = sanitizeCardBills([
+    {
+      id: 1, sender: 'AD-HDFCBK-S', bankName: 'HDFC', accountMask: '1234',
+      totalDuePaise: 500_000, minDuePaise: 25_000, dueMs: 1_700_100_000_123.6,
+      receivedMs: 1_700_000_000_000, issuer: 'HDFC', totalPaise: 500_000, mask: '1234', createdMs: 1_700_000_000_000,
+    },
+    { id: 2, sender: 'X', bankName: null, accountMask: null, totalDuePaise: 1000, minDuePaise: 5000, dueMs: null, receivedMs: 5 },
+    { id: 'bad', sender: 'X', receivedMs: 5 },
+    { id: 3, sender: '', receivedMs: 5 },
+    { id: 4, sender: 'X', receivedMs: Number.NaN },
+    { id: 5, sender: 'Y', bankName: 42, accountMask: '5678', totalDuePaise: -1, minDuePaise: 10.5, dueMs: 'soon', receivedMs: 9 },
+    'junk',
+    null,
+  ]);
+  assert.equal(out.length, 3);
+  assert.deepEqual(out[0], {
+    id: 1, sender: 'AD-HDFCBK-S', bankName: 'HDFC', accountMask: '1234',
+    totalDuePaise: 500_000, minDuePaise: 25_000, dueMs: 1_700_100_000_124, receivedMs: 1_700_000_000_000,
+  });
+  assert.equal('issuer' in out[0], false);
+  assert.equal(out[1].minDuePaise, null);
+  assert.equal(out[2].bankName, null);
+  assert.equal(out[2].totalDuePaise, null);
+  assert.equal(out[2].minDuePaise, null);
+  assert.equal(out[2].dueMs, null);
+  assert.deepEqual(sanitizeCardBills(null), []);
+  assert.deepEqual(sanitizeCardBills('nope'), []);
+});
+
+// --- Scheduled-backup interval sanitizer + due computation -------------------
+
+test('sanitizeBackupIntervalHours: 0=off, fractional rounds to whole hours, cap 720', () => {
+  assert.equal(BACKUP_INTERVAL_MAX_HOURS, 720);
+  assert.equal(sanitizeBackupIntervalHours(0), 0);
+  // Math.round semantics: .4 down, .5 up — a rounded-to-0 value is off too.
+  assert.equal(sanitizeBackupIntervalHours(0.4), 0);
+  assert.equal(sanitizeBackupIntervalHours(0.5), 1);
+  assert.equal(sanitizeBackupIntervalHours(1.4), 1);
+  assert.equal(sanitizeBackupIntervalHours(1.5), 2);
+  assert.equal(sanitizeBackupIntervalHours(23.6), 24);
+  assert.equal(sanitizeBackupIntervalHours(168), 168);
+  assert.equal(sanitizeBackupIntervalHours(720), 720);
+  assert.equal(sanitizeBackupIntervalHours(721), 720);
+  assert.equal(sanitizeBackupIntervalHours(9999), 720);
+});
+
+test('sanitizeBackupIntervalHours: negatives -> 0; NaN/Infinity/non-number -> null', () => {
+  assert.equal(sanitizeBackupIntervalHours(-1), 0);
+  assert.equal(sanitizeBackupIntervalHours(-720), 0);
+  assert.equal(sanitizeBackupIntervalHours(-0.4), 0);
+  for (const bad of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, '24', '0', null, undefined, true, {}, []]) {
+    assert.equal(sanitizeBackupIntervalHours(bad), null, `interval=${String(bad)}`);
+  }
+});
+
+test('isScheduledBackupDue: interval 0 (or unsanitizable) is never due', () => {
+  const now = 1_700_000_000_000;
+  for (const off of [0, 0.4, -5, null, undefined, Number.NaN, Number.POSITIVE_INFINITY, '24']) {
+    // Even never-backed-up and long-stale timestamps stay not-due when off.
+    assert.equal(isScheduledBackupDue(null, off, now), false, `interval=${String(off)}`);
+    assert.equal(isScheduledBackupDue(now - 10_000 * 3_600_000, off, now), false, `interval=${String(off)}`);
+  }
+});
+
+test('isScheduledBackupDue: never-backed-up (null/invalid lastBackup) is due once scheduled', () => {
+  const now = 1_700_000_000_000;
+  for (const never of [null, undefined, 0, -1, Number.NaN, Number.POSITIVE_INFINITY, '2026-01-01']) {
+    assert.equal(isScheduledBackupDue(never, 24, now), true, `lastBackup=${String(never)}`);
+  }
+  // Fractional intervals sanitize inside the due check too (1.5 -> 2h).
+  assert.equal(isScheduledBackupDue(null, 1.5, now), true);
+});
+
+test('isScheduledBackupDue: exact interval equality is due; 1ms before is not', () => {
+  const last = 1_700_000_000_000;
+  const intervalMs = 24 * 3_600_000;
+  assert.equal(isScheduledBackupDue(last, 24, last + intervalMs - 1), false);
+  assert.equal(isScheduledBackupDue(last, 24, last + intervalMs), true);
+  assert.equal(isScheduledBackupDue(last, 24, last + intervalMs + 1), true);
+  // Rounding: 1.5h sanitizes to 2h, so 1h elapsed is not yet due, 2h is.
+  assert.equal(isScheduledBackupDue(last, 1.5, last + 3_600_000), false);
+  assert.equal(isScheduledBackupDue(last, 1.5, last + 2 * 3_600_000), true);
+});
+
+test('isScheduledBackupDue: future lastBackup -> not due (computed, negative elapsed)', () => {
+  const now = 1_700_000_000_000;
+  assert.equal(isScheduledBackupDue(now + 3_600_000, 1, now), false);
+  assert.equal(isScheduledBackupDue(now + 24 * 3_600_000, 24, now), false);
+  // Just-backed-up (elapsed well under the interval) is likewise not due.
+  assert.equal(isScheduledBackupDue(now - 1_000, 24, now), false);
 });

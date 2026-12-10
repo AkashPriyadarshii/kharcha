@@ -1,8 +1,9 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { Appearance, PermissionsAndroid, Platform } from 'react-native';
+import { AppState, Appearance, PermissionsAndroid, Platform } from 'react-native';
 import { create } from 'zustand';
 import {
   KharchaEngine,
+  type CardBill,
   type KharchaTransaction,
   type ManualTransactionInput,
   type RecurringSubscription,
@@ -23,6 +24,8 @@ import {
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeInsightDismissals,
   sanitizeLockTimeoutMs,
+  sanitizeBackupIntervalHours,
+  isScheduledBackupDue,
   sanitizeProfileName,
   sanitizeThemeMode,
   sanitizeNumberFormat,
@@ -32,6 +35,8 @@ import {
   sanitizeChallenges,
   sanitizeAccounts,
   sanitizeRules,
+  sanitizeCardBills,
+  withSanitizedOutcomeFields,
   backfillAccountsFromHints,
   HOME_LOCKED_SECTION_IDS,
   HOME_SECTION_IDS,
@@ -325,6 +330,19 @@ function syncNativeRules(state: { rules?: StoredRule[] }): void {
  * carried into the payload (and state) instead of being deleted by it.
  * Best-effort: any read failure yields [] (the pre-existing behaviour).
  */
+/**
+ * Best-effort native card-bill load (DB v7): sanitized rows, or null when
+ * native is unavailable or the read fails — callers keep prior state.
+ */
+async function loadCardBills(): Promise<CardBill[] | null> {
+  if (!KharchaEngine.isNativeAvailable()) return null;
+  try {
+    return sanitizeCardBills(await KharchaEngine.getCardBills(200));
+  } catch {
+    return null;
+  }
+}
+
 async function nativeLiveExtras(
   payload: readonly { id: number }[],
 ): Promise<KharchaTransaction[]> {
@@ -332,7 +350,7 @@ async function nativeLiveExtras(
   try {
     const ids = new Set(payload.map((tx) => tx.id));
     const rows = await KharchaEngine.getTransactions();
-    return rows.filter((tx) => !ids.has(tx.id));
+    return rows.filter((tx) => !ids.has(tx.id)).map(withSanitizedOutcomeFields);
   } catch {
     return [];
   }
@@ -464,6 +482,9 @@ interface PersistedSettings {
   lockTimeoutMs: number;
   lastSmsSyncMs: number | null;
   lastBackupAtMs: number | null;
+  // Optional on read: scheduled-backup interval (hours, 0=off). Device-local
+  // only (not in backup payloads); mirrored to the native worker schedule.
+  backupIntervalHours?: number;
   userEditedIds: number[];
   merchantCategories: MerchantCategoryMap;
   // Optional on read: settings written before merchant aliases existed lack
@@ -696,6 +717,7 @@ function persistSettings(
     lockTimeoutMs: state.lockTimeoutMs,
     lastSmsSyncMs: state.lastSmsSyncMs,
     lastBackupAtMs: state.lastBackupAtMs,
+    backupIntervalHours: state.backupIntervalHours,
     userEditedIds: state.userEditedIds,
     merchantCategories: state.merchantCategories,
     merchantAliases: state.merchantAliases ?? {},
@@ -792,6 +814,18 @@ interface KharchaState {
   lockTimeoutMs: number;
   lastSmsSyncMs: number | null;
   lastBackupAtMs: number | null;
+  /** Scheduled-backup interval in whole hours (0=off, default). Device-local. */
+  backupIntervalHours: number;
+  /**
+   * In-memory mirror of the native `backup_due` flag OR the JS computed
+   * due (interval elapsed since lastBackupAtMs). Not persisted: settings
+   * hydration, the AppState 'active' refresh registered at module init,
+   * and explicit checkBackupDue calls recompute it, so a stale persisted
+   * true can never nag.
+   * The passphrase is never persisted, so headless encryption is impossible;
+   * due surfaces here for the existing manual export flow to complete.
+   */
+  backupDue: boolean;
   monthlyLimitPaise: number;
   categoryLimitsPaise: Record<string, number>;
   userEditedIds: number[];
@@ -818,6 +852,8 @@ interface KharchaState {
   dateFormat: DateFormatPref;
   balanceDiscrepancies: BalanceDiscrepancy[];
   transactions: StoreTransaction[];
+  /** Native card bills (DB v7, parsed fields only); hydrated read-only, never booked as txs. */
+  cardBills: CardBill[];
   recurring: RecurringSubscription[];
   hydrated: boolean;
   settingsHydrated: boolean;
@@ -837,6 +873,8 @@ interface KharchaState {
   setProfileName: (name: string) => void;
   dismissHomeBanner: (periodKey: string) => void;
   setLockTimeoutMs: (ms: number) => void;
+  setBackupIntervalHours: (hours: number) => void;
+  checkBackupDue: () => void;
   setNumberFormat: (grouping: NumberGrouping) => void;
   setDateFormat: (pref: DateFormatPref) => void;
   setConsciencePref: (key: keyof ConsciencePrefs, value: boolean) => void;
@@ -933,6 +971,7 @@ interface KharchaState {
   undoRuleApply: () => Promise<boolean>;
   hydrate: () => Promise<void>;
   hydrateSettings: () => Promise<void>;
+  refreshCardBills: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
   addManualBatch: (items: ManualTransactionInput[]) => Promise<void>;
   updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -961,6 +1000,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   lockTimeoutMs: 0,
   lastSmsSyncMs: null,
   lastBackupAtMs: null,
+  backupIntervalHours: 0,
+  backupDue: false,
   monthlyLimitPaise: 3_000_000,
   categoryLimitsPaise: {},
   userEditedIds: [],
@@ -984,6 +1025,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   dateFormat: 'DMY',
   balanceDiscrepancies: [],
   transactions: KharchaEngine.isNativeAvailable() ? [] : SEED_TRANSACTIONS,
+  cardBills: [],
   recurring: KharchaEngine.isNativeAvailable()
     ? []
     : [
@@ -1095,6 +1137,42 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     markSettingDirty('lockTimeoutMs', get().settingsHydrated);
     set({ lockTimeoutMs: sanitizeLockTimeoutMs(ms) ?? 0 });
     persistSettings(get());
+  },
+  // Scheduled backup (due-flag design): the native worker only stamps
+  // `backup_due`; the actual plain/encrypted export stays the existing
+  // manual flow (passphrase never persisted — see checkBackupDue). Invalid
+  // input keeps the current schedule; 0 cancels natively and clears due.
+  setBackupIntervalHours: (hours) => {
+    const clean = sanitizeBackupIntervalHours(hours) ?? get().backupIntervalHours;
+    if (clean === get().backupIntervalHours) return;
+    markSettingDirty('backupIntervalHours', get().settingsHydrated);
+    set({ backupIntervalHours: clean, backupDue: clean === 0 ? false : get().backupDue });
+    persistSettings(get());
+    try {
+      KharchaEngine.setBackupSchedule(clean);
+    } catch {
+      // Best-effort: the JS computed due still works if native is unavailable.
+    }
+    if (clean > 0) get().checkBackupDue();
+  },
+  // Due-check on settings hydration and on AppState 'active' (see the
+  // module-init listener below): native stamped flag OR the computed
+  // interval since the last successful export. Sync (native getter is sync);
+  // a native read failure degrades to the computed due only.
+  checkBackupDue: () => {
+    const s = get();
+    if (s.backupIntervalHours <= 0) {
+      if (s.backupDue) set({ backupDue: false });
+      return;
+    }
+    let nativeDue = false;
+    try {
+      nativeDue = KharchaEngine.getBackupDue();
+    } catch {
+      nativeDue = false;
+    }
+    const due = nativeDue || isScheduledBackupDue(s.lastBackupAtMs, s.backupIntervalHours);
+    if (due !== s.backupDue) set({ backupDue: due });
   },
   // Number grouping is applied GLOBALLY through the money module config:
   // the setter flips preference, module config and persistence together, so
@@ -2359,6 +2437,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ) {
           patch.lastBackupAtMs = parsed.lastBackupAtMs;
         }
+        // Optional-tolerant: settings written before the schedule existed
+        // lack this key and hydrate to 0 (off) untouched.
+        const storedBackupIntervalHours = sanitizeBackupIntervalHours(parsed.backupIntervalHours);
+        if (!dirtySettingKeys.has('backupIntervalHours') && storedBackupIntervalHours !== null) {
+          patch.backupIntervalHours = storedBackupIntervalHours;
+        }
         if (!dirtySettingKeys.has('userEditedIds') && Array.isArray(parsed.userEditedIds)) {
           patch.userEditedIds = parsed.userEditedIds.filter(
             (id): id is number => typeof id === 'number' && Number.isSafeInteger(id) && id > 0
@@ -2467,6 +2551,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // Every formatPaise call now reads the hydrated grouping.
         setNumberGroupingConfig(get().numberFormat);
         syncNativeRules(get());
+        // Re-assert the native periodic schedule from the hydrated pref
+        // (covers native prefs cleared while JS settings survived), then
+        // surface any due backup for the existing manual export flow.
+        try {
+          KharchaEngine.setBackupSchedule(get().backupIntervalHours);
+        } catch {
+          // Best-effort: computed due still applies without native.
+        }
+        get().checkBackupDue();
         if (
           hadDirty ||
           mergedRules.length !== rulesBefore.length ||
@@ -2516,9 +2609,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           KharchaEngine.detectRecurring(),
         ]);
         const editedSet = new Set(get().userEditedIds);
-        const annotated: StoreTransaction[] = txs.map((tx) =>
-          editedSet.has(tx.id) ? { ...tx, userEdited: true } : tx
-        );
+        // DB v7 outcome fields ride in on every native row; sanitize at
+        // this boundary (manual/pre-v7 rows arrive null/absent -> null).
+        const annotated: StoreTransaction[] = txs.map((tx) => {
+          const clean = withSanitizedOutcomeFields(tx);
+          return editedSet.has(tx.id) ? { ...clean, userEdited: true } : clean;
+        });
         const { unique } = dedupeTransactions(annotated);
         const withLearned = applyLearnedCategories(unique, get().merchantCategories);
         set({
@@ -2528,6 +2624,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           errorMsg: null,
           balanceDiscrepancies: computeDiscrepancies(withLearned),
         });
+        // Card bills load alongside txs (best-effort: a failed read keeps
+        // the prior slice and never fails the tx hydrate).
+        const bills = await loadCardBills();
+        if (bills) set({ cardBills: bills });
         // Refresh path for live capture: fold native live-only counts into
         // usageCount (MAX merge, see mergeLiveRuleUsage) and persist only
         // when a count actually rose.
@@ -2545,6 +2645,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         set({
           transactions: [],
           recurring: [],
+          cardBills: [],
           hydrated: true,
           balanceDiscrepancies: [],
           errorMsg: err instanceof Error ? err.message : 'Failed to load transactions',
@@ -2554,6 +2655,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hydratePromise = null;
     });
     return hydratePromise;
+  },
+
+  // Standalone card-bill refresh for paths that capture bills without
+  // saving transactions (a card-bill-only drain never triggers hydrate).
+  // Guarded on native availability; failures keep the prior slice.
+  refreshCardBills: async () => {
+    const bills = await loadCardBills();
+    if (bills) set({ cardBills: bills });
   },
 
   addManual: async (amountPaise, merchant, category, note, opts) => {
@@ -2874,7 +2983,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       set({ lastSmsSyncMs: nowMs });
       persistSettings(get());
     }
-    if (count > 0) await get().hydrate();
+    if (count > 0) {
+      await get().hydrate();
+    } else {
+      // A drain that saved no transactions may still have captured card
+      // bills (they never book); refresh that slice directly.
+      await get().refreshCardBills();
+    }
     return count;
   },
 
@@ -2918,7 +3033,12 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // Device-local only: intentionally excluded from extractBackupSettingsPatch
   // so a restore never overwrites this device's last-export time.
   markBackupExported: () => {
-    set({ lastBackupAtMs: Date.now() });
+    set({ lastBackupAtMs: Date.now(), backupDue: false });
+    try {
+      KharchaEngine.clearBackupDue();
+    } catch {
+      // Best-effort: computed due resets via lastBackupAtMs either way.
+    }
     persistSettings(get());
   },
 
@@ -2962,7 +3082,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // backup restored into this build must not brick on one new field).
     const validTxs: KharchaTransaction[] = [];
     for (const item of parsed.transactions) {
-      if (isValidTransaction(item)) validTxs.push(item);
+      // Outcome fields (snippet/kind/confidence/...) sanitize to null on
+      // garbage but never reject the row (forward-tolerant restore rule).
+      if (isValidTransaction(item)) validTxs.push(withSanitizedOutcomeFields(item));
     }
     // An explicitly empty ledger is a valid backup (settings-only export);
     // only a nonempty array with zero valid rows is malformed.
@@ -3075,6 +3197,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     set({
       transactions: [],
       recurring: [],
+      cardBills: [],
       deletedStack: [],
       lastDeleted: null,
       lastMergeUndo: null,
@@ -3085,6 +3208,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       lockTimeoutMs: 0,
       lastSmsSyncMs: null,
       lastBackupAtMs: null,
+      backupIntervalHours: 0,
+      backupDue: false,
       userEditedIds: [],
       merchantCategories: {},
       merchantAliases: {},
@@ -3110,9 +3235,29 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       hapticsEnabled: true,
     });
     syncNativeRules(get());
+    try {
+      KharchaEngine.setBackupSchedule(0);
+    } catch {
+      // Best-effort: wipe already reset the JS pref to off.
+    }
     setNumberGroupingConfig('in');
   },
 }));
+
+// Scheduled-backup due refresh on foreground: checkBackupDue ran only on
+// settings hydration, so a long-lived backgrounded process kept a stale
+// backupDue after the worker had stamped the native flag. Register once
+// at module init (guarded, so re-running this block cannot stack duplicate
+// listeners); the store lives for the app's lifetime, so no cleanup.
+let backupDueForegroundRegistered = false;
+if (!backupDueForegroundRegistered && typeof AppState.addEventListener === 'function') {
+  backupDueForegroundRegistered = true;
+  AppState.addEventListener('change', (nextState) => {
+    if (nextState === 'active') {
+      useKharchaStore.getState().checkBackupDue();
+    }
+  });
+}
 
 // Live system-follow: flipping the OS scheme while preference is 'system'
 // updates the resolved themeMode, which re-renders every subscriber.
