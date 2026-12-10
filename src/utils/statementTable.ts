@@ -8,7 +8,8 @@
 //   (mid-field, or trailing junk after a closing quote) are kept literally.
 //   An unterminated quote absorbs the rest of the input as that one field.
 // - Cap: processing stops after MAX_CSV_ROWS rows, so oversized inputs are
-//   truncated, never thrown on (this util's return type has no error channel).
+//   truncated, never thrown on; parseStatementCsv surfaces that as
+//   `truncated: true` so callers can disclose the dropped tail.
 //
 // parseStatementCsv decisions (all deliberate, all tested):
 // - The first row must be a mappable header signature. Unmappable files are
@@ -60,13 +61,15 @@ export interface ParseStatementResult {
   rejected: { rowIndex: number; reason: string }[];
   header: StatementHeaderMapping | null;
   totalDataRows: number;
+  /** True when the MAX_CSV_ROWS cap dropped trailing rows (see parseCsvText). */
+  truncated: boolean;
 }
 
 // ---------- parseCsvText ----------
 
 type FieldState = 'start' | 'inField' | 'inQuotes' | 'afterQuote';
 
-export function parseCsvText(text: string): string[][] {
+function parseCsvTextInternal(text: string): { rows: string[][]; truncated: boolean } {
   const rows: string[][] = [];
   let row: string[] = [];
   let field = '';
@@ -103,7 +106,10 @@ export function parseCsvText(text: string): string[][] {
     if (ch === '\r' || ch === '\n') {
       endRow();
       if (ch === '\r' && text[i + 1] === '\n') i += 1;
-      if (rows.length >= MAX_CSV_ROWS) return rows;
+      // Truncated only when unparsed input remains past the cap row; a
+      // file ending exactly at the cap (trailing newline included) lost
+      // nothing.
+      if (rows.length >= MAX_CSV_ROWS) return { rows, truncated: i + 1 < text.length };
       continue;
     }
     if (ch === ',') {
@@ -124,7 +130,11 @@ export function parseCsvText(text: string): string[][] {
   if (rowDirty || row.length > 0 || field !== '' || state !== 'start') {
     if (rows.length < MAX_CSV_ROWS) endRow();
   }
-  return rows;
+  return { rows, truncated: false };
+}
+
+export function parseCsvText(text: string): string[][] {
+  return parseCsvTextInternal(text).rows;
 }
 
 // ---------- mapStatementHeaders ----------
@@ -193,7 +203,9 @@ function parseAmountToken(raw: string): AmountParse {
   }
 
   let suffix: 'cr' | 'dr' | null = null;
-  const suffixMatch = s.match(/\s*(cr|dr)\.?$/i);
+  // No leading \s*: the slice below is trimmed, and a leading repetition
+  // makes long space-filled cells quadratic to reject.
+  const suffixMatch = s.match(/(cr|dr)\.?$/i);
   if (suffixMatch) {
     suffix = suffixMatch[1].toLowerCase() === 'cr' ? 'cr' : 'dr';
     s = s.slice(0, suffixMatch.index).trim();
@@ -255,11 +267,11 @@ function signedValue(token: AmountToken): number {
 // ---------- parseStatementCsv ----------
 
 export function parseStatementCsv(text: string): ParseStatementResult {
-  const table = parseCsvText(text);
-  if (table.length === 0) return { rows: [], rejected: [], header: null, totalDataRows: 0 };
+  const { rows: table, truncated } = parseCsvTextInternal(text);
+  if (table.length === 0) return { rows: [], rejected: [], header: null, totalDataRows: 0, truncated };
 
   const header = mapStatementHeaders(table[0]);
-  if (header === null) return { rows: [], rejected: [], header: null, totalDataRows: 0 };
+  if (header === null) return { rows: [], rejected: [], header: null, totalDataRows: 0, truncated };
 
   const rows: StatementRow[] = [];
   const rejected: { rowIndex: number; reason: string }[] = [];
@@ -332,5 +344,5 @@ export function parseStatementCsv(text: string): ParseStatementResult {
     rows.push({ rowIndex, dateRaw, description, debitPaise, creditPaise, signedPaise, balancePaise });
   }
 
-  return { rows, rejected, header, totalDataRows };
+  return { rows, rejected, header, totalDataRows, truncated };
 }

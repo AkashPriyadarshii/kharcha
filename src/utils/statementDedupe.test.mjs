@@ -129,6 +129,24 @@ test('reference tier still requires same amount and direction', () => {
   assert.equal(matchStatementRows([draft({ reference: 'UTR12345678' })], [wrongDir]).has(0), false);
 });
 
+test('reference tier: matches existing structured upiRef with no note, different day and merchant', () => {
+  const tx = existing({
+    merchant: 'Cafe',
+    note: null,
+    upiRef: '312345678901',
+    timestampMs: at(DAY0, 9, 30),
+  });
+  const d = draft({ merchant: 'Cafe Renamed', reference: '312345678901', dateMs: DAY0 + DAY_MS });
+  assert.equal(matchStatementRows([d], [tx]).get(0), 'duplicate-reference');
+  // Same structured-ref checks: wrong amount must not match.
+  const wrongAmount = existing({ note: null, upiRef: '312345678901', amountPaise: 60000, timestampMs: at(DAY0, 9) });
+  assert.equal(matchStatementRows([d], [wrongAmount]).has(0), false);
+  // Case-insensitive structured ref comparison.
+  const lower = existing({ note: null, upiRef: 'utr312345678901', merchant: 'Other', timestampMs: at(DAY0, 9) });
+  const d2 = draft({ merchant: 'X', reference: 'UTR312345678901', dateMs: DAY0 + 2 * DAY_MS });
+  assert.equal(matchStatementRows([d2], [lower]).get(0), 'duplicate-reference');
+});
+
 test('reference tier claims once: two drafts sharing one reference, one existing tx', () => {
   const drafts = [draft({ reference: 'UTR12345678' }), draft({ reference: 'UTR12345678' })];
   const txs = [existing({ note: 'UTR12345678', timestampMs: at(DAY0 + DAY_MS, 9) })];

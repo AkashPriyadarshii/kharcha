@@ -88,7 +88,7 @@ export function listXlsxSheetCandidates(
   buf: ArrayBuffer | Uint8Array,
 ): { candidates: SheetCandidate[] } | { error: 'no-sheet' | 'unreadable' } {
   try {
-    const workbook = XLSX.read(buf, { type: 'array' });
+    const workbook = XLSX.read(buf, { type: 'array', dateNF: 'yyyy-mm-dd' });
     const sheets: { name: string; csvText: string }[] = [];
     for (const sheetName of workbook.SheetNames) {
       const sheet = workbook.Sheets[sheetName];

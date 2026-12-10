@@ -9,6 +9,10 @@
 //   Cover/instruction sheets and blank sheets are skipped, so a workbook
 //   shaped [Cover, Statement] converts the Statement sheet. If no sheet
 //   is mappable the result is { error: 'no-sheet' }.
+// - Numeric Excel dates are normalized with dateNF 'yyyy-mm-dd' at read
+//   time: a serial cell formatted m/d/yy would otherwise reach
+//   sheet_to_csv as "2/1/26" (MDY) and the DMY statement parser would
+//   swap it to Jan 2 (or reject Feb 13 outright).
 // - SheetJS sheet_to_csv quotes fields containing commas/quotes/newlines;
 //   parseStatementCsv's quoting handling already merges those fields back.
 // - Atomic: callers get either complete csvText or an error, never partial
@@ -22,7 +26,7 @@ export function xlsxArrayBufferToCsvText(
   buf: ArrayBuffer | Uint8Array,
 ): { csvText: string; sheetName: string } | { error: string } {
   try {
-    const workbook = XLSX.read(buf, { type: 'array' });
+    const workbook = XLSX.read(buf, { type: 'array', dateNF: 'yyyy-mm-dd' });
     for (const sheetName of workbook.SheetNames) {
       const sheet = workbook.Sheets[sheetName];
       if (!sheet) continue;

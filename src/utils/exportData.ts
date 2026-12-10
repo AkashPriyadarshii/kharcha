@@ -19,12 +19,19 @@
 // - CSV quoting mirrors statementTable's RFC-4180 rules: a cell is quoted
 //   only when it contains a comma, quote or newline; quotes double up.
 // - Spreadsheet formula-injection defence (CSV builder only, JSON is
-//   untouched): the TEXT cells merchant, category, bank_name and note whose
-//   trimmed value starts with =, +, -, @, tab or carriage return are
-//   prefixed with a single quote `'` before quoting, so a spreadsheet
-//   opens them as text, never as a formula. Amount cells are EXEMPT
-//   (per-column-type guard): a negative expense amount keeps its leading
-//   '-' and an income amount keeps its leading '+'.
+//   untouched): the TEXT cells merchant, category, bank_name, account_mask,
+//   note, payment_method and upi_ref whose trimmed value starts with =, +,
+//   -, @, tab or carriage return are prefixed with a single quote `'`
+//   before quoting, so a spreadsheet opens them as text, never as a
+//   formula. Amount cells are EXEMPT (per-column-type guard): a negative
+//   expense amount keeps its leading '-' and an income amount keeps its
+//   leading '+'.
+// - The amount column is headed `amount_inr` (not `amount_rupees`) so an
+//   exported CSV pasted into the Settings CSV importer (csvImport.ts,
+//   which accepts amount_inr/amount/rupees) round-trips instead of
+//   failing its required-column check. payment_method/upi_ref are emitted
+//   as trailing columns (also importer-compatible by header name) so
+//   exports preserve them.
 
 export type ExportRange = 'this-month' | 'last-3-months' | 'all';
 
@@ -40,6 +47,8 @@ export interface ExportTxLike {
   bankName?: string | null;
   accountMask?: string | null;
   note?: string | null;
+  paymentMethod?: string | null;
+  upiRef?: string | null;
   isDeleted?: boolean;
 }
 
@@ -53,11 +62,13 @@ export interface ExportRow {
   bankName: string;
   accountMask: string;
   note: string;
+  paymentMethod: string;
+  upiRef: string;
   deleted: 'yes' | 'no';
 }
 
 export const EXPORT_CSV_HEADER =
-  'id,date,merchant,category,type,amount_rupees,bank_name,account_mask,note,deleted';
+  'id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref';
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
@@ -75,7 +86,9 @@ function toLocalIso(timestampMs: number): string {
 
 function exportTypeOf(tx: ExportTxLike): ExportTxType {
   const category = typeof tx.category === 'string' ? tx.category.trim() : '';
-  if (category === 'Transfer') return 'transfer';
+  // Same transfer predicate as accountBalance.ts: legacy rows stored
+  // before the native category override carry paymentMethod TRANSFER.
+  if (category === 'Transfer' || tx.paymentMethod === 'TRANSFER') return 'transfer';
   return tx.isIncome ? 'income' : 'expense';
 }
 
@@ -101,6 +114,8 @@ export function txToExportRow(tx: ExportTxLike): ExportRow {
     bankName: tx.bankName ?? '',
     accountMask: tx.accountMask ?? '',
     note: tx.note ?? '',
+    paymentMethod: tx.paymentMethod ?? '',
+    upiRef: tx.upiRef ?? '',
     deleted: tx.isDeleted ? 'yes' : 'no',
   };
 }
@@ -162,9 +177,10 @@ function guardFormulaCell(value: string): string {
 }
 
 function csvLine(row: ExportRow): string {
-  // Per-column-type guard: merchant/category/bank_name/note are guarded
-  // text; amount (and id/date/type/account_mask/deleted) are exempt, so
-  // '-1.05' / '+1.05' amounts are never prefixed.
+  // Per-column-type guard: merchant/category/bank_name/account_mask/note/
+  // payment_method/upi_ref are guarded text (account_mask can carry any
+  // restored string, e.g. '=1+1'); amount (and id/date/type/deleted) are
+  // exempt, so '-1.05' / '+1.05' amounts are never prefixed.
   return [
     escapeCsvCell(String(row.id)),
     escapeCsvCell(row.dateIso),
@@ -173,9 +189,11 @@ function csvLine(row: ExportRow): string {
     escapeCsvCell(row.type),
     escapeCsvCell(row.amountRupees),
     escapeCsvCell(guardFormulaCell(row.bankName)),
-    escapeCsvCell(row.accountMask),
+    escapeCsvCell(guardFormulaCell(row.accountMask)),
     escapeCsvCell(guardFormulaCell(row.note)),
     escapeCsvCell(row.deleted),
+    escapeCsvCell(guardFormulaCell(row.paymentMethod)),
+    escapeCsvCell(guardFormulaCell(row.upiRef)),
   ].join(',');
 }
 

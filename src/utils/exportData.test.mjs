@@ -6,6 +6,7 @@ import {
   buildExportJson,
   filterExportRange,
 } from './exportData.ts';
+import { parseTransactionsCsv } from './csvImport.ts';
 
 // Local-time constructors keep date expectations timezone-independent.
 const NOW = new Date(2026, 11, 15, 12, 0, 0).getTime(); // 15 Dec 2026, local noon
@@ -53,6 +54,18 @@ test('txToExportRow: null bank/account/note become empty strings', () => {
   assert.equal(row.note, '');
 });
 
+test('txToExportRow: preserves paymentMethod and upiRef (null/absent -> empty)', () => {
+  const row = txToExportRow(tx({ paymentMethod: 'UPI', upiRef: '123456789012' }));
+  assert.equal(row.paymentMethod, 'UPI');
+  assert.equal(row.upiRef, '123456789012');
+  const bare = txToExportRow(tx({ paymentMethod: null, upiRef: null }));
+  assert.equal(bare.paymentMethod, '');
+  assert.equal(bare.upiRef, '');
+  const absent = txToExportRow(tx({}));
+  assert.equal(absent.paymentMethod, '');
+  assert.equal(absent.upiRef, '');
+});
+
 test('txToExportRow: deleted flag is yes only when isDeleted', () => {
   assert.equal(txToExportRow(tx({ isDeleted: true })).deleted, 'yes');
   assert.equal(txToExportRow(tx({ isDeleted: false })).deleted, 'no');
@@ -85,6 +98,16 @@ test('type: transfer via category Transfer, signed by isIncome', () => {
   assert.equal(inRow.amountRupees, '+1.05');
   assert.equal(txToExportRow(tx({ category: ' Transfer ', isIncome: true })).type, 'transfer');
   assert.equal(txToExportRow(tx({ category: 'Food', isIncome: true })).type, 'income');
+});
+
+test('type: transfer via paymentMethod TRANSFER even when category is Other', () => {
+  const outRow = txToExportRow(tx({ category: 'Other', paymentMethod: 'TRANSFER', isIncome: false }));
+  assert.equal(outRow.type, 'transfer');
+  assert.equal(outRow.amountRupees, '-1.05');
+  const inRow = txToExportRow(tx({ category: 'Other', paymentMethod: 'TRANSFER', isIncome: true }));
+  assert.equal(inRow.type, 'transfer');
+  assert.equal(inRow.amountRupees, '+1.05');
+  assert.equal(txToExportRow(tx({ category: 'Food', paymentMethod: 'UPI' })).type, 'expense');
 });
 
 // ---- filterExportRange ----
@@ -133,9 +156,25 @@ test('filterExportRange: deleted excluded in every range', () => {
 test('buildExportCsv: header plus rows, rowCount matches', () => {
   const { csv, rowCount } = buildExportCsv([tx({}), tx({ merchant: 'Cafe' })], 'all', NOW);
   const lines = csv.split('\n');
-  assert.equal(lines[0], 'id,date,merchant,category,type,amount_rupees,bank_name,account_mask,note,deleted');
+  assert.equal(lines[0], 'id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref');
   assert.equal(lines.length, 3);
   assert.equal(rowCount, 2);
+});
+
+test('buildExportCsv: round-trips through the Settings CSV importer (csvImport)', () => {
+  const { csv } = buildExportCsv(
+    [tx({ merchant: 'Corner Shop', amountPaise: 105, paymentMethod: 'UPI', upiRef: '123456789012' })],
+    'all',
+    NOW,
+  );
+  const { rows, errors } = parseTransactionsCsv(csv);
+  assert.deepEqual(errors, []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].merchant, 'Corner Shop');
+  assert.equal(rows[0].amountPaise, 105);
+  assert.equal(rows[0].isIncome, false);
+  assert.equal(rows[0].paymentMethod, 'UPI');
+  assert.equal(rows[0].upiRef, '123456789012');
 });
 
 test('buildExportCsv: RFC4180 quoting for comma, quote and newline', () => {
@@ -147,12 +186,15 @@ test('buildExportCsv: RFC4180 quoting for comma, quote and newline', () => {
   assert.ok(csv.includes(',Plain,'));
 });
 
-test('buildExportCsv: formula guard prefixes dangerous text cells (merchant/category/bank_name/note)', () => {
+test('buildExportCsv: formula guard prefixes dangerous text cells (merchant/category/bank_name/account_mask/note/payment_method/upi_ref)', () => {
   const evil = tx({
     merchant: '=2+5',
     category: '+Food',
     bankName: '@Bank',
+    accountMask: '=1+1',
     note: '-note',
+    paymentMethod: '=UPI',
+    upiRef: '@ref',
     amountPaise: 105,
     isIncome: false,
   });
@@ -161,7 +203,10 @@ test('buildExportCsv: formula guard prefixes dangerous text cells (merchant/cate
   assert.equal(cells[2], "'=2+5"); // merchant
   assert.equal(cells[3], "'+Food"); // category
   assert.equal(cells[6], "'@Bank"); // bank_name
+  assert.equal(cells[7], "'=1+1"); // account_mask
   assert.equal(cells[8], "'-note"); // note
+  assert.equal(cells[10], "'=UPI"); // payment_method
+  assert.equal(cells[11], "'@ref"); // upi_ref
   // Amount cells are EXEMPT: a negative expense amount keeps its leading '-'
   // with no apostrophe prefix (numeric formatting, not a formula).
   assert.equal(cells[5], '-1.05');
@@ -208,7 +253,7 @@ test('buildExportCsv: deleted rows never exported', () => {
 
 test('buildExportCsv: empty input -> header only, rowCount 0', () => {
   const { csv, rowCount } = buildExportCsv([], 'all', NOW);
-  assert.equal(csv, 'id,date,merchant,category,type,amount_rupees,bank_name,account_mask,note,deleted');
+  assert.equal(csv, 'id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref');
   assert.equal(rowCount, 0);
 });
 
@@ -235,6 +280,19 @@ test('buildExportJson: parses back, range and exportedAtMs recorded, rowCount ma
   assert.equal(parsed.transactions[0].type, 'income');
   // Stable key order: exportedAtMs, range, transactions.
   assert.deepEqual(Object.keys(parsed), ['exportedAtMs', 'range', 'transactions']);
+});
+
+test('buildExportJson: preserves paymentMethod and upiRef', () => {
+  const { json } = buildExportJson(
+    [tx({ paymentMethod: 'UPI', upiRef: '123456789012' }), tx({})],
+    'all',
+    NOW,
+  );
+  const parsed = JSON.parse(json);
+  assert.equal(parsed.transactions[0].paymentMethod, 'UPI');
+  assert.equal(parsed.transactions[0].upiRef, '123456789012');
+  assert.equal(parsed.transactions[1].paymentMethod, '');
+  assert.equal(parsed.transactions[1].upiRef, '');
 });
 
 test('buildExportJson: deleted excluded and empty -> empty transactions', () => {

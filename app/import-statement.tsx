@@ -11,6 +11,7 @@ import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
 import {
+  MAX_CSV_ROWS,
   parseStatementCsv,
   type ParseStatementResult,
   type StatementHeaderMapping,
@@ -19,6 +20,7 @@ import {
 import {
   buildStatementPreview,
   type DraftTx,
+  type PreviewExistingTx,
   type StatementPreviewEntry,
 } from '../src/utils/statementPreview';
 import {
@@ -28,16 +30,13 @@ import {
   initialColumnDraft,
   isSheetManuallyMappable,
   listXlsxSheetCandidates,
-  mappableSheets,
-  needsSheetPicker,
   parseStatementCsvWithMapping,
-  usableHeaderSheets,
   validateColumnMapping,
   type ColumnMappingDraft,
   type ColumnRole,
   type SheetCandidate,
 } from '../src/utils/statementSheetPick';
-import type { ManualTransactionInput } from '../modules/kharcha-engine';
+import { KharchaEngine, type ManualTransactionInput } from '../modules/kharcha-engine';
 
 const STEALTH_MASK = '••••';
 const MAX_RENDERED_ROWS = 200;
@@ -358,9 +357,22 @@ export default function ImportStatementScreen() {
     try {
       // Recompute dedupe against live transactions at tap-time: rows booked
       // (e.g. by an SMS) while the preview sat open become duplicates here
-      // and drop out of the ticked set instead of double-booking.
-      const freshTxs = useKharchaStore.getState().transactions;
-      const recomputed = buildStatementPreview(parsed, freshTxs, {
+      // and drop out of the ticked set instead of double-booking. The
+      // check runs against the NATIVE ledger merged over the JS snapshot
+      // (keyed by id): native capture can insert a row while this screen
+      // is open without updating `transactions`. Reading native here
+      // narrows the race to the insert itself — fully serializing
+      // check+insert against capture writes lives in native code. When
+      // native is unavailable getTransactions returns [] and the store
+      // snapshot stands; a native read failure falls back the same way.
+      const existingById = new Map<string, PreviewExistingTx>();
+      for (const t of useKharchaStore.getState().transactions) existingById.set(String(t.id), t);
+      try {
+        for (const t of await KharchaEngine.getTransactions()) existingById.set(String(t.id), t);
+      } catch {
+        // Native ledger unreadable: the store snapshot above still stands.
+      }
+      const recomputed = buildStatementPreview(parsed, [...existingById.values()], {
         bankName,
         accountMask,
         nowMs: Date.now(),
@@ -378,6 +390,11 @@ export default function ImportStatementScreen() {
           isIncome: draft.isIncome,
           timestampMs: draft.timestampMs,
           note: draft.note,
+          // draft.note IS the extracted statement reference (see
+          // statementPreview): also populate the structured upiRef so
+          // later native capture matching can see this imported row
+          // instead of booking it again. note is retained as-is.
+          upiRef: draft.note,
           sender: 'STATEMENT_IMPORT',
           bankName: draft.bankName,
           accountMask: draft.accountMask,
@@ -421,10 +438,13 @@ export default function ImportStatementScreen() {
     return '—';
   };
 
+  // Picker when more than one sheet is SELECTABLE: recognized (mappable)
+  // sheets plus manually mappable ones (>=3 header cells). Unusable cover
+  // sheets are excluded from the count (rendered locked in the picker).
+  // A single selectable sheet keeps the picker-free flow.
   const showSheetPicker =
     sheetCandidates !== null &&
-    (needsSheetPicker(sheetCandidates) ||
-      (mappableSheets(sheetCandidates).length === 0 && usableHeaderSheets(sheetCandidates).length > 1));
+    sheetCandidates.filter((c) => c.mappable || isSheetManuallyMappable(c)).length > 1;
   const showColumnPicker =
     selectedCandidate !== null && columnDraft !== null && !selectedCandidate.mappable;
   const columnValidation =
@@ -720,6 +740,16 @@ export default function ImportStatementScreen() {
                   </Text>
                   {rejectedSummary ? (
                     <Text style={[Type.rowSub, { color: theme.ink2 }]}>{rejectedSummary}</Text>
+                  ) : null}
+                  {parsed?.truncated ? (
+                    <Text
+                      accessible
+                      accessibilityLabel={`This file has more than ${MAX_CSV_ROWS.toLocaleString('en-IN')} rows. Only the first ${(MAX_CSV_ROWS - 1).toLocaleString('en-IN')} data rows were read; the rest were not imported.`}
+                      style={[Type.rowSub, { color: theme.warn }]}
+                    >
+                      This file has more than {MAX_CSV_ROWS.toLocaleString('en-IN')} rows — only the first{' '}
+                      {(MAX_CSV_ROWS - 1).toLocaleString('en-IN')} data rows were read. The rest were not imported.
+                    </Text>
                   ) : null}
                   <Text style={[Type.rowSub, { color: theme.ink3 }]}>
                     Duplicates and rejected rows are locked off. Dedupe re-runs when you tap Import.

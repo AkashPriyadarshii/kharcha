@@ -2,9 +2,10 @@
 //
 // Tiers, processed in order (within a tier: draft order; within a tier an
 // existing tx is claimed by draft order, first-fit in existing input order):
-//   1. reference       — draft reference token appears in the existing tx's
-//                        note or merchant (case-insensitive), same amount +
-//                        direction, |day difference| <= 3 days. A bank
+//   1. reference       — draft reference token equals the existing tx's
+//                        structured upiRef, or appears in its note/merchant
+//                        (case-insensitive), same amount + direction,
+//                        |day difference| <= 3 days. A bank
 //                        reference is a stronger identity than the hash: it
 //                        ties a draft to one specific booked tx even when a
 //                        plain same-day/same-amount draft would otherwise
@@ -48,6 +49,8 @@ export interface StatementMatchExisting {
   isIncome: boolean;
   merchant: string;
   note?: string | null;
+  /** Structured UPI reference, when the ledger row carries one. */
+  upiRef?: string | null;
   timestampMs: number;
   isDeleted?: boolean;
 }
@@ -145,7 +148,11 @@ export function matchStatementRows(
       if (entry.tx.isIncome !== draft.isIncome) continue;
       const dayDiff = Math.round(Math.abs(entry.dayStartMs - draftDay) / DAY_MS);
       if (dayDiff > 3) continue;
-      if (!entry.noteAndMerchantLower.includes(needle)) continue;
+      // Structured upiRef first (exact, case-insensitive): ledger rows
+      // often carry the reference ONLY there, with no note/merchant trace.
+      // Note/merchant substring matching stays as the fallback.
+      const structuredRef = typeof entry.tx.upiRef === 'string' ? entry.tx.upiRef.trim().toLowerCase() : '';
+      if (structuredRef !== needle && !entry.noteAndMerchantLower.includes(needle)) continue;
       claim(i, entry, 'duplicate-reference');
       break;
     }

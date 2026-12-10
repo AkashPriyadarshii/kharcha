@@ -204,11 +204,25 @@ test('parseStatementCsv: unparseable balance and contradictory Cr-in-Debit rejec
   ]);
 });
 
+test('parseStatementCsv: truncated=true only when the row cap drops rows', () => {
+  const row = (i) => `01/02/2026,Shop ${i},10.00`;
+  // Header + 19999 data rows = 20000 lines total (the cap): nothing dropped.
+  const exact = ['Date,Description,Debit', ...Array.from({ length: 19999 }, (_, i) => row(i))].join('\n') + '\n';
+  const exactResult = parseStatementCsv(exact);
+  assert.equal(exactResult.totalDataRows, 19999);
+  assert.equal(exactResult.truncated, false);
+  // One more data row: the cap drops it and the result must say so.
+  const over = ['Date,Description,Debit', ...Array.from({ length: 20000 }, (_, i) => row(i))].join('\n');
+  const overResult = parseStatementCsv(over);
+  assert.equal(overResult.totalDataRows, 19999);
+  assert.equal(overResult.truncated, true);
+});
+
 test('parseStatementCsv: no header signature and empty/header-only files', () => {
   assert.deepEqual(parseStatementCsv('01/02/2026,Shop,500.00'), {
-    rows: [], rejected: [], header: null, totalDataRows: 0,
+    rows: [], rejected: [], header: null, totalDataRows: 0, truncated: false,
   });
-  assert.deepEqual(parseStatementCsv(''), { rows: [], rejected: [], header: null, totalDataRows: 0 });
+  assert.deepEqual(parseStatementCsv(''), { rows: [], rejected: [], header: null, totalDataRows: 0, truncated: false });
   const headerOnly = parseStatementCsv('Date,Description,Amount\n');
   assert.equal(headerOnly.totalDataRows, 0);
   assert.deepEqual(headerOnly.rows, []);

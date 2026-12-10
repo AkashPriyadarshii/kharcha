@@ -39,6 +39,7 @@ export interface PreviewExistingTx {
   paymentMethod?: string | null;
   merchant: string;
   note?: string | null;
+  upiRef?: string | null;
   timestampMs: number;
   isDeleted?: boolean;
 }
