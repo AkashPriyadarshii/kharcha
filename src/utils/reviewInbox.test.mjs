@@ -37,11 +37,11 @@ test('merges three sources with stable source:refId ids and raw paise fields', (
   });
   assert.deepEqual(
     items.map((i) => i.id),
-    ['balance:7', 'review:5', 'unparsed:9'],
+    ['balance:balance-tx:7', 'review:5', 'unparsed:9'],
   );
   const [balance, review, unparsed] = items;
   assert.equal(balance.source, 'balance');
-  assert.equal(balance.refId, '7');
+  assert.equal(balance.refId, 'balance-tx:7');
   assert.equal(balance.txId, 7);
   assert.equal(balance.timestampMs, 9000);
   assert.equal(balance.expectedPaise, 100000);
@@ -82,7 +82,7 @@ test('memo order: balance group, then review, then unparsed; newest first within
   // unparsed last despite being newest overall.
   assert.deepEqual(
     items.map((i) => i.id),
-    ['balance:9', 'balance:8', 'review:2', 'review:3', 'review:1', 'unparsed:4'],
+    ['balance:balance-tx:9', 'balance:balance-tx:8', 'review:2', 'review:3', 'review:1', 'unparsed:4'],
   );
 });
 
@@ -117,7 +117,7 @@ test('dedupes repeated same-source refs (first wins); cross-source same tx kept'
       { id: 9, sender: 'S', body: 'two', receivedMs: 200, status: 'pending' },
     ],
   });
-  assert.deepEqual(items.map((i) => i.id), ['balance:5', 'review:5', 'unparsed:9']);
+  assert.deepEqual(items.map((i) => i.id), ['balance:balance-tx:5', 'review:5', 'unparsed:9']);
   assert.equal(items[0].expectedPaise, 1);
   assert.equal(items[1].title, 'First');
   assert.equal(items[2].body, 'one');
@@ -149,8 +149,8 @@ test('balance row enriches from matching tx; falls back to key@atMs+discriminato
     ],
   });
   assert.deepEqual(items.map((i) => i.id), [
-    'balance:ICICI-9999@8000#delta=-100#expected=500#reported=400',
-    'balance:7',
+    'balance:balance-fallback:ICICI-9999@8000#delta=-100#expected=500#reported=400',
+    'balance:balance-tx:7',
   ]);
   assert.equal(items[0].title, 'Balance mismatch');
   assert.equal(items[0].txId, null);
@@ -174,8 +174,8 @@ test('fallback balance refs without txId discriminate on delta/expected/reported
   assert.deepEqual(
     sameKeyAtMs.map((i) => i.id),
     [
-      'balance:HDFC-1234@9000#delta=-10000#expected=100000#reported=90000',
-      'balance:HDFC-1234@9000#delta=-20000#expected=100000#reported=80000',
+      'balance:balance-fallback:HDFC-1234@9000#delta=-10000#expected=100000#reported=90000',
+      'balance:balance-fallback:HDFC-1234@9000#delta=-20000#expected=100000#reported=80000',
     ],
   );
   assert.deepEqual(
@@ -185,7 +185,7 @@ test('fallback balance refs without txId discriminate on delta/expected/reported
   assert.notEqual(sameKeyAtMs[0].id, sameKeyAtMs[1].id);
   assert.equal(sameKeyAtMs[0].txId, null);
 
-  // No key / no atMs: would all collapse to `balance:@0` without discriminators.
+  // No key / no atMs: would all collapse to `balance:balance-fallback:@0` without discriminators.
   const bare = mergeReviewInbox({
     balanceDiscrepancies: [
       { expectedPaise: 500, reportedPaise: 400, deltaPaise: -100 },
@@ -197,12 +197,52 @@ test('fallback balance refs without txId discriminate on delta/expected/reported
   assert.deepEqual(
     bare.map((i) => i.id),
     [
-      'balance:@0#delta=-100#expected=500#reported=400',
-      'balance:@0#delta=-200#expected=500#reported=300',
-      'balance:@0#delta=-300#expected=0#reported=0',
+      'balance:balance-fallback:@0#delta=-100#expected=500#reported=400',
+      'balance:balance-fallback:@0#delta=-200#expected=500#reported=300',
+      'balance:balance-fallback:@0#delta=-300#expected=0#reported=0',
     ],
   );
   assert.deepEqual(bare.map((i) => i.timestampMs), [0, 0, 0]);
+});
+
+test('crafted txId cannot spoof a fallback balance ref', () => {
+  const items = mergeReviewInbox({
+    balanceDiscrepancies: [
+      // Crafted txId equal to the old un-namespaced fallback ref for the row below.
+      { txId: 'k@5#delta=1#expected=2#reported=3', key: 'x', expectedPaise: 99, reportedPaise: 99, deltaPaise: 0, atMs: 5 },
+      { key: 'k', expectedPaise: 2, reportedPaise: 3, deltaPaise: 1, atMs: 5 },
+      // Exact repeat of the genuine fallback still dedupes.
+      { key: 'k', expectedPaise: 2, reportedPaise: 3, deltaPaise: 1, atMs: 5 },
+    ],
+  });
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map((i) => i.id), [
+    'balance:balance-fallback:k@5#delta=1#expected=2#reported=3',
+    'balance:balance-tx:k@5#delta=1#expected=2#reported=3',
+  ]);
+  assert.equal(items[0].refId, 'balance-fallback:k@5#delta=1#expected=2#reported=3');
+  assert.equal(items[0].deltaPaise, 1);
+  assert.equal(items[1].refId, 'balance-tx:k@5#delta=1#expected=2#reported=3');
+  assert.equal(items[1].expectedPaise, 99);
+});
+
+test('crafted txId equal to a fallback ref cannot collide with genuine fallback row', () => {
+  const items = mergeReviewInbox({
+    balanceDiscrepancies: [
+      // Format-aware craft: txId is the full fallback ref text itself.
+      { txId: 'balance-fallback:k@5#delta=1#expected=2#reported=3', key: 'x', expectedPaise: 99, reportedPaise: 99, deltaPaise: 0, atMs: 5 },
+      { key: 'k', expectedPaise: 2, reportedPaise: 3, deltaPaise: 1, atMs: 5 },
+    ],
+  });
+  assert.equal(items.length, 2);
+  assert.deepEqual(items.map((i) => i.id), [
+    'balance:balance-fallback:k@5#delta=1#expected=2#reported=3',
+    'balance:balance-tx:balance-fallback:k@5#delta=1#expected=2#reported=3',
+  ]);
+  assert.equal(items[0].refId, 'balance-fallback:k@5#delta=1#expected=2#reported=3');
+  assert.equal(items[0].deltaPaise, 1);
+  assert.equal(items[1].refId, 'balance-tx:balance-fallback:k@5#delta=1#expected=2#reported=3');
+  assert.equal(items[1].expectedPaise, 99);
 });
 
 test('title fallbacks for blank merchant / sender', () => {
@@ -220,7 +260,7 @@ test('null / non-object rows are skipped defensively', () => {
     balanceDiscrepancies: [null, { txId: 3, key: 'k', expectedPaise: 1, reportedPaise: 2, deltaPaise: 1, atMs: 10 }],
     unrecognized: [null, { id: 8, sender: 'S', body: 'b', receivedMs: 1, status: 'pending' }],
   });
-  assert.deepEqual(items.map((i) => i.id), ['balance:3', 'review:1', 'unparsed:8']);
+  assert.deepEqual(items.map((i) => i.id), ['balance:balance-tx:3', 'review:1', 'unparsed:8']);
 });
 
 test('frozen inputs are not mutated; output items are fresh objects', () => {
@@ -234,7 +274,7 @@ test('frozen inputs are not mutated; output items are fresh objects', () => {
   const before = JSON.stringify({ transactions, balanceDiscrepancies, unrecognized });
   const items = mergeReviewInbox({ transactions, balanceDiscrepancies, unrecognized });
   assert.equal(JSON.stringify({ transactions, balanceDiscrepancies, unrecognized }), before);
-  assert.deepEqual(items.map((i) => i.id), ['balance:2', 'review:2', 'review:1', 'unparsed:9']);
+  assert.deepEqual(items.map((i) => i.id), ['balance:balance-tx:2', 'review:2', 'review:1', 'unparsed:9']);
   items[1].title = 'mutated';
   assert.equal(transactions[0].merchant, 'Uber');
 });

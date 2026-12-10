@@ -98,13 +98,48 @@ test('preselect tier: high confidence and enough examples', () => {
   assert.equal(PRESELECT_CONFIDENCE, 0.6);
   assert.equal(PRESELECT_MIN_EXAMPLES, 3);
   const model = buildCategoryModel(strongTxs());
-  const s = suggestFor({ merchant: 'SWIGGY', amountPaise: 22000, isIncome: false }, model, VISIBLE);
+  // Exact merchant match carries the `m:<normalized>` token (specificity gate).
+  const s = suggestFor(
+    { merchant: 'SWIGGY BANGALORE', amountPaise: 22000, isIncome: false },
+    model,
+    VISIBLE,
+  );
   assert.ok(s);
   assert.equal(s.category, 'Food');
   assert.equal(s.tier, 'preselect');
   assert.ok(s.confidence >= PRESELECT_CONFIDENCE, `confidence ${s.confidence}`);
   assert.ok(s.signals.examplesForCategory >= PRESELECT_MIN_EXAMPLES);
-  assert.ok(s.signals.matchedTokens.some((t) => !t.startsWith('amt:')));
+  assert.ok(s.signals.matchedTokens.some((t) => t.startsWith('m:')));
+});
+
+test('preselect requires specificity: generic token + amt bucket saturation stays hint', () => {
+  // Fuel Point (bucket 5) x80 -> Transport vs Coffee Point (bucket 4) x10 -> Coffee.
+  // Tea Point @15000 lands in Coffee's amt bucket (4) and matches only the generic
+  // `point` token, yet saturates to ~0.9997 confidence for Coffee.
+  const txs = [
+    ...Array.from({ length: 80 }, (_, i) =>
+      tx({ id: i + 1, merchant: 'Fuel Point', category: 'Transport', amountPaise: 150000 }),
+    ),
+    ...Array.from({ length: 10 }, (_, i) =>
+      tx({ id: 81 + i, merchant: 'Coffee Point', category: 'Coffee', amountPaise: 15000 }),
+    ),
+  ];
+  const model = buildCategoryModel(txs);
+  const s = suggestFor(
+    { merchant: 'Tea Point', amountPaise: 15000, isIncome: false },
+    model,
+    ['Coffee', 'Transport'],
+  );
+  assert.ok(s);
+  assert.equal(s.category, 'Coffee');
+  assert.ok(s.confidence >= PRESELECT_CONFIDENCE, `confidence ${s.confidence}`);
+  assert.ok(s.signals.examplesForCategory >= PRESELECT_MIN_EXAMPLES);
+  assert.deepEqual(
+    s.signals.matchedTokens.filter((t) => !t.startsWith('amt:')),
+    ['point'],
+  );
+  assert.ok(!s.signals.matchedTokens.some((t) => t.startsWith('m:')));
+  assert.equal(s.tier, 'hint');
 });
 
 test('hint tier: confidence in hint band with enough examples', () => {

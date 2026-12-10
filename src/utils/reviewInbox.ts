@@ -6,13 +6,18 @@
  * same source dedupe (first occurrence wins); the same transaction may
  * legitimately appear once per source (e.g. balance + review).
  *
- * Balance ref format: the txId when present (unchanged). Without a txId
- * (null/omitted reporter in the producer), the fallback ref is
- * `${key}@${atMs}#delta=${deltaPaise}#expected=${expectedPaise}#reported=${reportedPaise}`,
- * with missing key as '' and missing/non-finite numerics as 0. The numeric
- * discriminators keep distinct discrepancies on the same account at the
- * same instant from collapsing into one deduped item; an exact repeat of
- * every field still dedupes.
+ * Balance ref format: when a txId is present, the ref is namespaced
+ * `balance-tx:${txId}` (full id `balance:balance-tx:<txId>`). Without a
+ * txId (null/omitted reporter in the producer), the fallback ref is
+ * namespaced `balance-fallback:${key}@${atMs}#delta=${deltaPaise}#expected=${expectedPaise}#reported=${reportedPaise}`
+ * (full id `balance:balance-fallback:...`), with missing key as '' and
+ * missing/non-finite numerics as 0. The distinct namespaces make the
+ * full-id prefixes differ (`balance:balance-tx:...` vs
+ * `balance:balance-fallback:...`), so no txId content — however crafted —
+ * can collide with a fallback ref and spoof/dedupe a genuine fallback
+ * row. The numeric discriminators keep distinct discrepancies on
+ * the same account at the same instant from collapsing into one deduped
+ * item; an exact repeat of every field still dedupes.
  *
  * Order (scout memo A1): balance-mismatch group first, then needsReview,
  * then unparsed. Within a group: newest first (timestampMs desc), ties
@@ -149,8 +154,8 @@ export function mergeReviewInbox(sources: ReviewInboxSources | null = {}): Revie
     const hasRef = rawTxId != null && String(rawTxId) !== '';
     const atMs = finiteOrZero(d.atMs);
     const refId = hasRef
-      ? String(rawTxId)
-      : `${textOrNull(d.key) ?? ''}@${atMs}#delta=${finiteOrZero(d.deltaPaise)}#expected=${finiteOrZero(d.expectedPaise)}#reported=${finiteOrZero(d.reportedPaise)}`;
+      ? `balance-tx:${String(rawTxId)}`
+      : `balance-fallback:${textOrNull(d.key) ?? ''}@${atMs}#delta=${finiteOrZero(d.deltaPaise)}#expected=${finiteOrZero(d.expectedPaise)}#reported=${finiteOrZero(d.reportedPaise)}`;
     const tx = hasRef ? txById.get(String(rawTxId)) : undefined;
     const numericTxId = finiteOrNull(rawTxId) ?? (tx ? finiteOrNull(tx.id) : null);
     add(

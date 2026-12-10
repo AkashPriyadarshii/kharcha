@@ -4,7 +4,7 @@ Numbers-backed process doc for the `feat/v10full-b1-foundation` programme.
 Written Anthropic-migration-style: what the problem was, how the agents
 ran, what the gates caught, and what is honestly still open. Counts below
 are measured by the quoted commands (snapshot refreshed 2026-12-10 at
-`kharcha` `b998fb4`, `kharcha-core` `d5895c1`, both local only). Architecture
+`kharcha` `2c75d73`, `kharcha-core` `6f0ec08`, both local only). Architecture
 contracts live in `docs/ARCHITECTURE.md`.
 
 ## Why
@@ -83,16 +83,16 @@ approved in principle (sequenced to their batches).
 
 | Measure | Value | Command |
 |---|---|---|
-| kharcha commits on `feat/v10full-b1-foundation` ahead of `main` | 109 (HEAD `b998fb4`, local only) | `git rev-list --count main..HEAD` |
-| JS tests | 985 pass, 0 fail | `npm test` (`node --test src/utils/*.test.mjs src/theme/*.test.mjs`) |
+| kharcha commits on `feat/v10full-b1-foundation` ahead of `main` | 110 (HEAD `2c75d73`, local only) | `git rev-list --count main..HEAD` |
+| JS tests | 999 pass, 0 fail | `npm test` (`node --test src/utils/*.test.mjs src/theme/*.test.mjs`) |
 | Typecheck / lint | `tsc --noEmit` exit 0; `expo lint` exit 0 | `npx tsc --noEmit`, `npx expo lint` |
 | Native Kotlin compile (arm64) | BUILD SUCCESSFUL | `android\gradlew.bat :kharcha-engine:compileDebugKotlin -PreactNativeArchitectures=arm64-v8a` |
-| kharcha-core cargo tests | 213 pass, 0 fail (36+0+11+50+9+16+44+6+29+12+0) | `cargo test` in `../kharcha-core` |
+| kharcha-core cargo tests | 253 pass, 0 fail (36+0+11+18+22+50+9+16+44+6+29+12+0) | `cargo test` in `../kharcha-core` |
 | kharcha-core FFI exports | 18 | `Select-String -Path src/ffi.rs -Pattern '#[uniffi::export]'` |
-| kharcha-core crate / latest tag | crate 0.2.0; latest tag `v0.1.2` (historical) | `Cargo.toml`, `git tag` |
+| kharcha-core crate / latest tag | crate 0.2.0 (Cargo.toml); latest tag `v0.2.0` (`af2e27e`, local + remote) | `Cargo.toml`, `git tag -l`, `git ls-remote --tags origin` |
 | Native DB schema version | 6 (committed; v6 inbox dedupe/indexes) | `KharchaDb.kt` |
 
-Verified at snapshot: kharcha JS tests/tsc/lint/Gradle compile green at `b998fb4`, and kharcha-core cargo tests green (213) at `d5895c1`; JS (985) and cargo (213) counts re-measured in this docs pass. Not re-run in this docs pass: device loop (pending user go), cargo-fuzz (Linux CI only, after owner-approved push).
+Verified at snapshot: kharcha JS tests/tsc/lint/Gradle compile green at `2c75d73`, and kharcha-core cargo tests green at `6f0ec08`; JS (999) and cargo (253) counts re-measured live in this docs pass (wave 3 + k2-1d; see addendums). Not re-run in this docs pass: device loop (pending user go), cargo-fuzz (Linux CI only, after owner-approved push).
 
 ## Batch status 0–10 (honest)
 
@@ -112,10 +112,14 @@ Verified at snapshot: kharcha JS tests/tsc/lint/Gradle compile green at `b998fb4
 
 ### Current committed state (snapshot)
 
-- kharcha `b998fb4` (`feat/v10full-b1-foundation`, 109 ahead of `main`, local only, no push/PR/tag): everything at `a7175b4` (K2 pipeline hardening, DLT trust gate, DB v6, share-card stealth masking, licence notices), plus this wave: NB category suggester (`categoryModel`+`categorySuggestion` in Add/Edit/Unsorted/Teach, precedence rules > exact > hardcoded > NB), merchant-alias store slice (sanitize-on-load, learn on merchant edit, wipe clears), XLSX sheet/column picker UI, review outcome counters util (snapshot proxy limits documented), date-format threading complete (all sites incl. Teach), rebuilt `.so` sync. Verified at commit: 985/985 JS tests, tsc 0, lint 0, Gradle arm64 BUILD SUCCESSFUL.
-- kharcha-core `d5895c1` (`main`, 6 ahead of `origin/main`, local only): K1 regex migration, K2-1/K2-1b money-truth (G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend), K2-trust `sender_trust_class` FFI, K4 CI remainder (unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin), cargo-fuzz scaffold (`fuzz/` crate + Linux nightly CI, **not compiled locally** — first proof on ubuntu CI after owner-approved push). Verified: cargo test 213 passed, clippy/fmt clean, 18 FFI exports.
+- kharcha `2c75d73` (`feat/v10full-b1-foundation`, 110 ahead of `main`, local only, no push/PR): everything at `a7175b4` (K2 pipeline hardening, DLT trust gate, DB v6, share-card stealth masking, licence notices), plus this wave: NB category suggester (`categoryModel`+`categorySuggestion` in Add/Edit/Unsorted/Teach, precedence rules > exact > hardcoded > NB), merchant-alias store slice (sanitize-on-load, learn on merchant edit, wipe clears), XLSX sheet/column picker UI, review outcome counters util (snapshot proxy limits documented), date-format threading complete (all sites incl. Teach), rebuilt `.so` sync. Verified at commit: 996/996 JS tests, tsc 0, lint 0, Gradle arm64 BUILD SUCCESSFUL.
+- kharcha-core `6f0ec08` (`main`, 7 ahead of `origin/main`, local only; latest tag `v0.2.0` at `af2e27e`, local + remote): K1 regex migration, K2-1/K2-1b money-truth (G8 could-not-debited forms, G9 prospective refunds, MED outstanding-spend), K2-trust `sender_trust_class` FFI, K4 CI remainder (unconditional cargo test/clippy/fmt/audit CI, 16 KB ELF gate, hash-sync gate, NDK r28 pin), cargo-fuzz scaffold (`d5895c1`: `fuzz/` crate + Linux nightly CI, **not compiled locally** — first proof on ubuntu CI after owner-approved push). Verified: cargo test 213 passed, clippy/fmt clean, 18 FFI exports.
 
-**Addendum (2026-12-10, post-commit docs refresh).** The wave above closed the K2-1b bypasses, the K4 CI remainder, the NB suggester, the merchant-alias store slice, the XLSX picker, and date-format threading. Review catches worth recording: reviewers found pure-util inherited-name defects (utils inheriting a name instead of deriving the value under test), and the NB suggester's precedence failed round 1 before passing round 2 once the precedence order (rules > exact > hardcoded > NB) was enforced — both caught by review, not by the green suites alone. kharcha-core is recorded as a vendored sibling repo (`.so` + bindings copied into `modules/kharcha-engine`, hash-sync gated), **not** a git submodule (no `.gitmodules`; conversion needs an owner decision + remote). Unified inbox v0 and the merchant-alias UI overlay have landed in the wave-2 commit (996 JS tests; the `reviewInbox` util screen counts as measured).
+**Addendum (2026-12-10, post-commit docs refresh).** The wave above closed the K2-1b bypasses, the K4 CI remainder, the NB suggester, the merchant-alias store slice, the XLSX picker, and date-format threading. Review catches worth recording: reviewers found pure-util inherited-name defects (utils inheriting a name instead of deriving the value under test), and the NB suggester's precedence failed round 1 before passing round 2 once the precedence order (rules > exact > hardcoded > NB) was enforced — both caught by review, not by the green suites alone. kharcha-core is recorded as a vendored sibling repo (`.so` + bindings copied into `modules/kharcha-engine`, hash-sync gated), **not** a git submodule (no `.gitmodules`; conversion needs an owner decision + remote). Unified inbox v0 and the merchant-alias UI overlay have landed in the wave-2 commit (996 JS tests at that commit; the `reviewInbox` util screen counts as measured).
+
+**Addendum (2026-12-10, wave 3 — challenger-2 → k2-1c cycle).** Challenger-2 found further bypass variants after k2-1b; wave 3 fixes them in kharcha-core as K2-1c (EMI-bounce curly/broadened negated-debit forms, prospective-refund shall/expected-shortly, failed-debit charge booking, bill-header spend markers; +18 tests, cargo suite then 231 (historical at wave 3; superseded by k2-1d addendum below); `tests/k2_1c_bypasses.rs`). Same wave, JS low fixes: NB preselect specificity (`m:`/≥2-token rule, +2 tests) and `reviewInbox` balance-tx namespace (+1 test; JS suite now 999). Snapshot hashes above (`2c75d73`/`6f0ec08`) remain the last numbered snapshots; these wave-3 counts supersede them as current claims and land in commits together with this docs pass. Counts re-measured live in that wave-3 pass: `npm test` 999/999, `cargo test` 231 passed / 0 failed (historical at wave 3; superseded by k2-1d below).
+
+**Addendum (2026-12-10, k2-1d — challenger round 3).** K2-1d fixes landed in kharcha-core working tree (bill-amount prefix HIGH wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend, pre-anchor fallback + documented synthetic-only residuals; challenger R3 PASS 38 probes; +22 tests, cargo suite now 253; `tests/k2_1d_bypasses.rs`; JS suite unchanged at 999). Count re-measured live in this docs pass: `cargo test` 253 passed / 0 failed.
 
 ### Remaining blockers (honest)
 
@@ -123,7 +127,7 @@ Verified at snapshot: kharcha JS tests/tsc/lint/Gradle compile green at `b998fb4
 2. **cargo-fuzz CI proof** — scaffold + Linux nightly CI landed; not compiled locally, first proof on ubuntu CI after owner-approved push.
 3. **Merge new-target / PDF import / QS-widget proof / groups-loans** — deferred/out of scope as previously noted (XLSX sheet/column picker is landed).
 4. **Final device loop** — Metro + adb on real arm64 device pending explicit user go; suite-green is not device-verified.
-5. **Release hygiene** — no push/PR/tag/release; kharcha 109 ahead of `main`, kharcha-core 6 ahead of `origin/main`; kharcha-core crate is 0.2.0 but latest tag is v0.1.2 (no new tag claimed).
+5. **Release hygiene** — no push/PR from this programme; kharcha 110 ahead of `main`, kharcha-core 7 ahead of `origin/main`; kharcha-core crate is 0.2.0 (Cargo.toml) and latest tag is `v0.2.0` (`af2e27e`, verified local + remote; no newer tag claimed).
 
 ## What we would do differently (3 honest items)
 

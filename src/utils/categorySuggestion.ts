@@ -107,6 +107,10 @@ export function buildCategoryModel(
  * or in the special categories, amount-only matches (no matched non-`amt:`
  * token), and anything below the hint thresholds. Otherwise labels the
  * result `preselect` (safe to apply when untouched) or `hint` (show only).
+ * Preselect additionally requires specificity — confidence alone saturates
+ * on a single generic token plus an `amt:` bucket, so preselect needs the
+ * exact-merchant `m:` token matched or at least two distinct matched
+ * non-`amt:` tokens; otherwise a preselect-grade result demotes to `hint`.
  */
 export function suggestFor(
   input: CategorySuggestionInput,
@@ -128,7 +132,14 @@ export function suggestFor(
 
   const { confidence } = raw;
   const examples = raw.signals.examplesForCategory;
-  if (confidence >= PRESELECT_CONFIDENCE && examples >= PRESELECT_MIN_EXAMPLES) {
+  const nonAmtMatched = [...new Set(raw.signals.matchedTokens.filter((t) => !t.startsWith('amt:')))];
+  const hasSpecificMatch =
+    nonAmtMatched.some((t) => t.startsWith('m:')) || nonAmtMatched.length >= 2;
+  if (
+    hasSpecificMatch &&
+    confidence >= PRESELECT_CONFIDENCE &&
+    examples >= PRESELECT_MIN_EXAMPLES
+  ) {
     return { ...raw, tier: 'preselect' };
   }
   if (confidence >= HINT_CONFIDENCE && examples >= HINT_MIN_EXAMPLES) {

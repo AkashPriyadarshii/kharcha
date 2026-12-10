@@ -5,11 +5,12 @@ Contract guide for `kharcha` (Expo / React Native, SDK 58) and sibling
 The app `package.json` version measured at this snapshot is **1.0.1**;
 “v1.0.2” names the programme, not a released app version.
 
-Snapshot is factual and measured at `kharcha` `b998fb4`
-(`feat/v10full-b1-foundation`, 109 ahead of `main`, local only) and
-`kharcha-core` `d5895c1` (`main`, 6 ahead of `origin/main`, local only; no
-push/PR/tag). Measured in this docs pass: kharcha JS tests 985 pass
-(`npm test`), kharcha-core `cargo test` 213 pass. K1 regex migration, K2-1
+Snapshot is factual and measured at `kharcha` `2c75d73`
+(`feat/v10full-b1-foundation`, 110 ahead of `main`, local only) and
+`kharcha-core` `6f0ec08` (`main`, 7 ahead of `origin/main`, local only;
+latest tag `v0.2.0` at `af2e27e`, verified local + remote). Measured in
+this docs pass: kharcha JS tests 999 pass
+(`npm test`), kharcha-core `cargo test` 253 pass. K1 regex migration, K2-1
 money-truth, K2-1b money-truth bypass fixes (G8 could-not-debited forms, G9
 prospective refunds, MED outstanding-spend), K2-trust `sender_trust_class`
 FFI export, and the K4 CI remainder (unconditional cargo test/clippy/fmt/audit
@@ -47,6 +48,18 @@ push); final device loop on user go.
   preserves the original merchant.
 - XLSX sheet/column picker UI; review outcome counters util (snapshot proxy
   limits documented); date-format threading complete at all sites incl. Teach.
+- Wave 3 (commits together with this docs pass): K2-1c core fixes for the
+  challenger-2 bypass variants (EMI-bounce curly/broadened negated-debit
+  forms, prospective-refund shall/expected-shortly, failed-debit charge
+  booking, bill-header spend markers; +18 tests, cargo suite then 231
+  (historical at wave 3; superseded by k2-1d below)), plus
+  JS low fixes (NB preselect specificity `m:`/≥2-token rule, +2 tests;
+  `reviewInbox` balance-tx namespace, +1 test; JS suite now 999).
+- K2-1d bypass fixes (landed in working tree): bill-amount prefix HIGH
+  wrong-amount fix, MED-1 penalty/fee gate, residual bill-header spend,
+  pre-anchor fallback + documented synthetic-only residuals; challenger R3
+  PASS 38 probes; +22 tests (`tests/k2_1d_bypasses.rs`), cargo suite now 253
+  (JS suite unchanged at 999).
 
 ## Layers
 
@@ -400,13 +413,13 @@ tests inject `node:crypto`. Encrypted restore wrong-passphrase is not
 
 | Task | Command | Source / verification at snapshot |
 |---|---|---|
-| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured at `b998fb4`: `985/985` pass (`node --test`, re-measured in this docs pass); tsc/lint/Gradle green at that commit. |
+| kharcha JS tests | `npm test` | package script; expands to `node --test src/utils/*.test.mjs src/theme/*.test.mjs`. Measured at `2c75d73`: `996/996` pass (historical at that commit); current wave-3 suite `999/999` pass (`node --test`, re-measured live in this docs pass: +2 NB preselect specificity, +1 `reviewInbox` balance-tx namespace); tsc/lint/Gradle green at that commit. |
 | kharcha exact test command | `node --test src/utils/*.test.mjs src/theme/*.test.mjs` | `package.json` `scripts.test`. `npm test` is preferred exact project command. |
 | kharcha typecheck | `npx tsc --noEmit` | `package.json` `typecheck`, `AGENTS.md`; measured **exit 0** at snapshot. |
 | kharcha lint | `npx expo lint` | `package.json` `lint`, `AGENTS.md`; measured **exit 0** at snapshot. |
 | kharcha start | `npx expo start` | `AGENTS.md`. |
 | kharcha Android dev | `npx expo run:android` | package `android`; local `arm64-v8a`; needs generated Android project + native module build. |
-| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured at `d5895c1`: **213 passed, 0 failed** (36+0+11+50+9+16+44+6+29+12+0), re-measured in this docs pass. CI runs cargo test/clippy/fmt/audit unconditionally, plus 16 KB ELF and hash-sync gates (NDK r28 pinned). |
+| kharcha-core tests | `cargo test` | kharcha-core README + `build-android.ps1`; measured at `6f0ec08`: **213 passed, 0 failed** (historical at that commit; 36+0+11+50+9+16+44+6+29+12+0); current suite **253 passed, 0 failed** (36+0+11+18+22+50+9+16+44+6+29+12+0; +22 `k2_1d_bypasses`, +18 `k2_1c_bypasses`), re-measured live in this docs pass. CI runs cargo test/clippy/fmt/audit unconditionally, plus 16 KB ELF and hash-sync gates (NDK r28 pinned). |
 | kharcha-core test suites | `cargo test --test parity`, `cargo test --test notifications`, `cargo test --test never_book`, `cargo test --test reverse_round2`, `cargo test --test timing_probes` | test files; `timing_probes` K1. |
 | kharcha-core formatting/lint | `cargo fmt`, `cargo clippy --all-targets -- -D warnings`, `cargo build` | kharcha-core README + `docs/AGENT-INTEGRATION.md`. |
 | kharcha-core CLI smoke | `cargo run --bin demo -- "INR 340.00 debited from A/C **1234 to ZOMATO UPI:623829102812. Bal: INR 12,400.00"` | README. |

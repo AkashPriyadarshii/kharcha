@@ -24,6 +24,27 @@ function licenseLabel(pkg) {
 
 // Packages that ship no LICENSE file in the npm tarball: verified upstream text.
 const FALLBACK_LICENSE_TEXT = {
+  'react-native-quick-crypto': `MIT License
+
+Copyright (c) 2023-present Margelo
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.`,
   'expo-router': `The MIT License (MIT)
 
 Copyright (c) 2015-present 650 Industries, Inc. (aka Expo)
@@ -47,6 +68,31 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`,
 };
 
+// Last resort for packages shipping no LICENSE file: synthesize from the
+// declared license (string or {type,url} via licenseLabel) + repository URL.
+function synthesizedLicenseText(name, pkg, label) {
+  if (!label || label === 'SEE PACKAGE') return '';
+  const repoRaw =
+    typeof pkg.repository === 'string'
+      ? pkg.repository
+      : pkg.repository && typeof pkg.repository.url === 'string'
+        ? pkg.repository.url
+        : '';
+  const repo = repoRaw.replace(/^git\+/, '').replace(/\.git$/, '');
+  const licenseUrl =
+    pkg.license && typeof pkg.license === 'object' && typeof pkg.license.url === 'string'
+      ? pkg.license.url
+      : '';
+  const ref = licenseUrl || repo;
+  const lines = [
+    `${label} License`,
+    '',
+    `${name} is licensed under ${label}. See the package's LICENSE file / repository for full text.`,
+  ];
+  if (ref) lines.push('', ref);
+  return lines.join('\n');
+}
+
 function licenseText(pkgDir) {
   const candidates = readdirSync(pkgDir).filter((f) =>
     /^licen[cs]e(\.(txt|md))?$/i.test(f)
@@ -63,7 +109,11 @@ function main() {
     const pkgDir = join(rootDir, 'node_modules', name);
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));
     const label = licenseLabel(pkg);
-    const text = licenseText(pkgDir) || FALLBACK_LICENSE_TEXT[name] || '';
+    const text =
+      licenseText(pkgDir) ||
+      FALLBACK_LICENSE_TEXT[name] ||
+      synthesizedLicenseText(name, pkg, label) ||
+      '';
     if (!text) {
       throw new Error(
         `No license text found for ${name} and no fallback registered. Add verified upstream text to FALLBACK_LICENSE_TEXT in scripts/generate-notices.mjs.`
