@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## [1.0.4] - 2026-12-11
 
-No version number, release date, tag, or APK for this section. Changes below are merged on `main` @ `896fd98` (PR #24–#33) after `v1.0.3` (`7fc723c`).
+Frontend 100x programme on the merged Profile/Settings screen (PR #24–#33, merged on `main` @ `896fd98`) after `v1.0.3` (`7fc723c`).
 
 ### Visual system (PR #24, #26)
 - Unified `SettingsSection` / `SettingsRow` / `Dialog` components (`src/components/SettingsSection.tsx`, `src/components/SettingsRow.tsx`, `src/components/Dialog.tsx`) and Type token cleanup (`4474e31`).

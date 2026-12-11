@@ -1,7 +1,7 @@
 # kharcha — State
 
 ## Current Status
-- **Stage**: `main` @ `896fd98` (merge PR #33). App version still `1.0.3`, Android `versionCode 4` (`package.json`, `app.json`). The `v1.0.4` version bump is NOT done and its device pass is pending/unverified at time of writing — do not treat `v1.0.4` as released. Latest release tag on remote: `v1.0.3` = `7fc723c` (`git ls-remote --tags origin`).
+- **Stage**: `v1.0.4` bump on `ship/v1.0.4` (version `1.0.4`, Android `versionCode 5` in `package.json`, `package-lock.json`, `app.json`, `src/components/ProfileAboutSection.tsx:110` fallback), based on `main` @ `dabcc91` (merge PR #33 @ `896fd98` + docs). Tag/release pending merge — do not treat `v1.0.4` as released until tag `v1.0.4` exists. Latest release tag on remote: `v1.0.3` = `7fc723c` (`git ls-remote --tags origin`). Partial device pass done 2026-12-11 (profile sections light/dark, search landings, export/encrypted/restore sheets; CSV picker flow skipped, TalkBack not run) — 3 P3 cosmetics open (Export row title/value overlap, Monthly pill mid-word wrap, stacked-dialog BACK ambiguity).
 - **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`, `cargo test` 95/95 passing)
 - **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, one merged Profile screen (`app/profile.tsx` + `ProfileSettingsSections`), `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
 - **Native sync**: fixed in working tree. `.github/workflows/native-sync.yml` builds on `ubuntu-latest`, uploads the `.so` pair as artifact `core-built-jniLibs` before the hash gate, and defaults to `kharcha-core` `main`.
