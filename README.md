@@ -84,7 +84,7 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 
 ```bash
 npm install
-npm test              # 1107/1107 unit tests (node --test src/utils/*.test.mjs src/theme/*.test.mjs)
+npm test              # 1139 pass / 2 skip / 0 fail (1141 total, 85 test files; node --test src/utils/*.test.mjs src/theme/*.test.mjs)
 npm run typecheck     # TypeScript check (tsc --noEmit -> 0 errors)
 npm run lint          # ESLint check (npx expo lint)
 npm run android       # Build & run Android dev client (expo run:android)

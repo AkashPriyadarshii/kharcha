@@ -49,7 +49,6 @@ typography:
   rowSub:
     fontFamily: System
     fontSize: 12px
-    lineHeight: 16px
     fontWeight: 400
   amount:
     fontFamily: Allo-SemiBold
@@ -59,12 +58,10 @@ typography:
   body:
     fontFamily: System
     fontSize: 14px
-    lineHeight: 20px
     fontWeight: 400
   meta:
     fontFamily: System
     fontSize: 12px
-    lineHeight: 16px
     fontWeight: 500
   badge:
     fontFamily: System

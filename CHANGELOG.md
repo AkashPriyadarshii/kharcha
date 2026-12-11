@@ -1,5 +1,34 @@
 # Changelog
 
+## Unreleased
+
+No version number, release date, tag, or APK for this section. Changes below are merged on `main` @ `896fd98` (PR #24–#33) after `v1.0.3` (`7fc723c`).
+
+### Visual system (PR #24, #26)
+- Unified `SettingsSection` / `SettingsRow` / `Dialog` components (`src/components/SettingsSection.tsx`, `src/components/SettingsRow.tsx`, `src/components/Dialog.tsx`) and Type token cleanup (`4474e31`).
+- Budget ratchet re-applied to the measurement guards; Encrypted backup sheets moved onto the shared `Dialog`; caption alias for `rowSub`; lock-timeout divider (`74756b1`). Encrypted action buttons and solid radio options get `minHeight` 48 (`79e5d90`).
+
+### Performance & measurement guards (PR #25, #27)
+- Measurement guardrail tests for registry, selectors, literals, haptics, and motion budgets (`src/utils/measurementGuards.test.mjs`, `literalBudget.test.mjs`, `hapticTaxonomy.test.mjs`, `motionGuard.test.mjs`) (`82eb753`).
+- Profile performance: length selectors, conditional Dialog mounts, stable sections boundary (`02ec758`).
+
+### Micro-interactions (PR #28)
+- Tint press feedback, dialog timing, highlight fade, and LayoutAnimation expansions (`7df9409`).
+
+### Content (PR #29)
+- Pluralization pack, error next-steps copy, and encrypted-sheet scroll (`dd63db4`).
+
+### Haptics (PR #30, #31, #33)
+- Haptics taxonomy sweep: `selectionAsync` on value change, `notificationAsync` on outcomes, zero navigation haptics (`58ca116`, `6688b11`). Memo-scope callsites 66 -> 42, then 41 after PR #33 (`src/utils/hapticTaxonomy.test.mjs:62-64`).
+
+### Accessibility (PR #32, #33)
+- Live regions, 19/19 settings-search landings, label==visible text, `lineHeight` de-pin (5 sites), 44pt touch targets (`42d27d4`). Default `lineHeight` is no longer pinned in `src/theme/typography.ts:117-120`.
+- Verifier fixes: disabled-state opacity pack (`surface3`), visible hints, About title, XS stragglers (`6556336`).
+
+### Verification
+- `npm test` @ `896fd98`: 1139 pass / 2 skip / 0 fail (1141 total, 85 test files). The 2 skips are the deferred `a11yInvariants` specs — H-width lock-timeout column (`src/utils/a11yInvariants.test.mjs:252`) and dialog-focus protocol (`src/utils/a11yInvariants.test.mjs:293`).
+- `npx tsc --noEmit`: exit 0. `npx expo lint`: exit 0.
+
 ## [1.0.3] - 2026-12-11
 
 ### Profile & Settings screen
