@@ -560,6 +560,7 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderRadius: Radius.md,
     paddingVertical: Space[3],
+    paddingHorizontal: Space[3],
   },
   exportBtn: {
     borderColor: 'transparent',

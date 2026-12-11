@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -8,9 +8,19 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated, {
+  createAnimatedComponent,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useKharchaStore } from '../store/useKharchaStore';
+import { DIALOG, EASE_OUT } from '../theme/motion';
 import { useResolvedThemeMode } from '../theme/resolution';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
+
+const AnimatedPressable = createAnimatedComponent(Pressable);
 
 interface Props {
   visible: boolean;
@@ -26,10 +36,19 @@ interface Props {
 
 /**
  * Canonical centered dialog (extracted from ProfileSettingsSections'
- * DialogModal + wipe-dialog pattern): fade Modal, KeyboardAvoidingView,
- * backdrop press-to-dismiss, Radius.xl card on surface2 with hairlineStrong
- * border and specular top rim. Callers supply body/actions as children and
- * keep their own hardware-back guards via onRequestClose.
+ * DialogModal + wipe-dialog pattern): KeyboardAvoidingView, backdrop
+ * press-to-dismiss, Radius.xl card on surface2 with hairlineStrong border
+ * and specular top rim. Callers supply body/actions as children and keep
+ * their own hardware-back guards via onRequestClose.
+ *
+ * Motion (memo 02 P2): custom ENTER only — the OS fade's fixed timing is
+ * replaced with animationType="none" plus Reanimated timing (backdrop
+ * 150ms; card 200ms opacity+scale 0.95->1+translateY 10->0; destructive
+ * cards opacity-only 120ms; reduced motion opacity-only 150ms). There is
+ * deliberately NO animated exit: every call site mounts this dialog
+ * conditionally (`{open && <Dialog visible …>}`, perf-wave L1), so close
+ * unmounts in the same render and an exit tween would require always-mount
+ * remounts that fight L1. Closing therefore stays instant by design.
  */
 export function Dialog({
   visible,
@@ -42,17 +61,57 @@ export function Dialog({
   const themePreference = useKharchaStore((s) => s.themePreference);
   const resolvedThemeMode = useResolvedThemeMode(themePreference);
   const theme = Palette[resolvedThemeMode];
+  const reduced = useReducedMotion();
+  const backdropOpacity = useSharedValue(0);
+  const cardOpacity = useSharedValue(0);
+  const cardScale = useSharedValue(0.95);
+  const cardTranslateY = useSharedValue(10);
+
+  useEffect(() => {
+    if (!visible) {
+      backdropOpacity.set(0);
+      cardOpacity.set(0);
+      cardScale.set(reduced || destructive ? 1 : 0.95);
+      cardTranslateY.set(reduced || destructive ? 0 : 10);
+      return;
+    }
+    if (reduced) {
+      cardScale.set(1);
+      cardTranslateY.set(0);
+      backdropOpacity.set(withTiming(1, { duration: DIALOG.reducedEnterMs, easing: EASE_OUT }));
+      cardOpacity.set(withTiming(1, { duration: DIALOG.reducedEnterMs, easing: EASE_OUT }));
+    } else if (destructive) {
+      cardScale.set(1);
+      cardTranslateY.set(0);
+      backdropOpacity.set(withTiming(1, { duration: DIALOG.backdropMs, easing: EASE_OUT }));
+      cardOpacity.set(withTiming(1, { duration: DIALOG.destructiveEnterMs, easing: EASE_OUT }));
+    } else {
+      backdropOpacity.set(withTiming(1, { duration: DIALOG.backdropMs, easing: EASE_OUT }));
+      cardOpacity.set(withTiming(1, { duration: DIALOG.enterMs, easing: EASE_OUT }));
+      cardScale.set(withTiming(1, { duration: DIALOG.enterMs, easing: EASE_OUT }));
+      cardTranslateY.set(withTiming(0, { duration: DIALOG.enterMs, easing: EASE_OUT }));
+    }
+  }, [visible, destructive, reduced, backdropOpacity, cardOpacity, cardScale, cardTranslateY]);
+
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: backdropOpacity.get(),
+  }));
+  const cardAnimStyle = useAnimatedStyle(() => ({
+    opacity: cardOpacity.get(),
+    transform: [{ translateY: cardTranslateY.get() }, { scale: cardScale.get() }],
+  }));
+
   return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onRequestClose}>
+    <Modal visible={visible} transparent animationType="none" onRequestClose={onRequestClose}>
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.keyboard}>
         <View style={styles.wrap} accessibilityViewIsModal>
-          <Pressable
-            style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+          <AnimatedPressable
+            style={[styles.backdrop, { backgroundColor: theme.backdrop }, backdropAnimStyle]}
             onPress={onRequestClose}
             accessibilityRole="button"
             accessibilityLabel={dismissAccessibilityLabel}
           />
-          <View
+          <Animated.View
             style={[
               styles.card,
               {
@@ -60,6 +119,7 @@ export function Dialog({
                 borderColor: theme.hairlineStrong,
                 borderTopColor: theme.specularTop,
               },
+              cardAnimStyle,
             ]}
           >
             {title ? (
@@ -71,7 +131,7 @@ export function Dialog({
               </Text>
             ) : null}
             {children}
-          </View>
+          </Animated.View>
         </View>
       </KeyboardAvoidingView>
     </Modal>

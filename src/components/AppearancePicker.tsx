@@ -86,8 +86,12 @@ export function OptionRadioGroup<T extends string | number>({
             ]}
           >
             <Text
-              numberOfLines={1}
-              style={[Type.rowTitle, { color: solidSelected ? theme.accentInk : theme.ink }]}
+              numberOfLines={2}
+              style={[
+                variant === 'solid' ? Type.value : Type.rowTitle,
+                styles.optionLabel,
+                { color: solidSelected ? theme.accentInk : theme.ink },
+              ]}
             >
               {option.label}
             </Text>
@@ -164,5 +168,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   optionDisabled: { opacity: 0.5 },
+  optionLabel: { textAlign: 'center' },
   optionDesc: { textAlign: 'center' },
 });

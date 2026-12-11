@@ -1,4 +1,4 @@
-import React, { forwardRef } from 'react';
+import React, { forwardRef, useEffect } from 'react';
 import {
   StyleSheet,
   Switch,
@@ -9,10 +9,89 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { CaretRight } from 'phosphor-react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { PressableScale } from './PressableScale';
+import { EASE_OUT, EXPANSION, HIGHLIGHT } from '../theme/motion';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { useResolvedThemeMode } from '../theme/resolution';
 import { Palette, Space, Type } from '../theme/tokens';
+
+/**
+ * Search-landing highlight layer (memo 02 P3): absolute-fill tint behind
+ * the row content. Arrival is instant (active -> opacity 1 same frame);
+ * when the host clears `active` after its hold, the tint fades out over
+ * HIGHLIGHT.fadeMs (opacity only) instead of hard-cutting. Reduced motion
+ * clears instantly. Render as the first child of a relatively-positioned
+ * row/wrapper, behind the real content.
+ */
+export function HighlightOverlay({ active, color }: { active: boolean; color: string }) {
+  const opacity = useSharedValue(active ? 1 : 0);
+  const reduced = useReducedMotion();
+
+  useEffect(() => {
+    if (active) {
+      opacity.set(1);
+    } else if (reduced) {
+      opacity.set(0);
+    } else {
+      opacity.set(withTiming(0, { duration: HIGHLIGHT.fadeMs, easing: EASE_OUT }));
+    }
+  }, [active, reduced, opacity]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    opacity: opacity.get(),
+  }));
+
+  return (
+    <Animated.View
+      pointerEvents="none"
+      style={[styles.highlightFill, { backgroundColor: color }, animStyle]}
+    />
+  );
+}
+
+/**
+ * Disclosure chevron for expandable rows (memo 02 P4): rotates 0->90deg
+ * with the expansion state instead of staying a static CaretRight that
+ * contradicts accessibilityState.expanded. Transform only; reduced
+ * motion rotates instantly.
+ */
+export function ExpandingCaret({
+  expanded,
+  color,
+  size = 15,
+}: {
+  expanded: boolean;
+  color: string;
+  size?: number;
+}) {
+  const rotate = useSharedValue(expanded ? 90 : 0);
+  const reduced = useReducedMotion();
+
+  useEffect(() => {
+    rotate.set(
+      withTiming(expanded ? 90 : 0, {
+        duration: reduced ? 0 : EXPANSION.chevronMs,
+        easing: EASE_OUT,
+      }),
+    );
+  }, [expanded, reduced, rotate]);
+
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ rotate: `${rotate.get()}deg` }],
+  }));
+
+  return (
+    <Animated.View style={animStyle}>
+      <CaretRight size={size} color={color} weight="bold" />
+    </Animated.View>
+  );
+}
 
 interface Props {
   title: string;
@@ -50,8 +129,10 @@ interface Props {
 /**
  * Canonical settings row: minHeight 48, Space[4] horizontal padding,
  * Type.rowTitle/Type.rowSub text column, optional leading icon, trailing
- * value + chevron (nav), trailing Switch (toggle, whole-row PressableScale
- * with role switch), or a static accessible grouping when no onPress.
+ * value + chevron (nav), trailing Switch (toggle, press-in tint via
+ * PressableScale with role switch — never whole-row scale, which would
+ * shrink the thumb being decided on), or a static accessible grouping
+ * when no onPress.
  * Haptics stay in the caller's onPress so each row's feedback is unchanged.
  * The ref forwards to the underlying Pressable (row-ref registration).
  */
@@ -92,6 +173,7 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
 
     const content = (
       <>
+        <HighlightOverlay active={highlighted} color={theme.accentTint} />
         <View style={styles.left}>
           {icon}
           <View style={styles.textColumn}>
@@ -144,11 +226,7 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
       </>
     );
 
-    const rowStyle: StyleProp<ViewStyle> = [
-      styles.row,
-      style,
-      highlighted ? { backgroundColor: theme.accentTint } : undefined,
-    ];
+    const rowStyle: StyleProp<ViewStyle> = [styles.row, style];
 
     if (!onPress) {
       return (
@@ -178,6 +256,8 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
         accessibilityLabel={accessibilityLabel}
         accessibilityHint={accessibilityHint}
         hitSlop={0}
+        pressFeedback="tint"
+        tintColor={theme.accentTint}
         style={rowStyle}
       >
         {content}
@@ -187,6 +267,9 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
 );
 
 const styles = StyleSheet.create({
+  highlightFill: {
+    ...StyleSheet.absoluteFill,
+  },
   row: {
     minHeight: 48,
     paddingHorizontal: Space[4],
