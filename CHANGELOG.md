@@ -1,5 +1,9 @@
 # Changelog
 
+## [1.0.5] - 2026-12-11
+
+Hotfix: release builds crashed on startup (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`) because R8 stripped Room's reflective `WorkDatabase_Impl` constructor — no WorkManager/Room keep rules existed. Affects fresh installs of v1.0.4 (and latent in earlier releases). Fix: `plugins/withWorkManagerKeepRules.js` appends `-keep` rules for `WorkDatabase_Impl` and all `RoomDatabase` subclasses to `proguard-rules.pro` at prebuild time. No JS/TS changes.
+
 ## [1.0.4] - 2026-12-11
 
 Frontend 100x programme on the merged Profile/Settings screen (PR #24–#33, merged on `main` @ `896fd98`) after `v1.0.3` (`7fc723c`).
