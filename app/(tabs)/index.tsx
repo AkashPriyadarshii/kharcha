@@ -23,7 +23,7 @@ import { TransactionEditModal } from '../../src/components/TransactionEditModal'
 import { TransactionRow } from '../../src/components/TransactionRow';
 import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore, type AccountRow } from '../../src/store/useKharchaStore';
-import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
+import { AlloFont, nextThemeMode, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { parseAccountKey } from '../../src/utils/accountKey';
 import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
@@ -97,7 +97,8 @@ export default function PulseScreen() {
   const homeSectionOrder = useKharchaStore((s) => s.homeSectionOrder);
   const homeHiddenSections = useKharchaStore((s) => s.homeHiddenSections);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
-  const toggleTheme = useKharchaStore((s) => s.toggleTheme);
+  const themePreference = useKharchaStore((s) => s.themePreference);
+  const setThemeMode = useKharchaStore((s) => s.setThemeMode);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
   const setOnboardingDismissed = useKharchaStore((s) => s.setOnboardingDismissed);
   const hydrate = useKharchaStore((s) => s.hydrate);
@@ -850,9 +851,11 @@ export default function PulseScreen() {
             <PressableScale
               onPress={() => {
                 if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                toggleTheme();
+                // 3-way cycle so a System preference is never collapsed to
+                // a binary opposite: light -> dark -> system -> light.
+                setThemeMode(nextThemeMode(themePreference));
               }}
-              accessibilityLabel="Switch theme"
+              accessibilityLabel={`Switch theme, currently ${themePreference === 'system' ? `system (${themeMode})` : themePreference}`}
               accessibilityRole="button"
               style={[styles.iconBtn, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
             >

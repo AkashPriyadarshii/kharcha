@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { MAX_CSV_CHARS, parseTransactionsCsv } from './csvImport.ts';
+import { formatCsvErrorReport, MAX_CSV_CHARS, parseTransactionsCsv } from './csvImport.ts';
 
 test('parseTransactionsCsv: parses exported CSV format with quoted cells and escaped quotes', () => {
   const csv = [
@@ -101,4 +101,76 @@ test('parseTransactionsCsv: reports unclosed quote error and enforces MAX_CSV_CH
   assert.equal(capRes.rows.length, 0);
   assert.equal(capRes.errors.length, 1);
   assert.match(capRes.errors[0].message, /size|limit|exceed/i);
+});
+
+test('parseTransactionsCsv: error lines are physical lines after a multi-line quoted row', () => {
+  const csv = [
+    'merchant,category,amount_inr',
+    '"Multi',
+    'Line Merchant",Food,100',
+    'BadRow,Food,notanumber',
+    ',Food,100',
+  ].join('\n');
+
+  const { rows, errors } = parseTransactionsCsv(csv);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].merchant, 'Multi\nLine Merchant');
+  assert.deepEqual(errors.map((e) => e.line), [4, 5]);
+
+  const report = formatCsvErrorReport(errors, csv);
+  assert.match(report, /Line 4: Invalid amount "notanumber"\./);
+  assert.match(report, /Source: BadRow,Food,notanumber/);
+  assert.match(report, /Line 5: Missing merchant\./);
+  assert.match(report, /Source: ,Food,100/);
+});
+
+test('parseTransactionsCsv: invalid multi-line quoted row reports its starting physical line', () => {
+  const csv = [
+    'merchant,category,amount_inr',
+    '"Good',
+    'One",Food,100',
+    '"Bad',
+    'Two",Food,xyz',
+  ].join('\n');
+
+  const { rows, errors } = parseTransactionsCsv(csv);
+  assert.equal(rows.length, 1);
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].line, 4);
+
+  const report = formatCsvErrorReport(errors, csv);
+  assert.match(report, /Line 4: Invalid amount "xyz"\./);
+  assert.match(report, /Source: "Bad/);
+});
+
+test('parseTransactionsCsv: CRLF and bare-CR inside quotes advance physical line numbers once', () => {
+  const crlfCsv =
+    'merchant,category,amount_inr\r\n"Multi\r\nLine Merchant",Food,100\r\nBadRow,Food,notanumber\r\n';
+  const crlfRes = parseTransactionsCsv(crlfCsv);
+  assert.equal(crlfRes.rows.length, 1);
+  assert.deepEqual(crlfRes.errors.map((e) => e.line), [4]);
+  assert.match(formatCsvErrorReport(crlfRes.errors, crlfCsv), /Source: BadRow,Food,notanumber/);
+
+  const crCsv = 'merchant,category,amount_inr\n"Multi\rLine Merchant",Food,100\nBadRow,Food,notanumber\n';
+  const crRes = parseTransactionsCsv(crCsv);
+  assert.equal(crRes.rows.length, 1);
+  assert.deepEqual(crRes.errors.map((e) => e.line), [4]);
+});
+
+test('formatCsvErrorReport returns 0 errors for an empty error list', () => {
+  assert.equal(formatCsvErrorReport([], 'merchant,amount_inr\nShop,100'), '0 errors');
+});
+
+test('formatCsvErrorReport exposes line numbers, messages, counts, and rejected source lines', () => {
+  const errors = [
+    { line: 2, message: 'Missing merchant.' },
+    { line: 4, message: 'Invalid amount "abc".' },
+  ];
+  const source = ['merchant,amount_inr', ',100', 'Valid,50', 'X,abc'].join('\n');
+  const report = formatCsvErrorReport(errors, source);
+  assert.match(report, /2 errors/);
+  assert.match(report, /Line 2: Missing merchant\./);
+  assert.match(report, /Line 4: Invalid amount "abc"\./);
+  assert.match(report, /Source: ,100/);
+  assert.match(report, /Source: X,abc/);
 });

@@ -21,17 +21,40 @@ export interface CsvImportResult {
   errors: CsvParseError[];
 }
 
+/**
+ * Plain-text recovery report. `line` is the physical line where the row
+ * starts, and the Source shown is that first physical line of the row
+ * (relevant when a quoted field spans multiple physical lines).
+ */
+export function formatCsvErrorReport(errors: CsvParseError[], source = ''): string {
+  if (errors.length === 0) return '0 errors';
+  const sourceLines = source.split(/\r\n|\n|\r/);
+  const lines = [`${errors.length} error${errors.length === 1 ? '' : 's'}`];
+  for (const error of errors) {
+    lines.push(`Line ${error.line}: ${error.message}`);
+    const sourceLine = sourceLines[error.line - 1]?.trim();
+    if (sourceLine) lines.push(`Source: ${sourceLine}`);
+  }
+  return lines.join('\n');
+}
+
 function stripFormulaPrefix(value: string): string {
   return value.replace(/^'(?=\s*[=+\-@\t\r\n])/, '');
 }
 
-function parseCsvMatrix(text: string): { rows: string[][]; unclosedQuoteLine: number | null } {
+function parseCsvMatrix(text: string): {
+  rows: string[][];
+  rowLines: number[];
+  unclosedQuoteLine: number | null;
+} {
   const rows: string[][] = [];
+  const rowLines: number[] = [];
   let row: string[] = [];
   let cell = '';
   let inQuotes = false;
   let quoteStartLine = 1;
   let currentLine = 1;
+  let rowStartLine = 1;
 
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -42,6 +65,15 @@ function parseCsvMatrix(text: string): { rows: string[][]; unclosedQuoteLine: nu
           i++;
         } else {
           inQuotes = false;
+        }
+      } else if (ch === '\r') {
+        // \r\n inside quotes is one physical line break (matches the
+        // /\r\n|\n|\r/ split in formatCsvErrorReport); a bare \r is too.
+        currentLine++;
+        cell += ch;
+        if (text[i + 1] === '\n') {
+          cell += '\n';
+          i++;
         }
       } else {
         if (ch === '\n') currentLine++;
@@ -61,29 +93,34 @@ function parseCsvMatrix(text: string): { rows: string[][]; unclosedQuoteLine: nu
       currentLine++;
       row.push(cell);
       rows.push(row);
+      rowLines.push(rowStartLine);
       row = [];
       cell = '';
+      rowStartLine = currentLine;
     } else if (ch === '\n') {
       currentLine++;
       row.push(cell);
       rows.push(row);
+      rowLines.push(rowStartLine);
       row = [];
       cell = '';
+      rowStartLine = currentLine;
     } else {
       cell += ch;
     }
   }
 
   if (inQuotes) {
-    return { rows: [], unclosedQuoteLine: quoteStartLine };
+    return { rows: [], rowLines: [], unclosedQuoteLine: quoteStartLine };
   }
 
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);
+    rowLines.push(rowStartLine);
   }
 
-  return { rows, unclosedQuoteLine: null };
+  return { rows, rowLines, unclosedQuoteLine: null };
 }
 
 function parseAmountToPaise(
@@ -166,7 +203,7 @@ export function parseTransactionsCsv(csvText: string): CsvImportResult {
     };
   }
 
-  const { rows: matrix, unclosedQuoteLine } = parseCsvMatrix(csvText);
+  const { rows: matrix, rowLines, unclosedQuoteLine } = parseCsvMatrix(csvText);
   if (unclosedQuoteLine !== null) {
     return {
       rows: [],
@@ -204,7 +241,7 @@ export function parseTransactionsCsv(csvText: string): CsvImportResult {
     const cells = matrix[r];
     if (cells.length === 1 && cells[0].trim() === '') continue;
 
-    const line = r + 1;
+    const line = rowLines[r] ?? r + 1;
     const merchant = stripFormulaPrefix((cells[merchantIdx] ?? '').trim()).trim();
     if (!merchant) {
       errors.push({ line, message: 'Missing merchant.' });

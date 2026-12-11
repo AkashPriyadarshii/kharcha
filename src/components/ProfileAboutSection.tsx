@@ -46,10 +46,9 @@ interface Props {
   lastBackupAtMs: number | null;
   hapticsEnabled: boolean;
   onOpenLicenses: () => void;
-  onBackupNow: () => void;
 }
 
-function formatLastBackup(ms: number | null, dateFormat: DateFormatPref): string {
+export function formatLastBackup(ms: number | null, dateFormat: DateFormatPref): string {
   if (!ms) return 'Never';
   const diff = Date.now() - ms;
   if (diff < 60_000) return 'Just now';
@@ -71,7 +70,6 @@ export function ProfileAboutSection({
   lastBackupAtMs,
   hapticsEnabled,
   onOpenLicenses,
-  onBackupNow,
 }: Props) {
   const dateFormat = useKharchaStore((s) => s.dateFormat);
   const [smsAccess, setSmsAccess] = useState(false);
@@ -102,8 +100,8 @@ export function ProfileAboutSection({
     };
   }, []);
 
-  const version = Application.nativeApplicationVersion ?? '1.0.1';
-  const build = Application.nativeBuildVersion ?? '2';
+  const version = Application.nativeApplicationVersion ?? '1.0.3';
+  const build = Application.nativeBuildVersion ?? '4';
   const versionLabel = `Kharcha ${version} (${build})`;
 
   // Built in press handlers only: getRecentUnrecognized() bridges full SMS
@@ -271,21 +269,16 @@ export function ProfileAboutSection({
 
         <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
 
-        <PressableScale
-          onPress={() => {
-            selectionHaptic();
-            onBackupNow();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Last backup"
-          accessibilityHint="Runs Backup JSON export"
+        <View
+          accessible
+          accessibilityLabel={`Last backup, ${formatLastBackup(lastBackupAtMs, dateFormat)}`}
           style={styles.row}
         >
           <Text style={[styles.rowTitle, { color: theme.ink }]}>Last backup</Text>
           <Text style={[styles.valueText, { color: theme.ink3 }]}>
             {formatLastBackup(lastBackupAtMs, dateFormat)}
           </Text>
-        </PressableScale>
+        </View>
       </View>
       <Text style={[styles.caption, { color: theme.ink3 }]}>
         Made with care in India · © 2026 Akash Priyadarshi

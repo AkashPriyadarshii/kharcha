@@ -1,22 +1,25 @@
 # kharcha — State
 
 ## Current Status
-- **Stage**: `v1.0.0` GitHub Release Ready (`kharcha` + `kharcha-core` `v0.2.0`)
+- **Stage**: `v1.0.3` in working tree on `ship/v1.0.3-profile-100x`, awaiting PR. Published release is `v1.0.2` (2026-12-10). Version `1.0.3`, Android `versionCode 4`
 - **Engine**: `kharcha-core` `v0.2.0` (`uniffi = "0.33.0"`, `cargo test` 95/95 passing)
-- **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
+- **UI**: Obsidian Metal (dark) + Paper Alabaster (light, `Appearance.getColorScheme()` startup default), Apple HIG `FloatingTabBar` (`Pulse`, `Ledger`, `Insights`, `Split`), `Safe-to-Spend` hero, one merged Profile screen (`app/profile.tsx` + `ProfileSettingsSections`), `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`
+- **Native sync**: fixed in working tree. `.github/workflows/native-sync.yml` builds on `ubuntu-latest`, uploads the `.so` pair as artifact `core-built-jniLibs` before the hash gate, and defaults to `kharcha-core` `main`.
+- **Debug build**: build from the short path `C:\k`, not the long checkout path. The long path fails at Ninja `mkdir`.
+- **Debug build**: if Gradle configuration fails, delete the stale generated `android/build/generated/autolinking/autolinking.json` and rebuild. A stale file points autolinking at another checkout.
 
 ## Completed
 - [x] `AGENTS.md`, `STATE.md`, `DESIGN.md`, `ARCHITECTURE.md`, `CHANGELOG.md` created and synced with live code
 - [x] `kharcha-core` `arm64-v8a` + `x86_64` `.so` built via `cargo-ndk` (NDK `28.2.13676358`) and staged with `kharcha_core.kt`
 - [x] `modules/kharcha-engine/` Kotlin bridge (`KharchaDb`, `KharchaCapturePipeline`, `KharchaNotificationListenerService`, `KharchaSmsReceiver`, `KharchaEngineModule`)
-- [x] Apple HIG `FloatingTabBar`, `Safe-to-Spend`, `ProfileSettingsModal`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`, `useKharchaStore`, `PressableScale`
+- [x] Apple HIG `FloatingTabBar`, `Safe-to-Spend`, `ProfileSettingsSections`, `AddExpenseModal`, `BudgetLimitModal`, `TransactionEditModal`, `UndoToast`, `useKharchaStore`, `PressableScale`
 - [x] `eslint.config.js` + `npm run lint` (`npx expo lint`) wired with `eslint` `9.39.5` and `eslint-config-expo` `58.0.4`
 - [x] Debug APK (`android/app/build/outputs/apk/debug/app-debug.apk`) and `:kharcha-engine:compileDebugKotlin` verified
-- [x] Verification: `npm test` 117/117 passing, `npm run typecheck` (`tsc --noEmit`) 0 errors, `cargo test` (`kharcha-core`) 95/95 passing
+- [x] Verification: `npm test` 1107/1107 passing, `npm run typecheck` (`tsc --noEmit`) 0 errors, `cargo test` (`kharcha-core`) 95/95 passing
 - [x] `v1.0.0` release docs (`CHANGELOG.md`, `STATE.md`, and GitHub release notes) prepared
 
 ## Open / Next
-- [x] Restore guard (`v1.0.1`, implemented in working tree 2026-12-09 — uncommitted): JSON restore opens a confirmation card (backup vs on-device counts, export-current shortcut); invalid backups rejected inline, no write. `src/utils/backupPreview.ts` + tests, card in `ProfileSettingsModal.tsx`. Plan in `../kharcha-doc/plans/2026-12-09-restore-guard.md`
+- [x] Restore guard (`v1.0.1`, implemented in working tree 2026-12-09 — uncommitted): JSON restore opens a confirmation card (backup vs on-device counts, export-current shortcut); invalid backups rejected inline, no write. `src/utils/backupPreview.ts` + tests, card in `ProfileSettingsSections.tsx`. Plan in `../kharcha-doc/plans/2026-12-09-restore-guard.md`
 - [x] About / support surface (`v1.0.1`, implemented in working tree 2026-12-09 — uncommitted): ABOUT group in Settings (copy diagnostics, Built by, Report/Email/Support/Website/Source, OSS licenses dialog, Last backup), `lastBackupAtMs` device-local in store, `scripts/generate-notices.mjs` (29 packages), `.github/ISSUE_TEMPLATE/bug_report.yml`, version `1.0.1` / versionCode `2`. Plan in `../kharcha-doc/plans/2026-12-09-about-section.md`
 - [x] Capture hardening (`v1.0.1`, implemented in working tree 2026-12-09 — uncommitted): `requestMultiple([READ_SMS, RECEIVE_SMS])`; listener bound-state + `isNotificationListenerBound`/`rebindNotificationListener`; foreground rebind on AppState active; component-toggle fallback after 1.5 s; `KharchaBootReceiver` on `BOOT_COMPLETED` (manifest + permission); honest `Reconnecting…` status; restricted-settings guidance in onboarding + Settings; UPI packages 9 → 23 (verified IDs). C8 Rust-core vendoring deferred. Plan in `../kharcha-doc/plans/2026-12-09-capture-hardening.md`
 - [ ] Release `v1.0.1`: `v1.0.0` tag already exists on remote (points at release commit `3cfc020`; local duplicate at `8d8223f` removed), device smoke pass (restore card, listener recovery after swipe/reboot, restricted-settings flow, external links, copy, licenses scroll), signed APK via release workflow on tag (keystore secrets already set), then commit/tag/push on explicit approval

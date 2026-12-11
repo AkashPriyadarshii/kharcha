@@ -42,7 +42,7 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 - **Full Ledger & Search (`Ledger`):** `FlashList`-backed history with filter chips, multi-select batch delete, in-app edit/reclassify (`Food`, `Transfer`, `Refund`, `Loan`), and 4-second Undo toast.
 - **Analytics & Budgets (`Insights`):** Calendar-month category budgets, 30-day consistency wavy meter, spending heatmap, and recurring subscription detection.
 - **Bill Split & UPI Deep Links (`Split`):** Equal/exact debt simplification (`simplifyDebts`) with per-creditor optional UPI VPA (`pa=`) `upi://pay` launch.
-- **Data Portability:** Full CSV export/import (preserving dates, UPI refs, and payment methods) and JSON backup/restore.
+- **Data Portability:** Full CSV export/import (preserving dates, UPI refs, and payment methods) including CSV file picking and inline fixes for rejected rows, plus JSON backup/restore and encrypted backup/restore.
 
 ---
 
@@ -84,7 +84,7 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 
 ```bash
 npm install
-npm test              # 117/117 unit tests (node --test src/utils/*.test.mjs src/theme/*.test.mjs)
+npm test              # 1107/1107 unit tests (node --test src/utils/*.test.mjs src/theme/*.test.mjs)
 npm run typecheck     # TypeScript check (tsc --noEmit -> 0 errors)
 npm run lint          # ESLint check (npx expo lint)
 npm run android       # Build & run Android dev client (expo run:android)
@@ -102,7 +102,7 @@ cargo clippy -- -D warnings
 
 ## Limits & Non-Goals
 
-- **Android `arm64-v8a` focus in `v1.0.0`:** Release APK targets `arm64-v8a` phones (`40.17 MB`).
+- **Android `arm64-v8a` only:** Release APK targets `arm64-v8a` phones running Android 7.0+ (API 24+).
 - **No Cloud Sync / Bank Login:** By design, Kharcha never connects to bank APIs or Account Aggregators; backups are manual JSON/CSV exports.
 - **On-Device Heuristic Categorization:** Deterministic rules cover common Indian merchants; custom edits are preserved via `userEdited`.
 

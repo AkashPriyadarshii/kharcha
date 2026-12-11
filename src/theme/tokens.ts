@@ -81,6 +81,8 @@ export function resolveThemeMode(
   return mode;
 }
 
+export { nextThemeMode } from './themeCycle';
+
 export type ThemeTokens = (typeof Palette)[ResolvedThemeMode];
 
 export const Radius = {

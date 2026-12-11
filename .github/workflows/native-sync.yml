@@ -18,7 +18,7 @@ on:
         description: "kharcha-core ref for manual dispatch only (PR/push auto-resolve below)"
         required: false
         type: string
-        default: feat/v102-core
+        default: main
 
 permissions:
   contents: read
@@ -34,10 +34,12 @@ jobs:
         with:
           persist-credentials: false
           path: kharcha
-      # kharcha-core work lands on feat/v102-core until its PR #1 merges to main.
-      # Auto (PR/push): feat branch while it carries commits not on main, else main
-      # (covers merge + branch deletion with no workflow edit; manual dispatch
-      # overrides via core_ref input, e.g. pass "main" after the core PR merges).
+      # kharcha-core PR #1 merged feat/v102-core into main (a2f0ea7); feat is now
+      # an ancestor left behind main, so auto-resolve yields main. Auto (PR/push):
+      # feat branch only while it carries commits not on main, else main (covers
+      # merge + branch deletion with no workflow edit; manual dispatch defaults
+      # to main via core_ref). Do NOT default dispatch to feat/v102-core: that
+      # stale branch still exists at 9ea00e1 and builds pre-merge code.
       - name: Resolve kharcha-core ref
         id: core-ref
         shell: bash
@@ -71,6 +73,10 @@ jobs:
           ref: ${{ steps.core-ref.outputs.ref }}
           persist-credentials: false
           path: kharcha-core
+      - name: Log resolved kharcha-core ref + SHA
+        shell: bash
+        run: |
+          echo "kharcha-core resolved ref=${{ steps.core-ref.outputs.ref }} sha=$(git -C kharcha-core rev-parse HEAD)"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -89,6 +95,18 @@ jobs:
         run: cargo ndk -t arm64-v8a -t x86_64 -o ./target/jniLibs build --release
       - name: 16KB ELF alignment gate (core build)
         run: python3 kharcha-core/scripts/check_16kb_elf.py --dir kharcha-core/target/jniLibs
+      # Canonical .so pair MUST come from this ubuntu-latest build: Windows-host
+      # cargo-ndk builds embed absolute Windows paths + a different rustc, so their
+      # SHA256 never matches (see kharcha commit e47364f). Upload BEFORE the
+      # hash gate so a failing run still yields the pair to sync into jniLibs:
+      # download this artifact, verify hashes locally, commit the .so files.
+      - name: Upload CI-built core .so pair (canonical sync source)
+        uses: actions/upload-artifact@v4
+        with:
+          name: core-built-jniLibs
+          path: kharcha-core/target/jniLibs
+          if-no-files-found: error
+          retention-days: 7
       - name: 16KB ELF alignment gate (committed app .so)
         run: python3 kharcha-core/scripts/check_16kb_elf.py --dir kharcha/modules/kharcha-engine/android/src/main/jniLibs
       - name: Hash-sync gate (core target vs app jniLibs)

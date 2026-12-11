@@ -3,6 +3,14 @@ export interface SettingsEntry {
   title: string;
   keywords: string[];
   section: string;
+  /**
+   * Browse-row anchor a search tap lands on (registered via the same
+   * offset map as sections). Defaults to the entry id; consolidated
+   * browse rows (data-export, data-restore, about) alias several
+   * entries onto one physical row. Required on every
+   * open-settings-section entry.
+   */
+  rowId?: string;
   action:
     | { type: 'route'; route: string }
     | { type: 'open-settings-section'; sectionId: string }
@@ -21,9 +29,19 @@ const settingsSection = (sectionId: string): SettingsEntry['action'] => ({
  * DATA, ABOUT, shown title-cased here) plus its About section.
  */
 export const SETTINGS_REGISTRY: SettingsEntry[] = [
+  // Identity (merged profile card)
+  {
+    id: 'edit-name',
+    rowId: 'edit-name',
+    title: 'Edit name',
+    keywords: ['name', 'profile name', 'rename', 'display name'],
+    section: 'Identity',
+    action: settingsSection('identity'),
+  },
   // Capture (modal group: ON-DEVICE CAPTURE)
   {
     id: 'notification-listener',
+    rowId: 'notification-listener',
     title: 'Notification Listener',
     keywords: ['sms', 'capture', 'tracking', 'automatic', 'bank alerts', 'listener'],
     section: 'Capture',
@@ -31,15 +49,9 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'scan-30d-sms',
+    rowId: 'scan-30d-sms',
     title: 'Scan 30d SMS',
     keywords: ['sms', 'scan', 'history', 'backfill', 'import sms'],
-    section: 'Capture',
-    action: settingsSection('capture'),
-  },
-  {
-    id: 'unrecognized-sms',
-    title: 'Unrecognized SMS',
-    keywords: ['sms', 'missed', 'unparsed', 'inbox', 'unknown'],
     section: 'Capture',
     action: settingsSection('capture'),
   },
@@ -60,7 +72,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   {
     id: 'unrecognized-messages',
     title: 'Unrecognized messages',
-    keywords: ['unrecognized', 'inbox', 'missed', 'sms'],
+    keywords: ['unrecognized', 'inbox', 'missed', 'sms', 'unparsed', 'unknown'],
     section: 'Capture',
     action: { type: 'route', route: '/unrecognized' },
   },
@@ -74,6 +86,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   // Preferences (modal group: PREFERENCES)
   {
     id: 'monthly-budget',
+    rowId: 'monthly-budget',
     title: 'Monthly Budget',
     keywords: ['budget', 'limit', 'spending limit', 'monthly limit'],
     section: 'Preferences',
@@ -81,6 +94,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'appearance',
+    rowId: 'appearance',
     title: 'Appearance',
     keywords: ['theme', 'dark', 'light', 'mode'],
     section: 'Preferences',
@@ -88,6 +102,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'stealth-mode',
+    rowId: 'stealth-mode',
     title: 'Stealth Mode',
     keywords: ['hide', 'hidden', 'privacy', 'blur', 'amounts'],
     section: 'Preferences',
@@ -95,6 +110,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'haptic-feedback',
+    rowId: 'haptic-feedback',
     title: 'Haptic Feedback',
     keywords: ['vibration', 'haptics', 'buzz'],
     section: 'Preferences',
@@ -102,21 +118,74 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'biometric-app-lock',
+    rowId: 'biometric-app-lock',
     title: 'Biometric App Lock',
     keywords: ['fingerprint', 'lock', 'security', 'unlock', 'face'],
+    section: 'Preferences',
+    action: settingsSection('preferences'),
+  },
+  // Alerts (merged profile section)
+  {
+    id: 'burst-alerts',
+    rowId: 'burst-alerts',
+    title: 'Burst alerts',
+    keywords: ['burst', 'purchase spree', 'spree', 'alerts', 'several purchases'],
+    section: 'Alerts',
+    action: settingsSection('alerts'),
+  },
+  {
+    id: 'late-night-alerts',
+    rowId: 'late-night-alerts',
+    title: 'Late-night alerts',
+    keywords: ['late night', 'night', 'alerts', '11pm', 'spending'],
+    section: 'Alerts',
+    action: settingsSection('alerts'),
+  },
+  {
+    id: 'weekly-spike-alerts',
+    rowId: 'weekly-spike-alerts',
+    title: 'Weekly spike alerts',
+    keywords: ['weekly', 'spike', 'alerts', 'unusual week'],
+    section: 'Alerts',
+    action: settingsSection('alerts'),
+  },
+  // Formats (merged profile section)
+  {
+    id: 'number-format',
+    rowId: 'number-format',
+    title: 'Number format',
+    keywords: ['currency', 'rupee', 'number locale', 'numbering', 'indian', 'international', 'grouping'],
+    section: 'Formats',
+    action: settingsSection('formats'),
+  },
+  {
+    id: 'date-format',
+    rowId: 'date-format',
+    title: 'Date format',
+    keywords: ['dmy', 'mdy', 'date order', 'day month year', 'iso'],
+    section: 'Formats',
+    action: settingsSection('formats'),
+  },
+  {
+    id: 'app-lock-timeout',
+    rowId: 'app-lock-timeout',
+    title: 'App lock timeout',
+    keywords: ['lock timeout', 'auto lock', 'timeout', 'lock', 'security'],
     section: 'Preferences',
     action: settingsSection('preferences'),
   },
   // Data (modal group: DATA)
   {
     id: 'export-csv',
-    title: 'Export CSV',
-    keywords: ['csv', 'download', 'spreadsheet', 'export'],
+    rowId: 'data-export',
+    title: 'Export transactions',
+    keywords: ['Export CSV', 'csv', 'download', 'spreadsheet', 'export'],
     section: 'Data',
     action: settingsSection('data'),
   },
   {
     id: 'backup-json',
+    rowId: 'data-export',
     title: 'Backup JSON',
     keywords: ['backup', 'export', 'json', 'download'],
     section: 'Data',
@@ -124,13 +193,23 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'encrypted-backup',
+    rowId: 'data-export',
     title: 'Export encrypted backup',
     keywords: ['encrypted backup', 'backup schedule', 'backup reminder', 'passphrase', 'schedule', 'remind'],
     section: 'Data',
     action: settingsSection('data'),
   },
   {
+    id: 'restore-encrypted-backup',
+    rowId: 'data-restore',
+    title: 'Restore encrypted backup',
+    keywords: ['encrypted backup', 'restore', 'passphrase', 'recover'],
+    section: 'Data',
+    action: settingsSection('data'),
+  },
+  {
     id: 'backup-reminder',
+    rowId: 'data-export',
     title: 'Remind me to back up',
     keywords: ['backup schedule', 'backup reminder', 'encrypted backup', 'schedule', 'remind', 'due'],
     section: 'Data',
@@ -138,6 +217,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'restore-json',
+    rowId: 'data-restore',
     title: 'Restore JSON',
     keywords: ['restore', 'backup', 'json', 'import'],
     section: 'Data',
@@ -145,6 +225,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'import-csv',
+    rowId: 'data-restore',
     title: 'Import CSV',
     keywords: ['csv', 'upload', 'import', 'spreadsheet', 'ledger'],
     section: 'Data',
@@ -159,6 +240,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'privacy-data-policy',
+    rowId: 'data-privacy',
     title: 'Privacy & Data Policy',
     keywords: ['privacy', 'policy', 'data', 'on-device', 'personal data'],
     section: 'Data',
@@ -166,14 +248,16 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'wipe-local-data',
+    rowId: 'wipe-local-data',
     title: 'Wipe Local Data',
     keywords: ['delete', 'erase', 'wipe', 'reset', 'danger'],
-    section: 'Data',
-    action: settingsSection('data'),
+    section: 'Danger zone',
+    action: settingsSection('danger-zone'),
   },
   // About (modal About section)
   {
     id: 'copy-diagnostics',
+    rowId: 'about',
     title: 'Copy diagnostics',
     keywords: ['diagnostics', 'debug', 'version', 'device info'],
     section: 'About',
@@ -181,6 +265,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'built-by',
+    rowId: 'about',
     title: 'Built by',
     keywords: ['developer', 'author', 'about'],
     section: 'About',
@@ -188,6 +273,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'report-an-issue',
+    rowId: 'about',
     title: 'Report an issue',
     keywords: ['bug', 'issue', 'problem', 'support'],
     section: 'About',
@@ -195,6 +281,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'email-the-developer',
+    rowId: 'about',
     title: 'Email the developer',
     keywords: ['email', 'contact', 'developer', 'mail'],
     section: 'About',
@@ -202,6 +289,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'support-this-project',
+    rowId: 'about',
     title: 'Support this project',
     keywords: ['support', 'donate', 'help', 'contribute'],
     section: 'About',
@@ -209,6 +297,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'website',
+    rowId: 'about',
     title: 'Website',
     keywords: ['web', 'site', 'online'],
     section: 'About',
@@ -216,6 +305,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'source-code',
+    rowId: 'about',
     title: 'Source code',
     keywords: ['code', 'github', 'repository', 'open source'],
     section: 'About',
@@ -223,6 +313,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'open-source-licenses',
+    rowId: 'about',
     title: 'Open-source licenses',
     keywords: ['licenses', 'notices', 'credits', 'open source'],
     section: 'About',
@@ -230,6 +321,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   },
   {
     id: 'last-backup',
+    rowId: 'about',
     title: 'Last backup',
     keywords: ['backup', 'last', 'timestamp', 'export'],
     section: 'About',
