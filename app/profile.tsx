@@ -673,7 +673,7 @@ export default function ProfileScreen() {
                   <Text style={[Type.avatar, { color: theme.accent }]}>{avatarInitial}</Text>
                 </View>
                 <View style={styles.identityTextWrap}>
-                  <Text numberOfLines={1} style={[Type.cardTitle, styles.identityName, { color: theme.ink }]}>
+                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[Type.cardTitle, styles.identityName, { color: theme.ink }]}>
                     {profileName || 'Your profile'}
                   </Text>
                 </View>

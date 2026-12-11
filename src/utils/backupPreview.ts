@@ -9,14 +9,14 @@ export function summarizeBackupJson(raw: string): BackupPreview {
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { error: 'Invalid JSON' };
+    return { error: 'Invalid JSON — paste the complete backup, then tap Restore again.' };
   }
   if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-    return { error: 'Invalid backup JSON: missing transactions array' };
+    return { error: 'Invalid backup JSON — choose a Kharcha backup file, then try again.' };
   }
   const transactions = (parsed as { transactions?: unknown }).transactions;
   if (!Array.isArray(transactions)) {
-    return { error: 'Invalid backup JSON: missing transactions array' };
+    return { error: 'Invalid backup JSON — choose a Kharcha backup file, then try again.' };
   }
   return { count: transactions.length };
 }

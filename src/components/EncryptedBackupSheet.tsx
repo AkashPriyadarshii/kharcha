@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -144,7 +145,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       if (!file.exists) file.create();
       await file.write(envelope);
       if (!(await Sharing.isAvailableAsync())) {
-        throw new Error('Sharing is not available on this device.');
+        throw new Error('Sharing is not available on this device — close this sheet, then share the backup from Export / backup.');
       }
       await Sharing.shareAsync(file.uri, {
         mimeType: 'application/json',
@@ -177,7 +178,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       let text: string;
       if (Platform.OS === 'web') {
         const response = await fetch(asset.uri);
-        if (!response.ok) throw new Error('Could not read that file.');
+        if (!response.ok) throw new Error('Could not read that file — choose the encrypted backup file again.');
         text = await response.text();
       } else {
         text = await new File(asset.uri).text();
@@ -187,7 +188,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError(null);
       setStatus(null);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Could not read that file.');
+      setError(err instanceof Error ? err.message : 'Could not read that file — choose the encrypted backup file again.');
     }
   };
 
@@ -246,7 +247,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       const count = await restoreFromJson(pendingRestore.plaintext);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       clearSecrets();
-      setStatus(`Restored ${count} transactions`);
+      setStatus(`Restored ${count} transaction${count === 1 ? '' : 's'}`);
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       clearSecrets();
@@ -270,6 +271,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
         onRequestClose={handleClose}
         dismissAccessibilityLabel={isExport ? 'Close encrypted backup export' : 'Close encrypted backup restore'}
       >
+            <ScrollView overScrollMode="never" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.header}>
               <Text style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
                 {isExport ? 'Export encrypted backup' : 'Restore encrypted backup'}
@@ -357,7 +359,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 setPassphrase(text);
                 setError(null);
               }}
-              placeholder={isExport ? 'Create a passphrase' : 'Enter the backup passphrase'}
+              placeholder={isExport ? 'Create a long passphrase' : 'Enter the backup passphrase'}
               placeholderTextColor={theme.ink3}
               secureTextEntry
               autoCapitalize="none"
@@ -450,13 +452,14 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 )}
               </PressableScale>
             </View>
+            </ScrollView>
       </Dialog>
       {pendingRestore ? (
         <Dialog
           visible
           onRequestClose={handleCancelPendingRestore}
           dismissAccessibilityLabel="Cancel encrypted restore"
-          title="Replace ledger?"
+          title="Replace Ledger?"
           destructive
         >
               <Text style={[Type.body, styles.copy, { color: theme.ink2 }]}>
