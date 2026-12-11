@@ -58,7 +58,8 @@ export function OptionRadioGroup<T extends string | number>({
           <PressableScale
             key={String(option.value)}
             onPress={() => {
-              if (!selected && hapticsEnabled) Haptics.selectionAsync();
+              if (selected) return;
+              if (hapticsEnabled) Haptics.selectionAsync();
               onChange(option.value);
             }}
             disabled={disabled}
@@ -70,26 +71,31 @@ export function OptionRadioGroup<T extends string | number>({
             style={[
               variant === 'solid' ? styles.optionSolid : styles.option,
               {
-                borderColor: solidSelected
-                  ? 'transparent'
-                  : selected
+                borderColor: disabled
+                  ? theme.hairline
+                  : solidSelected
+                    ? 'transparent'
+                    : selected
+                      ? theme.accent
+                      : theme.hairline,
+                backgroundColor: disabled
+                  ? theme.surface3
+                  : solidSelected
                     ? theme.accent
-                    : theme.hairline,
-                backgroundColor: solidSelected
-                  ? theme.accent
-                  : selected
-                    ? theme.accentTint
-                    : theme.surface2,
+                    : selected
+                      ? theme.accentTint
+                      : theme.surface2,
               },
-              disabled ? styles.optionDisabled : null,
             ]}
           >
             <Text
               numberOfLines={2}
+              adjustsFontSizeToFit
+              minimumFontScale={0.7}
               style={[
                 variant === 'solid' ? Type.value : Type.rowTitle,
                 styles.optionLabel,
-                { color: solidSelected ? theme.accentInk : theme.ink },
+                { color: disabled ? theme.ink : solidSelected ? theme.accentInk : theme.ink },
               ]}
             >
               {option.label}
@@ -171,7 +177,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  optionDisabled: { opacity: 0.5 },
   optionLabel: { textAlign: 'center' },
   optionDesc: { textAlign: 'center' },
 });

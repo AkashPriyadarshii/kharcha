@@ -254,15 +254,40 @@ test.skip('H-width: lock-timeout column >=44dp at 320dp width', () => {
   // Computed at audit HEAD: (320-40-32-4*8)/5 = 43.2dp < 44.
 });
 
-test.skip('J: no whole-button disabled opacity (bg-mute + visible hints)', () => {
-  // DEFERRED to content wave (memo P2-3): replacing opacity:0.45/0.5 with
-  // background muting is style-only, but the visible disabled-reason hints
-  // are copy owned by the content worker. Count at audit HEAD: 14 sites.
+// Spec J (gating after fix, memo P2-3): no whole-control disabled opacity in
+// scope — the control surface takes a muted bg token instead and label text
+// stays at full ink. Sites that already carried an SR-only disabled-reason
+// hint render that same string as visible Text (count >= 2 in source: the
+// accessibilityHint plus the visible node). Sites with no pre-existing hint
+// string keep full-ink labels only (no invented copy).
+test('J: no whole-button disabled opacity (bg-mute + visible hints)', () => {
+  const problems = [];
+  for (const [name, src] of [
+    ['ProfileSettingsSections.tsx', pss],
+    ['AppearancePicker.tsx', ap],
+    ['EncryptedBackupSheet.tsx', ebs],
+  ]) {
+    const n = count(src, /opacity:\s*[^\n,}]*\b0\.(?:45|5)\b/g);
+    if (n > 0) problems.push(`${name}: ${n} disabled-opacity site(s) remain`);
+  }
+  for (const hint of [
+    'Type DELETE above to enable',
+    'Backup could not be read',
+    'Paste backup JSON to enable restore',
+    'Paste valid CSV rows to enable import',
+  ]) {
+    const n = pss.split(hint).length - 1;
+    if (n < 2) problems.push(`PSS: hint "${hint}" appears ${n}x (expected SR hint + visible Text)`);
+  }
+  assert.deepEqual(problems, [], problems.join('\n'));
 });
 
-test.skip('I2: About dialog carries a Dialog title prop', () => {
-  // DEFERRED to content wave (memo P2-5 second half): title="About Kharcha"
-  // is a visible string change owned by the content worker.
+test('I2: About dialog carries a Dialog title prop', () => {
+  assert.match(
+    pss,
+    /<Dialog visible=\{showAboutSheet\}[\s\S]{0,200}title="About Kharcha"/,
+    'About Dialog has no title="About Kharcha" prop (memo P2-5 second half)',
+  );
 });
 
 test.skip('P2-1: dialog focus in/out management', () => {

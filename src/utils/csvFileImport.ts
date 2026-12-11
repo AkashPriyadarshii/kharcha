@@ -26,7 +26,7 @@
 
 import { parseTransactionsCsv, type CsvImportResult } from './csvImport.ts';
 
-const CSV_READ_ERROR = 'Could not read that file.';
+const CSV_READ_ERROR = 'Could not read that file — choose the CSV file again, or paste its rows instead.';
 export const DEFAULT_CSV_FILE_LABEL = 'Selected CSV';
 
 /** Raw text of a picked CSV plus the asset's file name ('' when unnamed). */
@@ -39,7 +39,7 @@ export interface PickedCsvFile {
  * Opens the system document picker for a CSV-ish file and returns its raw
  * text plus the asset file name (`asset.name ?? ''`, for
  * `csvFileNameLabel`), or `null` when the user cancels (or no asset comes
- * back). Throws a user-safe Error ('Could not read that file.') when the
+ * back). Throws a user-safe Error (CSV_READ_ERROR) when the
  * pick or the read fails; native error details are deliberately not leaked
  * to the UI.
  *

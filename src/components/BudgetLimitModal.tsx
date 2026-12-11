@@ -268,7 +268,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
                 ]}
               >
                 <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
-                  Save Budget
+                  Save budget
                 </Text>
               </PressableScale>
             </ScrollView>

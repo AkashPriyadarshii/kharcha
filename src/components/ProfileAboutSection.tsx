@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -74,6 +74,13 @@ export function ProfileAboutSection({
   const [smsAccess, setSmsAccess] = useState(false);
   const [smsReceiveAccess, setSmsReceiveAccess] = useState(false);
   const [copied, setCopied] = useState(false);
+  const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -134,8 +141,11 @@ export function ProfileAboutSection({
     try {
       await Clipboard.setStringAsync(buildDiagnostics());
       setCopied(true);
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
+      copiedTimerRef.current = setTimeout(() => setCopied(false), 3000);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
+      if (copiedTimerRef.current) clearTimeout(copiedTimerRef.current);
       setCopied(false);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Copy Failed', 'Could not copy diagnostics to the clipboard — tap the row again to retry.');

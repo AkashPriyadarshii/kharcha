@@ -566,7 +566,6 @@ export default function ProfileScreen() {
           {query.length > 0 ? (
             <PressableScale
               onPress={() => {
-                if (hapticsEnabled) Haptics.selectionAsync();
                 setQuery('');
                 const inputNode = searchInputRef.current;
                 if (inputNode) {
