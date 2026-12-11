@@ -107,7 +107,7 @@ export function ProfileAboutSection({
     };
   }, []);
 
-  const version = Application.nativeApplicationVersion ?? '1.0.4';
+  const version = Application.nativeApplicationVersion ?? '1.0.5';
   const build = Application.nativeBuildVersion ?? '4';
   const versionLabel = `Kharcha ${version} (${build})`;
 

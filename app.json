@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kharcha",
     "slug": "kharcha",
-    "version": "1.0.4",
+    "version": "1.0.5",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "kharcha",
@@ -21,7 +21,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.akashpriyadarshii.kharcha",
-      "versionCode": 5
+      "versionCode": 6
     },
     "web": {
       "bundler": "metro",
@@ -69,6 +69,7 @@
         }
       ],
       "./plugins/withReleaseSigning",
+      "./plugins/withWorkManagerKeepRules",
       "react-native-quick-crypto"
     ],
     "experiments": {
