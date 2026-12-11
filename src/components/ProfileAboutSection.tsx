@@ -73,6 +73,7 @@ export function ProfileAboutSection({
   const dateFormat = useKharchaStore((s) => s.dateFormat);
   const [smsAccess, setSmsAccess] = useState(false);
   const [smsReceiveAccess, setSmsReceiveAccess] = useState(false);
+  const [copied, setCopied] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -132,8 +133,10 @@ export function ProfileAboutSection({
   const copyDiagnostics = async () => {
     try {
       await Clipboard.setStringAsync(buildDiagnostics());
+      setCopied(true);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
+      setCopied(false);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Copy Failed', 'Could not copy diagnostics to the clipboard — tap the row again to retry.');
     }
@@ -150,6 +153,14 @@ export function ProfileAboutSection({
           accessibilityLabel={`Copy diagnostics, version ${version} build ${build}`}
           accessibilityHint="Copies version, device and capture status to the clipboard"
         />
+        {copied ? (
+          <Text
+            accessibilityLiveRegion="polite"
+            style={[Type.caption, styles.copiedStatus, { color: theme.accent }]}
+          >
+            Copied
+          </Text>
+        ) : null}
 
         <SettingsRow
           title="Built by"
@@ -229,5 +240,10 @@ const styles = StyleSheet.create({
   caption: {
     marginTop: 6,
     marginLeft: 4,
+  },
+  copiedStatus: {
+    marginLeft: 16,
+    marginTop: 4,
+    marginBottom: 4,
   },
 });

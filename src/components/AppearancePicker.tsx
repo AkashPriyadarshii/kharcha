@@ -65,7 +65,6 @@ export function OptionRadioGroup<T extends string | number>({
             accessibilityRole="radio"
             accessibilityState={{ selected, checked: selected, disabled }}
             accessibilityLabel={label}
-            accessibilityHint={selected ? 'Selected' : undefined}
             hitSlop={0}
             containerStyle={styles.optionWrap}
             style={[
@@ -112,7 +111,12 @@ export function OptionRadioGroup<T extends string | number>({
  * per-option descriptions, with System reporting the currently resolved
  * mode. Rendered inside Preferences on the merged /profile screen.
  */
-export function AppearancePicker() {
+export function AppearancePicker({
+  headerRef,
+}: {
+  /** Host-ref registration for the Appearance header (search-landing focus). */
+  headerRef?: React.Ref<React.ElementRef<typeof Text>>;
+} = {}) {
   const themePreference = useKharchaStore((s) => s.themePreference);
   const setThemeMode = useKharchaStore((s) => s.setThemeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
@@ -129,7 +133,7 @@ export function AppearancePicker() {
 
   return (
     <View style={styles.wrap}>
-      <Text accessibilityRole="header" style={[Type.rowTitle, { color: Palette[resolvedThemeMode].ink }]}>
+      <Text ref={headerRef} accessibilityRole="header" style={[Type.rowTitle, { color: Palette[resolvedThemeMode].ink }]}>
         Appearance
       </Text>
       <OptionRadioGroup

@@ -269,7 +269,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       >
             <ScrollView overScrollMode="never" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.header}>
-              <Text style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
+              <Text accessibilityRole="header" style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
                 {isExport ? 'Export encrypted backup' : 'Restore encrypted backup'}
               </Text>
               <PressableScale
@@ -504,7 +504,10 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   closeBtn: {
-    padding: Space[1],
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   copy: {
     marginTop: Space[2],
@@ -526,6 +529,7 @@ const styles = StyleSheet.create({
   },
   input: {
     ...Type.inputLarge,
+    minHeight: 48,
     borderWidth: 1,
     borderRadius: Radius.lg,
     paddingHorizontal: Space[3],
