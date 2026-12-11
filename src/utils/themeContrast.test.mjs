@@ -29,6 +29,10 @@ const sectionsSource = readFileSync(
   new URL('../components/ProfileSettingsSections.tsx', import.meta.url),
   'utf8',
 );
+const pickerSource = readFileSync(
+  new URL('../components/AppearancePicker.tsx', import.meta.url),
+  'utf8',
+);
 
 const AUDITED_KEYS = [
   'bg',
@@ -165,6 +169,7 @@ function hitSlopsForStyle(source, styleName) {
 
 const profileStyles = parseStyles(profileSource);
 const sectionStyles = parseStyles(sectionsSource);
+const pickerStyles = parseStyles(pickerSource);
 
 test('known sub-44 touch targets reach >=44 effective via hitSlop (name-edit buttons)', () => {
   const problems = [];
@@ -219,7 +224,9 @@ test('known sub-44 touch targets reach >=44 effective via hitSlop (name-edit but
 test('known row/button styles declare minHeight >= 44', () => {
   const knownRows = [
     { styles: profileStyles, name: 'row', file: 'app/profile.tsx' },
-    { styles: profileStyles, name: 'themeOption', file: 'app/profile.tsx' },
+    // Radio option minHeight now lives in the shared OptionRadioGroup
+    // (formerly app/profile.tsx 'themeOption', deleted in the same change).
+    { styles: pickerStyles, name: 'option', file: 'src/components/AppearancePicker.tsx' },
     { styles: sectionStyles, name: 'row', file: 'src/components/ProfileSettingsSections.tsx' },
     { styles: sectionStyles, name: 'wipeActionBtn', file: 'src/components/ProfileSettingsSections.tsx' },
     { styles: sectionStyles, name: 'csvCopyReportBtn', file: 'src/components/ProfileSettingsSections.tsx' },

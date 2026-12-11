@@ -19,6 +19,7 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import { decryptBackup, encryptBackup } from '../utils/backupCrypto';
 import { PressableScale } from './PressableScale';
+import { OptionRadioGroup } from './AppearancePicker';
 import { summarizeBackupJson } from '../utils/backupPreview';
 
 export type EncryptedBackupMode = 'export' | 'import';
@@ -320,37 +321,19 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 <Text style={[Type.meta, styles.sectionLabel, { color: theme.ink3 }]}>
                   REMIND ME TO BACK UP
                 </Text>
-                <View style={styles.scheduleRow}>
-                  {BACKUP_SCHEDULE_OPTIONS.map((option) => {
-                    const selected = option.hours === backupIntervalHours;
-                    return (
-                      <PressableScale
-                        key={option.label}
-                        onPress={() => handleSelectSchedule(option.hours)}
-                        disabled={busy}
-                        accessibilityRole="radio"
-                        accessibilityLabel={`Backup reminder ${option.label}`}
-                        accessibilityState={{ selected, disabled: busy }}
-                        style={[
-                          styles.scheduleBtn,
-                          selected
-                            ? { backgroundColor: theme.accent, borderColor: 'transparent' }
-                            : { backgroundColor: theme.surface2, borderColor: theme.hairline },
-                          busy ? { opacity: 0.5 } : null,
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            Type.rowTitle,
-                            { color: selected ? theme.accentInk : theme.ink },
-                          ]}
-                        >
-                          {option.label}
-                        </Text>
-                      </PressableScale>
-                    );
-                  })}
-                </View>
+                <OptionRadioGroup
+                  variant="solid"
+                  disabled={busy}
+                  options={BACKUP_SCHEDULE_OPTIONS.map((option) => ({
+                    value: option.hours,
+                    label: option.label,
+                    accessibilityLabel: `Backup reminder ${option.label}`,
+                  }))}
+                  value={backupIntervalHours}
+                  onChange={handleSelectSchedule}
+                  accessibilityLabel="Backup reminder schedule"
+                  hapticsEnabled={false}
+                />
                 <Text style={[Type.meta, styles.scheduleExplainer, { color: theme.ink3 }]}>
                   {BACKUP_REMINDER_EXPLAINER}
                 </Text>
@@ -595,11 +578,11 @@ const styles = StyleSheet.create({
     marginTop: Space[2],
   },
   input: {
+    ...Type.inputLarge,
     borderWidth: 1,
     borderRadius: Radius.lg,
     paddingHorizontal: Space[3],
     paddingVertical: Space[2],
-    fontSize: 16,
   },
   confirmInput: {
     marginTop: Space[2],
@@ -609,18 +592,6 @@ const styles = StyleSheet.create({
   },
   status: {
     marginTop: Space[3],
-  },
-  scheduleRow: {
-    flexDirection: 'row',
-    gap: Space[2],
-  },
-  scheduleBtn: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: Radius.md,
-    paddingVertical: Space[3],
   },
   scheduleExplainer: {
     marginTop: Space[2],

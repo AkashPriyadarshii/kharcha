@@ -3,15 +3,11 @@ import {
   Alert,
   AppState,
   BackHandler,
-  KeyboardAvoidingView,
-  Modal,
   PermissionsAndroid,
   Platform,
-  Pressable,
   ScrollView,
   Share,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -62,6 +58,9 @@ import {
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 import { ProfileAboutSection } from './ProfileAboutSection';
+import { SettingsRow } from './SettingsRow';
+import { SettingsSection } from './SettingsSection';
+import { Dialog } from './Dialog';
 
 interface Props {
   onOpenBudget: () => void;
@@ -125,7 +124,6 @@ export function ProfileSettingsSections({
   const wipeAllData = useKharchaStore((s) => s.wipeAllData);
 
   const theme = Palette[themeMode];
-  const switchThumbColor = themeMode === 'dark' ? theme.ink : theme.surface1;
   const registerSectionOffset = useCallback(
     (id: string, y: number) => {
       onRegisterSectionOffset?.(id, y);
@@ -607,479 +605,274 @@ export function ProfileSettingsSections({
   return (
     <>
       <View style={browseHidden ? styles.browseHidden : undefined}>
-              <Text
-                accessibilityRole="header"
-                onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('capture', y))}
-                style={[styles.groupLabel, { color: theme.ink3 }]}
+                            <SettingsSection
+                title="ON-DEVICE CAPTURE"
+                headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('capture', y))}
               >
-                ON-DEVICE CAPTURE
-              </Text>
-              <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-                <PressableScale
-                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('notification-listener', y))}
-                  onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
-                    KharchaEngine.openNotificationListenerSettings();
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Notification Listener, ${
-                    listenerActive ? (listenerBound ? 'Active' : 'Reconnecting') : 'Off'
-                  }`}
-                  style={[styles.row, highlightedRowId === 'notification-listener' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Bell size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Notification Listener</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <Text
-                      style={[
-                        styles.statusText,
-                        {
-                          color:
-                            listenerActive && listenerBound
-                              ? theme.accent
-                              : theme.ink3,
-                        },
-                      ]}
-                    >
-                      {!listenerActive ? 'Off' : listenerBound ? 'Active' : 'Reconnecting…'}
-                    </Text>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                <>
+                  <SettingsRow
+                    icon={<Bell size={18} color={theme.ink2} weight="regular" />}
+                    title="Notification Listener"
+                    value={!listenerActive ? 'Off' : listenerBound ? 'Active' : 'Reconnecting…'}
+                    valueColor={listenerActive && listenerBound ? theme.accent : theme.ink3}
+                    chevron
+                    onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('notification-listener', y))}
+                    onPress={() => {
+                      if (hapticsEnabled) Haptics.selectionAsync();
+                      KharchaEngine.openNotificationListenerSettings();
+                    }}
+                    accessibilityLabel={`Notification Listener, ${
+                      listenerActive ? (listenerBound ? 'Active' : 'Reconnecting') : 'Off'
+                    }`}
+                    highlighted={highlightedRowId === 'notification-listener'}
+                  />
+                  <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                    Toggle greyed out? On Android 13+ with a sideloaded install: try enabling once,
+                    then App info → ⋮ → Allow restricted settings, then come back here.
+                  </Text>
+                </>
 
-                <Text style={[styles.troubleText, { color: theme.ink3 }]}>
-                  Toggle greyed out? On Android 13+ with a sideloaded install: try enabling once,
-                  then App info → ⋮ → Allow restricted settings, then come back here.
-                </Text>
-
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<MagnifyingGlass size={18} color={theme.ink2} weight="regular" />}
+                  title={scanning ? 'Scanning SMS…' : 'Scan 30d SMS'}
+                  value={scanResult ?? undefined}
+                  valueColor={theme.accent}
+                  valueLiveRegionPolite
+                  chevron
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('scan-30d-sms', y))}
                   onPress={handleScanSms}
                   disabled={scanning}
-                  accessibilityRole="button"
                   accessibilityLabel="Scan 30d SMS"
                   accessibilityState={{ disabled: scanning, busy: scanning }}
-                  style={[styles.row, highlightedRowId === 'scan-30d-sms' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <MagnifyingGlass size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>
-                      {scanning ? 'Scanning SMS…' : 'Scan 30d SMS'}
-                    </Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    {scanResult ? (
-                      <Text
-                        accessibilityLiveRegion="polite"
-                        style={[styles.statusText, { color: theme.accent }]}
-                      >
-                        {scanResult}
-                      </Text>
-                    ) : null}
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                  highlighted={highlightedRowId === 'scan-30d-sms'}
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<ChatText size={18} color={theme.ink2} weight="regular" />}
+                  title="Unrecognized messages"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     setShowUnrecognizedSms(true);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Unrecognized messages"
-                  style={styles.row}
-                >
-                  <View style={styles.rowLeft}>
-                    <ChatText size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Unrecognized messages</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<Receipt size={18} color={theme.ink2} weight="regular" />}
+                  title="Review inbox"
+                  subtitle="Balance checks, unsure entries and unrecognized messages"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/review-inbox' as Parameters<typeof router.push>[0]);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Review inbox, balance checks, unsure entries and unrecognized messages"
-                  style={styles.row}
-                >
-                  <View style={styles.rowLeft}>
-                    <Receipt size={18} color={theme.ink2} weight="regular" />
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Review inbox</Text>
-                      <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-                        Balance checks, unsure entries and unrecognized messages
-                      </Text>
-                    </View>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<Heartbeat size={18} color={theme.ink2} weight="regular" />}
+                  title="SMS check-up"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="SMS check-up"
-                  style={styles.row}
-                >
-                  <View style={styles.rowLeft}>
-                    <Heartbeat size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>SMS check-up</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<ShieldCheck size={18} color={theme.ink2} weight="regular" />}
+                  title="Capture status"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/settings-tracking' as Parameters<typeof router.push>[0]);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Capture status"
-                  style={styles.row}
-                >
-                  <View style={styles.rowLeft}>
-                    <ShieldCheck size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Capture status</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<FunnelSimple size={18} color={theme.ink2} weight="regular" />}
+                  title="Smart rules"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/rules' as Parameters<typeof router.push>[0]);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Smart rules"
-                  style={styles.row}
-                >
-                  <View style={styles.rowLeft}>
-                    <FunnelSimple size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Smart rules</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
-              </View>
-              <Text style={[styles.trustNote, { color: theme.ink3 }]}>
+                />
+              </SettingsSection>
+<Text style={[Type.caption, styles.trustNote, { color: theme.ink3 }]}>
                 100% on-device · only leaves your phone if you export
               </Text>
 
-              <Text
-                accessibilityRole="header"
-                onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('preferences', y))}
-                style={[styles.groupLabel, { color: theme.ink3 }]}
+                            <SettingsSection
+                title="PREFERENCES"
+                headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('preferences', y))}
+                cardOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('preferences-card', y))}
               >
-                PREFERENCES
-              </Text>
-              <View
-                onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('preferences-card', y))}
-                style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-              >
-                <PressableScale
+                <SettingsRow
+                  icon={<Wallet size={18} color={theme.ink2} weight="regular" />}
+                  title="Monthly Budget"
+                  value={stealth ? '••••' : formatPaise(monthlyLimitPaise)}
+                  valueColor={theme.ink2}
+                  chevron
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('monthly-budget', y))}
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     onOpenBudget();
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel={`Monthly Budget, ${stealth ? 'hidden' : formatPaise(monthlyLimitPaise)}`}
-                  style={[styles.row, highlightedRowId === 'monthly-budget' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Wallet size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Monthly Budget</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <Text style={[styles.statusText, { color: theme.ink2 }]}>
-                      {stealth ? '••••' : formatPaise(monthlyLimitPaise)}
-                    </Text>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
-
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+                  highlighted={highlightedRowId === 'monthly-budget'}
+                />
 
                 {renderAppearance}
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <Pressable
-                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('stealth-mode', y))}
+                <SettingsRow
                   ref={(node) => onRegisterRowRef?.('stealth-mode', node)}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: stealth }}
-                  accessibilityLabel="Toggle stealth mode"
+                  icon={
+                    stealth ? (
+                      <EyeSlash size={18} color={theme.ink2} weight="regular" />
+                    ) : (
+                      <Eye size={18} color={theme.ink2} weight="regular" />
+                    )
+                  }
+                  title="Stealth Mode"
+                  toggle
+                  checked={stealth}
+                  switchAccessibilityLabel="Stealth Mode"
+                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('stealth-mode', y))}
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     toggleStealth();
                   }}
-                  style={[styles.row, highlightedRowId === 'stealth-mode' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    {stealth ? (
-                      <EyeSlash size={18} color={theme.ink2} weight="regular" />
-                    ) : (
-                      <Eye size={18} color={theme.ink2} weight="regular" />
-                    )}
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Stealth Mode</Text>
-                  </View>
-                  <Switch
-                    value={stealth}
-                    onValueChange={() => {
-                      if (hapticsEnabled) Haptics.selectionAsync();
-                      toggleStealth();
-                    }}
-                    pointerEvents="none"
-                    importantForAccessibility="no-hide-descendants"
-                    accessibilityLabel="Stealth Mode"
-                    trackColor={{ false: theme.surface3, true: theme.accent }}
-                    thumbColor={switchThumbColor}
-                  />
-                </Pressable>
+                  accessibilityLabel="Toggle stealth mode"
+                  highlighted={highlightedRowId === 'stealth-mode'}
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <Pressable
-                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('haptic-feedback', y))}
+                <SettingsRow
                   ref={(node) => onRegisterRowRef?.('haptic-feedback', node)}
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: hapticsEnabled }}
-                  accessibilityLabel="Toggle haptic feedback"
+                  icon={<Vibrate size={18} color={theme.ink2} weight="regular" />}
+                  title="Haptic Feedback"
+                  toggle
+                  checked={hapticsEnabled}
+                  switchAccessibilityLabel="Haptic Feedback"
+                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('haptic-feedback', y))}
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     toggleHaptics();
                   }}
-                  style={[styles.row, highlightedRowId === 'haptic-feedback' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Vibrate size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Haptic Feedback</Text>
-                  </View>
-                  <Switch
-                    value={hapticsEnabled}
-                    onValueChange={() => {
-                      if (!hapticsEnabled) Haptics.selectionAsync();
-                      toggleHaptics();
-                    }}
-                    pointerEvents="none"
-                    importantForAccessibility="no-hide-descendants"
-                    accessibilityLabel="Haptic Feedback"
-                    trackColor={{ false: theme.surface3, true: theme.accent }}
-                    thumbColor={switchThumbColor}
-                  />
-                </Pressable>
+                  accessibilityLabel="Toggle haptic feedback"
+                  highlighted={highlightedRowId === 'haptic-feedback'}
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <Pressable
-                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('biometric-app-lock', y))}
+                <SettingsRow
                   ref={(node) => onRegisterRowRef?.('biometric-app-lock', node)}
-                  accessibilityRole="switch"
-                  accessibilityLabel="Toggle biometric app lock"
-                  accessibilityState={{ checked: biometricEnabled, disabled: biometricBusy, busy: biometricBusy }}
-                  disabled={biometricBusy}
+                  icon={<Lock size={18} color={theme.ink2} weight="regular" />}
+                  title="Biometric App Lock"
+                  toggle
+                  checked={biometricEnabled}
+                  switchAccessibilityLabel="Biometric App Lock"
+                  switchDisabled={biometricBusy}
+                  switchBusy={biometricBusy}
+                  onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('biometric-app-lock', y))}
                   onPress={() => handleToggleBiometric(!biometricEnabled)}
-                  style={[styles.row, highlightedRowId === 'biometric-app-lock' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Lock size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Biometric App Lock</Text>
-                  </View>
-                  <Switch
-                    value={biometricEnabled}
-                    disabled={biometricBusy}
-                    onValueChange={handleToggleBiometric}
-                    pointerEvents="none"
-                    importantForAccessibility="no-hide-descendants"
-                    accessibilityLabel="Biometric App Lock"
-                    accessibilityState={{ disabled: biometricBusy, busy: biometricBusy }}
-                    trackColor={{ false: theme.surface3, true: theme.accent }}
-                    thumbColor={switchThumbColor}
-                  />
-                </Pressable>
+                  accessibilityLabel="Toggle biometric app lock"
+                  disabled={biometricBusy}
+                  highlighted={highlightedRowId === 'biometric-app-lock'}
+                />
                 {renderAfterBiometric}
-              </View>
-              {renderAfterPreferences}
+              </SettingsSection>
+{renderAfterPreferences}
 
-              <Text
-                accessibilityRole="header"
-                onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data', y))}
-                style={[styles.groupLabel, { color: theme.ink3 }]}
+                            <SettingsSection
+                title="DATA"
+                headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data', y))}
               >
-                DATA
-              </Text>
-              <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-                <PressableScale
+                <SettingsRow
+                  icon={<Export size={18} color={theme.ink2} weight="regular" />}
+                  title="Export / backup"
+                  value={`${transactions.length} rows`}
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     setShowExportSheet(true);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Export / backup"
                   accessibilityHint="Choose CSV export, plain JSON backup or encrypted backup"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data-export', y))}
-                  style={[styles.row, highlightedRowId === 'data-export' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <Export size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Export / backup</Text>
-                  </View>
-                  <View style={styles.rowRight}>
-                    <Text style={[styles.statusText, { color: theme.ink3 }]}>
-                      {transactions.length} rows
-                    </Text>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </View>
-                </PressableScale>
+                  highlighted={highlightedRowId === 'data-export'}
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />}
+                  title="Restore / import"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     setShowRestoreSheet(true);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Restore / import"
                   accessibilityHint="Restore an encrypted or plain backup, or import CSV"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data-restore', y))}
-                  style={[styles.row, highlightedRowId === 'data-restore' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Restore / import</Text>
-                  </View>
-                  <CaretRight size={15} color={theme.ink3} weight="bold" />
-                </PressableScale>
+                  highlighted={highlightedRowId === 'data-restore'}
+                />
 
-                <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-                <PressableScale
+                <SettingsRow
+                  icon={<ShieldCheck size={18} color={theme.ink2} weight="regular" />}
+                  title="Privacy & Data Policy"
+                  chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
                     setShowPrivacyPolicy(true);
                   }}
-                  accessibilityRole="button"
                   accessibilityLabel="Privacy and Data Policy"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data-privacy', y))}
-                  style={[styles.row, highlightedRowId === 'data-privacy' ? { backgroundColor: theme.accentTint } : undefined]}
-                >
-                  <View style={styles.rowLeft}>
-                    <ShieldCheck size={18} color={theme.ink2} weight="regular" />
-                    <Text style={[styles.rowTitle, { color: theme.ink }]}>Privacy &amp; Data Policy</Text>
-                  </View>
-                  <CaretRight size={15} color={theme.ink3} weight="bold" />
-                </PressableScale>
-              </View>
-
-              {renderAfterData}
-              <View
+                  highlighted={highlightedRowId === 'data-privacy'}
+                />
+              </SettingsSection>
+{renderAfterData}
+                            <SettingsSection
+                title="ABOUT"
                 onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('about', y))}
               >
-                <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
-                  ABOUT
-                </Text>
-                <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-                  <PressableScale
-                    onPress={() => {
-                      if (hapticsEnabled) Haptics.selectionAsync();
-                      setShowAboutSheet(true);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="About Kharcha"
-                    style={[styles.row, highlightedRowId === 'about' ? { backgroundColor: theme.accentTint } : undefined]}
-                  >
-                    <View style={styles.rowLeft}>
-                      <Info size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>About Kharcha</Text>
-                    </View>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
-                  </PressableScale>
-                </View>
-              </View>
-
-              <View
+                <SettingsRow
+                  icon={<Info size={18} color={theme.ink2} weight="regular" />}
+                  title="About Kharcha"
+                  chevron
+                  onPress={() => {
+                    if (hapticsEnabled) Haptics.selectionAsync();
+                    setShowAboutSheet(true);
+                  }}
+                  accessibilityLabel="About Kharcha"
+                  highlighted={highlightedRowId === 'about'}
+                />
+              </SettingsSection>
+              <SettingsSection
+                title="Danger zone"
                 onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('danger-zone', y))}
               >
-                <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
-                  Danger zone
-                </Text>
-                <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+                <>
                   <Text style={[styles.troubleText, { color: theme.ink3 }]}>
                     Deletes all local transactions. Cannot be undone.
                   </Text>
-                  <PressableScale
+                  <SettingsRow
+                    icon={<Trash size={18} color={theme.spendOver} weight="regular" />}
+                    title="Wipe Local Data"
+                    titleColor={theme.spendOver}
+                    chevron
+                    chevronColor={theme.spendOver}
                     onPress={handleOpenWipeDialog}
-                    accessibilityRole="button"
                     accessibilityLabel="Wipe Local Data"
                     onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('wipe-local-data', y))}
-                    style={[styles.row, highlightedRowId === 'wipe-local-data' ? { backgroundColor: theme.accentTint } : undefined]}
-                  >
-                    <View style={styles.rowLeft}>
-                      <Trash size={18} color={theme.spendOver} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.spendOver }]}>
-                        Wipe Local Data
-                      </Text>
-                    </View>
-                    <CaretRight size={15} color={theme.spendOver} weight="bold" />
-                  </PressableScale>
-                </View>
-              </View>
-      </View>
+                    highlighted={highlightedRowId === 'wipe-local-data'}
+                  />
+                </>
+              </SettingsSection>
+</View>
 
-          <DialogModal visible={confirmSmsDisclosure} onRequestClose={() => setConfirmSmsDisclosure(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setConfirmSmsDisclosure(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss SMS disclosure"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
-                >
-                  SMS Access Disclosure
-                </Text>
+          <Dialog visible={confirmSmsDisclosure} onRequestClose={() => setConfirmSmsDisclosure(false)} dismissAccessibilityLabel="Dismiss SMS disclosure" title="SMS Access Disclosure">
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your last
                   30 days of bank &amp; UPI transaction alerts locally on your device, and
@@ -1113,9 +906,7 @@ export function ProfileSettingsSections({
                     </Text>
                   </PressableScale>
                 </View>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
           <UnrecognizedSmsModal
             visible={showUnrecognizedSms}
@@ -1135,30 +926,7 @@ export function ProfileSettingsSections({
             onClose={() => setEncryptedMode(null)}
           />
 
-          <DialogModal visible={showPrivacyPolicy} onRequestClose={() => setShowPrivacyPolicy(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setShowPrivacyPolicy(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss privacy policy"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
-                >
-                  Privacy &amp; Data Policy
-                </Text>
+          <Dialog visible={showPrivacyPolicy} onRequestClose={() => setShowPrivacyPolicy(false)} dismissAccessibilityLabel="Dismiss privacy policy" title="Privacy &amp; Data Policy">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
@@ -1202,34 +970,9 @@ export function ProfileSettingsSections({
                 >
                   <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
                 </PressableScale>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
-          <DialogModal visible={showLicenses} onRequestClose={() => setShowLicenses(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setShowLicenses(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss open-source licenses"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
-                >
-                  Open-Source Licenses
-                </Text>
+          <Dialog visible={showLicenses} onRequestClose={() => setShowLicenses(false)} dismissAccessibilityLabel="Dismiss open-source licenses" title="Open-Source Licenses">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   {OSS_NOTICES.map((notice) => (
                     <View key={notice.name} style={styles.licenseEntry}>
@@ -1258,34 +1001,9 @@ export function ProfileSettingsSections({
                 >
                   <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
                 </PressableScale>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
-          <DialogModal visible={confirmWipe} onRequestClose={handleCancelWipe}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={handleCancelWipe}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss wipe confirmation"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
-                >
-                  Wipe Local Data?
-                </Text>
+          <Dialog visible={confirmWipe} onRequestClose={handleCancelWipe} dismissAccessibilityLabel="Dismiss wipe confirmation" destructive title="Wipe Local Data?">
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   This will permanently delete all {transactions.length}{' '}
                   {transactions.length === 1 ? 'transaction' : 'transactions'} stored on this
@@ -1370,33 +1088,8 @@ export function ProfileSettingsSections({
                     </Text>
                   </PressableScale>
                 </View>
-              </View>
-            </View>
-          </DialogModal>
-          <DialogModal visible={confirmRestore} onRequestClose={handleCancelRestore}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={handleCancelRestore}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss restore confirmation"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text
-                  accessibilityRole="header"
-                  style={[styles.wipeDialogTitle, { color: theme.ink }]}
-                >
-                  {transactions.length === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}
-                </Text>
+          </Dialog>
+          <Dialog visible={confirmRestore} onRequestClose={handleCancelRestore} dismissAccessibilityLabel="Dismiss restore confirmation" title={transactions.length === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   {restoreBackupCount !== null
                     ? `This backup contains ${restoreBackupCount} transaction ${
@@ -1426,7 +1119,7 @@ export function ProfileSettingsSections({
                 {confirmRestoreError && (
                   <Text
                     accessibilityLiveRegion="polite"
-                    style={[styles.statusText, { color: theme.spendOver }]}
+                    style={[Type.value, { color: theme.spendOver }]}
                   >
                     {confirmRestoreError}
                   </Text>
@@ -1471,31 +1164,9 @@ export function ProfileSettingsSections({
                     </Text>
                   </PressableScale>
                 </View>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
-          <DialogModal visible={showExportSheet} onRequestClose={() => setShowExportSheet(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setShowExportSheet(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss export options"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text accessibilityRole="header" style={[styles.wipeDialogTitle, { color: theme.ink }]}>
-                  Export / backup
-                </Text>
+          <Dialog visible={showExportSheet} onRequestClose={() => setShowExportSheet(false)} dismissAccessibilityLabel="Dismiss export options" title="Export / backup">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
                     onPress={() => {
@@ -1508,10 +1179,10 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <Export size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Export transactions</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[styles.statusText, { color: theme.ink3 }]}>{transactions.length} rows</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactions.length} rows</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1529,10 +1200,10 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <Export size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[styles.statusText, { color: theme.ink3 }]}>{transactions.length} tx</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactions.length} tx</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1557,7 +1228,7 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <Lock size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
                     </View>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </PressableScale>
@@ -1573,31 +1244,9 @@ export function ProfileSettingsSections({
                 >
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
-          <DialogModal visible={showRestoreSheet} onRequestClose={() => setShowRestoreSheet(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setShowRestoreSheet(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss restore options"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <Text accessibilityRole="header" style={[styles.wipeDialogTitle, { color: theme.ink }]}>
-                  Restore / import
-                </Text>
+          <Dialog visible={showRestoreSheet} onRequestClose={() => setShowRestoreSheet(false)} dismissAccessibilityLabel="Dismiss restore options" title="Restore / import">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
                     onPress={() => {
@@ -1610,7 +1259,7 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <Lock size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Restore encrypted backup</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Restore encrypted backup</Text>
                     </View>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </PressableScale>
@@ -1631,7 +1280,7 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Restore JSON</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Restore JSON</Text>
                     </View>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </PressableScale>
@@ -1660,7 +1309,7 @@ export function ProfileSettingsSections({
                         {restoreStatus && (
                           <Text
                             accessibilityLiveRegion="polite"
-                            style={[styles.statusText, { color: theme.accent }]}
+                            style={[Type.value, { color: theme.accent }]}
                           >
                             {restoreStatus}
                           </Text>
@@ -1668,7 +1317,7 @@ export function ProfileSettingsSections({
                         {restoreError && (
                           <Text
                             accessibilityLiveRegion="polite"
-                            style={[styles.statusText, { color: theme.spendOver }]}
+                            style={[Type.value, { color: theme.spendOver }]}
                           >
                             {restoreError}
                           </Text>
@@ -1718,7 +1367,7 @@ export function ProfileSettingsSections({
                   >
                     <View style={styles.rowLeft}>
                       <DownloadSimple size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[styles.rowTitle, { color: theme.ink }]}>Import CSV</Text>
+                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Import CSV</Text>
                     </View>
                     <CaretRight size={15} color={theme.ink3} weight="bold" />
                   </PressableScale>
@@ -1777,7 +1426,7 @@ export function ProfileSettingsSections({
                     <View style={styles.restoreFooter}>
                       <View style={styles.restoreFeedback}>
                         {csvText.trim().length > 0 && (
-                          <Text style={[styles.statusText, { color: theme.ink2 }]}>
+                          <Text style={[Type.value, { color: theme.ink2 }]}>
                             {csvPreview.rows.length} valid row{csvPreview.rows.length === 1 ? '' : 's'}
                             {csvPreview.errors.length > 0 ? ` · ${csvPreview.errors.length} error(s)` : ''}
                           </Text>
@@ -1785,7 +1434,7 @@ export function ProfileSettingsSections({
                         {csvStatus && (
                           <Text
                             accessibilityLiveRegion="polite"
-                            style={[styles.statusText, { color: theme.accent }]}
+                            style={[Type.value, { color: theme.accent }]}
                           >
                             {csvStatus}
                           </Text>
@@ -1793,7 +1442,7 @@ export function ProfileSettingsSections({
                         {csvError && (
                           <Text
                             accessibilityLiveRegion="polite"
-                            style={[styles.statusText, { color: theme.spendOver }]}
+                            style={[Type.value, { color: theme.spendOver }]}
                           >
                             {csvError}
                           </Text>
@@ -1955,29 +1604,10 @@ export function ProfileSettingsSections({
                 >
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
 
-          <DialogModal visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)}>
-            <View style={styles.wipeDialogWrap} accessibilityViewIsModal>
-              <Pressable
-                style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-                onPress={() => setShowAboutSheet(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Dismiss about"
-              />
-              <View
-                style={[
-                  styles.wipeDialogCard,
-                  {
-                    backgroundColor: theme.surface2,
-                    borderColor: theme.hairlineStrong,
-                    borderTopColor: theme.specularTop,
-                  },
-                ]}
-              >
-                <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
+          <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about">
+<ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <ProfileAboutSection
                     theme={theme}
                     listenerEnabled={listenerActive}
@@ -2003,48 +1633,12 @@ export function ProfileSettingsSections({
                 >
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
-              </View>
-            </View>
-          </DialogModal>
+          </Dialog>
     </>
   );
 }
 
-function DialogModal({
-  visible,
-  onRequestClose,
-  children,
-}: {
-  visible: boolean;
-  onRequestClose: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <Modal visible={visible} transparent animationType="fade" onRequestClose={onRequestClose}>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
-        {children}
-      </KeyboardAvoidingView>
-    </Modal>
-  );
-}
-
 const styles = StyleSheet.create({
-  backdrop: {
-    ...StyleSheet.absoluteFill,
-  },
-  groupLabel: {
-    fontSize: 11,
-    fontFamily: AlloFont.bold,
-    letterSpacing: 0.8,
-    marginTop: Space[4],
-    marginBottom: Space[2],
-    marginLeft: 4,
-  },
-  groupCard: {
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
   row: {
     minHeight: 50,
     paddingHorizontal: Space[4],
@@ -2066,17 +1660,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 8,
   },
-  rowTitle: {
-    fontSize: 15,
-    fontFamily: AlloFont.medium,
-  },
-  statusText: {
-    fontSize: 13,
-    fontFamily: AlloFont.semiBold,
-    fontVariant: ['tabular-nums'],
-  },
   troubleText: {
-    fontSize: 12,
+    ...Type.caption,
     lineHeight: 17,
     paddingHorizontal: Space[4],
     paddingTop: Space[2],
@@ -2103,7 +1688,6 @@ const styles = StyleSheet.create({
     marginLeft: 46,
   },
   trustNote: {
-    fontSize: 12,
     marginTop: 6,
     marginLeft: 4,
   },
@@ -2166,26 +1750,6 @@ const styles = StyleSheet.create({
   },
   browseHidden: { display: 'none' },
   sheetMenuRow: { paddingHorizontal: 0 },
-  wipeDialogWrap: {
-    ...StyleSheet.absoluteFill,
-    justifyContent: 'center',
-    alignItems: 'center',
-    paddingHorizontal: Space[5],
-  },
-  wipeDialogCard: {
-    width: '100%',
-    maxWidth: 360,
-    maxHeight: '90%',
-    borderRadius: Radius.xl,
-    borderWidth: 1,
-    padding: Space[5],
-  },
-  wipeDialogTitle: {
-    fontSize: 18,
-    fontFamily: AlloFont.bold,
-    letterSpacing: -0.3,
-    marginBottom: Space[2],
-  },
   wipeDialogBody: {
     fontSize: 13,
     lineHeight: 19,

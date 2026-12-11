@@ -16,6 +16,8 @@ export interface RadioOption<T extends string | number> {
   value: T;
   label: string;
   description?: string;
+  /** Full a11y label override; defaults to "label. description". */
+  accessibilityLabel?: string;
 }
 
 /**
@@ -29,12 +31,17 @@ export function OptionRadioGroup<T extends string | number>({
   onChange,
   accessibilityLabel,
   hapticsEnabled,
+  variant = 'tint',
+  disabled = false,
 }: {
   options: RadioOption<T>[];
   value: T;
   onChange: (value: T) => void;
   accessibilityLabel: string;
   hapticsEnabled: boolean;
+  /** 'tint' = accentTint fill (default); 'solid' = accent fill, accentInk text. */
+  variant?: 'tint' | 'solid';
+  disabled?: boolean;
 }) {
   const themePreference = useKharchaStore((s) => s.themePreference);
   const resolvedThemeMode = useResolvedThemeMode(themePreference);
@@ -43,9 +50,10 @@ export function OptionRadioGroup<T extends string | number>({
     <View accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} style={styles.options}>
       {options.map((option) => {
         const selected = value === option.value;
-        const label = option.description
-          ? `${option.label}. ${option.description}`
-          : option.label;
+        const label =
+          option.accessibilityLabel ??
+          (option.description ? `${option.label}. ${option.description}` : option.label);
+        const solidSelected = variant === 'solid' && selected;
         return (
           <PressableScale
             key={String(option.value)}
@@ -53,21 +61,34 @@ export function OptionRadioGroup<T extends string | number>({
               if (hapticsEnabled) Haptics.selectionAsync();
               onChange(option.value);
             }}
+            disabled={disabled}
             accessibilityRole="radio"
-            accessibilityState={{ selected, checked: selected }}
+            accessibilityState={{ selected, checked: selected, disabled }}
             accessibilityLabel={label}
             accessibilityHint={selected ? 'Selected' : undefined}
             hitSlop={0}
             containerStyle={styles.optionWrap}
             style={[
-              styles.option,
+              variant === 'solid' ? styles.optionSolid : styles.option,
               {
-                borderColor: selected ? theme.accent : theme.hairline,
-                backgroundColor: selected ? theme.accentTint : theme.surface2,
+                borderColor: solidSelected
+                  ? 'transparent'
+                  : selected
+                    ? theme.accent
+                    : theme.hairline,
+                backgroundColor: solidSelected
+                  ? theme.accent
+                  : selected
+                    ? theme.accentTint
+                    : theme.surface2,
               },
+              disabled ? styles.optionDisabled : null,
             ]}
           >
-            <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+            <Text
+              numberOfLines={1}
+              style={[Type.rowTitle, { color: solidSelected ? theme.accentInk : theme.ink }]}
+            >
               {option.label}
             </Text>
             {option.description ? (
@@ -132,5 +153,15 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  optionSolid: {
+    flex: 1,
+    borderRadius: Radius.md,
+    borderWidth: 1,
+    paddingVertical: Space[3],
+    paddingHorizontal: Space[2],
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  optionDisabled: { opacity: 0.5 },
   optionDesc: { textAlign: 'center' },
 });

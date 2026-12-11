@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { forwardRef, useEffect } from 'react';
 import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   useAnimatedStyle,
@@ -14,15 +14,18 @@ interface Props extends Omit<PressableProps, 'style'> {
   children: React.ReactNode;
 }
 
-export function PressableScale({
-  style,
-  containerStyle,
-  children,
-  onPressIn,
-  onPressOut,
-  hitSlop = 12,
-  ...rest
-}: Props) {
+export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Props>(function PressableScale(
+  {
+    style,
+    containerStyle,
+    children,
+    onPressIn,
+    onPressOut,
+    hitSlop = 12,
+    ...rest
+  }: Props,
+  ref,
+) {
   const scale = useSharedValue(1);
   const reduced = useReducedMotion();
 
@@ -38,6 +41,7 @@ export function PressableScale({
 
   return (
     <Pressable
+      ref={ref}
       hitSlop={hitSlop}
       pressRetentionOffset={16}
       style={containerStyle}
@@ -58,4 +62,4 @@ export function PressableScale({
       <Animated.View style={[style, animStyle]}>{children}</Animated.View>
     </Pressable>
   );
-}
+});
