@@ -58,8 +58,10 @@ const SCOPE5_FILES = [
 // Measured @ 652abfe after haptics wave: profile 3 (3 sel) + sections 26
 // (8 sel, 18 notif) = 29; scope5 adds About 3 (3 notif) + AppearancePicker
 // 1 (1 sel) + EncryptedBackupSheet 9 (1 sel, 8 notif) = 42.
-const PROFILE_SECTIONS_HAPTIC_BUDGET = 29;
-const SCOPE5_HAPTIC_BUDGET = 42;
+// Verifier fix P3-7 deleted the clear-search selectionAsync in app/profile.tsx:
+// profile 3->2 sel, profile+sections 29->28, scope5 42->41 (selection 13->12).
+const PROFILE_SECTIONS_HAPTIC_BUDGET = 28;
+const SCOPE5_HAPTIC_BUDGET = 41;
 // Ungated (no hapticsEnabled in line window): measured 0 — budget is the floor.
 const UNGATED_BUDGET = 0;
 // selectionAsync within ±6 lines of a navigation call: measured 0 after
@@ -85,7 +87,7 @@ function hapticCallCount(lines) {
   );
 }
 
-test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 29 (measured @ 652abfe)', () => {
+test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 28 (measured @ 652abfe, verifier P3-7)', () => {
   const perFile = PROFILE_SECTIONS_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),
@@ -99,7 +101,7 @@ test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSetti
   );
 });
 
-test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 42 (measured @ 652abfe)', () => {
+test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 41 (measured @ 652abfe, verifier P3-7)', () => {
   const perFile = SCOPE5_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),

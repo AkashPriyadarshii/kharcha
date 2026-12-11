@@ -331,7 +331,10 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   hitSlop={8}
                   style={[
                     styles.pickBtn,
-                    { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: busy ? 0.5 : 1 },
+                    {
+                      backgroundColor: busy ? theme.surface3 : theme.surface2,
+                      borderColor: theme.hairline,
+                    },
                   ]}
                 >
                   <Text style={[Type.rowTitle, { color: theme.ink }]}>
@@ -436,13 +439,18 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 style={[
                   styles.actionBtn,
                   styles.exportBtn,
-                  { backgroundColor: theme.accent, opacity: primaryDisabled ? 0.5 : 1 },
+                  { backgroundColor: primaryDisabled ? theme.surface3 : theme.accent },
                 ]}
               >
                 {busy ? (
-                  <ActivityIndicator color={theme.accentInk} />
+                  <ActivityIndicator color={theme.ink} />
                 ) : (
-                  <Text style={[Type.rowTitle, { color: theme.accentInk }]}>
+                  <Text
+                    style={[
+                      Type.rowTitle,
+                      { color: primaryDisabled ? theme.ink : theme.accentInk },
+                    ]}
+                  >
                     {isExport ? 'Encrypt & share' : 'Decrypt'}
                   </Text>
                 )}
@@ -481,9 +489,15 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   accessibilityRole="button"
                   accessibilityLabel="Confirm encrypted restore"
                   accessibilityState={{ disabled: busy, busy }}
-                  style={[styles.actionBtn, styles.exportBtn, { backgroundColor: theme.spendOver, opacity: busy ? 0.5 : 1 }]}
+                  style={[
+                    styles.actionBtn,
+                    styles.exportBtn,
+                    { backgroundColor: busy ? theme.surface3 : theme.spendOver },
+                  ]}
                 >
-                  <Text style={[Type.rowTitle, { color: theme.spendOverInk }]}>
+                  <Text
+                    style={[Type.rowTitle, { color: busy ? theme.ink : theme.spendOverInk }]}
+                  >
                     {busy ? 'Restoring…' : 'Replace ledger'}
                   </Text>
                 </PressableScale>

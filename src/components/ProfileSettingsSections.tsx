@@ -363,7 +363,9 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           return;
         }
       }
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // Success only for an Android outcome (Imported / Up to date); the
+      // non-Android result below is "not available", which is not a success.
+      if (hapticsEnabled && Platform.OS === 'android') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setScanResult(count > 0 ? `Imported ${count} new` : Platform.OS === 'android' ? 'Up to date' : 'SMS scan is not available on this device');
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -834,7 +836,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   onPress={() => {
                     setShowExportSheet(true);
                   }}
-                  accessibilityLabel={`Export / backup, ${transactionCount} rows`}
+                  accessibilityLabel={`Export / backup, ${transactionCount} row${transactionCount === 1 ? '' : 's'}`}
                   accessibilityHint="Choose CSV export, plain JSON backup or encrypted backup"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data-export', y))}
                   highlighted={highlightedRowId === 'data-export'}
@@ -1101,11 +1103,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     disabled={wiping}
                     accessibilityRole="button"
                     accessibilityLabel="Cancel"
-                    style={[
-                      styles.wipeActionBtn,
-                      { backgroundColor: theme.surface3 },
-                      wiping && { opacity: 0.45 },
-                    ]}
+                    style={[styles.wipeActionBtn, { backgroundColor: theme.surface3 }]}
                   >
                     <Text style={[styles.wipeActionText, { color: theme.ink }]}>Cancel</Text>
                   </PressableScale>
@@ -1125,15 +1123,30 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     style={[
                       styles.wipeActionBtn,
-                      { backgroundColor: theme.spendOver },
-                      (wipeInput !== 'DELETE' || wiping) && { opacity: 0.45 },
+                      {
+                        backgroundColor:
+                          wipeInput !== 'DELETE' || wiping ? theme.surface3 : theme.spendOver,
+                      },
                     ]}
                   >
-                    <Text style={[styles.wipeActionText, { color: theme.spendOverInk }]}>
+                    <Text
+                      style={[
+                        styles.wipeActionText,
+                        {
+                          color:
+                            wipeInput !== 'DELETE' || wiping ? theme.ink : theme.spendOverInk,
+                        },
+                      ]}
+                    >
                       {wiping ? 'Wiping…' : 'Wipe Everything'}
                     </Text>
                   </PressableScale>
                 </View>
+                {wipeInput !== 'DELETE' && !wiping ? (
+                  <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
+                    Type DELETE above to enable
+                  </Text>
+                ) : null}
           </Dialog>
           )}
           {confirmRestore && (
@@ -1179,11 +1192,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     disabled={restoring}
                     accessibilityRole="button"
                     accessibilityLabel="Cancel"
-                    style={[
-                      styles.wipeActionBtn,
-                      { backgroundColor: theme.surface3 },
-                      restoring && { opacity: 0.45 },
-                    ]}
+                    style={[styles.wipeActionBtn, { backgroundColor: theme.surface3 }]}
                   >
                     <Text style={[styles.wipeActionText, { color: theme.ink }]}>Cancel</Text>
                   </PressableScale>
@@ -1203,15 +1212,32 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     style={[
                       styles.wipeActionBtn,
-                      { backgroundColor: theme.spendOver },
-                      (restoring || restoreBackupCount === null) && { opacity: 0.45 },
+                      {
+                        backgroundColor:
+                          restoring || restoreBackupCount === null ? theme.surface3 : theme.spendOver,
+                      },
                     ]}
                   >
-                    <Text style={[styles.wipeActionText, { color: theme.spendOverInk }]}>
+                    <Text
+                      style={[
+                        styles.wipeActionText,
+                        {
+                          color:
+                            restoring || restoreBackupCount === null
+                              ? theme.ink
+                              : theme.spendOverInk,
+                        },
+                      ]}
+                    >
                       {restoring ? 'Restoring…' : transactionCount === 0 ? 'Restore backup' : 'Replace ledger'}
                     </Text>
                   </PressableScale>
                 </View>
+                {restoreBackupCount === null && !restoring ? (
+                  <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
+                    Backup could not be read
+                  </Text>
+                ) : null}
           </Dialog>
           )}
 
@@ -1401,15 +1427,34 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         }}
                         style={[
                           styles.restoreBtn,
-                          { backgroundColor: theme.accent },
-                          (restoring || restoreText.trim().length === 0) && { opacity: 0.45 },
+                          {
+                            backgroundColor:
+                              restoring || restoreText.trim().length === 0
+                                ? theme.surface3
+                                : theme.accent,
+                          },
                         ]}
                       >
-                        <Text style={[styles.restoreBtnText, { color: theme.accentInk }]}>
+                        <Text
+                          style={[
+                            styles.restoreBtnText,
+                            {
+                              color:
+                                restoring || restoreText.trim().length === 0
+                                  ? theme.ink
+                                  : theme.accentInk,
+                            },
+                          ]}
+                        >
                           {restoring ? 'Restoring…' : 'Restore'}
                         </Text>
                       </PressableScale>
                     </View>
+                    {restoreText.trim().length === 0 && !restoring ? (
+                      <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
+                        Paste backup JSON to enable restore
+                      </Text>
+                    ) : null}
                   </View>
                 )}
 
@@ -1447,8 +1492,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       accessibilityState={{ disabled: csvBusy }}
                       style={[
                         styles.csvChooseFileBtn,
-                        { borderColor: theme.hairline, backgroundColor: theme.surface2 },
-                        csvBusy && { opacity: 0.45 },
+                        {
+                          borderColor: theme.hairline,
+                          backgroundColor: csvBusy ? theme.surface3 : theme.surface2,
+                        },
                       ]}
                     >
                       <Text style={[Type.rowSub, { color: theme.ink }]}>Choose CSV file</Text>
@@ -1550,9 +1597,17 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                         accessibilityRole="button"
                                         accessibilityLabel={`Save fix for row ${error.line}`}
                                         accessibilityState={{ disabled: csvBusy }}
-                                        style={[styles.csvFixBtn, csvBusy && { opacity: 0.45 }]}
+                                        style={[
+                                          styles.csvFixBtn,
+                                          { backgroundColor: csvBusy ? theme.surface3 : 'transparent' },
+                                        ]}
                                       >
-                                        <Text style={[Type.rowSub, { color: theme.accent }]}>
+                                        <Text
+                                          style={[
+                                            Type.rowSub,
+                                            { color: csvBusy ? theme.ink : theme.accent },
+                                          ]}
+                                        >
                                           Save fix
                                         </Text>
                                       </PressableScale>
@@ -1565,9 +1620,17 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                         accessibilityRole="button"
                                         accessibilityLabel={`Cancel fix for row ${error.line}`}
                                         accessibilityState={{ disabled: csvBusy }}
-                                        style={[styles.csvFixBtn, csvBusy && { opacity: 0.45 }]}
+                                        style={[
+                                          styles.csvFixBtn,
+                                          { backgroundColor: csvBusy ? theme.surface3 : 'transparent' },
+                                        ]}
                                       >
-                                        <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                                        <Text
+                                          style={[
+                                            Type.rowSub,
+                                            { color: csvBusy ? theme.ink : theme.ink2 },
+                                          ]}
+                                        >
                                           Cancel
                                         </Text>
                                       </PressableScale>
@@ -1584,7 +1647,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                     accessibilityRole="button"
                                     accessibilityLabel={`Fix row ${error.line}`}
                                     accessibilityState={{ disabled: csvBusy }}
-                                    style={[styles.csvFixBtn, csvBusy && { opacity: 0.45 }]}
+                                    style={[
+                                      styles.csvFixBtn,
+                                      { backgroundColor: csvBusy ? theme.surface3 : 'transparent' },
+                                    ]}
                                   >
                                     <Text style={[Type.rowSub, { color: theme.ink }]}>
                                       Fix
@@ -1651,15 +1717,34 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         }}
                         style={[
                           styles.restoreBtn,
-                          { backgroundColor: theme.accent },
-                          (csvBusy || csvPreview.rows.length === 0) && { opacity: 0.45 },
+                          {
+                            backgroundColor:
+                              csvBusy || csvPreview.rows.length === 0
+                                ? theme.surface3
+                                : theme.accent,
+                          },
                         ]}
                       >
-                        <Text style={[styles.restoreBtnText, { color: theme.accentInk }]}>
+                        <Text
+                          style={[
+                            styles.restoreBtnText,
+                            {
+                              color:
+                                csvBusy || csvPreview.rows.length === 0
+                                  ? theme.ink
+                                  : theme.accentInk,
+                            },
+                          ]}
+                        >
                           {csvBusy ? 'Importing…' : 'Import'}
                         </Text>
                       </PressableScale>
                     </View>
+                    {csvPreview.rows.length === 0 && !csvBusy ? (
+                      <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
+                        Paste valid CSV rows to enable import
+                      </Text>
+                    ) : null}
                   </View>
                 )}
                 </ScrollView>
@@ -1677,7 +1762,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {showAboutSheet && (
-          <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about">
+          <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about" title="About Kharcha">
 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <ProfileAboutSection
                     theme={theme}
@@ -1801,6 +1886,10 @@ const styles = StyleSheet.create({
     minWidth: 44,
     justifyContent: 'center',
     paddingHorizontal: Space[2],
+    borderRadius: Radius.md,
+  },
+  disabledHint: {
+    marginTop: Space[2],
   },
   csvCopyReportBtn: {
     alignSelf: 'flex-start',
