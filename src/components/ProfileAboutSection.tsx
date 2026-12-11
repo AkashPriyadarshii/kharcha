@@ -14,9 +14,7 @@ import * as Clipboard from 'expo-clipboard';
 import * as Device from 'expo-device';
 import * as Haptics from 'expo-haptics';
 import {
-  ArrowSquareOut,
   Bug,
-  CaretRight,
   Copy,
   EnvelopeSimple,
   GithubLogo,
@@ -26,7 +24,7 @@ import {
 } from 'phosphor-react-native';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { AlloFont, Radius, Space, type ThemeTokens } from '../theme/tokens';
+import { Type, type ThemeTokens } from '../theme/tokens';
 import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';
 import { formatDiagnostics } from '../utils/diagnostics';
 import {
@@ -36,7 +34,8 @@ import {
   SUPPORT_PROJECT_URL,
   WEBSITE_URL,
 } from '../utils/supportLinks';
-import { PressableScale } from './PressableScale';
+import { SettingsRow } from './SettingsRow';
+import { SettingsSection } from './SettingsSection';
 
 interface Props {
   theme: ThemeTokens;
@@ -146,141 +145,85 @@ export function ProfileAboutSection({
 
   return (
     <View>
-      <Text accessibilityRole="header" style={[styles.groupLabel, { color: theme.ink3 }]}>
-        ABOUT
-      </Text>
-      <View
-        style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-      >
-        <PressableScale
+      <SettingsSection title="ABOUT">
+        <SettingsRow
+          icon={<Copy size={18} color={theme.ink2} weight="regular" />}
+          title="Copy diagnostics"
+          value={`v${version} (${build})`}
           onPress={copyDiagnostics}
-          accessibilityRole="button"
           accessibilityLabel={`Copy diagnostics, version ${version} build ${build}`}
           accessibilityHint="Copies version, device and capture status to the clipboard"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Copy size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Copy diagnostics</Text>
-          </View>
-          <Text style={[styles.valueText, { color: theme.ink3 }]}>
-            v{version} ({build})
-          </Text>
-        </PressableScale>
+        />
 
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
+        <SettingsRow
+          title="Built by"
+          value="Akash Priyadarshi"
+          accessibilityLabel="Built by, Akash Priyadarshi"
+        />
 
-        <View style={styles.row}>
-          <Text style={[styles.rowTitle, { color: theme.ink }]}>Built by</Text>
-          <Text style={[styles.valueText, { color: theme.ink3 }]}>Akash Priyadarshi</Text>
-        </View>
-
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-        <PressableScale
+        <SettingsRow
+          icon={<Bug size={18} color={theme.ink2} weight="regular" />}
+          title="Report an issue"
+          chevron
           onPress={() => openExternal(() => buildIssueUrl(versionLabel, buildDiagnostics()))}
-          accessibilityRole="button"
           accessibilityLabel="Report an issue on GitHub"
           accessibilityHint="Opens browser"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Bug size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Report an issue</Text>
-          </View>
-          <ArrowSquareOut size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <PressableScale
+        <SettingsRow
+          icon={<EnvelopeSimple size={18} color={theme.ink2} weight="regular" />}
+          title="Email the developer"
+          chevron
           onPress={() => openExternal(() => buildMailto(versionLabel, buildDiagnostics()))}
-          accessibilityRole="button"
           accessibilityLabel="Email the developer"
           accessibilityHint="Opens your email app"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <EnvelopeSimple size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Email the developer</Text>
-          </View>
-          <ArrowSquareOut size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <PressableScale
+        <SettingsRow
+          icon={<Heart size={18} color={theme.ink2} weight="regular" />}
+          title="Support this project"
+          chevron
           onPress={() => openExternal(() => SUPPORT_PROJECT_URL)}
-          accessibilityRole="button"
           accessibilityLabel="Support this project"
           accessibilityHint="Opens browser"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Heart size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Support this project</Text>
-          </View>
-          <ArrowSquareOut size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-        <PressableScale
+        <SettingsRow
+          icon={<Globe size={18} color={theme.ink2} weight="regular" />}
+          title="Website"
+          chevron
           onPress={() => openExternal(() => WEBSITE_URL)}
-          accessibilityRole="button"
           accessibilityLabel="Website"
           accessibilityHint="Opens browser"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Globe size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Website</Text>
-          </View>
-          <ArrowSquareOut size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <PressableScale
+        <SettingsRow
+          icon={<GithubLogo size={18} color={theme.ink2} weight="regular" />}
+          title="Source code"
+          chevron
           onPress={() => openExternal(() => REPO_URL)}
-          accessibilityRole="button"
           accessibilityLabel="Source code on GitHub"
           accessibilityHint="Opens browser"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <GithubLogo size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Source code</Text>
-          </View>
-          <ArrowSquareOut size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-        <PressableScale
+        <SettingsRow
+          icon={<Info size={18} color={theme.ink2} weight="regular" />}
+          title="Open-source licenses"
+          chevron
           onPress={() => {
             selectionHaptic();
             onOpenLicenses();
           }}
-          accessibilityRole="button"
           accessibilityLabel="Open-source licenses"
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Info size={18} color={theme.ink2} weight="regular" />
-            <Text style={[styles.rowTitle, { color: theme.ink }]}>Open-source licenses</Text>
-          </View>
-          <CaretRight size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
+        />
 
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-
-        <View
-          accessible
+        <SettingsRow
+          title="Last backup"
+          value={formatLastBackup(lastBackupAtMs, dateFormat)}
           accessibilityLabel={`Last backup, ${formatLastBackup(lastBackupAtMs, dateFormat)}`}
-          style={styles.row}
-        >
-          <Text style={[styles.rowTitle, { color: theme.ink }]}>Last backup</Text>
-          <Text style={[styles.valueText, { color: theme.ink3 }]}>
-            {formatLastBackup(lastBackupAtMs, dateFormat)}
-          </Text>
-        </View>
-      </View>
-      <Text style={[styles.caption, { color: theme.ink3 }]}>
+        />
+      </SettingsSection>
+      <Text style={[Type.caption, styles.caption, { color: theme.ink3 }]}>
         Made with care in India · © 2026 Akash Priyadarshi
       </Text>
     </View>
@@ -288,49 +231,7 @@ export function ProfileAboutSection({
 }
 
 const styles = StyleSheet.create({
-  groupLabel: {
-    fontSize: 11,
-    fontFamily: AlloFont.bold,
-    letterSpacing: 0.8,
-    marginTop: Space[4],
-    marginBottom: Space[2],
-    marginLeft: 4,
-  },
-  groupCard: {
-    borderRadius: Radius.lg,
-    borderWidth: 1,
-    overflow: 'hidden',
-  },
-  row: {
-    minHeight: 50,
-    paddingHorizontal: Space[4],
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  rowLeft: {
-    flex: 1,
-    flexShrink: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  rowTitle: {
-    fontSize: 15,
-    fontFamily: AlloFont.medium,
-  },
-  valueText: {
-    fontSize: 13,
-    fontFamily: AlloFont.semiBold,
-    fontVariant: ['tabular-nums'],
-    flexShrink: 0,
-  },
-  divider: {
-    height: 1,
-    marginLeft: 46,
-  },
   caption: {
-    fontSize: 12,
     marginTop: 6,
     marginLeft: 4,
   },

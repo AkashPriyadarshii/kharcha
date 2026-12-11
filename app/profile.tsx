@@ -7,7 +7,6 @@ import {
   Platform,
   ScrollView,
   StyleSheet,
-  Switch,
   Text,
   TextInput,
   View,
@@ -17,6 +16,8 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
 import { AppearancePicker, OptionRadioGroup } from '../src/components/AppearancePicker';
+import { SettingsRow } from '../src/components/SettingsRow';
+import { SettingsSection } from '../src/components/SettingsSection';
 import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
 import { PressableScale } from '../src/components/PressableScale';
 import { ProfileSettingsSections } from '../src/components/ProfileSettingsSections';
@@ -321,7 +322,6 @@ export default function ProfileScreen() {
     }
   };
 
-  const switchThumbColor = resolvedThemeMode === 'dark' ? theme.ink : theme.surface1;
   const avatarInitial = profileName.trim().charAt(0).toUpperCase() || 'K';
   const lockPresetIndex = nearestLockPresetIndex(lockTimeoutMs);
 
@@ -340,214 +340,116 @@ export default function ProfileScreen() {
     setEditingName(false);
   };
   const alertsSection = (
-    <>
-      <Text
-        accessibilityRole="header"
-        onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('alerts', y))}
-        style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
-      >
-        Alerts
-      </Text>
-      <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-        {CONSCIENCE_TOGGLE_ROWS.map((row, index) => {
-          const checked = consciencePrefs[row.key];
-          return (
-            <View key={row.key}>
-              {index > 0 ? <View style={[styles.divider, { backgroundColor: theme.hairline }]} /> : null}
-              <PressableScale
-                onLayout={(e) =>
-                  measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => {
-                    if (row.key === 'burst') registerSectionOffset('burst-alerts', y);
-                    else if (row.key === 'lateNight') registerSectionOffset('late-night-alerts', y);
-                    else registerSectionOffset('weekly-spike-alerts', y);
-                  })
-                }
-                onPress={() => {
-                  if (hapticsEnabled) Haptics.selectionAsync();
-                  setConsciencePref(row.key, !checked);
-                }}
-                accessibilityRole="switch"
-                accessibilityState={{ checked }}
-                accessibilityLabel={row.title}
-                hitSlop={0}
-                style={[
-                  styles.row,
-                  highlightedRowId === row.rowId
-                    ? { backgroundColor: theme.accentTint }
-                    : undefined,
-                ]}
-              >
-                <View style={styles.toggleTextWrap}>
-                  <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
-                    {row.title}
-                  </Text>
-                  <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink3 }]}>
-                    {row.helper}
-                  </Text>
-                </View>
-                <Switch
-                  value={checked}
-                  onValueChange={(value) => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
-                    setConsciencePref(row.key, value);
-                  }}
-                  pointerEvents="none"
-                  importantForAccessibility="no-hide-descendants"
-                  accessibilityLabel={row.title}
-                  trackColor={{ false: theme.surface3, true: theme.accent }}
-                  thumbColor={switchThumbColor}
-                />
-              </PressableScale>
-            </View>
-          );
-        })}
-      </View>
-    </>
+    <SettingsSection
+      title="Alerts"
+      uppercase
+      headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('alerts', y))}
+    >
+      {CONSCIENCE_TOGGLE_ROWS.map((row) => {
+        const checked = consciencePrefs[row.key];
+        return (
+          <SettingsRow
+            key={row.key}
+            title={row.title}
+            titleNumberOfLines={1}
+            subtitle={row.helper}
+            subtitleNumberOfLines={2}
+            toggle
+            checked={checked}
+            onLayout={(e) =>
+              measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => {
+                if (row.key === 'burst') registerSectionOffset('burst-alerts', y);
+                else if (row.key === 'lateNight') registerSectionOffset('late-night-alerts', y);
+                else registerSectionOffset('weekly-spike-alerts', y);
+              })
+            }
+            onPress={() => {
+              if (hapticsEnabled) Haptics.selectionAsync();
+              setConsciencePref(row.key, !checked);
+            }}
+            accessibilityLabel={row.title}
+            highlighted={highlightedRowId === row.rowId}
+          />
+        );
+      })}
+    </SettingsSection>
   );
-
   const formatsSection = (
-    <>
-      <Text
-        accessibilityRole="header"
-        onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('formats', y))}
-        style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
+    <SettingsSection
+      title="Formats"
+      uppercase
+      headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('formats', y))}
+    >
+      <View
+        ref={(node) => registerRowRef('number-format', node)}
+        onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('number-format', y))}
+        style={[
+          styles.themeWrap,
+          highlightedRowId === 'number-format' ? { backgroundColor: theme.accentTint } : undefined,
+        ]}
       >
-        Formats
-      </Text>
-      <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-        <View
-          ref={(node) => registerRowRef('number-format', node)}
-          onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('number-format', y))}
-          style={[
-            styles.themeWrap,
-            highlightedRowId === 'number-format' ? { backgroundColor: theme.accentTint } : undefined,
-          ]}
-        >
-          <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
-            Number format
-          </Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Number format" style={styles.themeOptions}>
-            {NUMBER_FORMAT_OPTIONS.map((option) => {
-              const selected = numberFormat === option.value;
-              const sample = formatPaiseWithGrouping(10_000_000, option.value);
-              return (
-                <PressableScale
-                  key={option.value}
-                  onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
-                    setNumberFormat(option.value);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, checked: selected }}
-                  accessibilityLabel={`${option.label}. ${sample}`}
-                  accessibilityHint={selected ? 'Selected' : undefined}
-                  hitSlop={0}
-                  containerStyle={styles.themeOptionWrap}
-                  style={[
-                    styles.themeOption,
-                    {
-                      borderColor: selected ? theme.accent : theme.hairline,
-                      backgroundColor: selected ? theme.accentTint : theme.surface2,
-                    },
-                  ]}
-                >
-                  <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
-                  <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
-                    {sample}
-                  </Text>
-                </PressableScale>
-              );
-            })}
-          </View>
-        </View>
-        <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
-        <View
-          ref={(node) => registerRowRef('date-format', node)}
-          onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('date-format', y))}
-          style={[
-            styles.themeWrap,
-            highlightedRowId === 'date-format' ? { backgroundColor: theme.accentTint } : undefined,
-          ]}
-        >
-          <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
-            Date format
-          </Text>
-          <View accessibilityRole="radiogroup" accessibilityLabel="Date format" style={styles.themeOptions}>
-            {DATE_FORMAT_OPTIONS.map((option) => {
-              const selected = dateFormat === option.value;
-              const sample = formatDateDefault(todayMs, option.value);
-              return (
-                <PressableScale
-                  key={option.value}
-                  onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
-                    setDateFormat(option.value);
-                  }}
-                  accessibilityRole="radio"
-                  accessibilityState={{ selected, checked: selected }}
-                  accessibilityLabel={`${option.label}. ${sample}`}
-                  accessibilityHint={selected ? 'Selected' : undefined}
-                  hitSlop={0}
-                  containerStyle={styles.themeOptionWrap}
-                  style={[
-                    styles.themeOption,
-                    {
-                      borderColor: selected ? theme.accent : theme.hairline,
-                      backgroundColor: selected ? theme.accentTint : theme.surface2,
-                    },
-                  ]}
-                >
-                  <Text style={[Type.rowTitle, { color: theme.ink }]}>{option.label}</Text>
-                  <Text style={[Type.rowSub, styles.themeOptionDesc, { color: theme.ink2 }]}>
-                    {sample}
-                  </Text>
-                </PressableScale>
-              );
-            })}
-          </View>
-        </View>
+        <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+          Number format
+        </Text>
+        <OptionRadioGroup
+          options={NUMBER_FORMAT_OPTIONS.map((option) => ({
+            value: option.value,
+            label: option.label,
+            description: formatPaiseWithGrouping(10_000_000, option.value),
+          }))}
+          value={numberFormat}
+          onChange={setNumberFormat}
+          accessibilityLabel="Number format"
+          hapticsEnabled={hapticsEnabled}
+        />
       </View>
-    </>
+      <View
+        ref={(node) => registerRowRef('date-format', node)}
+        onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('date-format', y))}
+        style={[
+          styles.themeWrap,
+          highlightedRowId === 'date-format' ? { backgroundColor: theme.accentTint } : undefined,
+        ]}
+      >
+        <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+          Date format
+        </Text>
+        <OptionRadioGroup
+          options={DATE_FORMAT_OPTIONS.map((option) => ({
+            value: option.value,
+            label: option.label,
+            description: formatDateDefault(todayMs, option.value),
+          }))}
+          value={dateFormat}
+          onChange={setDateFormat}
+          accessibilityLabel="Date format"
+          hapticsEnabled={hapticsEnabled}
+        />
+      </View>
+    </SettingsSection>
   );
-
   const progressSection = (
-    <>
-      <Text
-        accessibilityRole="header"
-        onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('progress', y))}
-        style={[Type.sectionTitle, styles.sectionTitle, { color: theme.ink2 }]}
-      >
-        Progress
-      </Text>
-      <View style={[styles.groupCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-        <PressableScale
-          onPress={() => {
-            if (hapticsEnabled) Haptics.selectionAsync();
-            router.push('/achievements');
-          }}
-          accessibilityRole="button"
-          accessibilityLabel="Achievements"
-          hitSlop={0}
-          style={styles.row}
-        >
-          <View style={styles.rowLeft}>
-            <Trophy size={18} color={theme.ink2} weight="regular" />
-            <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
-              Achievements
-            </Text>
-          </View>
-          <CaretRight size={15} color={theme.ink3} weight="bold" />
-        </PressableScale>
-      </View>
-    </>
+    <SettingsSection
+      title="Progress"
+      uppercase
+      headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('progress', y))}
+    >
+      <SettingsRow
+        icon={<Trophy size={18} color={theme.ink2} weight="regular" />}
+        title="Achievements"
+        chevron
+        onPress={() => {
+          if (hapticsEnabled) Haptics.selectionAsync();
+          router.push('/achievements');
+        }}
+        accessibilityLabel="Achievements"
+      />
+    </SettingsSection>
   );
-
   // App lock timeout radio sits directly under the Biometric App Lock
   // toggle in Preferences (rendered by ProfileSettingsSections), shown
   // only while the toggle is on — the two halves of app lock reunited.
   const lockTimeoutRow = biometricEnabled ? (
-    <>
-      <View style={[styles.divider, { backgroundColor: theme.hairline }]} />
       <View
         ref={(node) => registerRowRef('app-lock-timeout', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('app-lock-timeout', y))}
@@ -569,7 +471,6 @@ export default function ProfileScreen() {
           hapticsEnabled={hapticsEnabled}
         />
       </View>
-    </>
   ) : undefined;
 
   return (
@@ -603,6 +504,7 @@ export default function ProfileScreen() {
             accessibilityLabel="Search settings"
             returnKeyType="search"
             style={[
+              Type.input,
               styles.searchInput,
               { backgroundColor: theme.surface1, borderColor: theme.hairline, color: theme.ink },
             ]}
@@ -727,10 +629,10 @@ export default function ProfileScreen() {
             >
               <View style={styles.identityHeader}>
                 <View style={[styles.avatarTile, { backgroundColor: theme.accentTint }]}>
-                  <Text style={[styles.avatarText, { color: theme.accent }]}>{avatarInitial}</Text>
+                  <Text style={[Type.avatar, { color: theme.accent }]}>{avatarInitial}</Text>
                 </View>
                 <View style={styles.identityTextWrap}>
-                  <Text numberOfLines={1} style={[styles.identityName, { color: theme.ink }]}>
+                  <Text numberOfLines={1} style={[Type.cardTitle, styles.identityName, { color: theme.ink }]}>
                     {profileName || 'Your profile'}
                   </Text>
                 </View>
@@ -779,6 +681,7 @@ export default function ProfileScreen() {
                     maxLength={40}
                     onSubmitEditing={saveNameEdit}
                     style={[
+                      Type.inputLarge,
                       styles.nameInput,
                       { backgroundColor: theme.surface2, borderColor: theme.hairline, color: theme.ink },
                     ]}
@@ -900,7 +803,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     paddingLeft: 42,
     paddingRight: 40,
-    fontSize: 14,
   },
   searchClearBtn: {
     position: 'absolute',
@@ -939,22 +841,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { fontSize: 22, fontFamily: AlloFont.bold },
-  identityName: { flex: 1, fontSize: 18, fontFamily: AlloFont.bold, letterSpacing: -0.3 },
+  identityName: { flex: 1 },
   themeWrap: { paddingHorizontal: Space[4], paddingVertical: Space[3], gap: Space[2] },
-  themeOptions: { flexDirection: 'row', gap: Space[2] },
-  themeOptionWrap: { flex: 1 },
-  themeOption: {
-    flex: 1,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    minHeight: 56,
-    paddingVertical: Space[2],
-    paddingHorizontal: Space[2],
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  themeOptionDesc: { textAlign: 'center' },
   nameEditRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -968,7 +856,6 @@ const styles = StyleSheet.create({
     borderRadius: Radius.md,
     borderWidth: 1,
     paddingHorizontal: Space[3],
-    fontSize: 16,
   },
   nameEditBtn: {
     minHeight: 40,
@@ -979,6 +866,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   nameEditBtnText: { fontSize: 14, fontFamily: AlloFont.semiBold },
-  toggleTextWrap: { flex: 1, paddingRight: Space[2], gap: 2 },
-  rowLeft: { flexDirection: 'row', alignItems: 'center', gap: Space[3], flex: 1 },
 });
