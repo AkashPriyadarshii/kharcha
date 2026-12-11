@@ -58,7 +58,7 @@ export function OptionRadioGroup<T extends string | number>({
           <PressableScale
             key={String(option.value)}
             onPress={() => {
-              if (hapticsEnabled) Haptics.selectionAsync();
+              if (!selected && hapticsEnabled) Haptics.selectionAsync();
               onChange(option.value);
             }}
             disabled={disabled}

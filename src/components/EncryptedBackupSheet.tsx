@@ -133,7 +133,6 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError('Passphrases do not match.');
       return;
     }
-    if (hapticsEnabled) Haptics.selectionAsync();
     setBusy(true);
     setError(null);
     setStatus(null);
@@ -165,7 +164,6 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
 
   const handlePickFile = async () => {
     if (busy) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: ['application/json', 'text/plain'],
@@ -188,13 +186,13 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError(null);
       setStatus(null);
     } catch (err) {
+<      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(err instanceof Error ? err.message : 'Could not read that file — choose the encrypted backup file again.');
     }
   };
 
   const handleRestore = async () => {
     if (busy || envelopeText.length === 0 || passphrase.length === 0) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setBusy(true);
     setError(null);
     setStatus(null);
@@ -229,7 +227,6 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
 
   const handleCancelPendingRestore = () => {
     if (busy) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     // Cancelling the confirmation drops every secret immediately; the
     // wrong-passphrase decrypt-retry path above intentionally keeps the
     // envelope/passphrase so a typo can be fixed.
@@ -239,7 +236,6 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
 
   const handleConfirmRestore = async () => {
     if (busy || !pendingRestore) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setBusy(true);
     setError(null);
     setStatus(null);

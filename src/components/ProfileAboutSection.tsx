@@ -120,25 +120,21 @@ export function ProfileAboutSection({
       unrecognizedCount: KharchaEngine.getRecentUnrecognized().length,
     });
 
-  const selectionHaptic = () => {
-    if (hapticsEnabled) Haptics.selectionAsync();
-  };
-
   const openExternal = async (buildUrl: () => string) => {
-    selectionHaptic();
     try {
       await Linking.openURL(buildUrl());
     } catch {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Could not open link', 'No app on this device can open that link.');
     }
   };
 
   const copyDiagnostics = async () => {
-    selectionHaptic();
     try {
       await Clipboard.setStringAsync(buildDiagnostics());
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
+<      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Copy Failed', 'Could not copy diagnostics to the clipboard — tap the row again to retry.');
     }
   };
@@ -211,7 +207,6 @@ export function ProfileAboutSection({
           title="Open-source licenses"
           chevron
           onPress={() => {
-            selectionHaptic();
             onOpenLicenses();
           }}
           accessibilityLabel="Open-source licenses"

@@ -1,12 +1,14 @@
 // G5 haptic taxonomy static guardrails (memo 05-measurement-proof.md §4 G5;
 // taxonomy detail in memo 03-haptics-feedback.md §2/§5) — static source scan
-// only, no device. Three ratchets measured on THIS tree; the taxonomy target
-// state (0 navigation haptics) is recorded as an explicit skip blocked on
-// the haptics wave, never as a failing test in this slice.
+// only, no device. Three ratchets measured on THIS tree; the taxonomy
+// target state (0 navigation haptics) is enforced by the strict test at
+// the bottom (unskipped by the haptics wave).
 //
 // Run: node --test src/utils/hapticTaxonomy.test.mjs
 // Budgets measured 2026-12-11 on commit d85511f (post-visual tree,
-// comment-stripped source).
+// comment-stripped source); lowered to re-measured actuals by the
+// haptics wave on 652abfe (feat/100x-haptics): navigation/selection-press
+// callsites removed, missing outcome haptics added (memo 03 §2 taxonomy).
 // Census commands (PowerShell, repo root):
 //   Select-String -Path app/profile.tsx,src/components/ProfileSettingsSections.tsx -Pattern 'Haptics\.\w+Async'
 //   Select-String -Path app/profile.tsx,src/components/ProfileSettingsSections.tsx,src/components/ProfileAboutSection.tsx,src/components/AppearancePicker.tsx,src/components/EncryptedBackupSheet.tsx -Pattern 'Haptics\.\w+Async'
@@ -16,6 +18,12 @@
 // 50 / 66 respectively — budgets below use the re-measured counts, and
 // the 5-file per-type split is selection 50, notification 16, impact 0
 // = 66 (profile+sections alone: selection 42, notification 8 = 50).
+// Haptics-wave recount (652abfe, same comment-stripped method): scope5
+// 42 (selection 13, notification 29, impact 0); profile+sections 29
+// (selection 11, notification 18). Per file: profile 3 sel; sections
+// 8 sel / 18 notif; About 3 notif; AppearancePicker 1 sel;
+// EncryptedBackupSheet 1 sel / 8 notif. Budgets lowered to these
+// actuals — never raised.
 //
 // Heuristic limits (documented per memo 05 G5 false-positive column):
 // - Gating is a line-window proxy: a call counts as gated if `hapticsEnabled`
@@ -47,18 +55,18 @@ const SCOPE5_FILES = [
   ['src/components/AppearancePicker.tsx', '../components/AppearancePicker.tsx'],
   ['src/components/EncryptedBackupSheet.tsx', '../components/EncryptedBackupSheet.tsx'],
 ];
-// Measured @ d85511f: profile 7 (7 sel) + sections 43 (35 sel, 8 notif) = 50;
-// scope5 adds About 2 (1 sel, 1 notif) + AppearancePicker 1 (1 sel) +
-// EncryptedBackupSheet 13 (6 sel, 7 notif) = 66.
-const PROFILE_SECTIONS_HAPTIC_BUDGET = 50;
-const SCOPE5_HAPTIC_BUDGET = 66;
+// Measured @ 652abfe after haptics wave: profile 3 (3 sel) + sections 26
+// (8 sel, 18 notif) = 29; scope5 adds About 3 (3 notif) + AppearancePicker
+// 1 (1 sel) + EncryptedBackupSheet 9 (1 sel, 8 notif) = 42.
+const PROFILE_SECTIONS_HAPTIC_BUDGET = 29;
+const SCOPE5_HAPTIC_BUDGET = 42;
 // Ungated (no hapticsEnabled in line window): measured 0 — budget is the floor.
 const UNGATED_BUDGET = 0;
-// selectionAsync within ±6 lines of a navigation call: measured 8
-// (profile 2, sections 5, About 1 — memo 03's "8 hard-navigation callsites").
-// NOT zero-forced: deleting navigation haptics is the haptics wave's job
-// (memo 03 move 2); this budget only stops the count growing meanwhile.
-const NAV_PROXIMITY_BUDGET = 8;
+// selectionAsync within ±6 lines of a navigation call: measured 0 after
+// the haptics wave removed navigation/press selection haptics (memo 03
+// move 2, taxonomy row 9). Budget forced to zero; the strict test below
+// asserts the same rule directly.
+const NAV_PROXIMITY_BUDGET = 0;
 
 function stripComments(source) {
   return source
@@ -77,7 +85,7 @@ function hapticCallCount(lines) {
   );
 }
 
-test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 50 (measured @ d85511f)', () => {
+test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 29 (measured @ 652abfe)', () => {
   const perFile = PROFILE_SECTIONS_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),
@@ -91,7 +99,7 @@ test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSetti
   );
 });
 
-test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 66 (measured @ d85511f)', () => {
+test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 42 (measured @ 652abfe)', () => {
   const perFile = SCOPE5_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),
@@ -104,7 +112,7 @@ test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <
   );
 });
 
-test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or within previous 4 lines (budget 0 ungated, re-measured @ d85511f)', () => {
+test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or within previous 4 lines (budget 0 ungated, re-measured @ 652abfe)', () => {
   const ungated = [];
   for (const [label, url] of SCOPE5_FILES) {
     const lines = readCleanLines(url);
@@ -124,7 +132,7 @@ test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or
   );
 });
 
-test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router.push/replace, Linking.openURL or openNotificationListenerSettings <= 8 (re-measured @ d85511f)', () => {
+test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router.push/replace, Linking.openURL or openNotificationListenerSettings <= 0 (re-measured @ 652abfe)', () => {
   const navPattern = /router\.(?:push|replace)\b|Linking\.openURL\b|openNotificationListenerSettings\b/;
   let total = 0;
   const perFile = [];
@@ -149,12 +157,11 @@ test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router
   );
 });
 
-// BLOCKED on the haptics wave (memo 03 move 2: delete navigation noise), not
-// this slice. Target state per memo 03 §2 row 9 / §5 metric (iii): navigation
-// rows fire NO haptic. Recorded as an explicit skip — never failing — with
-// the exact proximity rule asserted above; when the haptics wave lands,
-// delete `.skip` and ratchet NAV_PROXIMITY_BUDGET to 0.
-test.skip('strict (blocked: haptics wave, memo 03 move 2): zero navigation-proximate selectionAsync callsites', () => {
+// Target state per memo 03 §2 row 9 / §5 metric (iii): navigation rows
+// fire NO haptic. The haptics wave (652abfe) removed the navigation
+// callsites and ratcheted NAV_PROXIMITY_BUDGET to 0, so this strict test
+// is active with the exact proximity rule asserted above.
+test('strict (memo 03 move 2): zero navigation-proximate selectionAsync callsites', () => {
   const navPattern = /router\.(?:push|replace)\b|Linking\.openURL\b|openNotificationListenerSettings\b/;
   let total = 0;
   for (const [, url] of SCOPE5_FILES) {
