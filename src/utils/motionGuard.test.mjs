@@ -6,18 +6,27 @@
 // of the whole subtree, which is exactly the F1/F2 risk in memo 05 §3.
 //
 // Run: node --test src/utils/motionGuard.test.mjs
-// Budgets measured 2026-12-11 on commit 7fc723c: BOTH budgets are 0 — the
-// scanned files are clean today (PressableScale animates transform:[{scale}]
-// only; no onScroll handlers in scope), so the ratchet is the floor, not a
-// headroom number. Census: run this file; a failure prints file:line sites.
-// Heuristic limits (memo 05 G7): regex over source, comments stripped,
-// strings not. An animated-style block is detected as a layout-prop key
-// within 500 chars after a withTiming/withSpring/useAnimatedStyle token —
-// a layout key in nearby STATIC style text after such a token can
-// false-trip (loud fail, acceptable), and an animation built indirectly
-// (shared value fed into width: sv.value far from the token) can be missed.
-// The onScroll check reads a {..} block up to the first closing brace, so
-// nested-brace handlers truncate — loud-fail direction only.
+// Budgets measured 2026-12-11 on commit d85511f (post-visual tree; both
+// budgets re-verified 0): the scanned files are clean today (PressableScale
+// animates transform:[{scale}] only; no onScroll handlers in scope), so the
+// ratchet is the floor, not a headroom number. Census: run this file; a
+// failure prints file:line sites.
+// Heuristic limits (memo 05 G7) — stated exactly, both directions:
+// - Animated-style window: a layout-prop key within 500 chars after a
+//   withTiming/withSpring/useAnimatedStyle token. ESCAPES (silent pass):
+//   a layout key MORE than 500 chars after its token, and an animation
+//   built indirectly (shared value fed into width: sv.value far from the
+//   token). False-trips (loud fail, acceptable): a layout key in nearby
+//   STATIC style text after such a token.
+// - onScroll: brace-aware extraction (findMatchingBraceEnd counts nested
+//   braces to the matching close of the JSX expression). This fixes the
+//   former escape where a regex truncated at the first `}` and missed a
+//   set[A-Z] setter placed after a nested object argument. Remaining
+//   ESCAPES (silent pass): a handler referenced by name
+//   (onScroll={handleScroll}) whose body lives elsewhere is not inspected;
+//   braces inside string literals are counted naively, so a `}`/`{` in a
+//   string can truncate/desync the block. Comments are stripped before
+//   scanning; strings are not.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -33,7 +42,7 @@ const MOTION_FILES = [
 const LAYOUT_PROP = /\b(width|height|margin|marginTop|marginBottom|marginLeft|marginRight|padding|paddingTop|paddingBottom|paddingLeft|paddingRight|flex|top|left)\s*:/g;
 // How far after an animation token to look for the animated style keys.
 const ANIMATED_WINDOW_CHARS = 500;
-// Measured @ 7fc723c: 0 layout-prop keys in any animated window; 0 onScroll
+// Measured @ d85511f: 0 layout-prop keys in any animated window; 0 onScroll
 // handlers containing a set[A-Z] state setter.
 const LAYOUT_ANIMATION_BUDGET = 0;
 const SCROLL_SETSTATE_BUDGET = 0;
@@ -52,7 +61,22 @@ function lineAt(source, index) {
   return source.slice(0, index).split('\n').length;
 }
 
-test('G7 animation-property guard: no layout-tier props (width/height/margin/padding/flex/top/left) inside withTiming/withSpring/useAnimatedStyle windows (budget 0, measured @ 7fc723c)', () => {
+// Index of the `}` matching the `{` at openIndex, counting nested braces.
+// Returns -1 when the braces never balance. Braces inside string literals
+// are counted naively (documented escape in the header).
+function findMatchingBraceEnd(source, openIndex) {
+  let depth = 0;
+  for (let i = openIndex; i < source.length; i++) {
+    if (source[i] === '{') depth++;
+    else if (source[i] === '}') {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return -1;
+}
+
+test('G7 animation-property guard: no layout-tier props (width/height/margin/padding/flex/top/left) inside withTiming/withSpring/useAnimatedStyle windows (budget 0, measured @ d85511f)', () => {
   const hits = [];
   for (const [label, url] of MOTION_FILES) {
     const clean = readClean(url);
@@ -73,12 +97,16 @@ test('G7 animation-property guard: no layout-tier props (width/height/margin/pad
   );
 });
 
-test('G7 scroll guard: no onScroll handler calls a set[A-Z] state setter (budget 0, measured @ 7fc723c)', () => {
+test('G7 scroll guard: no onScroll handler calls a set[A-Z] state setter (budget 0, measured @ d85511f)', () => {
   const hits = [];
   for (const [label, url] of MOTION_FILES) {
     const clean = readClean(url);
-    for (const m of clean.matchAll(/\bonScroll\s*=\s*\{([\s\S]{0,300}?)\}/g)) {
-      if (/\bset[A-Z][\w$]*\s*\(/.test(m[1])) {
+    for (const m of clean.matchAll(/\bonScroll\s*=\s*\{/g)) {
+      const openIndex = m.index + m[0].length - 1;
+      const closeIndex = findMatchingBraceEnd(clean, openIndex);
+      // Unbalanced braces: scan to EOF rather than silently pass.
+      const block = clean.slice(openIndex + 1, closeIndex >= 0 ? closeIndex : undefined);
+      if (/\bset[A-Z][\w$]*\s*\(/.test(block)) {
         hits.push(`${label}:${lineAt(clean, m.index)}: onScroll={...} contains a set[A-Z] setter`);
       }
     }

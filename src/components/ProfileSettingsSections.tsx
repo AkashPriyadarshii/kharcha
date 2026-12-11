@@ -767,6 +767,7 @@ export function ProfileSettingsSections({
                   highlighted={highlightedRowId === 'haptic-feedback'}
                 />
 
+                <>
                 <SettingsRow
                   ref={(node) => onRegisterRowRef?.('biometric-app-lock', node)}
                   icon={<Lock size={18} color={theme.ink2} weight="regular" />}
@@ -783,6 +784,7 @@ export function ProfileSettingsSections({
                   highlighted={highlightedRowId === 'biometric-app-lock'}
                 />
                 {renderAfterBiometric}
+                </>
               </SettingsSection>
 {renderAfterPreferences}
 

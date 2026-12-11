@@ -155,6 +155,7 @@ const styles = StyleSheet.create({
   },
   optionSolid: {
     flex: 1,
+    minHeight: 48,
     borderRadius: Radius.md,
     borderWidth: 1,
     paddingVertical: Space[3],

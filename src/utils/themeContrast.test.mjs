@@ -33,6 +33,10 @@ const pickerSource = readFileSync(
   new URL('../components/AppearancePicker.tsx', import.meta.url),
   'utf8',
 );
+const settingsRowSource = readFileSync(
+  new URL('../components/SettingsRow.tsx', import.meta.url),
+  'utf8',
+);
 
 const AUDITED_KEYS = [
   'bg',
@@ -170,6 +174,7 @@ function hitSlopsForStyle(source, styleName) {
 const profileStyles = parseStyles(profileSource);
 const sectionStyles = parseStyles(sectionsSource);
 const pickerStyles = parseStyles(pickerSource);
+const settingsRowStyles = parseStyles(settingsRowSource);
 
 test('known sub-44 touch targets reach >=44 effective via hitSlop (name-edit buttons)', () => {
   const problems = [];
@@ -230,6 +235,17 @@ test('known row/button styles declare minHeight >= 44', () => {
     { styles: sectionStyles, name: 'row', file: 'src/components/ProfileSettingsSections.tsx' },
     { styles: sectionStyles, name: 'wipeActionBtn', file: 'src/components/ProfileSettingsSections.tsx' },
     { styles: sectionStyles, name: 'csvCopyReportBtn', file: 'src/components/ProfileSettingsSections.tsx' },
+    // Canonical shared row (Wave 1): its row style is the minHeight the
+    // settings screens actually render through now, so audit it directly
+    // instead of only the legacy per-file `row` styles above.
+    { styles: settingsRowStyles, name: 'row', file: 'src/components/SettingsRow.tsx' },
+    // NOT audited here: AppearancePicker 'optionSolid' (the solid radio
+    // variant) declares NO minHeight — it is padding-based
+    // (paddingVertical Space[3]). Pre-existing from the earlier
+    // scheduleBtn-shaped style, not a Wave 1 regression; flagged for a
+    // micro wave rather than inventing a minHeight change in this slice.
+    // Because it declares no numeric minHeight this scan cannot assert
+    // >= 44 for it (see header audit limits).
   ];
 
   const problems = [];
