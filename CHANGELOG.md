@@ -1,5 +1,42 @@
 # Changelog
 
+## [1.0.3] - 2026-12-11
+
+### Profile & Settings screen
+- Profile and Settings now render on one screen. `app/profile.tsx` hosts one `ScrollView` and `ProfileSettingsSections`. The separate settings route and `ProfileSettingsModal` are removed.
+- The settings search bar is sticky above the scroll area. A search result scrolls to its row anchor and highlights the row.
+- Export / backup and Restore / import are each one row. Destructive actions are grouped under Danger zone.
+- The Back up pill in the identity header opens the export sheet. It does not scroll the screen.
+- App lock timeout is a radio row placed directly under the Biometric App Lock row. It is shown only while biometric lock is on.
+- Version `1.0.3`, Android `versionCode 4`.
+
+### CSV import
+- CSV import can pick a file from disk with `pickCsvText` (`src/utils/csvFileImport.ts`), in addition to pasted text.
+- A rejected CSV row can be edited inline in the error report. Applying a fix reparses the rejected source snapshot with the edited row.
+
+### Fixes
+- CSV error reports use physical line numbers. A row reports the physical line where it starts, including when an earlier quoted field spans multiple lines.
+- Encrypted restore asks for replacement confirmation after the backup is decrypted and before any ledger write. Cancelling that confirmation writes nothing.
+- Encrypted backup passphrases clear from state on cancel, close, success, and error.
+- The home theme button cycles `light`, `dark`, and `system` in that order.
+- The CSV error report copy action states that the copied report includes full row text and stays in clipboard history.
+- Native sync now treats the `ubuntu-latest` workflow build as the canonical `.so` pair. The workflow uploads the built pair as an artifact before the hash gate, logs the resolved `kharcha-core` ref and SHA, and defaults manual dispatch to `main`.
+
+### Verification
+- `npm test`: 1107 of 1107 passing, including new settings coverage, theme contrast, anchor scroll, CSV file import, and theme cycle tests.
+- `npx expo lint`: exit 0.
+- `npx tsc --noEmit`: 0 errors in `app/` and `src/`.
+
+## [1.0.2] - 2026-12-10
+
+### Profile & Settings UX
+- Appearance now offers Light / Dark / System in Settings; binary-vs-tri-state conflict removed.
+- Fixed Settings search `sectionId` routing; corrected registry names, removed duplicate Unrecognized entry, added Restore encrypted backup.
+- Added keyboard avoidance, precise app-lock label/visibility, `Last backup` status separate from Backup JSON, haptic consistency.
+- Restore confirmation now discloses raw backup/current counts, possible invalid-row skipping, and matching-settings restoration.
+- CSV rejected rows: per-line reasons, first-four preview, copyable full error report, rejected-source snapshot, clearer partial-import status.
+- Version `1.0.2`, Android `versionCode 3`.
+
 ## [1.0.1] - Unreleased
 
 ### Features
