@@ -300,7 +300,6 @@ export default function ProfileScreen() {
 
   const handlePress = (entry: SettingsEntry) => {
     if (entry.action.type === 'none') return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     if (entry.action.type === 'route') {
       Keyboard.dismiss();
       searchInputRef.current?.blur();
@@ -338,7 +337,6 @@ export default function ProfileScreen() {
   const lockPresetIndex = nearestLockPresetIndex(lockTimeoutMs);
 
   const openNameEdit = () => {
-    if (hapticsEnabled) Haptics.selectionAsync();
     setDraftName(profileName);
     setEditingName(true);
   };
@@ -454,14 +452,13 @@ export default function ProfileScreen() {
         title="Achievements"
         chevron
         onPress={() => {
-          if (hapticsEnabled) Haptics.selectionAsync();
           router.push('/achievements');
         }}
         accessibilityLabel="Achievements"
       />
     </SettingsSection>
     ),
-    [theme, hapticsEnabled, measureContentY, registerSectionOffset],
+    [theme, measureContentY, registerSectionOffset],
   );
   // App lock timeout radio sits directly under the Biometric App Lock
   // toggle in Preferences (rendered by ProfileSettingsSections), shown
@@ -679,7 +676,6 @@ export default function ProfileScreen() {
                 </View>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setExportSheetNonce((n) => n + 1);
                   }}
                   accessibilityRole="button"

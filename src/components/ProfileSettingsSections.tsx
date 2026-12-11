@@ -237,7 +237,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
   const handleImportCsv = async () => {
     if (csvBusy || csvPreview.rows.length === 0) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     const source = csvText;
     const rejectedRows = [...csvPreview.errors];
     setCsvBusy(true);
@@ -268,8 +267,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )
         );
       }
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       const skipped = rejectedRows.length;
+      if (hapticsEnabled) Haptics.notificationAsync(skipped > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success);
       setCsvStatus(
         skipped > 0
           ? `Imported ${csvPreview.rows.length} transaction${csvPreview.rows.length === 1 ? '' : 's'}; ${skipped} rejected row${skipped === 1 ? '' : 's'} can be corrected.`
@@ -282,6 +281,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvFixLine(null);
       setCsvFixDraft('');
     } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setCsvError(err instanceof Error ? err.message : 'Failed to import CSV.');
     } finally {
       setCsvBusy(false);
@@ -337,7 +337,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
   const runSmsScan = async () => {
     if (scanning) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setScanning(true);
     setScanResult(null);
     try {
@@ -359,6 +358,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           return;
         }
         if (!receiveGranted) {
+          if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           setScanResult('Up to date · realtime SMS off');
           return;
         }
@@ -384,7 +384,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         PermissionsAndroid.PERMISSIONS.RECEIVE_SMS
       );
       if (!readGranted || !receiveGranted) {
-        if (hapticsEnabled) Haptics.selectionAsync();
         setConfirmSmsDisclosure(true);
         return;
       }
@@ -397,12 +396,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   // intentionally does not advance "Last backup": an export cannot be restored
   // via Restore JSON, so only the JSON backup handler records that time.
   const handleExportCsv = () => {
-    if (hapticsEnabled) Haptics.selectionAsync();
     setShowExport(true);
   };
 
   const handleBackupJson = async () => {
-    if (hapticsEnabled) Haptics.selectionAsync();
     try {
       const json = exportJsonBackup();
       const jsonResult = await Share.share({
@@ -411,16 +408,17 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       });
       // See CSV handler: sharedAction is "chooser launched" on Android.
       if (jsonResult.action === Share.sharedAction) {
+        if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         markBackupExported();
       }
     } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Backup Failed', err instanceof Error ? err.message : 'Could not export JSON backup.');
     }
   };
 
   const handleOpenRestore = () => {
     if (restoring || restoreText.trim().length === 0) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     const preview = summarizeBackupJson(restoreText);
     if ('error' in preview) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -434,10 +432,9 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
   const handleCancelRestore = useCallback(() => {
     if (restoring) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmRestore(false);
     setConfirmRestoreError(null);
-  }, [hapticsEnabled, restoring]);
+  }, [restoring]);
 
   const handleConfirmRestore = async () => {
     if (restoring || restoreText.trim().length === 0) return;
@@ -460,17 +457,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   };
 
   const handleOpenWipeDialog = () => {
-    if (hapticsEnabled) Haptics.selectionAsync();
     setWipeInput('');
     setConfirmWipe(true);
   };
 
   const handleCancelWipe = useCallback(() => {
     if (wiping) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setConfirmWipe(false);
     setWipeInput('');
-  }, [hapticsEnabled, wiping]);
+  }, [wiping]);
 
   const handleConfirmWipe = async () => {
     if (wipeInput !== 'DELETE' || wiping) return;
@@ -482,6 +477,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setWipeInput('');
       onClose?.();
     } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('Wipe Failed', err instanceof Error ? err.message : 'Could not wipe local data.');
     } finally {
       setWiping(false);
@@ -550,12 +546,12 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
   const handleToggleBiometric = async (next: boolean) => {
     if (biometricBusy) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     setBiometricBusy(true);
     try {
       if (next) {
         const available = await canUseBiometrics();
         if (!available) {
+          if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           Alert.alert(
             'Biometrics Unavailable',
             'No biometrics are available or enrolled on this device — enrol in your device settings, then turn this on again.'
@@ -564,11 +560,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         }
         const res = await enableBiometricLock();
         if (res.ok) {
+          if (hapticsEnabled) Haptics.selectionAsync();
           configureExpansion(true);
           setBiometricEnabled(true);
+        } else {
+          if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         }
       } else {
         await disableBiometricLock();
+        if (hapticsEnabled) Haptics.selectionAsync();
         configureExpansion(false);
         setBiometricEnabled(false);
       }
@@ -586,7 +586,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
   const handlePickCsvFile = async () => {
     if (csvBusy) return;
-    if (hapticsEnabled) Haptics.selectionAsync();
     try {
       const picked = await pickCsvText();
       if (!picked) return;
@@ -601,6 +600,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvFixLine(null);
       setCsvFixDraft('');
     } catch (err) {
+<      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setCsvError(err instanceof Error ? err.message : 'Could not read that file — choose the CSV file again, or paste its rows instead.');
     }
   };
@@ -654,7 +654,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     chevron
                     onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('notification-listener', y))}
                     onPress={() => {
-                      if (hapticsEnabled) Haptics.selectionAsync();
                       KharchaEngine.openNotificationListenerSettings();
                     }}
                     accessibilityLabel={`Notification Listener, ${
@@ -688,7 +687,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="Unrecognized messages"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowUnrecognizedSms(true);
                   }}
                   accessibilityLabel="Unrecognized messages"
@@ -700,7 +698,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   subtitle="Balance checks, unsure entries and unrecognized messages"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/review-inbox' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityLabel="Review inbox, balance checks, unsure entries and unrecognized messages"
@@ -711,7 +708,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="SMS check-up"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityLabel="SMS check-up"
@@ -722,7 +718,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="Capture status"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/settings-tracking' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityLabel="Capture status"
@@ -733,7 +728,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="Smart rules"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     router.push('/rules' as Parameters<typeof router.push>[0]);
                   }}
                   accessibilityLabel="Smart rules"
@@ -756,7 +750,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   chevron
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('monthly-budget', y))}
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     onOpenBudget();
                   }}
                   accessibilityLabel={`Monthly Budget, ${stealth ? 'hidden' : formatPaise(monthlyLimitPaise)}`}
@@ -796,7 +789,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   switchAccessibilityLabel="Haptic Feedback"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('haptic-feedback', y))}
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
+                    const nextHapticsEnabled = !hapticsEnabled;
+                    if (nextHapticsEnabled) Haptics.selectionAsync();
                     toggleHaptics();
                   }}
                   accessibilityLabel="Haptic Feedback"
@@ -834,7 +828,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   value={`${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowExportSheet(true);
                   }}
                   accessibilityLabel="Export / backup"
@@ -848,7 +841,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="Restore / import"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowRestoreSheet(true);
                   }}
                   accessibilityLabel="Restore / import"
@@ -862,7 +854,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="Privacy & Data Policy"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowPrivacyPolicy(true);
                   }}
                   accessibilityLabel="Privacy and Data Policy"
@@ -880,7 +871,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   title="About Kharcha"
                   chevron
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowAboutSheet(true);
                   }}
                   accessibilityLabel="About Kharcha"
@@ -922,7 +912,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 <View style={styles.wipeActions}>
                   <PressableScale
                     onPress={() => {
-                      if (hapticsEnabled) Haptics.selectionAsync();
                       setConfirmSmsDisclosure(false);
                     }}
                     accessibilityRole="button"
@@ -1005,7 +994,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </ScrollView>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowPrivacyPolicy(false);
                   }}
                   accessibilityRole="button"
@@ -1038,7 +1026,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </ScrollView>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowLicenses(false);
                   }}
                   accessibilityRole="button"
@@ -1296,7 +1283,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </ScrollView>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowExportSheet(false);
                   }}
                   accessibilityRole="button"
@@ -1564,7 +1550,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                       </PressableScale>
                                       <PressableScale
                                         onPress={() => {
-                                          if (hapticsEnabled) Haptics.selectionAsync();
                                           setCsvFixLine(null);
                                           setCsvFixDraft('');
                                         }}
@@ -1610,8 +1595,14 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                 void Clipboard.setStringAsync(
                                   formatCsvErrorReport(csvRejectedPreviewRows, csvRejectedSourceSnapshot),
                                 )
-                                  .then(() => setCsvCopyFeedback('Error report copied.'))
-                                  .catch(() => setCsvCopyFeedback('Could not copy error report.'));
+                                  .then(() => {
+                                    if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                                    setCsvCopyFeedback('Error report copied.');
+                                  })
+                                  .catch(() => {
+                                    if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+                                    setCsvCopyFeedback('Could not copy error report.');
+                                  });
                               }}
                               accessibilityRole="button"
                               accessibilityLabel="Copy CSV error report"
@@ -1666,7 +1657,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </ScrollView>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowRestoreSheet(false);
                   }}
                   accessibilityRole="button"
@@ -1697,7 +1687,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </ScrollView>
                 <PressableScale
                   onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
                     setShowAboutSheet(false);
                   }}
                   accessibilityRole="button"
