@@ -186,7 +186,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError(null);
       setStatus(null);
     } catch (err) {
-<      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError(err instanceof Error ? err.message : 'Could not read that file — choose the encrypted backup file again.');
     }
   };
