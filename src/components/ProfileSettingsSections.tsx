@@ -3,6 +3,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  LayoutAnimation,
   PermissionsAndroid,
   Platform,
   ScrollView,
@@ -10,8 +11,10 @@ import {
   StyleSheet,
   Text,
   TextInput,
+  UIManager,
   View,
 } from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
@@ -58,9 +61,18 @@ import {
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 import { ProfileAboutSection } from './ProfileAboutSection';
-import { SettingsRow } from './SettingsRow';
+import { ExpandingCaret, SettingsRow } from './SettingsRow';
 import { SettingsSection } from './SettingsSection';
 import { Dialog } from './Dialog';
+import { EXPANSION } from '../theme/motion';
+
+// LayoutAnimation on Android requires the experimental UIManager flag
+// (React Native docs); nothing else in the app enables it. Scoped use:
+// configureNext is called only at the restore/CSV/biometric expansions
+// in this file (memo 02 P4 — the one justified layout-animation site).
+if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental) {
+  UIManager.setLayoutAnimationEnabledExperimental(true);
+}
 
 interface Props {
   onOpenBudget: () => void;
@@ -124,6 +136,22 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const wipeAllData = useKharchaStore((s) => s.wipeAllData);
 
   const theme = Palette[themeMode];
+  const reducedMotion = useReducedMotion();
+
+  // Memo 02 P4: one justified layout animation — accordion expansions
+  // inside the restore dialog and the biometric lock-timeout insert.
+  // Height/layout animates here only because siblings below must move
+  // and no transform equivalent exists. Call BEFORE the state toggle.
+  const configureExpansion = (entering: boolean) => {
+    if (reducedMotion) return;
+    LayoutAnimation.configureNext({
+      duration: entering ? EXPANSION.enterMs : EXPANSION.exitMs,
+      create: { type: 'easeOut', property: 'opacity' },
+      update: { type: 'easeOut' },
+      delete: { type: 'easeOut', property: 'opacity' },
+    });
+  };
+
   const registerSectionOffset = useCallback(
     (id: string, y: number) => {
       onRegisterSectionOffset?.(id, y);
@@ -154,8 +182,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     [scrollContentRef],
   );
 
-  const [listenerActive, setListenerActive] = useState(false);
-  const [listenerBound, setListenerBound] = useState(false);
+  // Lazy-init from the synchronous native reads (memo 02 P6a): the first
+  // paint must show the real status, never a false "Off" frame. The effect
+  // below re-reads on open/AppState-activate exactly as before.
+  const [listenerActive, setListenerActive] = useState(() =>
+    KharchaEngine.isNotificationListenerEnabled(),
+  );
+  const [listenerBound, setListenerBound] = useState(() =>
+    KharchaEngine.isNotificationListenerBound(),
+  );
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<string | null>(null);
   const [showRestore, setShowRestore] = useState(false);
@@ -529,10 +564,12 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         }
         const res = await enableBiometricLock();
         if (res.ok) {
+          configureExpansion(true);
           setBiometricEnabled(true);
         }
       } else {
         await disableBiometricLock();
+        configureExpansion(false);
         setBiometricEnabled(false);
       }
     } finally {
@@ -1193,6 +1230,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     accessibilityRole="button"
                     accessibilityLabel={`Export transactions, ${transactionCount} rows`}
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1214,6 +1253,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     accessibilityRole="button"
                     accessibilityLabel={`Backup JSON, ${transactionCount} transactions`}
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1242,6 +1283,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Export encrypted backup"
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1275,6 +1318,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     }}
                     accessibilityRole="button"
                     accessibilityLabel="Restore encrypted backup"
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1289,6 +1334,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   <PressableScale
                     onPress={() => {
                       if (hapticsEnabled) Haptics.selectionAsync();
+                      configureExpansion(!showRestore);
                       setShowRestore((v) => !v);
                       setRestoreStatus(null);
                       setRestoreError(null);
@@ -1296,13 +1342,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     accessibilityRole="button"
                     accessibilityLabel="Restore JSON"
                     accessibilityState={{ expanded: showRestore }}
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
                       <ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Restore JSON</Text>
                     </View>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                    <ExpandingCaret expanded={showRestore} color={theme.ink3} />
                   </PressableScale>
 
                   {showRestore && (
@@ -1376,6 +1424,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   <PressableScale
                     onPress={() => {
                       if (hapticsEnabled) Haptics.selectionAsync();
+                      configureExpansion(!showCsvImport);
                       setShowCsvImport((v) => !v);
                       setCsvStatus(null);
                       setCsvError(null);
@@ -1383,13 +1432,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     accessibilityRole="button"
                     accessibilityLabel="Import CSV"
                     accessibilityState={{ expanded: showCsvImport }}
+                    pressFeedback="tint"
+                    tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
                       <DownloadSimple size={18} color={theme.ink2} weight="regular" />
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Import CSV</Text>
                     </View>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                    <ExpandingCaret expanded={showCsvImport} color={theme.ink3} />
                   </PressableScale>
 
                   {showCsvImport && (

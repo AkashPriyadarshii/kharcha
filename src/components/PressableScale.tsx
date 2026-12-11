@@ -1,5 +1,11 @@
 import React, { forwardRef, useEffect } from 'react';
-import { Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native';
+import {
+  Pressable,
+  StyleSheet,
+  type PressableProps,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -12,6 +18,15 @@ interface Props extends Omit<PressableProps, 'style'> {
   style?: StyleProp<ViewStyle>;
   containerStyle?: StyleProp<ViewStyle>;
   children: React.ReactNode;
+  /**
+   * 'scale' (default) shrinks the contained object to 0.97 on press-in.
+   * 'tint' (memo 02 P1) is for full-bleed rows: no scale — an absolute-fill
+   * tintColor layer fades in on press-in and out on press-out, so the row
+   * (and any Switch thumb inside it) never rescales. Opacity only.
+   */
+  pressFeedback?: 'scale' | 'tint';
+  /** Tint layer color for pressFeedback="tint" (theme accentTint at call sites). */
+  tintColor?: string;
 }
 
 export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Props>(function PressableScale(
@@ -19,6 +34,8 @@ export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Pro
     style,
     containerStyle,
     children,
+    pressFeedback = 'scale',
+    tintColor,
     onPressIn,
     onPressOut,
     hitSlop = 12,
@@ -27,17 +44,25 @@ export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Pro
   ref,
 ) {
   const scale = useSharedValue(1);
+  const tint = useSharedValue(0);
   const reduced = useReducedMotion();
 
   useEffect(() => {
     if (reduced) {
       scale.set(1);
+      tint.set(0);
     }
-  }, [reduced, scale]);
+  }, [reduced, scale, tint]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ scale: scale.get() }],
   }));
+
+  const tintAnimStyle = useAnimatedStyle(() => ({
+    opacity: tint.get(),
+  }));
+
+  const isTint = pressFeedback === 'tint';
 
   return (
     <Pressable
@@ -46,11 +71,17 @@ export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Pro
       pressRetentionOffset={16}
       style={containerStyle}
       onPressIn={(e) => {
-        if (!reduced) scale.set(withTiming(0.97, { duration: TIMING.pressMs, easing: EASE_OUT }));
+        if (isTint) {
+          tint.set(withTiming(1, { duration: reduced ? 0 : TIMING.tintInMs, easing: EASE_OUT }));
+        } else if (!reduced) {
+          scale.set(withTiming(0.97, { duration: TIMING.pressMs, easing: EASE_OUT }));
+        }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        if (reduced) {
+        if (isTint) {
+          tint.set(withTiming(0, { duration: reduced ? 0 : TIMING.tintOutMs, easing: EASE_OUT }));
+        } else if (reduced) {
           scale.set(1);
         } else {
           scale.set(withTiming(1, { duration: TIMING.pressMs, easing: EASE_OUT }));
@@ -59,7 +90,21 @@ export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Pro
       }}
       {...rest}
     >
-      <Animated.View style={[style, animStyle]}>{children}</Animated.View>
+      <Animated.View style={[style, animStyle]}>
+        {isTint ? (
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.tintFill, { backgroundColor: tintColor }, tintAnimStyle]}
+          />
+        ) : null}
+        {children}
+      </Animated.View>
     </Pressable>
   );
+});
+
+const styles = StyleSheet.create({
+  tintFill: {
+    ...StyleSheet.absoluteFill,
+  },
 });

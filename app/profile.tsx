@@ -16,7 +16,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
 import { AppearancePicker, OptionRadioGroup } from '../src/components/AppearancePicker';
-import { SettingsRow } from '../src/components/SettingsRow';
+import { HighlightOverlay, SettingsRow } from '../src/components/SettingsRow';
 import { SettingsSection } from '../src/components/SettingsSection';
 import { BudgetLimitModal } from '../src/components/BudgetLimitModal';
 import { PressableScale } from '../src/components/PressableScale';
@@ -29,7 +29,7 @@ import { searchSettings, SETTINGS_REGISTRY, type SettingsEntry } from '../src/ut
 import { formatPaiseWithGrouping, type NumberGrouping } from '../src/utils/money';
 import { formatDateDefault, type DateFormatPref } from '../src/utils/dateFormat';
 import { resolveAnchorOffset } from '../src/utils/anchorScroll';
-import { useReducedMotion } from 'react-native-reanimated';
+import { HIGHLIGHT } from '../src/theme/motion';
 
 const SECTION_ORDER = [...new Set(SETTINGS_REGISTRY.map((entry) => entry.section))];
 
@@ -127,8 +127,12 @@ export default function ProfileScreen() {
   // Captured once per mount for the date-format samples (render-pure).
   const [todayMs] = useState(() => Date.now());
   const [highlightedRowId, setHighlightedRowId] = useState<string | null>(null);
-  const reducedMotion = useReducedMotion();
-  const [listenerStatus, setListenerStatus] = useState({ active: false, bound: false });
+  // Null until the sections component reports its first (synchronously
+  // read) status — the identity line renders a neutral "…" meanwhile
+  // instead of a false "Off" (memo 02 P6a).
+  const [listenerStatus, setListenerStatus] = useState<{ active: boolean; bound: boolean } | null>(
+    null,
+  );
   const [exportSheetNonce, setExportSheetNonce] = useState(0);
 
   const params = useLocalSearchParams<{ sectionId?: string }>();
@@ -152,7 +156,7 @@ export default function ProfileScreen() {
 
   const handleListenerStatusChange = useCallback((active: boolean, bound: boolean) => {
     setListenerStatus((prev) =>
-      prev.active === active && prev.bound === bound ? prev : { active, bound },
+      prev?.active === active && prev?.bound === bound ? prev : { active, bound },
     );
   }, []);
 
@@ -164,19 +168,15 @@ export default function ProfileScreen() {
     pendingFallbackRef.current = '';
   }, []);
 
-  const activateHighlight = useCallback(
-    (rowId: string) => {
-      // Instant tint only — no animated transition is used anywhere. With
-      // reduced motion the static tint simply stays (no timed removal flash)
-      // until the next landing; otherwise it clears after ~600ms.
-      setHighlightedRowId(rowId);
-      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-      if (!reducedMotion) {
-        highlightTimerRef.current = setTimeout(() => setHighlightedRowId(null), 600);
-      }
-    },
-    [reducedMotion],
-  );
+  const activateHighlight = useCallback((rowId: string) => {
+    // Instant tint arrival (the user is looking for the row now); after the
+    // hold, clearing the id lets each row's HighlightOverlay fade the tint
+    // out over HIGHLIGHT.fadeMs instead of hard-cutting at 600ms. The hold
+    // clears under reduced motion too — there the overlay drops instantly.
+    setHighlightedRowId(rowId);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => setHighlightedRowId(null), HIGHLIGHT.holdMs);
+  }, []);
 
   useEffect(
     () => () => {
@@ -399,11 +399,9 @@ export default function ProfileScreen() {
       <View
         ref={(node) => registerRowRef('number-format', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('number-format', y))}
-        style={[
-          styles.themeWrap,
-          highlightedRowId === 'number-format' ? { backgroundColor: theme.accentTint } : undefined,
-        ]}
+        style={styles.themeWrap}
       >
+        <HighlightOverlay active={highlightedRowId === 'number-format'} color={theme.accentTint} />
         <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           Number format
         </Text>
@@ -422,11 +420,9 @@ export default function ProfileScreen() {
       <View
         ref={(node) => registerRowRef('date-format', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('date-format', y))}
-        style={[
-          styles.themeWrap,
-          highlightedRowId === 'date-format' ? { backgroundColor: theme.accentTint } : undefined,
-        ]}
+        style={styles.themeWrap}
       >
+        <HighlightOverlay active={highlightedRowId === 'date-format'} color={theme.accentTint} />
         <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           Date format
         </Text>
@@ -476,13 +472,9 @@ export default function ProfileScreen() {
       <View
         ref={(node) => registerRowRef('app-lock-timeout', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('app-lock-timeout', y))}
-        style={[
-          styles.themeWrap,
-          highlightedRowId === 'app-lock-timeout'
-            ? { backgroundColor: theme.accentTint }
-            : undefined,
-        ]}
+        style={styles.themeWrap}
       >
+        <HighlightOverlay active={highlightedRowId === 'app-lock-timeout'} color={theme.accentTint} />
         <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           App lock timeout
         </Text>
@@ -500,14 +492,8 @@ export default function ProfileScreen() {
 
   const appearanceSlot = useMemo(
     () => (
-      <View
-        onLayout={(e) => registerSectionOffset('appearance-relative', e.nativeEvent.layout.y)}
-        style={
-          highlightedRowId === 'appearance'
-            ? { backgroundColor: theme.accentTint }
-            : undefined
-        }
-      >
+      <View onLayout={(e) => registerSectionOffset('appearance-relative', e.nativeEvent.layout.y)}>
+        <HighlightOverlay active={highlightedRowId === 'appearance'} color={theme.accentTint} />
         <AppearancePicker />
       </View>
     ),
@@ -651,6 +637,8 @@ export default function ProfileScreen() {
                           accessibilityRole="button"
                           accessibilityLabel={entry.title}
                           hitSlop={0}
+                          pressFeedback="tint"
+                          tintColor={theme.accentTint}
                           style={styles.row}
                         >
                           {rowContent}
@@ -704,20 +692,24 @@ export default function ProfileScreen() {
               </View>
               <Text
                 accessibilityLabel={`Last backup ${formatLastBackup(lastBackupAtMs, dateFormat)}. Listener ${
-                  listenerStatus.active
-                    ? listenerStatus.bound
-                      ? 'Active'
-                      : 'Reconnecting'
-                    : 'Off'
+                  listenerStatus == null
+                    ? 'checking'
+                    : listenerStatus.active
+                      ? listenerStatus.bound
+                        ? 'Active'
+                        : 'Reconnecting'
+                      : 'Off'
                 }`}
                 style={[Type.rowSub, styles.identityStatus, { color: theme.ink3 }]}
               >
                 {`Last backup ${formatLastBackup(lastBackupAtMs, dateFormat)} · Listener ${
-                  listenerStatus.active
-                    ? listenerStatus.bound
-                      ? 'Active'
-                      : 'Reconnecting'
-                    : 'Off'
+                  listenerStatus == null
+                    ? '…'
+                    : listenerStatus.active
+                      ? listenerStatus.bound
+                        ? 'Active'
+                        : 'Reconnecting'
+                      : 'Off'
                 }`}
               </Text>
 
@@ -764,14 +756,12 @@ export default function ProfileScreen() {
                   accessibilityRole="button"
                   accessibilityLabel="Edit name"
                   hitSlop={0}
+                  pressFeedback="tint"
+                  tintColor={theme.accentTint}
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('edit-name', y))}
-                  style={[
-                    styles.row,
-                    highlightedRowId === 'edit-name'
-                      ? { backgroundColor: theme.accentTint }
-                      : undefined,
-                  ]}
+                  style={styles.row}
                 >
+                  <HighlightOverlay active={highlightedRowId === 'edit-name'} color={theme.accentTint} />
                   <Text numberOfLines={1} style={[Type.rowTitle, styles.rowTitle, { color: theme.ink }]}>
                     Edit name
                   </Text>
