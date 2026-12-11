@@ -5,15 +5,17 @@
 // the haptics wave, never as a failing test in this slice.
 //
 // Run: node --test src/utils/hapticTaxonomy.test.mjs
-// Budgets measured 2026-12-11 on commit 7fc723c (comment-stripped source).
+// Budgets measured 2026-12-11 on commit d85511f (post-visual tree,
+// comment-stripped source).
 // Census commands (PowerShell, repo root):
 //   Select-String -Path app/profile.tsx,src/components/ProfileSettingsSections.tsx -Pattern 'Haptics\.\w+Async'
 //   Select-String -Path app/profile.tsx,src/components/ProfileSettingsSections.tsx,src/components/ProfileAboutSection.tsx,src/components/AppearancePicker.tsx,src/components/EncryptedBackupSheet.tsx -Pattern 'Haptics\.\w+Async'
 // Drift note: memo 05's snapshot counted 51 Haptics.* sites in
-// profile+sections and memo 03 counted 67 in the 5-file scope. On 7fc723c
-// the recount is 55 / 71 respectively — budgets below use the recount, and
-// the 5-file recount agrees with memo 03's per-type split shape
-// (selection 55, notification 16, impact 0 = 71).
+// profile+sections and memo 03 counted 67 in the 5-file scope; the
+// pre-visual recount @ 7fc723c was 55 / 71. On d85511f the recount is
+// 50 / 66 respectively — budgets below use the re-measured counts, and
+// the 5-file per-type split is selection 50, notification 16, impact 0
+// = 66 (profile+sections alone: selection 42, notification 8 = 50).
 //
 // Heuristic limits (documented per memo 05 G5 false-positive column):
 // - Gating is a line-window proxy: a call counts as gated if `hapticsEnabled`
@@ -45,10 +47,11 @@ const SCOPE5_FILES = [
   ['src/components/AppearancePicker.tsx', '../components/AppearancePicker.tsx'],
   ['src/components/EncryptedBackupSheet.tsx', '../components/EncryptedBackupSheet.tsx'],
 ];
-// Measured @ 7fc723c: profile 10 (10 sel) + sections 45 (37 sel, 8 notif) = 55;
-// scope5 adds About 2 + AppearancePicker 1 + EncryptedBackupSheet 13 = 71.
-const PROFILE_SECTIONS_HAPTIC_BUDGET = 55;
-const SCOPE5_HAPTIC_BUDGET = 71;
+// Measured @ d85511f: profile 7 (7 sel) + sections 43 (35 sel, 8 notif) = 50;
+// scope5 adds About 2 (1 sel, 1 notif) + AppearancePicker 1 (1 sel) +
+// EncryptedBackupSheet 13 (6 sel, 7 notif) = 66.
+const PROFILE_SECTIONS_HAPTIC_BUDGET = 50;
+const SCOPE5_HAPTIC_BUDGET = 66;
 // Ungated (no hapticsEnabled in line window): measured 0 — budget is the floor.
 const UNGATED_BUDGET = 0;
 // selectionAsync within ±6 lines of a navigation call: measured 8
@@ -74,7 +77,7 @@ function hapticCallCount(lines) {
   );
 }
 
-test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 55 (measured @ 7fc723c)', () => {
+test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSettingsSections.tsx <= 50 (measured @ d85511f)', () => {
   const perFile = PROFILE_SECTIONS_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),
@@ -88,7 +91,7 @@ test('G5 haptic census ratchet: Haptics.*Async in app/profile.tsx + ProfileSetti
   );
 });
 
-test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 71 (measured @ 7fc723c)', () => {
+test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <= 66 (measured @ d85511f)', () => {
   const perFile = SCOPE5_FILES.map(([label, url]) => [
     label,
     hapticCallCount(readCleanLines(url)),
@@ -101,7 +104,7 @@ test('G5 haptic census ratchet: Haptics.*Async across the memo-03 5-file scope <
   );
 });
 
-test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or within previous 4 lines (budget 0 ungated, measured @ 7fc723c)', () => {
+test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or within previous 4 lines (budget 0 ungated, re-measured @ d85511f)', () => {
   const ungated = [];
   for (const [label, url] of SCOPE5_FILES) {
     const lines = readCleanLines(url);
@@ -121,7 +124,7 @@ test('G5 gating: every Haptics.*Async callsite has hapticsEnabled on its line or
   );
 });
 
-test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router.push/replace, Linking.openURL or openNotificationListenerSettings <= 8 (measured @ 7fc723c)', () => {
+test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router.push/replace, Linking.openURL or openNotificationListenerSettings <= 8 (re-measured @ d85511f)', () => {
   const navPattern = /router\.(?:push|replace)\b|Linking\.openURL\b|openNotificationListenerSettings\b/;
   let total = 0;
   const perFile = [];

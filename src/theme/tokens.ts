@@ -103,6 +103,11 @@ export const Space = {
   8: 32,
 } as const;
 
+// Single definition shared by rowSub and its caption alias below —
+// caption was a second bodyType(12, '400') literal duplicating rowSub
+// exactly; both names now resolve to this one object.
+const rowSubType = bodyType(12, '400');
+
 export const Type = {
   heroRupees: alloType(44, '700', { letterSpacing: -1.8, tabular: true }),
   heroPaise: alloType(24, '600', { letterSpacing: -0.5, tabular: true }),
@@ -110,12 +115,12 @@ export const Type = {
   screenTitle: alloType(28, '700', { letterSpacing: -0.6 }),
   sectionTitle: alloType(13, '700', { letterSpacing: -0.1 }),
   rowTitle: alloType(15, '600', { letterSpacing: -0.2 }),
-  rowSub: bodyType(12, '400'),
+  rowSub: rowSubType,
   amount: alloType(15, '600', { letterSpacing: -0.3, tabular: true }),
   cardTitle: alloType(18, '700', { letterSpacing: -0.3 }),
   avatar: alloType(22, '700'),
   value: alloType(13, '600', { tabular: true }),
-  caption: bodyType(12, '400'),
+  caption: rowSubType,
   inputLarge: bodyType(16, '400'),
   body: bodyType(14, '400'),
   meta: bodyType(12, '500'),

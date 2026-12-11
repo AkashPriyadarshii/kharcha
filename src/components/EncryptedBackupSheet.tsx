@@ -1,10 +1,7 @@
 import React, { useState } from 'react';
 import {
   ActivityIndicator,
-  KeyboardAvoidingView,
-  Modal,
   Platform,
-  Pressable,
   StyleSheet,
   Text,
   TextInput,
@@ -18,6 +15,7 @@ import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import { decryptBackup, encryptBackup } from '../utils/backupCrypto';
+import { Dialog } from './Dialog';
 import { PressableScale } from './PressableScale';
 import { OptionRadioGroup } from './AppearancePicker';
 import { summarizeBackupJson } from '../utils/backupPreview';
@@ -266,28 +264,12 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const primaryDisabled = busy || (isExport ? passphrase.length === 0 : envelopeText.length === 0 || passphrase.length === 0);
 
   return (
-    <Modal
-      visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={handleClose}
-    >
-      <KeyboardAvoidingView
-        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-        style={styles.flex}
+    <>
+      <Dialog
+        visible={visible}
+        onRequestClose={handleClose}
+        dismissAccessibilityLabel={isExport ? 'Close encrypted backup export' : 'Close encrypted backup restore'}
       >
-        <Pressable
-          style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-          accessibilityRole="button"
-          accessibilityLabel={isExport ? 'Close encrypted backup export' : 'Close encrypted backup restore'}
-          onPress={busy ? undefined : handleClose}
-        >
-          <Pressable
-            style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-            accessibilityRole="none"
-            onPress={() => undefined}
-          >
             <View style={styles.header}>
               <Text style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
                 {isExport ? 'Export encrypted backup' : 'Restore encrypted backup'}
@@ -468,31 +450,15 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 )}
               </PressableScale>
             </View>
-          </Pressable>
-        </Pressable>
-      </KeyboardAvoidingView>
+      </Dialog>
       {pendingRestore ? (
-        <Modal
+        <Dialog
           visible
-          transparent
-          animationType="fade"
           onRequestClose={handleCancelPendingRestore}
+          dismissAccessibilityLabel="Cancel encrypted restore"
+          title="Replace ledger?"
+          destructive
         >
-          <Pressable
-            style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel encrypted restore"
-            onPress={handleCancelPendingRestore}
-            disabled={busy}
-          >
-            <Pressable
-              style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-              accessibilityRole="none"
-              onPress={() => undefined}
-            >
-              <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
-                Replace ledger?
-              </Text>
               <Text style={[Type.body, styles.copy, { color: theme.ink2 }]}>
                 {`This backup contains ${pendingRestore.count} transaction ${
                   pendingRestore.count === 1 ? 'entry' : 'entries'
@@ -523,31 +489,13 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   </Text>
                 </PressableScale>
               </View>
-            </Pressable>
-          </Pressable>
-        </Modal>
+        </Dialog>
       ) : null}
-    </Modal>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
-  flex: {
-    flex: 1,
-  },
-  backdrop: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Space[5],
-  },
-  card: {
-    width: '100%',
-    maxWidth: 400,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: Radius.lg,
-    padding: Space[5],
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
