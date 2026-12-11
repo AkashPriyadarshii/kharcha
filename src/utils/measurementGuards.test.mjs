@@ -70,15 +70,16 @@ test('G1 registry preservation: all 49 frozen ids still present (no delete+add s
 // Scope: the two files memo 01 L2 names. Measured 2026-12-11 @ 7fc723c:
 //   ProfileSettingsSections.tsx:114  1 site (uses .length only)
 //   EncryptedBackupSheet.tsx:67      1 site (uses .length only)
-// Budget 2 locks today; the performance wave (L2: `(s) => s.transactions.length`)
-// must ratchet this to 0 when it lands — see the skipped strict test below.
+// L2 landed @ d85511f (feat/100x-performance): both files now subscribe
+// `(s) => s.transactions.length` — measured census 0 + 0. Budget ratcheted
+// 2 -> 0; see the strict test below.
 // Census command (PowerShell, repo root):
 //   Select-String -Path src/components/ProfileSettingsSections.tsx,src/components/EncryptedBackupSheet.tsx -Pattern 'useKharchaStore\(\(s\) => s\.transactions\)'
 const WHOLE_TRANSACTIONS_FILES = [
   ['src/components/ProfileSettingsSections.tsx', '../components/ProfileSettingsSections.tsx'],
   ['src/components/EncryptedBackupSheet.tsx', '../components/EncryptedBackupSheet.tsx'],
 ];
-const WHOLE_TRANSACTIONS_BUDGET = 2;
+const WHOLE_TRANSACTIONS_BUDGET = 0;
 
 function stripComments(source) {
   return source
@@ -88,12 +89,14 @@ function stripComments(source) {
 
 function wholeTransactionsSelectorCount(source) {
   const clean = stripComments(source);
+  // Bare return only: `(?!\s*\.)` excludes the desired L2 length selector
+  // `(s) => s.transactions.length` (the pre-L2 regex `\b` false-positived it).
   const pattern =
-    /useKharchaStore\s*\(\s*\(?\s*[A-Za-z_$][\w$]*\s*\)?\s*=>\s*[A-Za-z_$][\w$]*\.transactions\b/g;
+    /useKharchaStore\s*\(\s*\(?\s*[A-Za-z_$][\w$]*\s*\)?\s*=>\s*[A-Za-z_$][\w$]*\.transactions\b(?!\s*\.)/g;
   return [...clean.matchAll(pattern)].length;
 }
 
-test('selector ratchet: whole-array transactions selectors in ProfileSettingsSections + EncryptedBackupSheet <= 2 (measured @ 7fc723c)', () => {
+test('selector ratchet: whole-array transactions selectors in ProfileSettingsSections + EncryptedBackupSheet <= 0 (L2 landed @ d85511f)', () => {
   const perFile = WHOLE_TRANSACTIONS_FILES.map(([label, url]) => {
     const source = readFileSync(new URL(url, import.meta.url), 'utf8');
     return [label, wholeTransactionsSelectorCount(source)];
@@ -107,13 +110,9 @@ test('selector ratchet: whole-array transactions selectors in ProfileSettingsSec
   );
 });
 
-// BLOCKED on the performance wave (memo 01 lever L2), not this slice: the
-// strict zero rule below is RED today (1 site in ProfileSettingsSections.tsx
-// @ :114, reading only .length). It is recorded as an explicit skip — never a
-// failing test — naming the exact pattern to assert. When L2 lands
-// (`(s) => s.transactions.length` in ProfileSettingsSections + Encrypted),
-// delete `.skip`, and ratchet WHOLE_TRANSACTIONS_BUDGET above to 0.
-test.skip('strict (blocked: performance wave L2): ProfileSettingsSections subscribes no whole transactions array', () => {
+// L2 landed @ d85511f: `(s) => s.transactions.length` in both files, strict
+// zero rule unskipped, WHOLE_TRANSACTIONS_BUDGET ratcheted to 0 above.
+test('strict: ProfileSettingsSections subscribes no whole transactions array', () => {
   const source = readFileSync(
     new URL('../components/ProfileSettingsSections.tsx', import.meta.url),
     'utf8',

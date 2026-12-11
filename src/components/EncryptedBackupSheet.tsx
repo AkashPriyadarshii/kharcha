@@ -63,7 +63,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
   const markBackupExported = useKharchaStore((s) => s.markBackupExported);
   const restoreFromJson = useKharchaStore((s) => s.restoreFromJson);
-  const transactions = useKharchaStore((s) => s.transactions);
+  const transactionCount = useKharchaStore((s) => s.transactions.length);
   const backupIntervalHours = useKharchaStore((s) => s.backupIntervalHours);
   const backupDue = useKharchaStore((s) => s.backupDue);
   const setBackupIntervalHours = useKharchaStore((s) => s.setBackupIntervalHours);
@@ -462,8 +462,8 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
               <Text style={[Type.body, styles.copy, { color: theme.ink2 }]}>
                 {`This backup contains ${pendingRestore.count} transaction ${
                   pendingRestore.count === 1 ? 'entry' : 'entries'
-                }. Valid entries replace the current ${transactions.length} ${
-                  transactions.length === 1 ? 'transaction' : 'transactions'
+                }. Valid entries replace the current ${transactionCount} ${
+                  transactionCount === 1 ? 'transaction' : 'transactions'
                 }; invalid entries are skipped. Matching settings in the backup are restored.`}
               </Text>
               <View style={styles.actions}>
