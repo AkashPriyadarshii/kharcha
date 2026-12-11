@@ -145,6 +145,7 @@ export default function ProfileScreen() {
   const searchInputRef = useRef<React.ComponentRef<typeof TextInput>>(null);
   const contentRef = useRef<React.ElementRef<typeof View>>(null);
   const rowNodeRefs = useRef<Map<string, unknown>>(new Map());
+  const pendingEditNameFocusRef = useRef(false);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pendingFallbackRef = useRef('');
   const pendingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -186,10 +187,11 @@ export default function ProfileScreen() {
     [],
   );
 
-  // Best-effort accessibility focus move after a search landing: only rows
-  // whose host node was registered (native Pressable/View wrappers) can be
-  // focused; PressableScale does not forward refs, so those rows rely on
-  // the visual highlight alone.
+  // Best-effort accessibility focus move after a search landing: rows whose
+  // host node was registered via registerRowRef can be focused (SettingsRow
+  // and PressableScale both forward refs to their host Pressable; radio-group
+  // landings register their header Text). Unregistered targets rely on the
+  // visual highlight alone.
   useEffect(() => {
     if (!highlightedRowId) return;
     const node = rowNodeRefs.current.get(highlightedRowId);
@@ -201,6 +203,22 @@ export default function ProfileScreen() {
       return;
     }
   }, [highlightedRowId]);
+
+  // Focus return after name save/cancel: the focused Save/Cancel node
+  // unmounts when editing ends, so move SR focus to the Edit name row that
+  // replaces it (refs attach before effects, so the new node is registered).
+  useEffect(() => {
+    if (editingName || !pendingEditNameFocusRef.current) return;
+    pendingEditNameFocusRef.current = false;
+    const node = rowNodeRefs.current.get('edit-name');
+    if (!node) return;
+    try {
+      const tag = findNodeHandle(node as React.ComponentRef<typeof View>);
+      if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+    } catch {
+      return;
+    }
+  }, [editingName]);
 
   // Absolute content offset for a node: layout.y is parent-relative, and
   // browse content now sits inside wrapper Views, so measure against the
@@ -343,10 +361,12 @@ export default function ProfileScreen() {
   const saveNameEdit = () => {
     if (hapticsEnabled) Haptics.selectionAsync();
     setProfileName(draftName);
+    pendingEditNameFocusRef.current = true;
     setEditingName(false);
   };
   const cancelNameEdit = () => {
     setDraftName(profileName);
+    pendingEditNameFocusRef.current = true;
     setEditingName(false);
   };
   const alertsSection = useMemo(
@@ -361,6 +381,7 @@ export default function ProfileScreen() {
         return (
           <SettingsRow
             key={row.key}
+            ref={(node) => registerRowRef(row.rowId, node)}
             title={row.title}
             titleNumberOfLines={1}
             subtitle={row.helper}
@@ -378,14 +399,14 @@ export default function ProfileScreen() {
               if (hapticsEnabled) Haptics.selectionAsync();
               setConsciencePref(row.key, !checked);
             }}
-            accessibilityLabel={row.title}
+            accessibilityLabel={`${row.title}. ${row.helper}`}
             highlighted={highlightedRowId === row.rowId}
           />
         );
       })}
     </SettingsSection>
     ),
-    [consciencePrefs, setConsciencePref, highlightedRowId, hapticsEnabled, measureContentY, registerSectionOffset],
+    [consciencePrefs, setConsciencePref, highlightedRowId, hapticsEnabled, measureContentY, registerSectionOffset, registerRowRef],
   );
   const formatsSection = useMemo(
     () => (
@@ -395,12 +416,11 @@ export default function ProfileScreen() {
       headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('formats', y))}
     >
       <View
-        ref={(node) => registerRowRef('number-format', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('number-format', y))}
         style={styles.themeWrap}
       >
         <HighlightOverlay active={highlightedRowId === 'number-format'} color={theme.accentTint} />
-        <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+        <Text ref={(node) => registerRowRef('number-format', node)} accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           Number format
         </Text>
         <OptionRadioGroup
@@ -416,12 +436,11 @@ export default function ProfileScreen() {
         />
       </View>
       <View
-        ref={(node) => registerRowRef('date-format', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('date-format', y))}
         style={styles.themeWrap}
       >
         <HighlightOverlay active={highlightedRowId === 'date-format'} color={theme.accentTint} />
-        <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+        <Text ref={(node) => registerRowRef('date-format', node)} accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           Date format
         </Text>
         <OptionRadioGroup
@@ -467,12 +486,11 @@ export default function ProfileScreen() {
     () =>
       biometricEnabled ? (
       <View
-        ref={(node) => registerRowRef('app-lock-timeout', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('app-lock-timeout', y))}
         style={styles.themeWrap}
       >
         <HighlightOverlay active={highlightedRowId === 'app-lock-timeout'} color={theme.accentTint} />
-        <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+        <Text ref={(node) => registerRowRef('app-lock-timeout', node)} accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
           App lock timeout
         </Text>
         <OptionRadioGroup
@@ -491,10 +509,10 @@ export default function ProfileScreen() {
     () => (
       <View onLayout={(e) => registerSectionOffset('appearance-relative', e.nativeEvent.layout.y)}>
         <HighlightOverlay active={highlightedRowId === 'appearance'} color={theme.accentTint} />
-        <AppearancePicker />
+        <AppearancePicker headerRef={(node) => registerRowRef('appearance', node)} />
       </View>
     ),
-    [highlightedRowId, theme, registerSectionOffset],
+    [highlightedRowId, theme, registerSectionOffset, registerRowRef],
   );
   const afterPreferencesSlot = useMemo(
     () => (
@@ -550,6 +568,15 @@ export default function ProfileScreen() {
               onPress={() => {
                 if (hapticsEnabled) Haptics.selectionAsync();
                 setQuery('');
+                const inputNode = searchInputRef.current;
+                if (inputNode) {
+                  try {
+                    const tag = findNodeHandle(inputNode);
+                    if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+                  } catch {
+                    // Best-effort focus move to the (still mounted) search input.
+                  }
+                }
               }}
               accessibilityRole="button"
               accessibilityLabel="Clear search"
@@ -666,7 +693,11 @@ export default function ProfileScreen() {
               ]}
             >
               <View style={styles.identityHeader}>
-                <View style={[styles.avatarTile, { backgroundColor: theme.accentTint }]}>
+                <View
+                  accessibilityElementsHidden
+                  importantForAccessibility="no-hide-descendants"
+                  style={[styles.avatarTile, { backgroundColor: theme.accentTint }]}
+                >
                   <Text style={[Type.avatar, { color: theme.accent }]}>{avatarInitial}</Text>
                 </View>
                 <View style={styles.identityTextWrap}>
@@ -748,9 +779,10 @@ export default function ProfileScreen() {
                 </View>
               ) : (
                 <PressableScale
+                  ref={(node) => registerRowRef('edit-name', node)}
                   onPress={openNameEdit}
                   accessibilityRole="button"
-                  accessibilityLabel="Edit name"
+                  accessibilityLabel={`Edit name, ${profileName || 'Your profile'}`}
                   hitSlop={0}
                   pressFeedback="tint"
                   tintColor={theme.accentTint}
@@ -809,8 +841,8 @@ const styles = StyleSheet.create({
     paddingBottom: Space[4],
   },
   backBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',
@@ -836,8 +868,8 @@ const styles = StyleSheet.create({
   searchClearBtn: {
     position: 'absolute',
     right: 6,
-    width: 36,
-    height: 36,
+    width: 44,
+    height: 44,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -887,7 +919,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space[3],
   },
   nameEditBtn: {
-    minHeight: 40,
+    minHeight: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     paddingHorizontal: Space[3],

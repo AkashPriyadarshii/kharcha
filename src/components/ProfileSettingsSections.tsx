@@ -621,18 +621,18 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setCsvRejectedRows(result.errors);
     setCsvError(null);
     setCsvCopyFeedback(null);
+    // Announce in both branches via the polite csvStatus region: pre-import
+    // (csvText still holds the source — the preview memo re-parses it) and
+    // post-import (csvText cleared, rejected list refreshed from the parse).
+    // Fixed rows are NOT imported here — importing stays the existing
+    // Import button flow on csvText.
+    setCsvStatus(
+      result.errors.length > 0
+        ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — not imported automatically.`
+        : 'All rejected rows now parse — not imported automatically.'
+    );
     if (isPreImport) {
-      // csvText still holds the source — the preview memo re-parses it.
       setCsvText(fixed);
-    } else {
-      // Post-import snapshot (csvText cleared): refresh the rejected list
-      // and status from the fresh parse only. Fixed rows are NOT imported
-      // here — importing stays the existing Import button flow on csvText.
-      setCsvStatus(
-        result.errors.length > 0
-          ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — not imported automatically.`
-          : 'All rejected rows now parse — not imported automatically.'
-      );
     }
     setCsvFixLine(null);
     setCsvFixDraft('');
@@ -647,6 +647,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
               >
                 <>
                   <SettingsRow
+                    ref={(node) => onRegisterRowRef?.('notification-listener', node)}
                     icon={<Bell size={18} color={theme.ink2} weight="regular" />}
                     title="Notification Listener"
                     value={!listenerActive ? 'Off' : listenerBound ? 'Active' : 'Reconnecting…'}
@@ -668,6 +669,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 </>
 
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('scan-30d-sms', node)}
                   icon={<MagnifyingGlass size={18} color={theme.ink2} weight="regular" />}
                   title={scanning ? 'Scanning SMS…' : 'Scan 30d SMS'}
                   value={scanResult ?? undefined}
@@ -677,7 +679,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('scan-30d-sms', y))}
                   onPress={handleScanSms}
                   disabled={scanning}
-                  accessibilityLabel="Scan 30d SMS"
+                  accessibilityLabel={scanResult ? `Scan 30d SMS, ${scanResult}` : 'Scan 30d SMS'}
                   accessibilityState={{ disabled: scanning, busy: scanning }}
                   highlighted={highlightedRowId === 'scan-30d-sms'}
                 />
@@ -743,6 +745,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 cardOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('preferences-card', y))}
               >
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('monthly-budget', node)}
                   icon={<Wallet size={18} color={theme.ink2} weight="regular" />}
                   title="Monthly Budget"
                   value={stealth ? '••••' : formatPaise(monthlyLimitPaise)}
@@ -823,6 +826,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data', y))}
               >
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('data-export', node)}
                   icon={<Export size={18} color={theme.ink2} weight="regular" />}
                   title="Export / backup"
                   value={`${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
@@ -830,13 +834,14 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   onPress={() => {
                     setShowExportSheet(true);
                   }}
-                  accessibilityLabel="Export / backup"
+                  accessibilityLabel={`Export / backup, ${transactionCount} rows`}
                   accessibilityHint="Choose CSV export, plain JSON backup or encrypted backup"
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data-export', y))}
                   highlighted={highlightedRowId === 'data-export'}
                 />
 
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('data-restore', node)}
                   icon={<ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />}
                   title="Restore / import"
                   chevron
@@ -850,6 +855,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 />
 
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('data-privacy', node)}
                   icon={<ShieldCheck size={18} color={theme.ink2} weight="regular" />}
                   title="Privacy & Data Policy"
                   chevron
@@ -867,6 +873,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('about', y))}
               >
                 <SettingsRow
+                  ref={(node) => onRegisterRowRef?.('about', node)}
                   icon={<Info size={18} color={theme.ink2} weight="regular" />}
                   title="About Kharcha"
                   chevron
@@ -886,6 +893,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     Deletes all local transactions. Cannot be undone.
                   </Text>
                   <SettingsRow
+                    ref={(node) => onRegisterRowRef?.('wipe-local-data', node)}
                     icon={<Trash size={18} color={theme.spendOver} weight="regular" />}
                     title="Wipe Local Data"
                     titleColor={theme.spendOver}
@@ -1483,7 +1491,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     <View style={styles.restoreFooter}>
                       <View style={styles.restoreFeedback}>
                         {csvText.trim().length > 0 && (
-                          <Text style={[Type.value, { color: theme.ink2 }]}>
+                          <Text accessibilityLiveRegion="polite" style={[Type.value, { color: theme.ink2 }]}>
                             {csvPreview.rows.length} valid row{csvPreview.rows.length === 1 ? '' : 's'}
                             {csvPreview.errors.length > 0 ? ` · ${csvPreview.errors.length} error${csvPreview.errors.length === 1 ? '' : 's'}` : ''}
                           </Text>
@@ -1524,7 +1532,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                       value={csvFixDraft}
                                       onChangeText={setCsvFixDraft}
                                       editable={!csvBusy}
-                                      accessibilityLabel={`Fix row ${error.line}`}
+                                      accessibilityLabel={`Edit row ${error.line} text`}
                                       multiline
                                       style={[
                                         styles.restoreInput,
@@ -1725,7 +1733,6 @@ const styles = StyleSheet.create({
   },
   troubleText: {
     ...Type.caption,
-    lineHeight: 17,
     paddingHorizontal: Space[4],
     paddingTop: Space[2],
     paddingBottom: Space[3],
@@ -1744,7 +1751,6 @@ const styles = StyleSheet.create({
   },
   licenseText: {
     fontSize: 11,
-    lineHeight: 15,
   },
   divider: {
     height: 1,
@@ -1792,6 +1798,7 @@ const styles = StyleSheet.create({
   csvFixActions: { flexDirection: 'row', gap: Space[2] },
   csvFixBtn: {
     minHeight: 44,
+    minWidth: 44,
     justifyContent: 'center',
     paddingHorizontal: Space[2],
   },
@@ -1802,20 +1809,20 @@ const styles = StyleSheet.create({
     paddingVertical: Space[1],
   },
   restoreBtn: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: Space[4],
     paddingVertical: Space[2],
     borderRadius: Radius.md,
   },
   restoreBtnText: {
     fontSize: 13,
-    lineHeight: 18,
     fontFamily: AlloFont.bold,
   },
   browseHidden: { display: 'none' },
   sheetMenuRow: { paddingHorizontal: 0 },
   wipeDialogBody: {
     fontSize: 13,
-    lineHeight: 19,
     marginBottom: Space[4],
   },
   wipeExportBtn: {
@@ -1862,9 +1869,6 @@ const styles = StyleSheet.create({
   },
   wipeActionText: {
     fontSize: 14,
-    // Explicit lineHeight: Allo-Bold metrics measure ~0 height at 14px on
-    // Android 17, clipping button labels inside the pill.
-    lineHeight: 20,
     fontFamily: AlloFont.bold,
   },
 });
