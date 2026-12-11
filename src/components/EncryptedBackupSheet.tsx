@@ -19,6 +19,7 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import { decryptBackup, encryptBackup } from '../utils/backupCrypto';
 import { PressableScale } from './PressableScale';
+import { summarizeBackupJson } from '../utils/backupPreview';
 
 export type EncryptedBackupMode = 'export' | 'import';
 
@@ -63,6 +64,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
   const markBackupExported = useKharchaStore((s) => s.markBackupExported);
   const restoreFromJson = useKharchaStore((s) => s.restoreFromJson);
+  const transactions = useKharchaStore((s) => s.transactions);
   const backupIntervalHours = useKharchaStore((s) => s.backupIntervalHours);
   const backupDue = useKharchaStore((s) => s.backupDue);
   const setBackupIntervalHours = useKharchaStore((s) => s.setBackupIntervalHours);
@@ -72,6 +74,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const [confirmPassphrase, setConfirmPassphrase] = useState('');
   const [envelopeText, setEnvelopeText] = useState('');
   const [fileName, setFileName] = useState('');
+  const [pendingRestore, setPendingRestore] = useState<{ plaintext: string; count: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -79,9 +82,12 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const clearSecrets = () => {
     setPassphrase('');
     setConfirmPassphrase('');
+    setEnvelopeText('');
+    setFileName('');
+    setPendingRestore(null);
   };
 
-  // Render adjustment (ProfileSettingsModal pattern): reset transient
+  // Render adjustment (ProfileSettingsSections pattern): reset transient
   // state on the rising edge of `visible`, and drop secrets on close.
   const [prevVisible, setPrevVisible] = useState(visible);
   if (visible !== prevVisible) {
@@ -91,12 +97,16 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setConfirmPassphrase('');
       setEnvelopeText('');
       setFileName('');
+      setPendingRestore(null);
       setBusy(false);
       setError(null);
       setStatus(null);
     } else {
       setPassphrase('');
       setConfirmPassphrase('');
+      setEnvelopeText('');
+      setFileName('');
+      setPendingRestore(null);
     }
   }
 
@@ -165,7 +175,14 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       if (result.canceled) return;
       const asset = result.assets[0];
       if (!asset) return;
-      const text = await new File(asset.uri).text();
+      let text: string;
+      if (Platform.OS === 'web') {
+        const response = await fetch(asset.uri);
+        if (!response.ok) throw new Error('Could not read that file.');
+        text = await response.text();
+      } else {
+        text = await new File(asset.uri).text();
+      }
       setEnvelopeText(text);
       setFileName(asset.name);
       setError(null);
@@ -194,24 +211,51 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
         }
         return;
       }
-      let count: number;
-      try {
-        count = await restoreFromJson(result.plaintext);
-      } catch (err) {
+      const preview = summarizeBackupJson(result.plaintext);
+      if ('error' in preview) {
         if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
         clearSecrets();
-        setError(
-          err instanceof Error
-            ? `Decrypted contents are not a valid backup: ${err.message}`
-            : 'Decrypted contents are not a valid backup.',
-        );
+        setError(`Decrypted contents are not a valid backup: ${preview.error}`);
         return;
       }
+      // Authentication and envelope checks are not enough: require an explicit
+      // replacement confirmation before restoring anything. Full row validation
+      // remains in restoreFromJson; invalid entries will be reported on confirm.
+      setPendingRestore({ plaintext: result.plaintext, count: preview.count });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCancelPendingRestore = () => {
+    if (busy) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    // Cancelling the confirmation drops every secret immediately; the
+    // wrong-passphrase decrypt-retry path above intentionally keeps the
+    // envelope/passphrase so a typo can be fixed.
+    clearSecrets();
+    setError(null);
+  };
+
+  const handleConfirmRestore = async () => {
+    if (busy || !pendingRestore) return;
+    if (hapticsEnabled) Haptics.selectionAsync();
+    setBusy(true);
+    setError(null);
+    setStatus(null);
+    try {
+      const count = await restoreFromJson(pendingRestore.plaintext);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       clearSecrets();
-      setEnvelopeText('');
-      setFileName('');
       setStatus(`Restored ${count} transactions`);
+    } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      clearSecrets();
+      setError(
+        err instanceof Error
+          ? `Decrypted contents are not a valid backup: ${err.message}`
+          : 'Decrypted contents are not a valid backup.',
+      );
     } finally {
       setBusy(false);
     }
@@ -424,7 +468,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 onPress={() => void (isExport ? handleExport() : handleRestore())}
                 disabled={primaryDisabled}
                 accessibilityRole="button"
-                accessibilityLabel={isExport ? 'Create encrypted backup' : 'Decrypt and restore encrypted backup'}
+                accessibilityLabel={isExport ? 'Create encrypted backup' : 'Decrypt encrypted backup'}
                 accessibilityState={{ disabled: primaryDisabled, busy }}
                 style={[
                   styles.actionBtn,
@@ -436,7 +480,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   <ActivityIndicator color={theme.accentInk} />
                 ) : (
                   <Text style={[Type.rowTitle, { color: theme.accentInk }]}>
-                    {isExport ? 'Encrypt & share' : 'Restore'}
+                    {isExport ? 'Encrypt & share' : 'Decrypt'}
                   </Text>
                 )}
               </PressableScale>
@@ -444,6 +488,62 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
           </Pressable>
         </Pressable>
       </KeyboardAvoidingView>
+      {pendingRestore ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={handleCancelPendingRestore}
+        >
+          <Pressable
+            style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel encrypted restore"
+            onPress={handleCancelPendingRestore}
+            disabled={busy}
+          >
+            <Pressable
+              style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+              accessibilityRole="none"
+              onPress={() => undefined}
+            >
+              <Text accessibilityRole="header" style={[Type.rowTitle, { color: theme.ink }]}>
+                Replace ledger?
+              </Text>
+              <Text style={[Type.body, styles.copy, { color: theme.ink2 }]}>
+                {`This backup contains ${pendingRestore.count} transaction ${
+                  pendingRestore.count === 1 ? 'entry' : 'entries'
+                }. Valid entries replace the current ${transactions.length} ${
+                  transactions.length === 1 ? 'transaction' : 'transactions'
+                }; invalid entries are skipped. Matching settings in the backup are restored.`}
+              </Text>
+              <View style={styles.actions}>
+                <PressableScale
+                  onPress={handleCancelPendingRestore}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Cancel encrypted restore"
+                  style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Cancel</Text>
+                </PressableScale>
+                <PressableScale
+                  onPress={() => void handleConfirmRestore()}
+                  disabled={busy}
+                  accessibilityRole="button"
+                  accessibilityLabel="Confirm encrypted restore"
+                  accessibilityState={{ disabled: busy, busy }}
+                  style={[styles.actionBtn, styles.exportBtn, { backgroundColor: theme.spendOver, opacity: busy ? 0.5 : 1 }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.spendOverInk }]}>
+                    {busy ? 'Restoring…' : 'Replace ledger'}
+                  </Text>
+                </PressableScale>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Modal>
+      ) : null}
     </Modal>
   );
 }
