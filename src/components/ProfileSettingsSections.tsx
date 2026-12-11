@@ -600,7 +600,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvFixLine(null);
       setCsvFixDraft('');
     } catch (err) {
-<      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setCsvError(err instanceof Error ? err.message : 'Could not read that file — choose the CSV file again, or paste its rows instead.');
     }
   };
