@@ -96,7 +96,7 @@ jobs:
       - name: 16KB ELF alignment gate (core build)
         run: python3 kharcha-core/scripts/check_16kb_elf.py --dir kharcha-core/target/jniLibs
       # Canonical .so pair MUST come from this ubuntu-latest build: Windows-host
-      # cargo-ndk builds embed C:\Users\... paths + a different rustc, so their
+      # cargo-ndk builds embed absolute Windows paths + a different rustc, so their
       # SHA256 never matches (see kharcha commit e47364f). Upload BEFORE the
       # hash gate so a failing run still yields the pair to sync into jniLibs:
       # download this artifact, verify hashes locally, commit the .so files.
