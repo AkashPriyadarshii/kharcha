@@ -6,7 +6,7 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 
 [![Website](https://img.shields.io/badge/site-kharcha--site.vercel.app-black?style=flat-square)](https://kharcha-site.vercel.app/)
 [![Release](https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha?style=flat-square&label=release&color=16A34A)](https://github.com/AkashPriyadarshii/kharcha/releases/latest)
-[![Download APK](https://img.shields.io/badge/Download-Android_APK_(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.3-arm64-v8a.apk)
+[![Download APK](https://img.shields.io/badge/Download-Android_APK_(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.4-arm64-v8a.apk)
 [![Downloads](https://img.shields.io/github/downloads/AkashPriyadarshii/kharcha/total?style=flat-square&label=downloads)](https://github.com/AkashPriyadarshii/kharcha/releases)
 [![Android](https://img.shields.io/badge/Android-7.0%2B_(API_24%2B)-informational?style=flat-square&logo=android)](https://github.com/AkashPriyadarshii/kharcha/releases/latest)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg?style=flat-square)](LICENSE)
@@ -15,13 +15,13 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 
 ---
 
-## Download & Install (`v1.0.3`)
+## Download & Install (`v1.0.4`)
 
-1. Download **[kharcha-v1.0.3-arm64-v8a.apk](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.3-arm64-v8a.apk)** (`52.84 MB`, Android 7.0+ / `arm64-v8a` · 16KB ELF).
+1. Download **[kharcha-v1.0.4-arm64-v8a.apk](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.4-arm64-v8a.apk)** (`52.84 MB`, Android 7.0+ / `arm64-v8a` · 16KB ELF).
 2. Verify checksum (optional):
    ```powershell
-   Get-FileHash .\kharcha-v1.0.3-arm64-v8a.apk -Algorithm SHA256
-   # B8BEC01BA532C57A0EBE7B4392564B16F5FBA5B91CAA89DF6671618C28DD35D6
+   Get-FileHash .\kharcha-v1.0.4-arm64-v8a.apk -Algorithm SHA256
+   # 908B646E8075D24501B387A47F125CD1B158287B0BFE2B74188859844259BB02
    ```
 3. Allow **Install unknown apps** when prompted by Android and open the APK. *(If upgrading from an older debug build, uninstall the debug build first.)*
 
