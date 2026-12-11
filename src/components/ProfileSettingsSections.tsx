@@ -90,7 +90,7 @@ interface Props {
   onListenerStatusChange?: (active: boolean, bound: boolean) => void;
 }
 
-export function ProfileSettingsSections({
+export const ProfileSettingsSections = React.memo(function ProfileSettingsSections({
   onOpenBudget,
   onClose,
   onRegisterSectionOffset,
@@ -110,7 +110,7 @@ export function ProfileSettingsSections({
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const biometricEnabled = useKharchaStore((s) => s.biometricEnabled);
   const monthlyLimitPaise = useKharchaStore((s) => s.monthlyLimitPaise);
-  const transactions = useKharchaStore((s) => s.transactions);
+  const transactionCount = useKharchaStore((s) => s.transactions.length);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
   const toggleHaptics = useKharchaStore((s) => s.toggleHaptics);
   const setBiometricEnabled = useKharchaStore((s) => s.setBiometricEnabled);
@@ -135,25 +135,24 @@ export function ProfileSettingsSections({
   // alone is relative to the nearest wrapper, so rows nested in cards are
   // measured against the content ancestor the host passes down. Falls back
   // to the relative layout.y when measurement is unavailable.
-  const measureContentY = (
-    node: unknown,
-    fallbackY: number,
-    cb: (y: number) => void,
-  ) => {
-    const ancestor = scrollContentRef?.current ?? null;
-    const target = node as {
-      measureLayout?: (
-        relativeTo: unknown,
-        onSuccess: (x: number, y: number) => void,
-        onFail: () => void,
-      ) => void;
-    } | null;
-    if (target && typeof target.measureLayout === 'function' && ancestor) {
-      target.measureLayout(ancestor, (_x, y) => cb(y), () => cb(fallbackY));
-    } else {
-      cb(fallbackY);
-    }
-  };
+  const measureContentY = useCallback(
+    (node: unknown, fallbackY: number, cb: (y: number) => void) => {
+      const ancestor = scrollContentRef?.current ?? null;
+      const target = node as {
+        measureLayout?: (
+          relativeTo: unknown,
+          onSuccess: (x: number, y: number) => void,
+          onFail: () => void,
+        ) => void;
+      } | null;
+      if (target && typeof target.measureLayout === 'function' && ancestor) {
+        target.measureLayout(ancestor, (_x, y) => cb(y), () => cb(fallbackY));
+      } else {
+        cb(fallbackY);
+      }
+    },
+    [scrollContentRef],
+  );
 
   const [listenerActive, setListenerActive] = useState(false);
   const [listenerBound, setListenerBound] = useState(false);
@@ -795,7 +794,7 @@ export function ProfileSettingsSections({
                 <SettingsRow
                   icon={<Export size={18} color={theme.ink2} weight="regular" />}
                   title="Export / backup"
-                  value={`${transactions.length} rows`}
+                  value={`${transactionCount} rows`}
                   chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
@@ -874,6 +873,7 @@ export function ProfileSettingsSections({
               </SettingsSection>
 </View>
 
+          {confirmSmsDisclosure && (
           <Dialog visible={confirmSmsDisclosure} onRequestClose={() => setConfirmSmsDisclosure(false)} dismissAccessibilityLabel="Dismiss SMS disclosure" title="SMS Access Disclosure">
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your last
@@ -909,6 +909,7 @@ export function ProfileSettingsSections({
                   </PressableScale>
                 </View>
           </Dialog>
+          )}
 
           <UnrecognizedSmsModal
             visible={showUnrecognizedSms}
@@ -916,18 +917,25 @@ export function ProfileSettingsSections({
             theme={theme}
           />
 
+          {/* Non-reactive read (L2): sections subscribes only to the count;
+              ExportDialog needs the current array and mounts only when open. */}
+          {showExport && (
           <ExportDialog
             visible={showExport}
-            transactions={transactions}
+            transactions={useKharchaStore.getState().transactions}
             onClose={() => setShowExport(false)}
           />
+          )}
 
+          {encryptedMode !== null && (
           <EncryptedBackupSheet
             visible={encryptedMode !== null}
             mode={encryptedMode ?? 'export'}
             onClose={() => setEncryptedMode(null)}
           />
+          )}
 
+          {showPrivacyPolicy && (
           <Dialog visible={showPrivacyPolicy} onRequestClose={() => setShowPrivacyPolicy(false)} dismissAccessibilityLabel="Dismiss privacy policy" title="Privacy &amp; Data Policy">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
@@ -973,7 +981,9 @@ export function ProfileSettingsSections({
                   <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
                 </PressableScale>
           </Dialog>
+          )}
 
+          {showLicenses && (
           <Dialog visible={showLicenses} onRequestClose={() => setShowLicenses(false)} dismissAccessibilityLabel="Dismiss open-source licenses" title="Open-Source Licenses">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   {OSS_NOTICES.map((notice) => (
@@ -1004,11 +1014,13 @@ export function ProfileSettingsSections({
                   <Text style={[styles.wipeActionText, { color: theme.accentInk }]}>Close</Text>
                 </PressableScale>
           </Dialog>
+          )}
 
+          {confirmWipe && (
           <Dialog visible={confirmWipe} onRequestClose={handleCancelWipe} dismissAccessibilityLabel="Dismiss wipe confirmation" destructive title="Wipe Local Data?">
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
-                  This will permanently delete all {transactions.length}{' '}
-                  {transactions.length === 1 ? 'transaction' : 'transactions'} stored on this
+                  This will permanently delete all {transactionCount}{' '}
+                  {transactionCount === 1 ? 'transaction' : 'transactions'} stored on this
                   device and reset your settings.
                 </Text>
 
@@ -1091,13 +1103,15 @@ export function ProfileSettingsSections({
                   </PressableScale>
                 </View>
           </Dialog>
-          <Dialog visible={confirmRestore} onRequestClose={handleCancelRestore} dismissAccessibilityLabel="Dismiss restore confirmation" title={transactions.length === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}>
+          )}
+          {confirmRestore && (
+          <Dialog visible={confirmRestore} onRequestClose={handleCancelRestore} dismissAccessibilityLabel="Dismiss restore confirmation" title={transactionCount === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   {restoreBackupCount !== null
                     ? `This backup contains ${restoreBackupCount} transaction ${
                         restoreBackupCount === 1 ? 'entry' : 'entries'
-                      }. Valid entries replace the current ${transactions.length} ${
-                        transactions.length === 1 ? 'transaction' : 'transactions'
+                      }. Valid entries replace the current ${transactionCount} ${
+                        transactionCount === 1 ? 'transaction' : 'transactions'
                       }; invalid entries are skipped. Matching settings in the backup are restored.`
                     : 'This backup could not be read.'}
                 </Text>
@@ -1162,12 +1176,14 @@ export function ProfileSettingsSections({
                     ]}
                   >
                     <Text style={[styles.wipeActionText, { color: theme.spendOverInk }]}>
-                      {restoring ? 'Restoring…' : transactions.length === 0 ? 'Restore backup' : 'Replace ledger'}
+                      {restoring ? 'Restoring…' : transactionCount === 0 ? 'Restore backup' : 'Replace ledger'}
                     </Text>
                   </PressableScale>
                 </View>
           </Dialog>
+          )}
 
+          {showExportSheet && (
           <Dialog visible={showExportSheet} onRequestClose={() => setShowExportSheet(false)} dismissAccessibilityLabel="Dismiss export options" title="Export / backup">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
@@ -1176,7 +1192,7 @@ export function ProfileSettingsSections({
                       handleExportCsv();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Export transactions, ${transactions.length} rows`}
+                    accessibilityLabel={`Export transactions, ${transactionCount} rows`}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1184,7 +1200,7 @@ export function ProfileSettingsSections({
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactions.length} rows</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} rows</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1197,7 +1213,7 @@ export function ProfileSettingsSections({
                       void handleBackupJson();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Backup JSON, ${transactions.length} transactions`}
+                    accessibilityLabel={`Backup JSON, ${transactionCount} transactions`}
                     style={[styles.row, styles.sheetMenuRow]}
                   >
                     <View style={styles.rowLeft}>
@@ -1205,7 +1221,7 @@ export function ProfileSettingsSections({
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactions.length} tx</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} tx</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1247,7 +1263,9 @@ export function ProfileSettingsSections({
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
           </Dialog>
+          )}
 
+          {showRestoreSheet && (
           <Dialog visible={showRestoreSheet} onRequestClose={() => setShowRestoreSheet(false)} dismissAccessibilityLabel="Dismiss restore options" title="Restore / import">
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
@@ -1607,14 +1625,16 @@ export function ProfileSettingsSections({
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
           </Dialog>
+          )}
 
+          {showAboutSheet && (
           <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about">
 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <ProfileAboutSection
                     theme={theme}
                     listenerEnabled={listenerActive}
                     listenerBound={listenerBound}
-                    transactionCount={transactions.length}
+                    transactionCount={transactionCount}
                     lastBackupAtMs={lastBackupAtMs}
                     hapticsEnabled={hapticsEnabled}
                     onOpenLicenses={() => {
@@ -1636,9 +1656,10 @@ export function ProfileSettingsSections({
                   <Text style={[styles.wipeActionText, { color: theme.ink }]}>Close</Text>
                 </PressableScale>
           </Dialog>
+          )}
     </>
   );
-}
+});
 
 const styles = StyleSheet.create({
   row: {

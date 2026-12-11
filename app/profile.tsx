@@ -156,24 +156,27 @@ export default function ProfileScreen() {
     );
   }, []);
 
-  const clearPendingFallback = () => {
+  const clearPendingFallback = useCallback(() => {
     if (pendingTimerRef.current) {
       clearTimeout(pendingTimerRef.current);
       pendingTimerRef.current = null;
     }
     pendingFallbackRef.current = '';
-  };
+  }, []);
 
-  const activateHighlight = (rowId: string) => {
-    // Instant tint only — no animated transition is used anywhere. With
-    // reduced motion the static tint simply stays (no timed removal flash)
-    // until the next landing; otherwise it clears after ~600ms.
-    setHighlightedRowId(rowId);
-    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
-    if (!reducedMotion) {
-      highlightTimerRef.current = setTimeout(() => setHighlightedRowId(null), 600);
-    }
-  };
+  const activateHighlight = useCallback(
+    (rowId: string) => {
+      // Instant tint only — no animated transition is used anywhere. With
+      // reduced motion the static tint simply stays (no timed removal flash)
+      // until the next landing; otherwise it clears after ~600ms.
+      setHighlightedRowId(rowId);
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+      if (!reducedMotion) {
+        highlightTimerRef.current = setTimeout(() => setHighlightedRowId(null), 600);
+      }
+    },
+    [reducedMotion],
+  );
 
   useEffect(
     () => () => {
@@ -202,7 +205,7 @@ export default function ProfileScreen() {
   // Absolute content offset for a node: layout.y is parent-relative, and
   // browse content now sits inside wrapper Views, so measure against the
   // ScrollView content ancestor. Falls back to layout.y when unavailable.
-  const measureContentY = (node: unknown, fallbackY: number, cb: (y: number) => void) => {
+  const measureContentY = useCallback((node: unknown, fallbackY: number, cb: (y: number) => void) => {
     const ancestor = contentRef.current;
     const target = node as {
       measureLayout?: (
@@ -216,37 +219,46 @@ export default function ProfileScreen() {
     } else {
       cb(fallbackY);
     }
-  };
+  }, []);
   const sectionOffsetsRef = useRef<Map<string, number>>(new Map());
   const pendingSectionRef = useRef('');
   const attemptedSectionRef = useRef('');
 
-  const computeSectionOffset = (id: string): number | undefined =>
-    resolveAnchorOffset(sectionOffsetsRef.current, id) ?? undefined;
+  const computeSectionOffset = useCallback(
+    (id: string): number | undefined =>
+      resolveAnchorOffset(sectionOffsetsRef.current, id) ?? undefined,
+    [],
+  );
 
-  const scrollToSectionId = (id: string): boolean => {
-    const offset = computeSectionOffset(id);
-    if (offset === undefined) return false;
-    scrollViewRef.current?.scrollTo({
-      y: Math.max(0, offset - DEEP_LINK_SCROLL_MARGIN),
-      animated: false,
-    });
-    return true;
-  };
+  const scrollToSectionId = useCallback(
+    (id: string): boolean => {
+      const offset = computeSectionOffset(id);
+      if (offset === undefined) return false;
+      scrollViewRef.current?.scrollTo({
+        y: Math.max(0, offset - DEEP_LINK_SCROLL_MARGIN),
+        animated: false,
+      });
+      return true;
+    },
+    [computeSectionOffset],
+  );
 
   // Every layout registration doubles as the pending-anchor trigger: if a
   // deep link or search tap is waiting on this section, scroll now that its
   // offset (or its nesting base) has landed. No double-rAF-and-give-up.
-  const registerSectionOffset = (id: string, y: number) => {
-    sectionOffsetsRef.current.set(id, y);
-    const pending = pendingSectionRef.current;
-    if (pending && scrollToSectionId(pending)) {
-      const landed = pending;
-      pendingSectionRef.current = '';
-      clearPendingFallback();
-      activateHighlight(landed);
-    }
-  };
+  const registerSectionOffset = useCallback(
+    (id: string, y: number) => {
+      sectionOffsetsRef.current.set(id, y);
+      const pending = pendingSectionRef.current;
+      if (pending && scrollToSectionId(pending)) {
+        const landed = pending;
+        pendingSectionRef.current = '';
+        clearPendingFallback();
+        activateHighlight(landed);
+      }
+    },
+    [scrollToSectionId, clearPendingFallback, activateHighlight],
+  );
 
   const results = useMemo(() => searchSettings(SETTINGS_REGISTRY, query), [query]);
   const isSearching = query.trim().length > 0;
@@ -339,7 +351,8 @@ export default function ProfileScreen() {
     setDraftName(profileName);
     setEditingName(false);
   };
-  const alertsSection = (
+  const alertsSection = useMemo(
+    () => (
     <SettingsSection
       title="Alerts"
       uppercase
@@ -373,8 +386,11 @@ export default function ProfileScreen() {
         );
       })}
     </SettingsSection>
+    ),
+    [consciencePrefs, setConsciencePref, highlightedRowId, hapticsEnabled, measureContentY, registerSectionOffset],
   );
-  const formatsSection = (
+  const formatsSection = useMemo(
+    () => (
     <SettingsSection
       title="Formats"
       uppercase
@@ -427,8 +443,11 @@ export default function ProfileScreen() {
         />
       </View>
     </SettingsSection>
+    ),
+    [numberFormat, dateFormat, todayMs, highlightedRowId, theme, hapticsEnabled, setNumberFormat, setDateFormat, measureContentY, registerSectionOffset, registerRowRef],
   );
-  const progressSection = (
+  const progressSection = useMemo(
+    () => (
     <SettingsSection
       title="Progress"
       uppercase
@@ -445,11 +464,15 @@ export default function ProfileScreen() {
         accessibilityLabel="Achievements"
       />
     </SettingsSection>
+    ),
+    [theme, hapticsEnabled, measureContentY, registerSectionOffset],
   );
   // App lock timeout radio sits directly under the Biometric App Lock
   // toggle in Preferences (rendered by ProfileSettingsSections), shown
   // only while the toggle is on — the two halves of app lock reunited.
-  const lockTimeoutRow = biometricEnabled ? (
+  const lockTimeoutRow = useMemo(
+    () =>
+      biometricEnabled ? (
       <View
         ref={(node) => registerRowRef('app-lock-timeout', node)}
         onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('app-lock-timeout', y))}
@@ -471,7 +494,37 @@ export default function ProfileScreen() {
           hapticsEnabled={hapticsEnabled}
         />
       </View>
-  ) : undefined;
+      ) : undefined,
+    [biometricEnabled, lockPresetIndex, highlightedRowId, theme, hapticsEnabled, setLockTimeoutMs, measureContentY, registerSectionOffset, registerRowRef],
+  );
+
+  const appearanceSlot = useMemo(
+    () => (
+      <View
+        onLayout={(e) => registerSectionOffset('appearance-relative', e.nativeEvent.layout.y)}
+        style={
+          highlightedRowId === 'appearance'
+            ? { backgroundColor: theme.accentTint }
+            : undefined
+        }
+      >
+        <AppearancePicker />
+      </View>
+    ),
+    [highlightedRowId, theme, registerSectionOffset],
+  );
+  const afterPreferencesSlot = useMemo(
+    () => (
+      <>
+        {alertsSection}
+        {formatsSection}
+      </>
+    ),
+    [alertsSection, formatsSection],
+  );
+  const handleOpenBudget = useCallback(() => setBudgetVisible(true), []);
+  const handleClose = useCallback(() => router.back(), []);
+  const handleCloseBudget = useCallback(() => setBudgetVisible(false), []);
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top', 'bottom']}>
@@ -728,29 +781,17 @@ export default function ProfileScreen() {
             </View>
             </View>
 
+            {/* L3 boundary: query is never passed down. Props change only on:
+                browseHidden (once per search session), highlightedRowId
+                (search landing + clear), slot elements (their own state
+                deps change), openExportSheetNonce (Back up tap). */}
             <ProfileSettingsSections
-              onOpenBudget={() => setBudgetVisible(true)}
-              onClose={() => router.back()}
+              onOpenBudget={handleOpenBudget}
+              onClose={handleClose}
               onRegisterSectionOffset={registerSectionOffset}
-              renderAppearance={
-                <View
-                  onLayout={(e) => registerSectionOffset('appearance-relative', e.nativeEvent.layout.y)}
-                  style={
-                    highlightedRowId === 'appearance'
-                      ? { backgroundColor: theme.accentTint }
-                      : undefined
-                  }
-                >
-                  <AppearancePicker />
-                </View>
-              }
+              renderAppearance={appearanceSlot}
               renderAfterBiometric={lockTimeoutRow}
-              renderAfterPreferences={
-                <>
-                  {alertsSection}
-                  {formatsSection}
-                </>
-              }
+              renderAfterPreferences={afterPreferencesSlot}
               renderAfterData={progressSection}
               highlightedRowId={highlightedRowId ?? undefined}
               browseHidden={isSearching}
@@ -763,7 +804,9 @@ export default function ProfileScreen() {
       </ScrollView>
       </KeyboardAvoidingView>
 
-      <BudgetLimitModal visible={budgetVisible} onClose={() => setBudgetVisible(false)} />
+      {budgetVisible && (
+        <BudgetLimitModal visible={budgetVisible} onClose={handleCloseBudget} />
+      )}
     </SafeAreaView>
   );
 }
