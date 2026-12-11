@@ -139,7 +139,7 @@ export function ProfileAboutSection({
       await Clipboard.setStringAsync(buildDiagnostics());
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {
-      Alert.alert('Copy Failed', 'Could not copy diagnostics to the clipboard.');
+      Alert.alert('Copy Failed', 'Could not copy diagnostics to the clipboard — tap the row again to retry.');
     }
   };
 

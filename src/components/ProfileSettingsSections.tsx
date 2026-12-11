@@ -272,8 +272,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       const skipped = rejectedRows.length;
       setCsvStatus(
         skipped > 0
-          ? `Imported ${csvPreview.rows.length} transactions; ${skipped} rejected row${skipped === 1 ? '' : 's'} can be corrected.`
-          : `Imported ${csvPreview.rows.length} transactions.`
+          ? `Imported ${csvPreview.rows.length} transaction${csvPreview.rows.length === 1 ? '' : 's'}; ${skipped} rejected row${skipped === 1 ? '' : 's'} can be corrected.`
+          : `Imported ${csvPreview.rows.length} transaction${csvPreview.rows.length === 1 ? '' : 's'}.`
       );
       setCsvRejectedRows(rejectedRows);
       setCsvRejectedSource(skipped > 0 ? source : '');
@@ -354,7 +354,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         if (!readGranted) {
           if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
           setScanResult(
-            receiveGranted ? 'Inbox access off · realtime on' : 'Permission denied'
+            receiveGranted ? 'Inbox access off · realtime on' : 'Permission denied — turn on SMS access, then scan again.'
           );
           return;
         }
@@ -364,7 +364,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         }
       }
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setScanResult(count > 0 ? `Imported ${count} new` : 'Up to date');
+      setScanResult(count > 0 ? `Imported ${count} new` : Platform.OS === 'android' ? 'Up to date' : 'SMS scan is not available on this device');
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('SMS Scan Failed', err instanceof Error ? err.message : 'Could not scan SMS inbox.');
@@ -448,12 +448,12 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     try {
       const count = await restoreFromJson(restoreText);
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setRestoreStatus(`Restored ${count} transactions`);
+      setRestoreStatus(`Restored ${count} transaction${count === 1 ? '' : 's'}`);
       setRestoreText('');
       setConfirmRestore(false);
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
-      setConfirmRestoreError(err instanceof Error ? err.message : 'Invalid JSON');
+      setConfirmRestoreError(err instanceof Error ? err.message : 'Invalid JSON — paste the complete backup, then tap Restore again.');
     } finally {
       setRestoring(false);
     }
@@ -558,7 +558,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         if (!available) {
           Alert.alert(
             'Biometrics Unavailable',
-            'Biometric hardware is unavailable or no biometrics are enrolled on this device.'
+            'No biometrics are available or enrolled on this device — enrol in your device settings, then turn this on again.'
           );
           return;
         }
@@ -601,7 +601,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvFixLine(null);
       setCsvFixDraft('');
     } catch (err) {
-      setCsvError(err instanceof Error ? err.message : 'Could not read that file.');
+      setCsvError(err instanceof Error ? err.message : 'Could not read that file — choose the CSV file again, or paste its rows instead.');
     }
   };
 
@@ -783,7 +783,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     if (hapticsEnabled) Haptics.selectionAsync();
                     toggleStealth();
                   }}
-                  accessibilityLabel="Toggle stealth mode"
+                  accessibilityLabel="Stealth Mode"
                   highlighted={highlightedRowId === 'stealth-mode'}
                 />
 
@@ -799,7 +799,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     if (hapticsEnabled) Haptics.selectionAsync();
                     toggleHaptics();
                   }}
-                  accessibilityLabel="Toggle haptic feedback"
+                  accessibilityLabel="Haptic Feedback"
                   highlighted={highlightedRowId === 'haptic-feedback'}
                 />
 
@@ -815,7 +815,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   switchBusy={biometricBusy}
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('biometric-app-lock', y))}
                   onPress={() => handleToggleBiometric(!biometricEnabled)}
-                  accessibilityLabel="Toggle biometric app lock"
+                  accessibilityLabel="Biometric App Lock"
                   disabled={biometricBusy}
                   highlighted={highlightedRowId === 'biometric-app-lock'}
                 />
@@ -831,7 +831,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 <SettingsRow
                   icon={<Export size={18} color={theme.ink2} weight="regular" />}
                   title="Export / backup"
-                  value={`${transactionCount} rows`}
+                  value={`${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
                   chevron
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync();
@@ -1150,14 +1150,14 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       }. Valid entries replace the current ${transactionCount} ${
                         transactionCount === 1 ? 'transaction' : 'transactions'
                       }; invalid entries are skipped. Matching settings in the backup are restored.`
-                    : 'This backup could not be read.'}
+                    : 'This backup could not be read — go back, check the backup, then try again.'}
                 </Text>
 
                 <PressableScale
                   onPress={handleBackupJson}
                   disabled={restoring}
                   accessibilityRole="button"
-                  accessibilityLabel="Export current ledger first"
+                  accessibilityLabel="Export JSON first"
                   style={[
                     styles.wipeExportBtn,
                     { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong },
@@ -1165,7 +1165,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 >
                   <Export size={16} color={theme.ink} weight="regular" />
                   <Text style={[styles.wipeExportBtnText, { color: theme.ink }]}>
-                    Export current first
+                    Export JSON first
                   </Text>
                 </PressableScale>
 
@@ -1229,7 +1229,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       handleExportCsv();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Export transactions, ${transactionCount} rows`}
+                    accessibilityLabel={`Export transactions, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
                     pressFeedback="tint"
                     tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
@@ -1239,7 +1239,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} rows</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1252,7 +1252,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       void handleBackupJson();
                     }}
                     accessibilityRole="button"
-                    accessibilityLabel={`Backup JSON, ${transactionCount} transactions`}
+                    accessibilityLabel={`Backup JSON, ${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
                     pressFeedback="tint"
                     tintColor={theme.accentTint}
                     style={[styles.row, styles.sheetMenuRow]}
@@ -1262,7 +1262,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                       <Text style={[Type.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} tx</Text>
+                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
                       <CaretRight size={15} color={theme.ink3} weight="bold" />
                     </View>
                   </PressableScale>
@@ -1499,7 +1499,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         {csvText.trim().length > 0 && (
                           <Text style={[Type.value, { color: theme.ink2 }]}>
                             {csvPreview.rows.length} valid row{csvPreview.rows.length === 1 ? '' : 's'}
-                            {csvPreview.errors.length > 0 ? ` · ${csvPreview.errors.length} error(s)` : ''}
+                            {csvPreview.errors.length > 0 ? ` · ${csvPreview.errors.length} error${csvPreview.errors.length === 1 ? '' : 's'}` : ''}
                           </Text>
                         )}
                         {csvStatus && (

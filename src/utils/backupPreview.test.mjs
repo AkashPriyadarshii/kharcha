@@ -12,23 +12,27 @@ test('empty transactions array reports zero', () => {
 });
 
 test('malformed JSON returns Invalid JSON', () => {
-  assert.deepEqual(summarizeBackupJson('{not json'), { error: 'Invalid JSON' });
-  assert.deepEqual(summarizeBackupJson(''), { error: 'Invalid JSON' });
+  assert.deepEqual(summarizeBackupJson('{not json'), {
+    error: 'Invalid JSON — paste the complete backup, then tap Restore again.',
+  });
+  assert.deepEqual(summarizeBackupJson(''), {
+    error: 'Invalid JSON — paste the complete backup, then tap Restore again.',
+  });
 });
 
 test('missing transactions array returns missing-array error', () => {
   assert.deepEqual(summarizeBackupJson('{"foo":1}'), {
-    error: 'Invalid backup JSON: missing transactions array',
+    error: 'Invalid backup JSON — choose a Kharcha backup file, then try again.',
   });
   assert.deepEqual(summarizeBackupJson('{"transactions":"nope"}'), {
-    error: 'Invalid backup JSON: missing transactions array',
+    error: 'Invalid backup JSON — choose a Kharcha backup file, then try again.',
   });
 });
 
 test('non-object payloads return missing-array error', () => {
   for (const raw of ['null', '42', '"text"', '[1,2]']) {
     assert.deepEqual(summarizeBackupJson(raw), {
-      error: 'Invalid backup JSON: missing transactions array',
+      error: 'Invalid backup JSON — choose a Kharcha backup file, then try again.',
     });
   }
 });
