@@ -23,8 +23,8 @@ test('store imports createHydrateCoordinator from ../utils/hydrateCoordinator', 
   );
 });
 
-test('hydrate dispatches through coordinator.run()', () => {
-  assert.match(store, /return\s*\(\)\s*=>\s*coordinator\.run\(\)/);
+test('hydrate dispatches through coordinator.run(opts)', () => {
+  assert.match(store, /return\s*\(opts[^)]*\)\s*=>\s*coordinator\.run\(opts\)/);
 });
 
 test('old hydratePromise dedupe is gone', () => {
@@ -54,8 +54,8 @@ test('hydrate load catch keeps prior state (no slice resets)', () => {
 
 test('drainSms refreshes before advancing the watermark, gated on refreshed && result.ran', () => {
   const slice = drainSmsSlice(store);
-  const hydrateIdx = slice.indexOf('await get().hydrate()');
-  assert.ok(hydrateIdx > -1, 'drainSms must await hydrate()');
+  const hydrateIdx = slice.indexOf('await get().hydrate({ forceRerun: true })');
+  assert.ok(hydrateIdx > -1, 'drainSms must await a forced hydrate()');
   const watermarkIdx = slice.indexOf('lastSmsSyncMs: nowMs');
   assert.ok(watermarkIdx > -1, 'drainSms must advance the watermark somewhere');
   assert.ok(

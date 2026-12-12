@@ -3707,7 +3707,7 @@ let transactionChangedRegistered = false;
 if (!transactionChangedRegistered && typeof KharchaEngine.addTransactionChangedListener === 'function') {
   transactionChangedRegistered = true;
   KharchaEngine.addTransactionChangedListener(() => {
-    void useKharchaStore.getState().hydrate();
+    void useKharchaStore.getState().hydrate({ forceRerun: true });
   });
 }
 
