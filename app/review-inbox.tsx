@@ -228,6 +228,7 @@ export default function ReviewInboxScreen() {
             if (rows.length === 0) return null;
             const visibleRows = rows.slice(0, MAX_VISIBLE_ROWS_PER_SECTION);
             const openSectionAll = () => {
+              tick();
               if (section.source === 'unparsed') {
                 router.push({ pathname: '/unrecognized' });
               } else if (section.source === 'review') {
