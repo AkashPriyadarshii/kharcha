@@ -1,0 +1,69 @@
+name: AI review trigger
+
+# CodeRabbit reviews public repos automatically only at 10+ stars. Below that
+# threshold the documented lever is a pull-request comment, so this workflow
+# posts `@coderabbitai review` once per head commit while the repo is under 10
+# stars, then goes quiet by itself once automatic reviews resume.
+#
+# If CodeRabbit ignores comments authored by github-actions[bot], add a
+# repository secret CODERABBIT_TRIGGER_TOKEN (a PAT for an account with PR
+# comment access); the workflow prefers it and falls back to GITHUB_TOKEN.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened, synchronize]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request-review:
+    name: Request CodeRabbit review
+    if: |
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'renovate[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+    steps:
+      - name: Comment the review command once per revision
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ env.GH_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+
+            const { data: repository } = await github.rest.repos.get({ owner, repo });
+            if (repository.stargazers_count >= 10) {
+              core.info(`Repo has ${repository.stargazers_count} stars; CodeRabbit auto-reviews.`);
+              return;
+            }
+
+            const marker = `<!-- coderabbit-trigger: ${pr.head.sha} -->`;
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            if (comments.some((comment) => (comment.body || '').includes(marker))) {
+              core.info(`Review already requested for ${pr.head.sha}.`);
+              return;
+            }
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pr.number,
+              body: `@coderabbitai review\n\n${marker}`,
+            });
+            core.info(`Requested CodeRabbit review for ${pr.head.sha}.`);
