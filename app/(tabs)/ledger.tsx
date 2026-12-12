@@ -1,11 +1,12 @@
 import React, { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, ScrollView, Share, StyleSheet, Text, TextInput, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { CaretRight, Check, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
+import { Dialog } from '../../src/components/Dialog';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { TransactionEditModal } from '../../src/components/TransactionEditModal';
@@ -15,6 +16,7 @@ import { UnsortedWalk } from '../../src/components/UnsortedWalk';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { buildTransactionsCsv } from '../../src/utils/csv';
+import { formatDateDefault } from '../../src/utils/dateFormat';
 import {
   filterTransactions,
   sortTransactions,
@@ -22,6 +24,7 @@ import {
   type LedgerSortKey,
   reconcileSelectedIds,
 } from '../../src/utils/ledgerFilter';
+import { buildDayRows, type LedgerDayRow } from '../../src/utils/ledgerDays';
 import { computeFilteredTotals } from '../../src/utils/ledgerTotals';
 import { formatPaise } from '../../src/utils/money';
 
@@ -49,6 +52,7 @@ const SORT_LABELS: Record<LedgerSortKey, string> = {
 export default function LedgerScreen() {
   const insets = useSafeAreaInsets();
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const dateFormat = useKharchaStore((s) => s.dateFormat);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
@@ -147,6 +151,12 @@ export default function LedgerScreen() {
     [transactions, deferredQuery, activeFilter, activeCategory]
   );
   const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
+  // Day grouping only reads correctly newest-first; other sorts keep the
+  // flat stream (mapped into the same row shape so FlashList has one path).
+  const listRows = useMemo<LedgerDayRow<KharchaTransaction>[]>(() => {
+    if (sortKey === 'newest') return buildDayRows(sortedFiltered);
+    return sortedFiltered.map((tx) => ({ type: 'tx', tx }));
+  }, [sortedFiltered, sortKey]);
   const filteredTotals = useMemo(() => computeFilteredTotals(filtered), [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
   if (filtered !== prevFiltered) {
@@ -166,7 +176,10 @@ export default function LedgerScreen() {
     }
   }, []);
 
-  const keyExtractor = useCallback((item: KharchaTransaction) => String(item.id), []);
+  const keyExtractor = useCallback(
+    (item: LedgerDayRow<KharchaTransaction>) => (item.type === 'header' ? item.key : `tx:${item.tx.id}`),
+    []
+  );
 
   const handleSplit = useCallback((t: KharchaTransaction) => {
     router.push({
@@ -176,9 +189,27 @@ export default function LedgerScreen() {
   }, []);
 
   const renderItem = useCallback(
-    ({ item, index }: { item: KharchaTransaction; index: number }) => {
-      const isSelected = selectedIds.has(item.id);
-      const isLast = index === sortedFiltered.length - 1;
+    ({ item, index }: { item: LedgerDayRow<KharchaTransaction>; index: number }) => {
+      if (item.type === 'header') {
+        const dateLabel = formatDateDefault(item.dateMs, dateFormat) || '—';
+        const dayTotal = stealth ? '••••' : formatPaise(item.daySpendPaise);
+        return (
+          <View style={styles.dayHeader}>
+            <Text accessibilityRole="header" numberOfLines={1} style={[Type.sectionTitle, styles.dayHeaderDate, { color: theme.ink2 }]}>
+              {dateLabel}
+            </Text>
+            <Text numberOfLines={1} style={[Type.value, { color: theme.ink2 }]}>
+              {dayTotal}
+            </Text>
+          </View>
+        );
+      }
+      const tx = item.tx;
+      const isSelected = selectedIds.has(tx.id);
+      // Card rounding/divider suppression is per day-group (header or list
+      // edge), so each day reads as its own card under its header.
+      const isFirstInGroup = index === 0 || listRows[index - 1]?.type === 'header';
+      const isLast = index === listRows.length - 1 || listRows[index + 1]?.type === 'header';
       return (
         <View
           style={[
@@ -187,12 +218,12 @@ export default function LedgerScreen() {
               backgroundColor: isSelected ? theme.surface2 : theme.surface1,
               borderColor: isSelected ? theme.accent : theme.hairline,
             },
-            index === 0 && styles.firstRow,
+            isFirstInGroup && styles.firstRow,
             isLast && styles.lastRow,
           ]}
         >
           <TransactionRow
-            tx={item}
+            tx={tx}
             theme={theme}
             stealth={stealth}
             isLast={isLast}
@@ -205,7 +236,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, sortedFiltered.length]
+    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, listRows]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the
@@ -445,7 +476,7 @@ export default function LedgerScreen() {
         ) : null}
 
         <FlashList
-          data={sortedFiltered}
+          data={listRows}
           extraData={selectedIds}
           keyExtractor={keyExtractor}
           keyboardShouldPersistTaps="handled"
@@ -467,14 +498,14 @@ export default function LedgerScreen() {
                 hasActiveFilters
                   ? 'Try adjusting your search or clearing active filters.'
                   : isEmptyLedger
-                    ? 'Add an expense on Pulse or import SMS to see your ledger.'
+                    ? 'Import SMS to see your ledger, or add an expense on Pulse.'
                     : undefined
               }
               actionLabel={
                 hasActiveFilters
                   ? 'Clear filters'
                   : isEmptyLedger
-                    ? 'Go to Pulse'
+                    ? 'Scan SMS inbox'
                     : undefined
               }
               onAction={
@@ -489,7 +520,7 @@ export default function LedgerScreen() {
                   : isEmptyLedger
                     ? () => {
                         if (hapticsEnabled) Haptics.selectionAsync();
-                        router.push('/(tabs)');
+                        router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
                       }
                     : undefined
               }
@@ -550,101 +581,78 @@ export default function LedgerScreen() {
           });
         }}
       />
-      <Modal
-        visible={sortMenuVisible}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setSortMenuVisible(false)}
-      >
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setSortMenuVisible(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Close sort options"
-          />
-          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.modalTitle, { color: theme.ink }]}>
-              Sort transactions
-            </Text>
-            {SORT_ORDER.map((key) => {
-              const selected = key === sortKey;
-              return (
-                <PressableScale
-                  key={key}
-                  hitSlop={6}
-                  onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync();
-                    setSortKey(key);
-                    setSortMenuVisible(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={`Sort by ${SORT_LABELS[key]}`}
-                  accessibilityState={{ selected }}
-                  style={[
-                    styles.sortOption,
-                    { borderColor: theme.hairline, backgroundColor: selected ? theme.surface2 : theme.surface1 },
-                  ]}
-                >
-                  <Text style={[styles.chipText, styles.sortOptionText, { color: selected ? theme.ink : theme.ink2 }]}>
-                    {SORT_LABELS[key]}
-                  </Text>
-                  {selected ? <Check size={16} color={theme.accent} weight="bold" /> : null}
-                </PressableScale>
-              );
-            })}
-          </View>
-        </View>
-      </Modal>
-      <Modal
-        visible={confirmBatchDelete && selectedIds.size > 0}
-        transparent
-        animationType="fade"
-        statusBarTranslucent
-        onRequestClose={() => setConfirmBatchDelete(false)}
-      >
-        <View style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}>
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={() => setConfirmBatchDelete(false)}
-            accessibilityRole="button"
-            accessibilityLabel="Cancel batch delete"
-          />
-          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, styles.modalTitle, { color: theme.ink }]}>
-              Delete transactions?
-            </Text>
-            <Text style={[Type.body, styles.modalBody, { color: theme.ink2 }]}>
-              Delete {selectedIds.size} selected transaction{selectedIds.size === 1 ? '' : 's'}? You can undo from the toast.
-            </Text>
-            <View style={styles.modalActions}>
+      {sortMenuVisible && (
+        <Dialog
+          visible={sortMenuVisible}
+          onRequestClose={() => setSortMenuVisible(false)}
+          dismissAccessibilityLabel="Close sort options"
+          title="Sort transactions"
+        >
+          {SORT_ORDER.map((key) => {
+            const selected = key === sortKey;
+            return (
               <PressableScale
-                onPress={() => setConfirmBatchDelete(false)}
-                accessibilityRole="button"
-                accessibilityLabel="Cancel delete"
-                style={styles.modalCancelBtn}
-              >
-                <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
-              </PressableScale>
-              <PressableScale
-                onPress={async () => {
-                  setConfirmBatchDelete(false);
-                  const ids = Array.from(selectedIds);
-                  await Promise.allSettled(ids.map((id) => softDeleteTx(id)));
-                  if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                  setSelectedIds(new Set());
+                key={key}
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setSortKey(key);
+                  setSortMenuVisible(false);
                 }}
                 accessibilityRole="button"
-                accessibilityLabel="Confirm delete selected transactions"
-                style={[styles.modalDeleteBtn, { backgroundColor: theme.spendOver }]}
+                accessibilityLabel={`Sort by ${SORT_LABELS[key]}`}
+                accessibilityState={{ selected }}
+                style={[
+                  styles.sortOption,
+                  { borderColor: theme.hairline, backgroundColor: selected ? theme.surface3 : theme.surface1 },
+                ]}
               >
-                <Text style={[styles.modalBtnText, { color: theme.spendOverInk }]}>Delete</Text>
+                <Text style={[styles.chipText, styles.sortOptionText, { color: selected ? theme.ink : theme.ink2 }]}>
+                  {SORT_LABELS[key]}
+                </Text>
+                {selected ? <Check size={16} color={theme.accent} weight="bold" /> : null}
               </PressableScale>
-            </View>
+            );
+          })}
+        </Dialog>
+      )}
+      {confirmBatchDelete && selectedIds.size > 0 && (
+        <Dialog
+          visible={confirmBatchDelete}
+          onRequestClose={() => setConfirmBatchDelete(false)}
+          dismissAccessibilityLabel="Cancel batch delete"
+          destructive
+          title="Delete transactions?"
+        >
+          <Text style={[Type.body, styles.modalBody, { color: theme.ink2 }]}>
+            Delete {selectedIds.size} selected transaction{selectedIds.size === 1 ? '' : 's'}? You can undo from the toast.
+          </Text>
+          <View style={styles.modalActions}>
+            <PressableScale
+              onPress={() => setConfirmBatchDelete(false)}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel delete"
+              style={styles.modalCancelBtn}
+            >
+              <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
+            </PressableScale>
+            <PressableScale
+              onPress={async () => {
+                setConfirmBatchDelete(false);
+                const ids = Array.from(selectedIds);
+                await Promise.allSettled(ids.map((id) => softDeleteTx(id)));
+                if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                setSelectedIds(new Set());
+              }}
+              accessibilityRole="button"
+              accessibilityLabel="Confirm delete selected transactions"
+              style={[styles.modalDeleteBtn, { backgroundColor: theme.spendOver }]}
+            >
+              <Text style={[styles.modalBtnText, { color: theme.spendOverInk }]}>Delete</Text>
+            </PressableScale>
           </View>
-        </View>
-      </Modal>
+        </Dialog>
+      )}
     </SafeAreaView>
   );
 }
@@ -706,9 +714,8 @@ const styles = StyleSheet.create({
   rowWrap: { borderLeftWidth: 1, borderRightWidth: 1 },
   firstRow: { borderTopWidth: 1, borderTopLeftRadius: Radius.lg, borderTopRightRadius: Radius.lg, overflow: 'hidden' },
   lastRow: { borderBottomWidth: 1, borderBottomLeftRadius: Radius.lg, borderBottomRightRadius: Radius.lg, overflow: 'hidden' },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: Space[5] },
-  modalCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
-  modalTitle: { marginBottom: 6 },
+  dayHeader: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: 4, paddingTop: 14, paddingBottom: 6 },
+  dayHeaderDate: { fontVariant: ['tabular-nums'] },
   modalBody: { marginBottom: 16 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12 },
   modalCancelBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
