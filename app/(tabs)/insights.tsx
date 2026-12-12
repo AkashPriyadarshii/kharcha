@@ -3,13 +3,13 @@ import { AppState, ActivityIndicator, FlatList, Pressable, StyleSheet, Text, Tex
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
-import { Repeat, ShareNetwork, X } from 'phosphor-react-native';
+import { Repeat, X } from 'phosphor-react-native';
 import type { KharchaTransaction, RecurringSubscription } from '../../modules/kharcha-engine';
 import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
 import { Dialog } from '../../src/components/Dialog';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
+import { InsightsDonutCard } from '../../src/components/InsightsDonutCard';
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { MonthBars } from '../../src/components/MonthBars';
@@ -19,7 +19,7 @@ import { WhereItWentList } from '../../src/components/WhereItWentList';
 import { WavyMeter } from '../../src/components/WavyMeter';
 import { useKharchaStore } from '../../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
-import { CATEGORIES, formatPaise, formatPaiseWhole, parseRupeesToPaise } from '../../src/utils/money';
+import { CATEGORIES, formatPaise, parseRupeesToPaise } from '../../src/utils/money';
 import { computeCategoryBudgetStatus, type BudgetTrafficStatus, type CategoryBudgetStatus } from '../../src/utils/categoryBudgets';
 import { budgetUsage } from '../../src/utils/budgetWindows';
 import { computeEffectiveBudget } from '../../src/utils/budgetRollover';
@@ -724,7 +724,7 @@ export default function InsightsScreen() {
     }, []),
   );
 
-  const { categories, displayCategories, grandTotal } = useMemo(() => {
+  const { displayCategories, grandTotal } = useMemo(() => {
     const days = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
     const cutoffMs = nowMs - days * 86_400_000;
     const totals = new Map<string, number>();
@@ -744,6 +744,42 @@ export default function InsightsScreen() {
         : sorted;
     return { categories: sorted, displayCategories: display, grandTotal: grand };
   }, [transactions, period, nowMs]);
+
+  // Precomputed donut rows (share % + ring colour) so the memoized
+  // InsightsDonutCard only re-renders when its own inputs actually change.
+  const donutRows = useMemo(
+    () =>
+      displayCategories.map(([cat, amt]) => ({
+        category: cat,
+        amountPaise: amt,
+        pct: grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0,
+        color: getCategoryColor(cat, theme.ringColors),
+      })),
+    [displayCategories, grandTotal, theme.ringColors],
+  );
+
+  const handleSelectDonutCategory = useCallback((cat: string) => {
+    setSelectedCategory((prev) => (prev === cat ? null : cat));
+  }, []);
+
+  const handleDonutPeriodChange = useCallback(
+    (key: PeriodFilter) => {
+      if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+      setPeriod(key);
+    },
+    [hapticsEnabled],
+  );
+
+  const handleDonutSharePress = useCallback(() => {
+    const sharePeriod: ShareCardPeriod = period === '7d' ? 'week' : period === '1y' ? 'year' : 'month';
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+    router.push({ pathname: '/share-card', params: { period: sharePeriod } });
+  }, [period, hapticsEnabled]);
+
+  const handleDonutScanPress = useCallback(() => {
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+    router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
+  }, [hapticsEnabled]);
 
   const consistency = useMemo(
     () => computeConsistencyScore(transactions, 14),
@@ -894,8 +930,6 @@ export default function InsightsScreen() {
 
   const calendarMonthLabel = MONTH_YEAR_FMT.format(new Date(nowMs));
   const header = useMemo(() => {
-    const radius = 42;
-    const circ = 2 * Math.PI * radius;
     const activePeriodDays = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
     const activePeriodOption = PERIOD_OPTIONS.find((p) => p.key === period) ?? { key: '30d', label: 'Month', days: 30 };
     const windowLabel = `Last ${activePeriodDays} days · ${formatWindowRange(nowMs - activePeriodDays * 86_400_000, nowMs)}`;
@@ -912,22 +946,6 @@ export default function InsightsScreen() {
           ? 'Share calendar year summary'
           : 'Share calendar month summary';
     const shareCardAvailable = shareCard(transactions, shareCardPeriod, nowMs) !== null;
-    const donutSegments = displayCategories.reduce<
-      { cat: string; amt: number; dash: number; offset: number }[]
-    >((acc, [cat, amt]) => {
-      const frac = grandTotal > 0 ? amt / grandTotal : 0;
-      const dash = frac * circ;
-      const prev = acc[acc.length - 1];
-      const segOffset = prev ? prev.offset + prev.dash : 0;
-      return [...acc, { cat, amt, dash, offset: segOffset }];
-    }, []);
-    const donutA11yLabel = `Spend breakdown chart, ${windowLabel}: ${displayCategories
-      .map(([cat, amt]) =>
-        stealth
-          ? `${cat} ••••`
-          : `${cat} ${formatPaiseWhole(amt)} (${grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0}%)`,
-      )
-      .join(', ')}`;
 
     return (
       <>
@@ -948,152 +966,23 @@ export default function InsightsScreen() {
             </PressableScale>
           </View>
         ) : null}
-        <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-          <View style={styles.cardHead}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Spend Breakdown</Text>
-            <Text style={[styles.subLabel, { color: theme.ink3 }]}>
-              {stealth ? '••••' : formatPaise(grandTotal)}
-            </Text>
-            {shareCardAvailable ? (
-              <PressableScale
-                accessibilityRole="button"
-                accessibilityLabel={shareCardLabel}
-                onPress={() => {
-                  if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                  router.push({ pathname: '/share-card', params: { period: shareCardPeriod } });
-                }}
-                hitSlop={8}
-                style={[styles.shareCardBtn, { backgroundColor: theme.accentTint, borderColor: theme.accentBorder }]}
-              >
-                <ShareNetwork size={17} color={theme.accent} weight="regular" />
-              </PressableScale>
-            ) : null}
-          </View>
-          <Text style={[Type.meta, { color: theme.ink3, marginBottom: 8 }]}>
-            {`Trailing ${activePeriodOption.label} · last ${activePeriodOption.days} days`}
-          </Text>
-          <View accessibilityRole="tablist" style={[styles.segmented, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}>
-            {PERIOD_OPTIONS.map((opt) => {
-              const active = period === opt.key;
-              return (
-                <PressableScale
-                  key={opt.key}
-                  accessibilityRole="tab"
-                  accessibilityLabel={`${opt.label} period`}
-                  accessibilityState={{ selected: active }}
-                  onPress={() => {
-                    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                    setPeriod(opt.key);
-                  }}
-                  hitSlop={0}
-                  containerStyle={styles.flex}
-                  style={[
-                    styles.segmentBtn,
-                    active && { backgroundColor: theme.surface1, borderColor: theme.hairline },
-                  ]}
-                >
-                  <Text style={[styles.segmentText, { color: active ? theme.ink : theme.ink3 }]}>
-                    {opt.label}
-                  </Text>
-                </PressableScale>
-              );
-            })}
-          </View>
-          {categories.length === 0 ? (
-            <ExpressiveEmptyState
-              title="No expenses logged yet"
-              subtitle="Add an expense or scan your SMS inbox to see your category breakdown."
-              theme={theme}
-              actionLabel="Scan SMS inbox"
-              onAction={() => {
-                if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
-              }}
-              style={styles.emptyDonutState}
-            />
-          ) : (
-            <View style={styles.ringRow}>
-              <View style={styles.donutWrap}>
-                <Svg width={116} height={116} viewBox="0 0 116 116" accessibilityLabel={donutA11yLabel}>
-                  <Circle cx={58} cy={58} r={radius} fill="none" stroke={theme.surface2} strokeWidth={11} />
-                  {donutSegments.map(({ cat, dash, offset: currentOffset }) => {
-                    const isSelected = selectedCategory === cat;
-                    const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
-                    return (
-                      <Circle
-                        key={cat}
-                        cx={58}
-                        cy={58}
-                        r={radius}
-                        fill="none"
-                        stroke={getCategoryColor(cat, theme.ringColors)}
-                        strokeWidth={isSelected ? 13 : 11}
-                        opacity={hasSelection && !isSelected ? 0.35 : 1}
-                        strokeDasharray={`${dash} ${circ - dash}`}
-                        strokeDashoffset={-currentOffset}
-                        rotation={-90}
-                        origin="58, 58"
-                        onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
-                      />
-                    );
-                  })}
-                </Svg>
-                {(() => {
-                  const selectedEntry = displayCategories.find(([c]) => c === selectedCategory) ?? null;
-                  const centerAmount = selectedEntry ? selectedEntry[1] : grandTotal;
-                  const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
-                  return (
-                    <View style={styles.donutCenter} pointerEvents="none" accessibilityLiveRegion="polite">
-                      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.donutTotal, { color: theme.ink }]}>
-                        {stealth ? '••••' : formatPaise(centerAmount)}
-                      </Text>
-                      <Text numberOfLines={1} style={[styles.donutPeriod, { color: theme.ink3 }]}>
-                        {selectedEntry ? `${selectedEntry[0]} · ${centerPct}%` : windowLabel}
-                      </Text>
-                    </View>
-                  );
-                })()}
-              </View>
-              <View style={styles.legend}>
-                {displayCategories.map(([cat, amt]) => {
-                  const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
-                  const isSelected = selectedCategory === cat;
-                  const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
-                  return (
-                    <PressableScale
-                      key={cat}
-                      hitSlop={0}
-                      onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${cat}, ${stealth ? 'hidden amount' : formatPaise(amt)}, ${pct} percent${isSelected ? ', selected' : ''}. Select ${cat} category.`}
-                      accessibilityState={{ selected: isSelected }}
-                      style={[styles.legendRow, hasSelection && !isSelected && { opacity: 0.5 }]}
-                    >
-                      <View style={styles.legendLeft}>
-                        <View
-                          style={[styles.swatch, { backgroundColor: getCategoryColor(cat, theme.ringColors) }]}
-                        />
-                        <Text
-                          numberOfLines={1}
-                          style={[
-                            styles.legendCat,
-                            { color: theme.ink, flexShrink: 1 },
-                            isSelected && { fontFamily: AlloFont.bold },
-                          ]}
-                        >
-                          {cat}
-                        </Text>
-                      </View>
-                      <Text style={[styles.legendPct, { color: isSelected ? theme.ink : theme.ink2 }]}>
-                        {stealth ? '••••' : `${formatPaise(amt)} · ${pct}%`}
-                      </Text>
-                    </PressableScale>
-                  );
-                })}
-              </View>
-            </View>
-          )}
-        </View>
+        <InsightsDonutCard
+          rows={donutRows}
+          grandTotalPaise={grandTotal}
+          selectedCategory={selectedCategory}
+          onSelectCategory={handleSelectDonutCategory}
+          stealth={stealth}
+          theme={theme}
+          periodLabel={windowLabel}
+          trailingLabel={`Trailing ${activePeriodOption.label} · last ${activePeriodOption.days} days`}
+          period={period}
+          periodOptions={PERIOD_OPTIONS}
+          onPeriodChange={handleDonutPeriodChange}
+          shareCardAvailable={shareCardAvailable}
+          shareCardLabel={shareCardLabel}
+          onSharePress={handleDonutSharePress}
+          onScanPress={handleDonutScanPress}
+        />
 
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
           <View style={styles.cardHead}>
@@ -1326,7 +1215,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled, hydrated, errorMsg, hydrate]);
+  }, [theme, stealth, grandTotal, donutRows, handleSelectDonutCategory, handleDonutPeriodChange, handleDonutSharePress, handleDonutScanPress, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled, hydrated, errorMsg, hydrate]);
 
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1358,9 +1247,9 @@ export default function InsightsScreen() {
           accessibilityRole="button"
           accessibilityLabel="Scan SMS inbox backlog"
           accessibilityState={{ disabled: scanning }}
-          style={[styles.syncBtn, { backgroundColor: theme.accent, opacity: scanning ? 0.6 : 1 }]}
+          style={[styles.syncBtn, { backgroundColor: scanning ? theme.surface3 : theme.accent }]}
         >
-          <Text style={[styles.syncBtnText, { color: theme.accentInk }]}>
+          <Text style={[styles.syncBtnText, { color: scanning ? theme.ink3 : theme.accentInk }]}>
             {scanning ? 'Scanning...' : 'Scan SMS inbox'}
           </Text>
         </PressableScale>
@@ -1371,7 +1260,7 @@ export default function InsightsScreen() {
         ) : null}
       </View>
     ),
-    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.ink2, syncMsg]
+    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.surface3, theme.ink3, theme.ink2, syncMsg]
   );
 
   const keyExtractor = useCallback(
@@ -1548,27 +1437,11 @@ const styles = StyleSheet.create({
   errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
   errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
   errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
-  flex: { flex: 1 },
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
   cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 },
-  shareCardBtn: { width: 32, height: 32, borderRadius: Radius.sm, borderWidth: 1, alignItems: 'center', justifyContent: 'center', alignSelf: 'center' },
-  segmented: { flexDirection: 'row', borderRadius: Radius.pill, borderWidth: 1, padding: 3, marginBottom: 12, gap: 4 },
-  segmentBtn: { minHeight: 44, paddingVertical: 10, justifyContent: 'center', borderRadius: Radius.pill, alignItems: 'center', borderWidth: StyleSheet.hairlineWidth, borderColor: 'transparent' },
-  segmentText: { fontSize: 13, fontFamily: AlloFont.semiBold },
   subLabel: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
-  emptyDonutState: { paddingVertical: 20, alignItems: 'center', justifyContent: 'center' },
-  ringRow: { flexDirection: 'row', alignItems: 'center', gap: 18 },
-  donutWrap: { width: 116, height: 116, alignItems: 'center', justifyContent: 'center' },
-  donutCenter: { position: 'absolute', width: 72, alignItems: 'center', justifyContent: 'center' },
-  donutTotal: { fontSize: 13, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
-  donutPeriod: { fontSize: 10, fontFamily: AlloFont.semiBold, marginTop: 1 },
-  legend: { flex: 1, gap: 8 },
-  legendRow: { minHeight: 44, paddingVertical: 10, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  legendLeft: { flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, marginRight: 8 },
-  swatch: { width: 12, height: 4, borderRadius: 2 },
   legendCat: { fontSize: 13, fontFamily: AlloFont.medium },
-  legendPct: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16, fontVariant: ['tabular-nums'] },
   emptyLegend: { fontSize: 12 },
   progressTrack: { height: 6, borderRadius: Radius.pill, overflow: 'hidden' },
   progressFill: { height: '100%', borderRadius: Radius.pill },
