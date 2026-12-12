@@ -211,8 +211,8 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   rowTap: { flexDirection: 'row', alignItems: 'center', gap: Space[4] },
   eyeBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',
