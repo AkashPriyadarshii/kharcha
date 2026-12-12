@@ -498,7 +498,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
                       {health !== null && !listenerOn ? (
                         <>
                           <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
-                            Toggle greyed out? App info → menu → "Allow restricted settings", then come back here.
+                            Toggle greyed out? App info → menu → &quot;Allow restricted settings&quot;, then come back here.
                           </Text>
                           <PressableScale
                             onPress={() => {

@@ -377,7 +377,6 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
         return;
       }
       if (saved > 0 && !refreshed) {
-        if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
         setScanResult(`Saved ${saved} on this device — reopen the app to see them.`);
         return;
       }
