@@ -12,6 +12,7 @@ import {
 import { resolveThemeMode, type ResolvedThemeMode, type ThemeMode } from '../theme/tokens';
 import { disableBiometricLock } from '../utils/biometric';
 import { createSubmissionDeduper } from '../utils/dedupe';
+import { createHydrateCoordinator } from '../utils/hydrateCoordinator';
 import {
   DEFAULT_CONSCIENCE_PREFS,
   applyBudgetWriteThrough,
@@ -238,7 +239,6 @@ export interface LastRuleApplyUndo {
 const SETTINGS_STORAGE_KEY = 'kharcha.settings.v1';
 const PENDING_MERGE_SETTINGS_KEY = 'kharcha.pendingMergeSettings.v1';
 const manualTxDeduper = createSubmissionDeduper(5000);
-let hydratePromise: Promise<void> | null = null;
 let persistQueue: Promise<void> = Promise.resolve();
 let pendingMergeSettingsMemory: { accounts: AccountRow[] } | null = null;
 const dirtySettingKeys = new Set<keyof PersistedSettings>();
@@ -1164,7 +1164,7 @@ interface KharchaState {
   undoLastMerge: () => Promise<boolean>;
   applyRulesToAll: () => Promise<{ changedCount: number; blockedCount: number }>;
   undoRuleApply: () => Promise<boolean>;
-  hydrate: () => Promise<void>;
+  hydrate: () => Promise<boolean>;
   hydrateSettings: () => Promise<void>;
   refreshCardBills: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -2948,13 +2948,14 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     get().ensureAccountsBackfilled();
   },
 
-  hydrate: async () => {
-    if (hydratePromise) return hydratePromise;
-    hydratePromise = (async () => {
+  // Created once with the store: a refresh requested during a flight queues
+  // a rerun pass instead of settling with that flight's snapshot.
+  hydrate: (() => {
+    const loadOnce = async (): Promise<boolean> => {
       if (!KharchaEngine.isNativeAvailable()) {
         set({ hydrated: true, balanceDiscrepancies: computeDiscrepancies(get().transactions) });
         get().ensureAccountsBackfilled();
-        return;
+        return true;
       }
       try {
         const txs = await KharchaEngine.getTransactions();
@@ -2991,21 +2992,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // just-loaded (bank, mask) pairs. Idempotent; also re-run at the
         // end of hydrateSettings in case settings landed after this.
         get().ensureAccountsBackfilled();
+        return true;
       } catch (err) {
         set({
-          transactions: [],
-          recurring: [],
-          cardBills: [],
           hydrated: true,
-          balanceDiscrepancies: [],
           errorMsg: err instanceof Error ? err.message : 'Failed to load transactions',
         });
+        return false;
       }
-    })().finally(() => {
-      hydratePromise = null;
-    });
-    return hydratePromise;
-  },
+    };
+    const coordinator = createHydrateCoordinator(loadOnce);
+    return () => coordinator.run();
+  })(),
 
   // Standalone card-bill refresh for paths that capture bills without
   // saving transactions (a card-bill-only drain never triggers hydrate).
@@ -3391,17 +3389,22 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       get().bumpRuleUsage(matchedRuleId);
     }
     // A denied, gated, unavailable, or otherwise skipped native scan must
-    // not advance the SMS watermark past messages it never examined.
-    if (result.ran) {
-      set({ lastSmsSyncMs: nowMs });
-      persistSettings(get());
-    }
+    // not advance the SMS watermark past messages it never examined, and a
+    // saved drain only advances it once the refresh shows the new rows.
     if (count > 0) {
-      await get().hydrate();
+      const refreshed = await get().hydrate();
+      if (refreshed && result.ran) {
+        set({ lastSmsSyncMs: nowMs });
+        persistSettings(get());
+      }
     } else {
       // A drain that saved no transactions may still have captured card
       // bills (they never book); refresh that slice directly.
       await get().refreshCardBills();
+      if (result.ran) {
+        set({ lastSmsSyncMs: nowMs });
+        persistSettings(get());
+      }
     }
     return count;
   },
