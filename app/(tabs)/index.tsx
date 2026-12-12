@@ -97,6 +97,7 @@ export default function PulseScreen() {
   const homeSectionOrder = useKharchaStore((s) => s.homeSectionOrder);
   const homeHiddenSections = useKharchaStore((s) => s.homeHiddenSections);
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
+  const hydrated = useKharchaStore((s) => s.hydrated);
   const themePreference = useKharchaStore((s) => s.themePreference);
   const setThemeMode = useKharchaStore((s) => s.setThemeMode);
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
@@ -206,6 +207,7 @@ export default function PulseScreen() {
   useEffect(() => {
     if (
       settingsHydrated &&
+      hydrated &&
       !onboardingDismissed &&
       !listenerOn &&
       !autoOpenedOnboardingRef.current
@@ -213,7 +215,7 @@ export default function PulseScreen() {
       autoOpenedOnboardingRef.current = true;
       setSheet({ kind: 'onboarding' });
     }
-  }, [settingsHydrated, onboardingDismissed, listenerOn]);
+  }, [settingsHydrated, hydrated, onboardingDismissed, listenerOn]);
 
   const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise, accountLines } = useMemo(() => {
     const now = new Date(nowMs);
@@ -755,7 +757,7 @@ export default function PulseScreen() {
               </PressableScale>
             </View>
 
-            {recent.length === 0 ? (
+            {recent.length === 0 && !hydrated ? null : recent.length === 0 ? (
               <ExpressiveEmptyState
                 theme={theme}
                 icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
