@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
@@ -103,6 +103,7 @@ export default function PulseScreen() {
   const toggleStealth = useKharchaStore((s) => s.toggleStealth);
   const setOnboardingDismissed = useKharchaStore((s) => s.setOnboardingDismissed);
   const hydrate = useKharchaStore((s) => s.hydrate);
+  const errorMsg = useKharchaStore((s) => s.errorMsg);
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
 
   const theme = Palette[themeMode];
@@ -820,6 +821,17 @@ export default function PulseScreen() {
   const fabBottom = bottomChrome + 84;
   const scrollBottomPad = fabBottom + 52 + 24;
 
+  if (!hydrated) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
+        <View style={styles.loadingGate}>
+          <ActivityIndicator accessibilityLabel="Loading transactions" color={theme.accent} />
+          <Text style={[styles.loadingText, { color: theme.ink2 }]}>Loading your ledger</Text>
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: theme.bg }]} edges={['top']}>
       <ScrollView
@@ -887,6 +899,22 @@ export default function PulseScreen() {
             </PressableScale>
           </View>
         </View>
+        {hydrated && errorMsg ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}>
+            <Text accessibilityRole="alert" style={[styles.errorBannerText, { color: theme.warn }]}>
+              {errorMsg}
+            </Text>
+            <PressableScale
+              onPress={() => void hydrate()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading transactions"
+              hitSlop={6}
+              style={styles.errorRetryBtn}
+            >
+              <Text style={[styles.errorRetryText, { color: theme.warn }]}>Retry</Text>
+            </PressableScale>
+          </View>
+        ) : null}
         {visibleHomeSections.map((sectionId) => (
           <React.Fragment key={sectionId}>{renderHomeSection(sectionId)}</React.Fragment>
         ))}
@@ -944,6 +972,12 @@ export default function PulseScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
+  loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: Space[5] },
+  loadingText: { fontSize: 13, fontFamily: AlloFont.semiBold },
+  errorBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1, marginBottom: 16 },
+  errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   container: { padding: Space[5] },
   topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 18 },
   brandRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
