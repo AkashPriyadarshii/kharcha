@@ -254,15 +254,14 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
                 styles.actionBtn,
                 styles.exportBtn,
                 {
-                  backgroundColor: theme.accent,
-                  opacity: busy || count === 0 ? 0.5 : 1,
+                  backgroundColor: busy || count === 0 ? theme.surface3 : theme.accent,
                 },
               ]}
             >
               {busy ? (
-                <ActivityIndicator color={theme.accentInk} />
+                <ActivityIndicator color={busy || count === 0 ? theme.ink3 : theme.accentInk} />
               ) : (
-                <Text style={[Type.rowTitle, { color: theme.accentInk }]} numberOfLines={1}>
+                <Text style={[Type.rowTitle, { color: busy || count === 0 ? theme.ink3 : theme.accentInk }]} numberOfLines={1}>
                   Export
                 </Text>
               )}

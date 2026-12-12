@@ -163,13 +163,12 @@ export default function ReviewsScreen() {
             style={[
               styles.iconBtn,
               {
-                backgroundColor: theme.surface2,
+                backgroundColor: offset >= 0 ? theme.surface3 : theme.surface2,
                 borderColor: theme.hairline,
-                opacity: offset >= 0 ? 0.35 : 1,
               },
             ]}
           >
-            <CaretRight size={18} color={theme.ink} weight="regular" />
+            <CaretRight size={18} color={offset >= 0 ? theme.ink3 : theme.ink} weight="regular" />
           </PressableScale>
         </View>
 

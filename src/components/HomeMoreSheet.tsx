@@ -122,7 +122,7 @@ export function HomeMoreSheet({ visible, onClose, onEditHome }: Props) {
           : scanning
             ? 'Reading messages'
             : 'Read messages again',
-      icon: <ChatText size={18} color={theme.ink2} />,
+      icon: <ChatText size={18} color={rescanDisabled ? theme.ink3 : theme.ink2} />,
       onPress: () => void onRescan(),
     },
     ...(onEditHome
@@ -215,7 +215,7 @@ export function HomeMoreSheet({ visible, onClose, onEditHome }: Props) {
                   accessibilityLabel={row.hint}
                   accessibilityState={isRescan ? { disabled: rescanDisabled, busy: scanning } : undefined}
                   hitSlop={0}
-                  style={[styles.row, isRescan && rescanDisabled ? styles.rowDisabled : null]}
+                  style={styles.row}
                 >
                   <View style={[styles.tile, { backgroundColor: theme.surface3 }]}>{row.icon}</View>
                   <Text
@@ -286,7 +286,6 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 6,
   },
-  rowDisabled: { opacity: 0.55 },
   tile: {
     width: 36,
     height: 36,

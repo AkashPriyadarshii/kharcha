@@ -386,7 +386,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                 accessibilityLabel="Open full add form"
                 accessibilityState={{ disabled: saving, busy: saving }}
                 hitSlop={6}
-                style={{ alignSelf: 'center', marginTop: 10, minHeight: 44, justifyContent: 'center', opacity: saving ? 0.45 : 1 }}
+                style={{ alignSelf: 'center', marginTop: 10, minHeight: 44, justifyContent: 'center' }}
               >
                 <Text style={[Type.rowSub, { color: saving ? theme.ink3 : theme.accent }]}>Full form ›</Text>
               </PressableScale>
