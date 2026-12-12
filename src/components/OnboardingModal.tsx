@@ -644,16 +644,30 @@ export function OnboardingModal({ visible, onClose }: Props) {
                   ) : null}
 
                   {scanning ? (
-                    <View
-                      accessible
-                      accessibilityLabel="Reading messages on your device"
-                      style={styles.scanningRow}
-                    >
-                      <ActivityIndicator size="small" color={theme.accent} />
-                      <Text style={[styles.desc, { color: theme.ink2 }]}>
-                        Reading messages on your device…
+                    <>
+                      <View
+                        accessible
+                        accessibilityLabel="Reading messages on your device"
+                        style={styles.scanningRow}
+                      >
+                        <ActivityIndicator size="small" color={theme.accent} />
+                        <Text style={[styles.desc, { color: theme.ink2 }]}>
+                          Reading messages on your device…
+                        </Text>
+                      </View>
+                      <Text style={[styles.desc, { color: theme.ink3 }]}>
+                        This can take a few seconds on a large inbox.
                       </Text>
-                    </View>
+                      <PressableScale
+                        onPress={() => KharchaEngine.cancelSmsScan()}
+                        accessibilityRole="button"
+                        accessibilityLabel="Cancel SMS scan"
+                        hitSlop={6}
+                        style={[styles.ghostBtn, { borderColor: theme.hairline }]}
+                      >
+                        <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
+                      </PressableScale>
+                    </>
                   ) : null}
 
                   {scanError ? (

@@ -74,6 +74,8 @@ class KharchaEngineModule : Module() {
     /** SMS+rule matches already counted in this app session; blocked rows have no ledger dedupe. */
     private val countedSmsRuleMatches = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
+    @Volatile private var smsScanCancelRequested = false
+
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
 
@@ -93,6 +95,11 @@ class KharchaEngineModule : Module() {
         }
 
         Function("isAvailable") { true }
+
+        Function("cancelSmsScan") {
+            smsScanCancelRequested = true
+            null
+        }
 
         Function("isNotificationListenerEnabled") {
             val ctx = appContext.reactContext ?: return@Function false
@@ -284,6 +291,7 @@ class KharchaEngineModule : Module() {
             val scanDb = KharchaDb.getInstance(ctx).writableDatabase
             val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
                 ?: return@AsyncFunction drainResult(0L, 0L, emptyList(), false)
+            smsScanCancelRequested = false
             var inserted = 0L
             var blocked = 0L
             val matchedRuleIds = mutableListOf<String>()
@@ -307,6 +315,10 @@ class KharchaEngineModule : Module() {
                 }
                 queryCursor.use { c ->
                     while (c.moveToNext()) {
+                        if (smsScanCancelRequested) {
+                            ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
+                            return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                        }
                         examined += 1
                         try {
                             val sender = c.getString(0) ?: ""
