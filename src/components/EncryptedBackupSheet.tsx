@@ -128,6 +128,11 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError('Enter a passphrase first.');
       return;
     }
+    if (passphrase.length < 8) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setError('Use a passphrase of at least 8 characters.');
+      return;
+    }
     if (passphrase !== confirmPassphrase) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError('Passphrases do not match.');

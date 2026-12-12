@@ -45,6 +45,12 @@ export interface CardBillChangedEvent {
   revision: number;
 }
 
+/** Payload of the native `onTransactionChanged` event (realtime transaction persist). */
+export interface TransactionChangedEvent {
+  /** Monotonic native revision, bumped once per realtime transaction insert. */
+  revision: number;
+}
+
 export interface RuleFieldPatch {
   id: number;
   merchant?: string;
@@ -123,6 +129,10 @@ interface NativeKharchaEngine {
   isNotificationListenerBound(): boolean;
   rebindNotificationListener(): void;
   openNotificationListenerSettings(): void;
+  openBatteryOptimizationSettings(): void;
+  /** UnusedAppRestrictionsConstants status int; syncs via the compat future. */
+  getUnusedAppRestrictionsStatus(): Promise<number>;
+  openUnusedAppRestrictionsSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   /** Stores validated enabled rules JSON in local native SharedPreferences. */
   setNativeRulesJson(json: string): void;
@@ -170,10 +180,10 @@ interface NativeKharchaEngine {
   detectRecurring(): Promise<RecurringSubscription[]>;
   clearUnrecognized?: () => void;
   /** Expo module event emitter (present only on binaries with Events()). */
-  addListener?: (
-    eventName: 'onCardBillChanged',
-    listener: (event: CardBillChangedEvent) => void,
-  ) => EventSubscription;
+  addListener?: {
+    (eventName: 'onCardBillChanged', listener: (event: CardBillChangedEvent) => void): EventSubscription;
+    (eventName: 'onTransactionChanged', listener: (event: TransactionChangedEvent) => void): EventSubscription;
+  };
 }
 
 export interface UnrecognizedCapture {
@@ -214,6 +224,23 @@ export const KharchaEngine = {
   },
   openNotificationListenerSettings(): void {
     Native?.openNotificationListenerSettings();
+  },
+  openBatteryOptimizationSettings(): void {
+    if (!Native || typeof Native.openBatteryOptimizationSettings !== 'function') return;
+    Native.openBatteryOptimizationSettings();
+  },
+  /**
+   * Unused-app restrictions status as the platform constants int
+   * (0 ERROR, 1 FEATURE_NOT_AVAILABLE, 2 DISABLED/exempt, 3/4/5 enabled).
+   * -1 when native is unavailable or a stale binary lacks the function.
+   */
+  async getUnusedAppRestrictionsStatus(): Promise<number> {
+    if (!Native || typeof Native.getUnusedAppRestrictionsStatus !== 'function') return -1;
+    return Native.getUnusedAppRestrictionsStatus();
+  },
+  openUnusedAppRestrictionsSettings(): void {
+    if (!Native || typeof Native.openUnusedAppRestrictionsSettings !== 'function') return;
+    Native.openUnusedAppRestrictionsSettings();
   },
   async ingestText(body: string, sender: string, timestampMs = Date.now()): Promise<KharchaTransaction | null> {
     if (!Native) return null;
@@ -373,6 +400,23 @@ export const KharchaEngine = {
     if (!Native || typeof Native.addListener !== 'function') return { remove() {} };
     try {
       const subscription = Native.addListener('onCardBillChanged', listener);
+      if (subscription && typeof subscription.remove === 'function') return subscription;
+    } catch {
+      // Stale binary / emitter refusal: fall through to the no-op handle.
+    }
+    return { remove() {} };
+  },
+  /**
+   * Subscribes to the native realtime transaction persist event. Guarded
+   * like `addCardBillChangedListener`: a stale binary without the module
+   * event API gets a no-op subscription instead of a throw.
+   */
+  addTransactionChangedListener(
+    listener: (event: TransactionChangedEvent) => void,
+  ): EventSubscription {
+    if (!Native || typeof Native.addListener !== 'function') return { remove() {} };
+    try {
+      const subscription = Native.addListener('onTransactionChanged', listener);
       if (subscription && typeof subscription.remove === 'function') return subscription;
     } catch {
       // Stale binary / emitter refusal: fall through to the no-op handle.

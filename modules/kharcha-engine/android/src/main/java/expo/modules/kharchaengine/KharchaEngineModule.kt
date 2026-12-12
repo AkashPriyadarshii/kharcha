@@ -5,11 +5,14 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.PowerManager
 import android.provider.Settings
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
+import androidx.core.content.PackageManagerCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import uniffi.kharcha_core.BalanceInput
@@ -20,6 +23,7 @@ import uniffi.kharcha_core.simplifyDebts
 import uniffi.kharcha_core.splitBill
 
 private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
+private const val EVENT_TRANSACTION_CHANGED = "onTransactionChanged"
 
 /** Validates one JS transaction map into a StoredTransaction (shared by replaceTransactions/applyLedgerPatch). Unknown keys (e.g. TS-only userEdited) are ignored. */
 private fun storedTransactionFromMap(raw: Map<String, Any?>): StoredTransaction {
@@ -73,7 +77,7 @@ class KharchaEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
 
-        Events(EVENT_CARD_BILL_CHANGED)
+        Events(EVENT_CARD_BILL_CHANGED, EVENT_TRANSACTION_CHANGED)
 
         // Capture runs in receiver/listener services with no module handle,
         // so the pipeline notifies this listener and the module (the only
@@ -82,6 +86,9 @@ class KharchaEngineModule : Module() {
         OnCreate {
             KharchaCapturePipeline.setOnCardBillChangedListener { revision ->
                 sendEvent(EVENT_CARD_BILL_CHANGED, mapOf("revision" to revision))
+            }
+            KharchaCapturePipeline.setOnTransactionChangedListener { revision ->
+                sendEvent(EVENT_TRANSACTION_CHANGED, mapOf("revision" to revision))
             }
         }
 
@@ -115,6 +122,61 @@ class KharchaEngineModule : Module() {
                 }
             }
             null
+        }
+
+        Function("openBatteryOptimizationSettings") {
+            val ctx = appContext.reactContext ?: return@Function null
+            val packageUri = Uri.parse("package:${ctx.packageName}")
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = packageUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val primary = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS).apply {
+                data = packageUri
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val intent = if (primary.resolveActivity(ctx.packageManager) != null) primary else fallback
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                try {
+                    ctx.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    if (intent === primary && fallback.resolveActivity(ctx.packageManager) != null) {
+                        try {
+                            ctx.startActivity(fallback)
+                        } catch (_: ActivityNotFoundException) {
+                            // Ignore if no settings activity handles this intent
+                        }
+                    }
+                }
+            }
+            null
+        }
+
+        Function("openUnusedAppRestrictionsSettings") {
+            val ctx = appContext.reactContext ?: return@Function null
+            // Official docs prefer startActivityForResult for this intent;
+            // this module has no result plumbing, and the intent targets
+            // the same App info screen the docs example opens.
+            val intent = IntentCompat.createManageUnusedAppRestrictionsIntent(ctx, ctx.packageName).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            if (intent.resolveActivity(ctx.packageManager) != null) {
+                try {
+                    ctx.startActivity(intent)
+                } catch (_: ActivityNotFoundException) {
+                    // Ignore if no settings activity handles this intent
+                }
+            }
+            null
+        }
+
+        AsyncFunction("getUnusedAppRestrictionsStatus") {
+            val ctx = appContext.reactContext ?: return@AsyncFunction -1
+            try {
+                PackageManagerCompat.getUnusedAppRestrictionsStatus(ctx).get()
+            } catch (_: Exception) {
+                -1
+            }
         }
 
         AsyncFunction("ingestText") { body: String, sender: String, timestampMs: Long ->
