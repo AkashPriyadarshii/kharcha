@@ -45,7 +45,7 @@ test('native: Events lists onSmsScanProgress alongside the existing events', () 
 
 test('native: drain loop emits throttled progress after the per-row cancel check', () => {
   const slice = drainSlice();
-  const initIdx = slice.indexOf('var lastProgressEmitMs = System.nanoTime() / 1_000_000L');
+  const initIdx = slice.indexOf('var lastProgressEmitMs = 0L');
   const loopIdx = slice.indexOf('while (c.moveToNext())');
   const cancelIdx = slice.indexOf('if (smsScanCancelRequested) {');
   const examinedIdx = slice.indexOf('examined += 1');
@@ -53,7 +53,7 @@ test('native: drain loop emits throttled progress after the per-row cancel check
   const emitIdx = slice.indexOf(
     'sendEvent(EVENT_SMS_SCAN_PROGRESS, mapOf("examined" to examined, "saved" to inserted))',
   );
-  assert.ok(initIdx > -1, 'drain must init lastProgressEmitMs from the monotonic nanoTime clock');
+  assert.ok(initIdx > -1, 'drain must init lastProgressEmitMs to 0 so the first row emits immediately');
   assert.ok(initIdx < loopIdx, 'throttle clock must init before the drain loop');
   assert.ok(cancelIdx > loopIdx, 'cancel check must stay first inside the drain loop (wave 3)');
   assert.ok(examinedIdx > cancelIdx, 'examined must increment after the cancel check');
