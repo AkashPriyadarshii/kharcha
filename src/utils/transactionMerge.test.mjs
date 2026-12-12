@@ -82,6 +82,67 @@ test('added then deleted during flight (absent from localNow): not resurrected',
   assert.deepEqual(merged, [row(1, 'native-1')]);
 });
 
+test('edited during flight: localNow wins at native position when startRows reference changed', () => {
+  const start1 = row(1, 'local-1');
+  const start2 = row(2, 'local-2');
+  const edited1 = { ...row(1, 'local-edited-1'), amountPaise: 999 };
+  // Native order is 2,1; local order is 1,2. The edited row must stay at
+  // its native position (index 1), not move to its local position.
+  const nativeRows = [row(2, 'native-2'), row(1, 'native-1')];
+  const localStartIds = new Set([1, 2]);
+  const localStartRows = new Map([[1, start1], [2, start2]]);
+  const localNowRows = [edited1, start2];
+  const merged = mergeHydratedTransactions(nativeRows, localStartIds, localNowRows, localStartRows);
+  assert.deepEqual(merged, [row(2, 'native-2'), edited1]);
+  assert.equal(merged[1], edited1, 'edited row must be the localNow object itself');
+});
+
+test('untouched during flight (same reference as startRows): native wins', () => {
+  const start1 = row(1, 'local-1');
+  const start2 = row(2, 'local-2');
+  const nativeRows = [row(1, 'native-1'), row(2, 'native-2')];
+  const localStartIds = new Set([1, 2]);
+  const localStartRows = new Map([[1, start1], [2, start2]]);
+  const localNowRows = [start1, start2];
+  const merged = mergeHydratedTransactions(nativeRows, localStartIds, localNowRows, localStartRows);
+  assert.deepEqual(merged, [row(1, 'native-1'), row(2, 'native-2')]);
+});
+
+test('edited row deleted during flight: still dropped (delete rule takes precedence over edit preference)', () => {
+  const start1 = row(1, 'local-1');
+  const start2 = row(2, 'local-2');
+  const start3 = row(3, 'local-3');
+  // id 2 was edited during flight and then deleted before the set: a new
+  // object was created but it is absent from localNowRows, so the native
+  // row must drop out rather than being preferred or resurrected.
+  const edited2 = { ...row(2, 'local-edited-2'), amountPaise: 555 };
+  void edited2;
+  const nativeRows = [row(1, 'native-1'), row(2, 'native-2'), row(3, 'native-3')];
+  const localStartIds = new Set([1, 2, 3]);
+  const localStartRows = new Map([[1, start1], [2, start2], [3, start3]]);
+  const localNowRows = [start1, start3];
+  const merged = mergeHydratedTransactions(nativeRows, localStartIds, localNowRows, localStartRows);
+  assert.deepEqual(merged, [row(1, 'native-1'), row(3, 'native-3')]);
+});
+
+test('startRows omitted: current behavior unchanged (native wins for new-object local rows)', () => {
+  const nativeRows = [row(1, 'native-1'), row(2, 'native-2')];
+  const localStartIds = new Set([1, 2]);
+  const localNowRows = [{ ...row(1, 'local-edited-1'), amountPaise: 999 }, row(2, 'local-2')];
+  assert.deepEqual(mergeHydratedTransactions(nativeRows, localStartIds, localNowRows), [row(1, 'native-1'), row(2, 'native-2')]);
+  assert.deepEqual(mergeHydratedTransactions(nativeRows, localStartIds, localNowRows, undefined), [row(1, 'native-1'), row(2, 'native-2')]);
+});
+
+test('id absent from startRows (added during flight, also in native): native wins', () => {
+  const start1 = row(1, 'local-1');
+  const nativeRows = [row(5, 'native-5'), row(1, 'native-1')];
+  const localStartIds = new Set([1]);
+  const localStartRows = new Map([[1, start1]]);
+  const localNowRows = [start1, row(5, 'local-5')];
+  const merged = mergeHydratedTransactions(nativeRows, localStartIds, localNowRows, localStartRows);
+  assert.deepEqual(merged, [row(5, 'native-5'), row(1, 'native-1')]);
+});
+
 test('inputs are not mutated (frozen inputs, snapshots unchanged)', () => {
   const nativeRows = Object.freeze([Object.freeze(row(1, 'native-1')), Object.freeze(row(2, 'native-2'))]);
   const localNowRows = Object.freeze([
