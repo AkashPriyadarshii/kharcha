@@ -94,8 +94,8 @@ test('loadOnce set merges via mergeHydratedTransactions before learned categorie
     'store must import mergeHydratedTransactions from ../utils/transactionMerge',
   );
   const region = sliceBetween(store, 'const loadOnce', 'createHydrateCoordinator(loadOnce)', 'loadOnce');
-  const mergeIdx = region.indexOf('mergeHydratedTransactions(unique, localStartIds, get().transactions)');
-  assert.ok(mergeIdx > -1, 'loadOnce must merge with mergeHydratedTransactions(unique, localStartIds, get().transactions)');
+  const mergeIdx = region.indexOf('mergeHydratedTransactions(unique, localStartIds, get().transactions, localStartRows)');
+  assert.ok(mergeIdx > -1, 'loadOnce must merge with mergeHydratedTransactions(unique, localStartIds, get().transactions, localStartRows)');
   const learnedIdx = region.indexOf('applyLearnedCategories(merged');
   assert.ok(learnedIdx > mergeIdx, 'applyLearnedCategories must run on the merged rows');
   assert.match(

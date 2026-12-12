@@ -2963,6 +2963,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         // Snapshot local ids before the read so the set below can union
         // in rows added during flight and drop rows deleted during it.
         const localStartIds = new Set(get().transactions.map((t) => t.id));
+        const localStartRows = new Map(get().transactions.map((t) => [t.id, t]));
         const txs = await KharchaEngine.getTransactions();
         const editedSet = new Set(get().userEditedIds);
         // DB v7 outcome fields ride in on every native row; sanitize at
@@ -2972,7 +2973,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           return editedSet.has(tx.id) ? { ...clean, userEdited: true } : clean;
         });
         const { unique } = dedupeTransactions(annotated);
-        const merged = mergeHydratedTransactions(unique, localStartIds, get().transactions);
+        const merged = mergeHydratedTransactions(unique, localStartIds, get().transactions, localStartRows);
         const withLearned = applyLearnedCategories(merged, get().merchantCategories);
         set({
           transactions: withLearned,

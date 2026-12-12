@@ -1,8 +1,9 @@
 import React from 'react';
-import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
+import { Dialog } from './Dialog';
 import { PressableScale } from './PressableScale';
 
 interface Props {
@@ -28,25 +29,11 @@ export function TrackedAppsDialog({ visible, onClose }: Props) {
   const theme = Palette[themeMode];
 
   return (
-    <Modal
+    <Dialog
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
       onRequestClose={onClose}
+      dismissAccessibilityLabel="Close tracked apps dialog"
     >
-      <Pressable
-        style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-        accessibilityRole="button"
-        accessibilityLabel="Close tracked apps dialog"
-        onPress={onClose}
-      >
-        <Pressable
-          style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-          accessibilityRole="none"
-          accessibilityViewIsModal
-          onPress={() => undefined}
-        >
           <View style={styles.header}>
             <Text accessibilityRole="header" style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
               Tracked apps
@@ -102,27 +89,11 @@ export function TrackedAppsDialog({ visible, onClose }: Props) {
           >
             <Text style={[Type.rowTitle, { color: theme.accentInk }]}>Close</Text>
           </PressableScale>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </Dialog>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Space[5],
-  },
-  card: {
-    width: '100%',
-    maxWidth: 400,
-    maxHeight: '90%',
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: Radius.lg,
-    padding: Space[5],
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',

@@ -438,6 +438,8 @@ export default function PulseScreen() {
           }
           continue;
         }
+        if (typeof t !== 'object') continue;
+        if (t.isIncome || t.isDeleted) continue;
         const fallbackCat = typeof t.category === 'string' ? t.category.trim() : '';
         const utilCounted =
           typeof t === 'object' &&

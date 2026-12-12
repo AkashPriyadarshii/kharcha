@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Modal, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
@@ -13,6 +13,7 @@ import {
   type ExportRange,
   type ExportTxLike,
 } from '../utils/exportData';
+import { Dialog } from './Dialog';
 import { PressableScale } from './PressableScale';
 
 type ExportFormat = 'csv' | 'json';
@@ -105,24 +106,11 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
       : `${count} transaction${count === 1 ? '' : 's'}`;
 
   return (
-    <Modal
+    <Dialog
       visible={visible}
-      transparent
-      animationType="fade"
-      statusBarTranslucent
-      onRequestClose={onClose}
+      onRequestClose={busy ? () => undefined : onClose}
+      dismissAccessibilityLabel="Close export dialog"
     >
-      <Pressable
-        style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
-        accessibilityRole="button"
-        accessibilityLabel="Close export dialog"
-        onPress={busy ? undefined : onClose}
-      >
-        <Pressable
-          style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
-          accessibilityRole="none"
-          onPress={() => undefined}
-        >
           <View style={styles.header}>
             <Text style={[Type.rowTitle, styles.title, { color: theme.ink }]}>
               Export transactions
@@ -267,26 +255,11 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
               )}
             </PressableScale>
           </View>
-        </Pressable>
-      </Pressable>
-    </Modal>
+    </Dialog>
   );
 }
 
 const styles = StyleSheet.create({
-  backdrop: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: Space[5],
-  },
-  card: {
-    width: '100%',
-    maxWidth: 400,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderRadius: Radius.lg,
-    padding: Space[5],
-  },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
