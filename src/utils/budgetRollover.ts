@@ -131,11 +131,23 @@ function countedSpendPaise(
  * previous window fed the carry (rollover off, row created this window,
  * or no prev window exists). Invalid row/now/txs, a non-safe-integer
  * spend sum, or an overflowing carry/effective -> null.
+ *
+ * Optional `precomputed` lets a caller that already bucketed the ledger
+ * in one pass supply both window sums in O(1) per row: currentPaise
+ * replaces the current countedSpendPaise scan, previousPaise replaces
+ * the previous scan but is consulted only under the same rollover gate.
+ * A null field is a poisoned bucket (prefix sum was not a safe integer)
+ * and yields null exactly as a poisoned scan does. Absent (undefined or
+ * null) `precomputed` keeps the per-row scan byte-identical for existing
+ * callers. Validation and window derivation run unchanged either way,
+ * including the Array.isArray(txs) check; tx contents are ignored when
+ * precomputed is provided.
  */
 export function computeEffectiveBudget(
   row: EffectiveBudgetRowLike,
   txs: readonly EffectiveBudgetTxLike[],
   nowMs: number,
+  precomputed?: { currentPaise: number | null; previousPaise: number | null },
 ): {
   effectiveLimitPaise: number;
   spentPaise: number;
@@ -159,7 +171,9 @@ export function computeEffectiveBudget(
   const windowMs = window.endMsExclusive - window.startMs;
   if (!isSafeInt(windowMs) || windowMs <= 0) return null;
 
-  const spentPaise = countedSpendPaise(txs, category, window.startMs, nowMs, true);
+  const spentPaise = precomputed
+    ? precomputed.currentPaise
+    : countedSpendPaise(txs, category, window.startMs, nowMs, true);
   if (spentPaise === null) return null;
 
   let carryPaise = 0;
@@ -167,7 +181,7 @@ export function computeEffectiveBudget(
   if (row.rolloverEnabled && row.createdAtMs < window.startMs) {
     const prevWindow = budgetWindowFor(window.startMs - 1, row.cycleStartDay);
     if (prevWindow) {
-      const prevSpentPaise = countedSpendPaise(
+      const prevSpentPaise = precomputed ? precomputed.previousPaise : countedSpendPaise(
         txs,
         category,
         prevWindow.startMs,
