@@ -111,28 +111,89 @@ export function deriveBalanceAsOf(
  * balance (null-key rows — both bank and mask empty — are skipped). Each
  * group is derived as of nowMs; when no anchor exists at or before nowMs
  * the latest snapshot value is used.
+ *
+ * Single scan over txs. Per account we buffer signed effects in input
+ * order, track the latest overall snapshot (fallback value; its Map
+ * insertion order is the output key order), and track the as-of anchor
+ * candidate with the same comparisons deriveBalanceAsOf uses. Keys here
+ * come from accountKeyOf, hence are already canonical:
+ * canonicalKeyOf is the identity on them (parseAccountKey is the exact
+ * inverse of accountKeyFor), so grouping by the raw key matches grouping
+ * by the canonicalized key. The final per-account walk replays buffered
+ * effects in input order from the anchor balance, reproducing the
+ * per-account rescan result exactly, malformed rows included.
  */
+interface LatestSnapshot {
+  balancePaise: number;
+  timestampMs: number;
+  index: number;
+}
+
+interface BufferedEffect {
+  timestampMs: number;
+  effectPaise: number;
+}
+
+interface AccountAccumulation {
+  anchor: LatestSnapshot | null;
+  effects: BufferedEffect[];
+}
+
 export function derivedBalancesByAccount(
   txs: readonly BalanceTxLike[],
   nowMs: number,
 ): Map<string, number> {
-  const latest = new Map<string, { balancePaise: number; timestampMs: number; index: number }>();
+  const latest = new Map<string, LatestSnapshot>();
+  const byAccount = new Map<string, AccountAccumulation>();
   txs.forEach((tx, index) => {
-    if (tx.isDeleted) return;
     const key = accountKeyOf(tx);
-    if (!key || tx.balancePaise == null) return;
+    let acc: AccountAccumulation | null = null;
+    if (key) {
+      const existing = byAccount.get(key);
+      if (existing) {
+        acc = existing;
+      } else {
+        acc = { anchor: null, effects: [] };
+        byAccount.set(key, acc);
+      }
+      acc.effects.push({ timestampMs: tx.timestampMs, effectPaise: signedEffectPaise(tx) });
+    }
+    if (tx.isDeleted || !key || tx.balancePaise == null) return;
+    const balancePaise = tx.balancePaise;
     const prev = latest.get(key);
     if (
       !prev ||
       tx.timestampMs > prev.timestampMs ||
       (tx.timestampMs === prev.timestampMs && index > prev.index)
     ) {
-      latest.set(key, { balancePaise: tx.balancePaise, timestampMs: tx.timestampMs, index });
+      latest.set(key, { balancePaise, timestampMs: tx.timestampMs, index });
+    }
+    // As-of anchor candidate: same skip and replacement comparisons as
+    // the anchor search in deriveBalanceAsOf (NaN timestamps included).
+    if (!acc || tx.timestampMs > nowMs) return;
+    const anchor = acc.anchor;
+    if (
+      !anchor ||
+      tx.timestampMs > anchor.timestampMs ||
+      (tx.timestampMs === anchor.timestampMs && index > anchor.index)
+    ) {
+      acc.anchor = { balancePaise, timestampMs: tx.timestampMs, index };
     }
   });
   const out = new Map<string, number>();
   for (const [key, snap] of latest) {
-    out.set(key, deriveBalanceAsOf(txs, key, nowMs) ?? snap.balancePaise);
+    const acc = byAccount.get(key);
+    if (!acc || !acc.anchor) {
+      out.set(key, snap.balancePaise);
+      continue;
+    }
+    const anchorTs = acc.anchor.timestampMs;
+    let balance = acc.anchor.balancePaise;
+    for (const entry of acc.effects) {
+      if (entry.timestampMs <= anchorTs || entry.timestampMs > nowMs) continue;
+      balance += entry.effectPaise;
+    }
+    out.set(key, balance);
   }
   return out;
 }
