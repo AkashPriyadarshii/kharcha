@@ -72,8 +72,8 @@ test('See-all closes the sheet before pushing Ledger (category param when single
 test('soleCategory derives only when every row shares the first category', () => {
   assert.match(
     src,
-    /sorted\.every\(\(tx\) => tx\.category === firstCategory\)/,
-    'soleCategory must require every row to share firstCategory',
+    /const soleCategory =\s*\n?\s*firstCategory !== undefined && sorted\.every\(\(tx\) => tx\.category === firstCategory\) \? firstCategory : null;/,
+    'soleCategory must be firstCategory only when defined and shared by every row',
   );
   assert.match(src, /if \(soleCategory\)/, 'deep-link must gate on soleCategory');
 });

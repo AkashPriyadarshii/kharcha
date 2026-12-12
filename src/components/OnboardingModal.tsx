@@ -482,9 +482,11 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     Live alerts are captured on this device. Check these settings so new spends
                     are not missed.
                   </Text>
-                  <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Kharcha reads bank and UPI transaction messages on this device to build your ledger. Nothing is uploaded. Personal messages and OTPs are ignored.
-                  </Text>
+                  {Platform.OS === 'android' ? (
+                    <Text style={[styles.desc, { color: theme.ink2 }]}>
+                      Kharcha reads bank and UPI transaction messages on this device to build your ledger. Nothing is uploaded. Personal messages and OTPs are ignored.
+                    </Text>
+                  ) : null}
 
                   <View
                     style={[styles.permCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}

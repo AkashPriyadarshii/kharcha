@@ -119,11 +119,14 @@ test('PSS scan copy is gated on the receipt and keeps the READ/RECEIVE split', (
 test('PSS saved==0 branch checks !ran before claiming up to date', () => {
   const start = pss.indexOf('if (saved === 0');
   assert.ok(start > 0, 'PSS saved==0 block not found');
-  const block = pss.slice(start, pss.indexOf('if (!ran)', start + 4000) > 0 ? pss.indexOf('if (!ran)', start + 4000) + 4000 : start + 4000);
+  const blockEnd = pss.indexOf('if (!ran)', pss.indexOf("'Up to date · realtime SMS off'", start));
+  assert.ok(blockEnd > start, 'saved==0 block close (outer !ran) not found after up-to-date copy');
+  const block = pss.slice(start, blockEnd);
   const ranIdx = block.indexOf('if (!ran)');
   const upToDateIdx = block.indexOf("'Up to date · realtime SMS off'");
   assert.ok(ranIdx > -1, 'saved==0 block must check !ran');
-  assert.ok(upToDateIdx === -1 || ranIdx < upToDateIdx, '!ran must precede the up-to-date copy');
+  assert.ok(upToDateIdx > -1, 'saved==0 block must keep the realtime-off copy');
+  assert.ok(ranIdx < upToDateIdx, '!ran must precede the up-to-date copy');
 });
 
 test('PSS scan row label does not promise 30 days', () => {
