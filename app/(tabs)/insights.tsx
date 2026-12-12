@@ -1019,7 +1019,7 @@ export default function InsightsScreen() {
                   const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
                   return (
                     <View style={styles.donutCenter} pointerEvents="none">
-                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.donutTotal, { color: theme.ink }]}>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.donutTotal, { color: theme.ink }]}>
                         {stealth ? '••••' : formatPaise(centerAmount)}
                       </Text>
                       <Text numberOfLines={1} style={[styles.donutPeriod, { color: theme.ink3 }]}>

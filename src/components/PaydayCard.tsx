@@ -85,8 +85,7 @@ export function PaydayCard({ derivedTotalPaise, commitments, nowMs, timeline = [
         <>
           <Text
             numberOfLines={1}
-            adjustsFontSizeToFit
-            minimumFontScale={0.7}
+            ellipsizeMode="tail"
             style={[styles.projectedAmount, { color: theme.ink }]}
           >
             {masked(projectedPaise)}
