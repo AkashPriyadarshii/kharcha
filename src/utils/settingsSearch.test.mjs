@@ -68,7 +68,7 @@ test('registry contains every modal-derived exact title', () => {
   const titles = new Set(SETTINGS_REGISTRY.map((e) => e.title));
   const expected = [
     'Notification Listener',
-    'Scan 30d SMS',
+    'Scan SMS inbox',
     'Unrecognized messages',
     'Monthly Budget',
     'Appearance',

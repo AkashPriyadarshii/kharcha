@@ -188,7 +188,7 @@ test('K: label-truth — alert helper, export count and scan result reach the a1
   if (!/accessibilityLabel=\{`Export \/ backup, \$\{transactionCount\}/.test(pss)) {
     problems.push('PSS export row: label does not interpolate transactionCount');
   }
-  const scanLabel = pss.match(/accessibilityLabel=\{[^}]*Scan 30d SMS[^}]*\}/);
+  const scanLabel = pss.match(/accessibilityLabel=\{[^}]*Scan SMS inbox[^}]*\}/);
   if (!scanLabel || !scanLabel[0].includes('scanResult')) {
     problems.push('PSS scan row: label does not interpolate scanResult');
   }
