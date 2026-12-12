@@ -250,13 +250,18 @@ test('unrecognized: list is bounded by the 200-row native queue/fetch cap — re
   assert.doesNotMatch(src, /MAX_VISIBLE_ROWS_PER_SECTION/, 'unrecognized must not gain a render cap (remainder has no other surface)');
 });
 
-// --- fontSize literal census (Pulse codemod still pending; Insights swept in wave 5) ---
-// Measured at c9ba9f6 with `rg -o "fontSize: [0-9.]+"`:
-// index.tsx 22 = 8:1, 9:1, 11:7, 12:10, 13:1, 16:1, 20:1 (no non-numeric values)
+// --- fontSize literal census (Pulse exact-tuple codemod swept in wave 7; Insights wave 5) ---
+// Measured at c9ba9f6 with `rg -o "fontSize: [0-9.]+"`: index.tsx was
+// 22 = 8:1, 9:1, 11:7, 12:10, 13:1, 16:1, 20:1 (no non-numeric values).
+// Wave-7 exact-tuple sweep (pulseTokenInvariants: chipLabel x5 + 6 new
+// tokens justified by >=3 verified codebase sites) brought it to
+// 8 = 8:1, 9:1, 11:2, 12:2, 16:1, 20:1 measured post-codemod at a0bf6d3+wt7.
+// brandTitle 20 stays: provable alloType(20,'700',{ls:-0.5}) but blocked
+// by read-only derivation pins (no-20-token) until the pin-lifting wave.
 // insights.tsx was 11 = 11:1, 12:6, 14:3, 16:1 at c9ba9f6; wave-5 extraction + exact-match
 // sweep (insightsRestInvariants) brought it to 7 = 11:1, 12:4, 14:1, 16:1. This lock
-// follows the codemod wave's measured post-state.
-test('fontSize census locks: Pulse index.tsx has 22 numeric literals, Insights 7 post-sweep', () => {
+// follows the codemod waves' measured post-states.
+test('fontSize census locks: Pulse index.tsx has 8 numeric literals, Insights 7 post-sweep', () => {
   const census = (rel, expectedByValue) => {
     const values = [...R(rel).matchAll(/fontSize:\s*(\d+(?:\.\d+)?)/g)].map((m) => m[1]);
     const byValue = {};
@@ -264,6 +269,6 @@ test('fontSize census locks: Pulse index.tsx has 22 numeric literals, Insights 7
     assert.deepEqual(byValue, expectedByValue, `${rel} fontSize census changed — the codemod wave owns updating this lock`);
     assert.doesNotMatch(R(rel), /fontSize:\s*[^0-9\s]/, `${rel}: non-numeric fontSize appeared`);
   };
-  census('../../app/(tabs)/index.tsx', { 8: 1, 9: 1, 11: 7, 12: 10, 13: 1, 16: 1, 20: 1 });
+  census('../../app/(tabs)/index.tsx', { 8: 1, 9: 1, 11: 2, 12: 2, 16: 1, 20: 1 });
   census('../../app/(tabs)/insights.tsx', { 11: 1, 12: 4, 14: 1, 16: 1 });
 });
