@@ -1,0 +1,111 @@
+name: AI review trigger
+
+# CodeRabbit auto-reviews public repos only at 10+ stars. Below that threshold
+# the documented lever is a pull-request comment, so this workflow requests a
+# review once per head commit while the repo is under 10 stars, then goes quiet
+# by itself once automatic reviews resume.
+#
+# Command choice follows CodeRabbit's own guidance:
+#   - first review of a PR  -> `@coderabbitai full review` (whole diff)
+#   - later pushes          -> `@coderabbitai review`      (incremental)
+# and waits for CI to go green first, so reviews are not spent on revisions that
+# already fail lint/tests. One request per head commit, enforced by a marker.
+#
+# If CodeRabbit ignores comments authored by github-actions[bot], add a
+# repository secret CODERABBIT_TRIGGER_TOKEN (a PAT for an account with PR
+# comment access); the workflow prefers it and falls back to GITHUB_TOKEN.
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened, synchronize]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+  checks: read
+
+concurrency:
+  group: ai-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  request-review:
+    name: Request CodeRabbit review
+    if: |
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
+      github.event.pull_request.user.login != 'renovate[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ secrets.CODERABBIT_TRIGGER_TOKEN || github.token }}
+    steps:
+      - name: Wait for CI, then request one review for this revision
+        uses: actions/github-script@v7
+        with:
+          github-token: ${{ env.GH_TOKEN }}
+          script: |
+            const { owner, repo } = context.repo;
+            const pr = context.payload.pull_request;
+            const headSha = pr.head.sha;
+            const selfCheckName = 'Request CodeRabbit review';
+
+            const { data: repository } = await github.rest.repos.get({ owner, repo });
+            if (repository.stargazers_count >= 10) {
+              core.info(`Repo has ${repository.stargazers_count} stars; CodeRabbit auto-reviews.`);
+              return;
+            }
+
+            const command =
+              context.payload.action === 'synchronize'
+                ? '@coderabbitai review'
+                : '@coderabbitai full review';
+            const marker = `<!-- coderabbit-trigger: ${headSha} -->`;
+
+            const comments = await github.paginate(github.rest.issues.listComments, {
+              owner,
+              repo,
+              issue_number: pr.number,
+              per_page: 100,
+            });
+            if (comments.some((comment) => (comment.body || '').includes(marker))) {
+              core.info(`Review already requested for ${headSha}.`);
+              return;
+            }
+
+            // Wait for every other check on this commit; abort on hard failure.
+            const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+            const deadline = Date.now() + 20 * 60 * 1000;
+            while (true) {
+              const { data } = await github.rest.checks.listForRef({
+                owner,
+                repo,
+                ref: headSha,
+                per_page: 100,
+              });
+              const others = data.check_runs.filter((run) => run.name !== selfCheckName);
+              const failed = others.find((run) =>
+                ['failure', 'cancelled', 'timed_out', 'action_required'].includes(run.conclusion),
+              );
+              if (failed) {
+                core.warning(`Check "${failed.name}" is ${failed.conclusion}; not requesting a review.`);
+                return;
+              }
+              if (others.every((run) => run.status === 'completed')) {
+                break;
+              }
+              if (Date.now() > deadline) {
+                core.warning('Timed out waiting for CI; not requesting a review.');
+                return;
+              }
+              await sleep(20000);
+            }
+
+            await github.rest.issues.createComment({
+              owner,
+              repo,
+              issue_number: pr.number,
+              body: `${command}\n\n${marker}`,
+            });
+            core.info(`Requested ${command} for ${headSha}.`);
