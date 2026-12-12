@@ -1,6 +1,7 @@
 import React, { useMemo } from 'react';
 import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { router } from 'expo-router';
 import { X } from 'phosphor-react-native';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
@@ -32,6 +33,10 @@ export interface CategoryDetailSheetProps {
 
 const STEALTH_MASK = '••••';
 
+// Bounds PressableScale mounts per sheet open; the remainder is reachable in
+// Ledger (FlashList-backed there). See the capped footer in the body.
+const MAX_VISIBLE_ROWS = 50;
+
 function displayCategory(category: string): string {
   const trimmed = typeof category === 'string' ? category.trim() : '';
   return trimmed === '' || trimmed === 'Other' ? 'Uncategorised' : trimmed;
@@ -42,7 +47,9 @@ function displayCategory(category: string): string {
  * total. The sheet sorts newest-first (timestampMs desc, id desc as
  * tiebreak) regardless of caller order. Amounts masked under stealth
  * in header total and every row. Tapping a row opens that transaction
- * via onOpenTransaction, then closes the sheet (onClose).
+ * via onOpenTransaction, then closes the sheet (onClose). At most
+ * MAX_VISIBLE_ROWS rows mount; beyond that a footer closes the sheet and
+ * pushes Ledger (category-filtered when every row shares one category).
  */
 export function CategoryDetailSheet({
   visible,
@@ -70,10 +77,26 @@ export function CategoryDetailSheet({
     [transactions],
   );
   const totalPaise = useMemo(() => sorted.reduce((sum, tx) => sum + tx.amountPaise, 0), [sorted]);
+  const visibleRows = sorted.slice(0, MAX_VISIBLE_ROWS);
+  const hasMoreRows = sorted.length > MAX_VISIBLE_ROWS;
+  const firstCategory = sorted[0]?.category;
+  const soleCategory =
+    firstCategory !== undefined && sorted.every((tx) => tx.category === firstCategory) ? firstCategory : null;
 
   const handleRowPress = (txId: number) => {
     onOpenTransaction(txId);
     onClose();
+  };
+
+  const handleSeeAllInLedger = () => {
+    // Close first, then push (HomeMoreSheet `go` pattern): navigating while
+    // this Modal is still visible can swallow the push on some platforms.
+    onClose();
+    if (soleCategory) {
+      router.push({ pathname: '/(tabs)/ledger', params: { category: soleCategory } });
+    } else {
+      router.push('/(tabs)/ledger');
+    }
   };
 
   return (
@@ -126,7 +149,7 @@ export function CategoryDetailSheet({
               showsVerticalScrollIndicator={false}
               contentContainerStyle={styles.listContent}
             >
-              {sorted.map((tx, idx) => {
+              {visibleRows.map((tx, idx) => {
                 const merchant = typeof tx.merchant === 'string' ? tx.merchant.trim() : '';
                 const aliasedMerchant = merchant !== '' ? resolveMerchantAlias(merchant) : null;
                 const primary = aliasedMerchant ?? (merchant !== '' ? merchant : displayCategory(tx.category));
@@ -155,6 +178,24 @@ export function CategoryDetailSheet({
                   </PressableScale>
                 );
               })}
+              {hasMoreRows ? (
+                <>
+                  <Text style={[Type.rowSub, styles.cappedNote, { color: theme.ink3 }]}>
+                    Showing {MAX_VISIBLE_ROWS} of {sorted.length} — see all in Ledger
+                  </Text>
+                  <PressableScale
+                    onPress={handleSeeAllInLedger}
+                    accessibilityRole="button"
+                    accessibilityLabel={`See all ${sorted.length} transactions in Ledger`}
+                    style={[
+                      styles.seeAll,
+                      { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: theme.hairline },
+                    ]}
+                  >
+                    <Text style={[Type.rowTitle, { color: theme.accent }]}>See all in Ledger ›</Text>
+                  </PressableScale>
+                </>
+              ) : null}
             </ScrollView>
           )}
         </View>
@@ -228,5 +269,16 @@ const styles = StyleSheet.create({
   },
   rowAmount: {
     textAlign: 'right',
+  },
+  cappedNote: {
+    textAlign: 'center',
+    paddingTop: 10,
+  },
+  seeAll: {
+    minHeight: 44,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 4,
   },
 });
