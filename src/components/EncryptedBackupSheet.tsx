@@ -129,7 +129,6 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       return;
     }
     if (passphrase.length < 8) {
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setError('Use a passphrase of at least 8 characters.');
       return;
     }
