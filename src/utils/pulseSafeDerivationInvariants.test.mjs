@@ -1,36 +1,29 @@
 // Characterization lock for the Pulse safe-to-spend pill cap
-// (POV3-M5 leftover): BLOCKED branch. No production code changed in
-// this wave; these invariants pin the measured baseline so a future
-// wave cannot silently half-replace the per-row derivation.
+// (POV3-M5 leftover), updated for the wave-6 redesign: the safe memo
+// no longer scans the ledger per row. It aggregates once (replacing
+// the old per-row fallback loop head 1:1, so the transaction-loop
+// census stays 2 and the wave-4 main memo is untouched) and feeds
+// each row to computeEffectiveBudget via the additive `precomputed`
+// overload in budgetRollover.ts.
 //
-// Why blocked (equivalence analysis, see wave report):
-// - computeEffectiveBudget (budgetRollover.ts) is windowed per row by
-//   cycleStartDay (1..28), so one aggregation pass must bucket by
-//   (trimmedCategory x cycleStartDay x {current, previous}) with
-//   per-bucket prefix-poison (countedSpendPaise returns null the
-//   moment a running sum is not a safe integer: fractional amounts,
-//   or a sum past MAX_SAFE_INTEGER).
-// - The Pulse fallback loop (eff === null) deliberately diverges:
-//   Number.isSafeInteger(amount) guard (util: Number.isFinite),
-//   [start, endExclusive) upper bound (util current: <= nowMs),
-//   no overflow check, wanted = row.category.trim() unguarded.
-//   Replacing it needs parallel fallback buckets whose float sums
-//   are only order-identical if accumulated in ledger order, and
-//   whose behaviour on overflow rows is exactly where they differ.
-// - The wave-4 read-only invariants pin the main memo's exact
-//   destructuring line, its deps array ([transactions, nowMs,
-//   accountRows] — no budgets, so relevant cycle days are unknown
-//   there), and a total of exactly 2 `for (const t of transactions)`
-//   heads. An in-main-memo aggregation therefore requires either
-//   budgets deps + a new destructured return field (both break the
-//   wave-4 anchors) or a ref/WeakMap side channel set during render
-//   (unsafe under concurrent discarded renders), or generic buckets
-//   for all 28 cycle days on every ledger change even with zero
-//   LIMIT rows.
-// Clean redesign for a future wave: a batch/overload API in
-// budgetRollover.ts (single source for Plan/Insights/Home preview
-// too), one ledger pass there, wave-4 invariants updated by their
-// owning wave. Static scans only: they pin source shape, not values.
+// Equivalence mapping (util buckets replicate countedSpendPaise):
+// bucket by cycleStartDay x trimmedCategory with
+// {cur, curPoison, prev, prevPoison} accumulated in ledger order;
+// a running sum that is not a safe integer poisons its bucket
+// permanently (currentPaise/previousPaise null), exactly as the
+// util's prefix-poison scan returns null. Previous is consulted
+// only under the util's rollover gate, so a poisoned prev bucket
+// with rollover off (or a row created this window) stays harmless.
+// Parallel fallback buckets replicate the old fallback loop
+// exactly: Number.isSafeInteger(amount) per-row skip (util:
+// Number.isFinite), [start, endExclusive) bound plus <= nowMs,
+// no overflow check on the running sum, non-string category
+// coerced to '', and wanted = row.category.trim() unguarded in
+// the fallback branch (including its throw on a non-string
+// category). Summing a fallback bucket in ledger order therefore
+// reproduces the old loop's windowSpentPaise for every row.
+// Static scans only for the memo shape; values are pinned by
+// budgetPrecompute.test.mjs (overload + test-side aggregation).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -55,19 +48,35 @@ function sliceBetween(src, startAnchor, endAnchor) {
   return src.slice(start, end);
 }
 
-test('Pulse safe census (baseline lock): one per-row computeEffectiveBudget call over LIMIT rows', () => {
-  assert.equal(count(home, /computeEffectiveBudget\(row, transactions, nowMs\)/g), 1);
-  assert.equal(count(home, /for \(const row of limitRows\)/g), 1);
-  assert.equal(count(home, /for \(const t of transactions\)/g), 2, 'main loop + fallback loop (wave-4 census)');
+test('Pulse safe census (post-redesign lock): aggregation pass, precomputed 4th arg, no per-row scan', () => {
+  // Per-row 3-arg util scan is gone from Pulse; the single remaining
+  // call passes the precomputed bucket object as the 4th argument.
+  assert.equal(count(home, /computeEffectiveBudget\(row, transactions, nowMs\)/g), 0, 'no 3-arg per-row scan left in index');
+  assert.equal(count(home, /computeEffectiveBudget\(row, transactions, nowMs, precomputed\)/g), 1);
+  // Two row loops remain: distinct-cycle window build + per-row apply.
+  assert.equal(count(home, /for \(const row of limitRows\)/g), 2, 'cycle-windows loop + per-row apply loop');
+  // Ledger census unchanged: main-memo loop + the one aggregation pass
+  // (which replaced the fallback loop head 1:1).
+  assert.equal(count(home, /for \(const t of transactions\)/g), 2, 'main loop + aggregation pass (wave-4 census)');
   const safeMemo = sliceBetween(
     home,
     'const { safeToSpend, safeToSpendBreakdown } = useMemo(',
     '}, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, budgets, nowMs, accountLines]);',
   );
-  assert.ok(safeMemo.includes('const eff = computeEffectiveBudget(row, transactions, nowMs);'));
+  assert.ok(safeMemo.includes('const eff = computeEffectiveBudget(row, transactions, nowMs, precomputed);'));
+  assert.ok(safeMemo.includes('currentPaise: spendBucket?.curPoison ? null : (spendBucket?.cur ?? 0)'));
+  assert.ok(safeMemo.includes('previousPaise: spendBucket?.prevPoison ? null : (spendBucket?.prev ?? 0)'));
+  // Aggregation runs before the per-row apply loop, and the per-row
+  // loop contains no transaction loop (the fallback loop is gone).
+  const aggAt = safeMemo.indexOf('for (const t of transactions)');
+  const applyAt = safeMemo.indexOf('for (const row of limitRows)', aggAt);
+  assert.ok(aggAt >= 0 && applyAt > aggAt, 'aggregation pass must precede the per-row apply loop');
+  const applySlice = safeMemo.slice(applyAt);
+  assert.ok(!applySlice.includes('for (const t of transactions)'), 'per-row apply loop must not scan transactions');
+  assert.ok(!applySlice.includes('windowSpentPaise += t.amountPaise'), 'fallback loop body must be gone');
 });
 
-test('Pulse safe fallback divergence pinned: safe-int guard + end-exclusive bound + unguarded trim', () => {
+test('Pulse safe fallback bucket divergence pinned: safe-int guard + end-exclusive bound + unguarded trim', () => {
   const safeMemo = sliceBetween(
     home,
     'const { safeToSpend, safeToSpendBreakdown } = useMemo(',
@@ -80,8 +89,17 @@ test('Pulse safe fallback divergence pinned: safe-int guard + end-exclusive boun
     't.timestampMs >= cycleWindow.endMsExclusive',
     't.timestampMs > nowMs',
     'totalRemainingPaise += Math.max(0, row.basePaise - windowSpentPaise);',
+    // Bucket form of the old fallback loop (category coerced, keyed lookup):
+    "const fallbackCat = typeof t.category === 'string' ? t.category.trim() : '';",
+    "fallbackCat === 'Transfer'",
+    'windowSpentPaise = fallbackBuckets.get(row.cycleStartDay)?.get(wanted) ?? 0;',
+    // Util-bucket form (ledger-order prefix poison, both windows):
+    'bucket = { cur: 0, curPoison: false, prev: 0, prevPoison: false };',
+    'if (!Number.isSafeInteger(bucket.cur)) bucket.curPoison = true;',
+    'if (!Number.isSafeInteger(bucket.prev)) bucket.prevPoison = true;',
+    'cycleWindows.has(row.cycleStartDay)',
   ]) {
-    assert.ok(safeMemo.includes(s), `safe memo must contain fallback fragment: ${s}`);
+    assert.ok(safeMemo.includes(s), `safe memo must contain fallback-bucket fragment: ${s}`);
   }
 });
 
@@ -100,16 +118,30 @@ test('computeEffectiveBudget counted-spend oracle pinned: guards, bounds, prefix
     assert.ok(counted.includes(s), `countedSpendPaise must contain: ${s}`);
   }
   assert.equal(count(rollover, /countedSpendPaise\(txs, category, window\.startMs, nowMs, true\)/g), 1, 'current window is [start, nowMs] inclusive');
+  // Precomputed overload: both scans are replaceable, null poisons, and
+  // absent precomputed keeps the legacy scans above as the fallback.
+  for (const s of [
+    'precomputed?: { currentPaise: number | null; previousPaise: number | null }',
+    '? precomputed.currentPaise',
+    ': countedSpendPaise(txs, category, window.startMs, nowMs, true);',
+    'precomputed ? precomputed.previousPaise : countedSpendPaise(',
+  ]) {
+    assert.ok(rollover.includes(s), `budgetRollover precomputed form must contain: ${s}`);
+  }
 });
 
 test('computeEffectiveBudget validation + carry gate pinned (per-row inputs an aggregation must replicate)', () => {
   for (const s of [
     "if (typeof row.rolloverEnabled !== 'boolean') return null;",
     'if (!isSafeInt(row.createdAtMs)) return null;',
+    'if (!Array.isArray(txs)) return null;',
     'if (row.rolloverEnabled && row.createdAtMs < window.startMs) {',
     'budgetWindowFor(window.startMs - 1, row.cycleStartDay)',
     'const carry = rolloverCarryPaise({ basePaise: row.basePaise, spentPaise: prevSpentPaise });',
     'const effectivePaise = effectiveLimitPaise(row.basePaise, carryPaise);',
+    // Validation order is unchanged with precomputed: the Array check
+    // and window derivation still precede any use of the supplied sums.
+    'const spentPaise = precomputed',
   ]) {
     assert.ok(rollover.includes(s), `budgetRollover must contain: ${s}`);
   }

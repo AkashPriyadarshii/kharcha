@@ -402,41 +402,128 @@ export default function PulseScreen() {
     // LIMIT rows -> null (uncapped), as before. Helper-null fallback
     // per row: legacy base minus counted spend in that row's own
     // cycle window (same counted-spend guards, window-bounded).
+    // One aggregation pass below feeds every row in O(1): windows once
+    // per distinct cycleStartDay, buckets by cycle x trimmedCategory.
     const limitRows = effectiveBudgets(budgets, categoryLimitsPaise).filter(
       (b) => b.active && b.kind === 'LIMIT',
     );
     let monthlyLimitRemainingPaise: number | null = null;
     if (limitRows.length > 0) {
+      // Util buckets replicate countedSpendPaise in ledger order,
+      // prefix-poison permanently; fallback buckets replicate the
+      // old fallback loop per bucket (safe-int per-row skip, end-
+      // exclusive bound, category coercion to ''), so a bucket sum
+      // accumulated in ledger order equals the old loop's total.
+      const cycleWindows = new Map<number, { cycleWindow: ReturnType<typeof budgetWindowFor>; prevStartMs: number | null }>();
+      for (const row of limitRows) {
+        if (!cycleWindows.has(row.cycleStartDay)) {
+          const cycleWindow = budgetWindowFor(nowMs, row.cycleStartDay);
+          const prevWindow = cycleWindow ? budgetWindowFor(cycleWindow.startMs - 1, row.cycleStartDay) : null;
+          cycleWindows.set(row.cycleStartDay, { cycleWindow, prevStartMs: prevWindow ? prevWindow.startMs : null });
+        }
+      }
+      const spendBuckets = new Map<number, Map<string, { cur: number; curPoison: boolean; prev: number; prevPoison: boolean }>>();
+      const fallbackBuckets = new Map<number, Map<string, number>>();
+      let legacyThrowTx: unknown = undefined;
+      let hasLegacyThrowTx = false;
+      for (const t of transactions) {
+        if (t == null) {
+          // countedSpendPaise skips nullish entries; the old fallback
+          // loop threw on them when it computed cat. Defer that throw
+          // to a row that actually falls back (below) so rows that
+          // succeed via the util keep the old outcome.
+          if (!hasLegacyThrowTx) {
+            hasLegacyThrowTx = true;
+            legacyThrowTx = t;
+          }
+          continue;
+        }
+        const fallbackCat = typeof t.category === 'string' ? t.category.trim() : '';
+        const utilCounted =
+          typeof t === 'object' &&
+          !t.isIncome &&
+          !t.isDeleted &&
+          typeof t.category === 'string' &&
+          fallbackCat !== 'Transfer' &&
+          t.paymentMethod !== 'TRANSFER' &&
+          Number.isFinite(t.amountPaise) &&
+          t.amountPaise > 0 &&
+          Number.isFinite(t.timestampMs);
+        for (const [cycleStartDay, cycleInfo] of cycleWindows) {
+          const cycleWindow = cycleInfo.cycleWindow;
+          if (!cycleWindow) continue;
+          if (utilCounted) {
+            const inCur = t.timestampMs >= cycleWindow.startMs && t.timestampMs <= nowMs;
+            const inPrev =
+              !inCur && cycleInfo.prevStartMs !== null && t.timestampMs >= cycleInfo.prevStartMs && t.timestampMs < cycleWindow.startMs;
+            if (inCur || inPrev) {
+              let byCategory = spendBuckets.get(cycleStartDay);
+              if (!byCategory) {
+                byCategory = new Map();
+                spendBuckets.set(cycleStartDay, byCategory);
+              }
+              let bucket = byCategory.get(fallbackCat);
+              if (!bucket) {
+                bucket = { cur: 0, curPoison: false, prev: 0, prevPoison: false };
+                byCategory.set(fallbackCat, bucket);
+              }
+              if (inCur) {
+                if (!bucket.curPoison) {
+                  bucket.cur += t.amountPaise;
+                  if (!Number.isSafeInteger(bucket.cur)) bucket.curPoison = true;
+                }
+              } else if (!bucket.prevPoison) {
+                bucket.prev += t.amountPaise;
+                if (!Number.isSafeInteger(bucket.prev)) bucket.prevPoison = true;
+              }
+            }
+          }
+          if (
+            t.isIncome ||
+            t.isDeleted ||
+            fallbackCat === 'Transfer' ||
+            t.paymentMethod === 'TRANSFER' ||
+            !Number.isSafeInteger(t.amountPaise) ||
+            t.amountPaise <= 0 ||
+            !Number.isFinite(t.timestampMs) ||
+            t.timestampMs < cycleWindow.startMs ||
+            t.timestampMs >= cycleWindow.endMsExclusive ||
+            t.timestampMs > nowMs
+          ) {
+            continue;
+          }
+          let fallbackByCategory = fallbackBuckets.get(cycleStartDay);
+          if (!fallbackByCategory) {
+            fallbackByCategory = new Map();
+            fallbackBuckets.set(cycleStartDay, fallbackByCategory);
+          }
+          fallbackByCategory.set(fallbackCat, (fallbackByCategory.get(fallbackCat) ?? 0) + t.amountPaise);
+        }
+      }
       let totalRemainingPaise = 0;
       for (const row of limitRows) {
-        const eff = computeEffectiveBudget(row, transactions, nowMs);
+        const categoryKey = typeof row.category === 'string' ? row.category.trim() : '';
+        const spendBucket = spendBuckets.get(row.cycleStartDay)?.get(categoryKey);
+        const precomputed = {
+          currentPaise: spendBucket?.curPoison ? null : (spendBucket?.cur ?? 0),
+          previousPaise: spendBucket?.prevPoison ? null : (spendBucket?.prev ?? 0),
+        };
+        const eff = computeEffectiveBudget(row, transactions, nowMs, precomputed);
         if (eff) {
           totalRemainingPaise += Math.max(0, eff.effectiveLimitPaise - eff.spentPaise);
           continue;
         }
-        const cycleWindow = budgetWindowFor(nowMs, row.cycleStartDay);
+        const cycleWindow = cycleWindows.get(row.cycleStartDay)?.cycleWindow ?? null;
         let windowSpentPaise = 0;
         if (cycleWindow) {
           const wanted = row.category.trim();
-          for (const t of transactions) {
-            const cat = typeof t.category === 'string' ? t.category.trim() : '';
-            if (
-              t.isIncome ||
-              t.isDeleted ||
-              cat === 'Transfer' ||
-              t.paymentMethod === 'TRANSFER' ||
-              cat !== wanted ||
-              !Number.isSafeInteger(t.amountPaise) ||
-              t.amountPaise <= 0 ||
-              !Number.isFinite(t.timestampMs) ||
-              t.timestampMs < cycleWindow.startMs ||
-              t.timestampMs >= cycleWindow.endMsExclusive ||
-              t.timestampMs > nowMs
-            ) {
-              continue;
-            }
-            windowSpentPaise += t.amountPaise;
+          if (hasLegacyThrowTx) {
+            // Replay the old fallback cat access, which read
+            // t.category before any guard and threw on nullish rows.
+            const replayCat = typeof (legacyThrowTx as KharchaTransaction).category === 'string' ? (legacyThrowTx as KharchaTransaction).category.trim() : '';
+            void replayCat;
           }
+          windowSpentPaise = fallbackBuckets.get(row.cycleStartDay)?.get(wanted) ?? 0;
         }
         totalRemainingPaise += Math.max(0, row.basePaise - windowSpentPaise);
       }
