@@ -498,7 +498,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 <View style={styles.header}>
                   <Text
                     accessibilityRole="header"
-                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+                    style={[Type.sheetTitle, { color: theme.ink, lineHeight: 22 }]}
                   >
                     {modeConfig.title}
                   </Text>
@@ -806,7 +806,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 <ScrollView overScrollMode="never"
                   horizontal
                   showsHorizontalScrollIndicator={false}
-                  contentContainerStyle={[styles.chips, { marginBottom: 8 }]}
+                  contentContainerStyle={[styles.chips, { marginBottom: Space[2] }]}
                 >
                   {recentNotes.map((n) => {
                     const selected = note === n;
@@ -935,7 +935,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 16,
+    marginBottom: Space[4],
   },
   closeBtn: {
     width: 44,
@@ -970,12 +970,12 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   numpad: {
-    gap: 8,
-    marginBottom: 16,
+    gap: Space[2],
+    marginBottom: Space[4],
   },
   numpadRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Space[2],
   },
   numpadKeyWrap: {
     flex: 1,
@@ -996,13 +996,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     borderRadius: Radius.sm,
     borderWidth: 1,
-    paddingHorizontal: 12,
+    paddingHorizontal: Space[3],
     fontSize: 14,
     marginBottom: 14,
   },
   chips: {
     flexDirection: 'row',
-    gap: 8,
+    gap: Space[2],
     paddingBottom: 18,
   },
   cadenceChipWrap: {
@@ -1020,8 +1020,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   chipText: {
-    fontSize: 12,
-    fontFamily: AlloFont.semiBold,
+    ...Type.chipLabel,
   },
   scrollBody: {
     flexShrink: 1,
@@ -1039,8 +1038,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveText: {
-    fontSize: 14,
-    fontFamily: AlloFont.bold,
+    ...Type.buttonLabel,
     lineHeight: 18,
   },
   loggedPill: {
@@ -1051,11 +1049,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    gap: Space[2],
   },
   loggedPillText: {
-    fontSize: 14,
-    fontFamily: AlloFont.bold,
+    ...Type.buttonLabel,
     lineHeight: 18,
     fontVariant: ['tabular-nums'],
   },
@@ -1079,7 +1076,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   segmentedText: {
-    fontSize: 12,
-    fontFamily: AlloFont.semiBold,
+    ...Type.chipLabel,
   },
 });
