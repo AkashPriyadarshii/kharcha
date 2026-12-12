@@ -38,6 +38,9 @@ function statusLine(record: ScanRecord): string {
   if (record.status === 'failed') {
     return `Failed · ${relativeTime(record.endedMs ?? record.startedMs)}`;
   }
+  if (record.status === 'cancelled') {
+    return `Cancelled · ${relativeTime(record.endedMs ?? record.startedMs)}`;
+  }
   if (record.endedMs != null) {
     return `Finished ${relativeTime(record.endedMs)}`;
   }
@@ -47,6 +50,7 @@ function statusLine(record: ScanRecord): string {
 function statusColor(record: ScanRecord, theme: ThemeTokens): string {
   if (record.status === 'running') return theme.warn;
   if (record.status === 'failed') return theme.spendOver;
+  if (record.status === 'cancelled') return theme.ink3;
   return theme.accent;
 }
 

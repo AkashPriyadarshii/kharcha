@@ -28,8 +28,7 @@ export interface InsightsDonutPeriodOption {
  * state changes. Presentational only: rows arrive precomputed (share %
  * and ring colour resolved by the caller) and every action is a stable
  * callback, so React.memo skips re-renders when nothing here changed.
- * `theme` is the palette subset this card reads; callers pass the full
- * (stable-identity) ThemeTokens object.
+ * `theme` is the full (stable-identity) ThemeTokens object.
  */
 export interface InsightsDonutCardProps {
   rows: InsightsDonutRow[];
@@ -37,19 +36,7 @@ export interface InsightsDonutCardProps {
   selectedCategory: string | null;
   onSelectCategory: (category: string) => void;
   stealth: boolean;
-  theme: Pick<
-    ThemeTokens,
-    | 'surface1'
-    | 'surface2'
-    | 'hairline'
-    | 'ink'
-    | 'ink2'
-    | 'ink3'
-    | 'accent'
-    | 'accentInk'
-    | 'accentTint'
-    | 'accentBorder'
-  >;
+  theme: ThemeTokens;
   /** Trailing-window label, e.g. 'Last 30 days · 10 Nov – 10 Dec 2026'. */
   periodLabel: string;
   /** Footnote under the title, e.g. 'Trailing Month · last 30 days'. */
@@ -158,10 +145,7 @@ export const InsightsDonutCard = React.memo(function InsightsDonutCard({
         <ExpressiveEmptyState
           title="No expenses logged yet"
           subtitle="Add an expense or scan your SMS inbox to see your category breakdown."
-          // Caller passes full ThemeTokens (stable Palette identity); this
-          // subset type only documents what the card reads, and the empty
-          // state reads just ink/ink2/accent/accentInk (all in the subset).
-          theme={theme as ThemeTokens}
+          theme={theme}
           actionLabel="Scan SMS inbox"
           onAction={onScanPress}
           style={styles.emptyDonutState}
