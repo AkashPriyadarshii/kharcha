@@ -18,11 +18,18 @@ function styleBlock(src, name) {
   return m ? m[1] : null;
 }
 
+const SPACE_VALUES = (() => {
+  const block = R('../theme/tokens.ts').match(/export const Space = \{([^}]*)\}/)[1];
+  return Object.fromEntries([...block.matchAll(/(\d+):\s*(\d+(?:\.\d+)?)/g)].map((m) => [m[1], Number(m[2])]));
+})();
+
 function styleNum(src, style, prop) {
   const block = styleBlock(src, style);
   if (!block) return null;
   const m = block.match(new RegExp(`\\b${prop}:\\s*(-?\\d+(?:\\.\\d+)?)`));
-  return m ? Number(m[1]) : null;
+  if (m) return Number(m[1]);
+  const tok = block.match(new RegExp(`\\b${prop}:\\s*Space\\[(\\d+)\\]`));
+  return tok ? (SPACE_VALUES[tok[1]] ?? null) : null;
 }
 
 // Narrowest supported phone: 320dp. Sheet inset is Space[5] (20dp) per side,

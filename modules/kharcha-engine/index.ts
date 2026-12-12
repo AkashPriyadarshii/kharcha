@@ -51,6 +51,12 @@ export interface TransactionChangedEvent {
   revision: number;
 }
 
+/** Payload of the native `onSmsScanProgress` event (throttled drain progress). */
+export interface SmsScanProgressEvent {
+  examined: number;
+  saved: number;
+}
+
 export interface RuleFieldPatch {
   id: number;
   merchant?: string;
@@ -184,6 +190,7 @@ interface NativeKharchaEngine {
   addListener?: {
     (eventName: 'onCardBillChanged', listener: (event: CardBillChangedEvent) => void): EventSubscription;
     (eventName: 'onTransactionChanged', listener: (event: TransactionChangedEvent) => void): EventSubscription;
+    (eventName: 'onSmsScanProgress', listener: (event: SmsScanProgressEvent) => void): EventSubscription;
   };
 }
 
@@ -422,6 +429,23 @@ export const KharchaEngine = {
     if (!Native || typeof Native.addListener !== 'function') return { remove() {} };
     try {
       const subscription = Native.addListener('onTransactionChanged', listener);
+      if (subscription && typeof subscription.remove === 'function') return subscription;
+    } catch {
+      // Stale binary / emitter refusal: fall through to the no-op handle.
+    }
+    return { remove() {} };
+  },
+  /**
+   * Subscribes to the native SMS drain progress event. Guarded like
+   * `addTransactionChangedListener`: a stale binary without the module
+   * event API gets a no-op subscription instead of a throw.
+   */
+  addSmsScanProgressListener(
+    listener: (event: SmsScanProgressEvent) => void,
+  ): EventSubscription {
+    if (!Native || typeof Native.addListener !== 'function') return { remove() {} };
+    try {
+      const subscription = Native.addListener('onSmsScanProgress', listener);
       if (subscription && typeof subscription.remove === 'function') return subscription;
     } catch {
       // Stale binary / emitter refusal: fall through to the no-op handle.

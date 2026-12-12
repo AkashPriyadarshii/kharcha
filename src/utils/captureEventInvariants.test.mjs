@@ -41,8 +41,8 @@ test('capture events: module declares onTransactionChanged and re-emits the pipe
     'EVENT_TRANSACTION_CHANGED const missing from KharchaEngineModule.kt'
   );
   assert.ok(
-    moduleKt.includes('Events(EVENT_CARD_BILL_CHANGED, EVENT_TRANSACTION_CHANGED)'),
-    'Events(...) must list EVENT_TRANSACTION_CHANGED alongside EVENT_CARD_BILL_CHANGED'
+    moduleKt.includes('Events(EVENT_CARD_BILL_CHANGED, EVENT_TRANSACTION_CHANGED, EVENT_SMS_SCAN_PROGRESS)'),
+    'Events(...) must list EVENT_TRANSACTION_CHANGED and EVENT_SMS_SCAN_PROGRESS alongside EVENT_CARD_BILL_CHANGED'
   );
   assert.ok(
     moduleKt.includes('KharchaCapturePipeline.setOnTransactionChangedListener { revision ->'),

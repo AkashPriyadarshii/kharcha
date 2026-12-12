@@ -712,6 +712,16 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   accessibilityState={{ disabled: scanning, busy: scanning }}
                   highlighted={highlightedRowId === 'scan-30d-sms'}
                 />
+                {scanning ? (
+                  <PressableScale
+                    onPress={() => KharchaEngine.cancelSmsScan()}
+                    accessibilityRole="button"
+                    accessibilityLabel="Cancel SMS scan"
+                    style={[styles.scanCancelBtn, { borderColor: theme.hairline, backgroundColor: theme.surface2 }]}
+                  >
+                    <Text style={[Type.meta, { color: theme.ink2 }]}>Cancel scan</Text>
+                  </PressableScale>
+                ) : null}
 
                 <SettingsRow
                   icon={<ChatText size={18} color={theme.ink2} weight="regular" />}
@@ -1859,6 +1869,18 @@ const styles = StyleSheet.create({
     paddingHorizontal: Space[4],
     paddingTop: Space[2],
     paddingBottom: Space[3],
+  },
+  scanCancelBtn: {
+    alignSelf: 'flex-start',
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginHorizontal: Space[4],
+    marginBottom: Space[3],
+    paddingVertical: Space[2],
+    paddingHorizontal: Space[3],
+    borderWidth: 1,
+    borderRadius: Radius.pill,
   },
   licensesScroll: {
     maxHeight: 420,

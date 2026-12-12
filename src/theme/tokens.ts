@@ -129,4 +129,10 @@ export const Type = {
   micro: bodyType(10, '500'),
   mono: monoType(12),
   monoSm: monoType(11),
+  // Gap8 (POV2): repeated literal tuples promoted to tokens. No lineHeight is
+  // pinned here (typography.ts de-pin rationale); fixed-metric sites keep
+  // their lineHeight at the call site.
+  sheetTitle: alloType(16, '700', { letterSpacing: -0.1 }),
+  chipLabel: alloType(12, '600'),
+  buttonLabel: alloType(14, '700'),
 } as const;
