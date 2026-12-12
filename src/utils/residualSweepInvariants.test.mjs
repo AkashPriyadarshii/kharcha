@@ -250,11 +250,13 @@ test('unrecognized: list is bounded by the 200-row native queue/fetch cap — re
   assert.doesNotMatch(src, /MAX_VISIBLE_ROWS_PER_SECTION/, 'unrecognized must not gain a render cap (remainder has no other surface)');
 });
 
-// --- fontSize literal census (report-only; Pulse/Insights owned by other waves) ---
+// --- fontSize literal census (Pulse codemod still pending; Insights swept in wave 5) ---
 // Measured at c9ba9f6 with `rg -o "fontSize: [0-9.]+"`:
 // index.tsx 22 = 8:1, 9:1, 11:7, 12:10, 13:1, 16:1, 20:1 (no non-numeric values)
-// insights.tsx 11 = 11:1, 12:6, 14:3, 16:1 (no non-numeric values)
-test('fontSize census locks: Pulse index.tsx has 22 numeric literals, Insights 11 (pre-codemod)', () => {
+// insights.tsx was 11 = 11:1, 12:6, 14:3, 16:1 at c9ba9f6; wave-5 extraction + exact-match
+// sweep (insightsRestInvariants) brought it to 7 = 11:1, 12:4, 14:1, 16:1. This lock
+// follows the codemod wave's measured post-state.
+test('fontSize census locks: Pulse index.tsx has 22 numeric literals, Insights 7 post-sweep', () => {
   const census = (rel, expectedByValue) => {
     const values = [...R(rel).matchAll(/fontSize:\s*(\d+(?:\.\d+)?)/g)].map((m) => m[1]);
     const byValue = {};
@@ -263,5 +265,5 @@ test('fontSize census locks: Pulse index.tsx has 22 numeric literals, Insights 1
     assert.doesNotMatch(R(rel), /fontSize:\s*[^0-9\s]/, `${rel}: non-numeric fontSize appeared`);
   };
   census('../../app/(tabs)/index.tsx', { 8: 1, 9: 1, 11: 7, 12: 10, 13: 1, 16: 1, 20: 1 });
-  census('../../app/(tabs)/insights.tsx', { 11: 1, 12: 6, 14: 3, 16: 1 });
+  census('../../app/(tabs)/insights.tsx', { 11: 1, 12: 4, 14: 1, 16: 1 });
 });
