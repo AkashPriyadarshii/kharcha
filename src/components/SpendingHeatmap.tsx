@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
@@ -15,7 +15,11 @@ interface SpendingHeatmapProps {
 
 const INTENSITY_OPACITY = [0.08, 0.25, 0.48, 0.72, 1] as const;
 
-export function SpendingHeatmap({ transactions, theme, stealth = false }: SpendingHeatmapProps) {
+export const SpendingHeatmap = React.memo(function SpendingHeatmap({
+  transactions,
+  theme,
+  stealth = false,
+}: SpendingHeatmapProps) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const rhythm = useMemo(() => computeSpendingRhythm(transactions), [transactions]);
   const [selectedDateKey, setSelectedDateKey] = useState<string | null>(null);
@@ -47,6 +51,16 @@ export function SpendingHeatmap({ transactions, theme, stealth = false }: Spendi
     };
   }, [rhythm.trend, rhythm.deltaPct, theme]);
 
+  const handleDayCellPress = useCallback(
+    (dateKey: string) => {
+      if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+      setSelectedDateKey((prev) => (prev === dateKey ? null : dateKey));
+    },
+    [hapticsEnabled],
+  );
+
+  const handleDismissSelected = useCallback(() => setSelectedDateKey(null), []);
+
   return (
     <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
       <View style={styles.cardHead}>
@@ -63,28 +77,17 @@ export function SpendingHeatmap({ transactions, theme, stealth = false }: Spendi
           <View key={startIdx} style={styles.gridRow}>
             {rhythm.cells.slice(startIdx, startIdx + 10).map((day) => {
               const level = intensityToLevel(day.intensity);
-              const opacity = INTENSITY_OPACITY[level];
               const isSelected = selectedDateKey === day.dateKey;
               return (
-                <Pressable
+                <HeatmapDayCell
                   key={day.dateKey}
-                  hitSlop={11}
-                  onPress={() => {
-                    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
-                    setSelectedDateKey((prev) => (prev === day.dateKey ? null : day.dateKey));
-                  }}
-                  accessibilityRole="button"
+                  dateKey={day.dateKey}
+                  level={level}
+                  selected={isSelected}
                   accessibilityLabel={`${day.dateKey}, ${stealth ? 'hidden amount' : formatPaise(day.totalPaise)} spent`}
-                  accessibilityState={{ selected: isSelected }}
-                  style={[
-                    styles.cell,
-                    {
-                      backgroundColor: level === 0 ? theme.surface2 : theme.accent,
-                      opacity: level === 0 ? 1 : opacity,
-                      borderColor: isSelected ? theme.ink : theme.hairline,
-                      borderWidth: isSelected ? 1.5 : StyleSheet.hairlineWidth,
-                    },
-                  ]}
+                  backgroundColor={level === 0 ? theme.surface2 : theme.accent}
+                  borderColor={isSelected ? theme.ink : theme.hairline}
+                  onPress={handleDayCellPress}
                 />
               );
             })}
@@ -93,20 +96,13 @@ export function SpendingHeatmap({ transactions, theme, stealth = false }: Spendi
       </View>
 
       {selectedCell ? (
-        <Pressable
-          onPress={() => setSelectedDateKey(null)}
-          accessibilityRole="button"
-          accessibilityLabel="Dismiss selected day summary"
-          accessibilityLiveRegion="polite"
-          style={[
-            styles.selectedPill,
-            { backgroundColor: theme.surface2, borderColor: theme.hairline },
-          ]}
-        >
-          <Text style={[styles.selectedPillText, { color: theme.ink }]}>
-            {selectedCell.dateKey} · {stealth ? '••••' : formatPaise(selectedCell.totalPaise)} spent
-          </Text>
-        </Pressable>
+        <SelectedDayPill
+          dateKey={selectedCell.dateKey}
+          totalPaise={selectedCell.totalPaise}
+          stealth={stealth}
+          theme={theme}
+          onDismiss={handleDismissSelected}
+        />
       ) : null}
 
       <View style={styles.footer}>
@@ -134,6 +130,72 @@ export function SpendingHeatmap({ transactions, theme, stealth = false }: Spendi
         </View>
       </View>
     </View>
+  );
+});
+
+interface HeatmapDayCellProps {
+  dateKey: string;
+  level: 0 | 1 | 2 | 3 | 4;
+  selected: boolean;
+  accessibilityLabel: string;
+  backgroundColor: string;
+  borderColor: string;
+  onPress: (dateKey: string) => void;
+}
+
+const HeatmapDayCell = React.memo(function HeatmapDayCell({
+  dateKey,
+  level,
+  selected,
+  accessibilityLabel,
+  backgroundColor,
+  borderColor,
+  onPress,
+}: HeatmapDayCellProps) {
+  return (
+    <Pressable
+      hitSlop={11}
+      onPress={() => onPress(dateKey)}
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected }}
+      style={[
+        styles.cell,
+        {
+          backgroundColor,
+          opacity: level === 0 ? 1 : INTENSITY_OPACITY[level],
+          borderColor,
+          borderWidth: selected ? 1.5 : StyleSheet.hairlineWidth,
+        },
+      ]}
+    />
+  );
+});
+
+interface SelectedDayPillProps {
+  dateKey: string;
+  totalPaise: number;
+  stealth: boolean;
+  theme: ThemeTokens;
+  onDismiss: () => void;
+}
+
+function SelectedDayPill({ dateKey, totalPaise, stealth, theme, onDismiss }: SelectedDayPillProps) {
+  return (
+    <Pressable
+      onPress={onDismiss}
+      accessibilityRole="button"
+      accessibilityLabel="Dismiss selected day summary"
+      accessibilityLiveRegion="polite"
+      style={[
+        styles.selectedPill,
+        { backgroundColor: theme.surface2, borderColor: theme.hairline },
+      ]}
+    >
+      <Text style={[styles.selectedPillText, { color: theme.ink }]}>
+        {dateKey} · {stealth ? '••••' : formatPaise(totalPaise)} spent
+      </Text>
+    </Pressable>
   );
 }
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import type { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,7 +17,9 @@ import { useKharchaStore } from '../store/useKharchaStore';
 
 export type FloatingTabBarProps = Parameters<
   NonNullable<React.ComponentProps<typeof Tabs>['tabBar']>
->[0];
+>[0] & {
+  reviewCount?: number;
+};
 type TabRoute = FloatingTabBarProps['state']['routes'][number];
 
 const CAPSULE_PADDING = 5;
@@ -47,24 +49,19 @@ function TabGlyph({
   }
 }
 
-export function FloatingTabBar({
+export const FloatingTabBar = React.memo(function FloatingTabBar({
   state,
   descriptors,
   emitter,
   navigateToTab,
   insets: tabBarInsets,
+  reviewCount = 0,
 }: FloatingTabBarProps) {
   const safeInsets = useSafeAreaInsets();
   const bottomInset = tabBarInsets?.bottom ?? safeInsets.bottom;
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
-  const transactions = useKharchaStore((s) => s.transactions);
-  // Reduce only when the transaction list actually changes; the previous
-  // selector re-summed every transaction on every unrelated store update.
-  const reviewCount = useMemo(
-    () => transactions.reduce((n, t) => n + (t.needsReview && !t.isDeleted ? 1 : 0), 0),
-    [transactions]
-  );
+  // reviewCount is derived by the mounting _layout; this bar never scans the ledger itself.
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
 
@@ -255,7 +252,7 @@ export function FloatingTabBar({
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   outer: {
