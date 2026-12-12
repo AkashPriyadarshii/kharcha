@@ -194,6 +194,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   );
   const [scanning, setScanning] = useState(false);
   const [scanResult, setScanResult] = useState<string | null>(null);
+  const [scanProgressExamined, setScanProgressExamined] = useState(0);
+
+  useEffect(() => {
+    if (!scanning) return;
+    const subscription = KharchaEngine.addSmsScanProgressListener((event) => {
+      setScanProgressExamined(event.examined);
+    });
+    return () => subscription.remove();
+  }, [scanning]);
   const [showRestore, setShowRestore] = useState(false);
   const [restoreText, setRestoreText] = useState('');
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
@@ -339,6 +348,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const runSmsScan = async () => {
     if (scanning) return;
     setScanning(true);
+    setScanProgressExamined(0);
     setScanResult(null);
     try {
       const { saved, refreshed, ran } = await drainSms();
@@ -721,6 +731,9 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   >
                     <Text style={[Type.meta, { color: theme.ink2 }]}>Cancel scan</Text>
                   </PressableScale>
+                ) : null}
+                {scanning && scanProgressExamined > 0 ? (
+                  <Text style={[Type.meta, { paddingHorizontal: Space[4], paddingBottom: Space[3], color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
                 ) : null}
 
                 <SettingsRow
