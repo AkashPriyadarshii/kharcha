@@ -43,7 +43,7 @@ test('Insights: donut card carries a trailing-period clock label from PERIOD_OPT
 });
 
 test('Insights: Month Outlook header carries a Calendar month Type.meta footnote', () => {
-  const at = outlookSrc.indexOf('Month outlook');
+  const at = outlookSrc.indexOf('Month outlook ·');
   assert.ok(at > -1, 'Month outlook title not found in InsightsMonthOutlook.tsx');
   const region = outlookSrc.slice(at, at + 500);
   assert.match(region, /Type\.meta/, 'Month Outlook footnote needs Type.meta');
