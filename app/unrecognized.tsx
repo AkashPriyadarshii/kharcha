@@ -39,6 +39,7 @@ const CHIPS: { id: InboxStatus; label: string }[] = [
 export default function UnrecognizedScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
+  const transactions = useKharchaStore((s) => s.transactions);
   const theme = Palette[themeMode];
 
   const [items, setItems] = useState<UnrecognizedInboxItem[]>([]);
@@ -302,12 +303,25 @@ export default function UnrecognizedScreen() {
           </PressableScale>
         </View>
       ) : items.length === 0 ? (
-        <ExpressiveEmptyState
-          theme={theme}
-          icon={<ChatText size={36} color={theme.ink3} weight="duotone" />}
-          title="Inbox zero"
-          subtitle="Messages the parser doesn't recognise will appear here instead of vanishing."
-        />
+        transactions.length === 0 ? (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<ChatText size={36} color={theme.ink3} weight="duotone" />}
+            title="Nothing captured yet"
+            subtitle="Scan your SMS inbox to capture messages."
+            actionLabel="Scan SMS inbox"
+            onAction={() => router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0])}
+          />
+        ) : (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<ChatText size={36} color={theme.ink3} weight="duotone" />}
+            title="Inbox zero"
+            subtitle="Messages the parser doesn't recognise will appear here instead of vanishing."
+            actionLabel="Open Review inbox"
+            onAction={() => router.push('/review-inbox' as Parameters<typeof router.push>[0])}
+          />
+        )
       ) : visibleItems.length === 0 ? (
         <Text style={[styles.plainEmpty, { color: theme.ink2 }]}>Nothing here yet.</Text>
       ) : (
