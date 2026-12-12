@@ -28,7 +28,7 @@ import { derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { parseAccountKey } from '../../src/utils/accountKey';
 import { isBillEnded, occurrencesBetween } from '../../src/utils/billSchedule';
 import { budgetBarColor } from '../../src/utils/colorLerp';
-import { samePointLastMonthDelta } from '../../src/utils/homeDelta';
+import type { HomeDeltaResult } from '../../src/utils/homeDelta';
 import { formatPaise, splitRupeeParts } from '../../src/utils/money';
 import { computePulseBudgetMetrics } from '../../src/utils/pulseMetrics';
 import {
@@ -218,14 +218,32 @@ export default function PulseScreen() {
     }
   }, [settingsHydrated, hydrated, onboardingDismissed, listenerOn]);
 
-  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise, accountLines } = useMemo(() => {
+  const { spend, spentToday, income, reviewCount, recent, wallets, derivedTotalPaise, accountLines, unsortedCount, homeDelta } = useMemo(() => {
     const now = new Date(nowMs);
     const monthStartMs = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
     const dayStartMs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    // Same-point last-month windows, copied verbatim from
+    // samePointLastMonthDelta (src/utils/homeDelta.ts) so the delta
+    // is folded into this single pass with identical semantics.
+    const elapsedMs = nowMs - monthStartMs;
+    const lastMonthStartMs = new Date(now.getFullYear(), now.getMonth() - 1, 1).getTime();
+    const lastMonthEndMs = monthStartMs - 1;
+    const lastWindowEndMs = Math.min(lastMonthStartMs + elapsedMs, lastMonthEndMs);
+    const homeDeltaInvalid =
+      typeof nowMs !== 'number' ||
+      !Number.isSafeInteger(nowMs) ||
+      Number.isNaN(now.getTime()) ||
+      Number.isNaN(monthStartMs) ||
+      Number.isNaN(lastMonthStartMs) ||
+      Number.isNaN(lastWindowEndMs);
     let sp = 0;
     let spToday = 0;
     let inc = 0;
     let rev = 0;
+    let unsorted = 0;
+    let currentPaise = 0;
+    let lastMonthPaise = 0;
+    let lastMonthRows = 0;
     const rec: KharchaTransaction[] = [];
     for (const t of transactions) {
       if (t.timestampMs >= monthStartMs) {
@@ -236,8 +254,36 @@ export default function PulseScreen() {
         if (t.isIncome) inc += t.amountPaise;
       }
       if (t.needsReview) rev += 1;
+      if (isUnsortedTx(t)) unsorted += 1;
+      // Counted-spend guard from homeDelta.ts isCountedSpend, inverted:
+      // reject = isIncome/isDeleted, Transfer (category or payment
+      // method), non-finite or non-positive amount, non-finite time.
+      if (
+        !t.isIncome &&
+        !t.isDeleted &&
+        t.category !== 'Transfer' &&
+        t.paymentMethod !== 'TRANSFER' &&
+        Number.isFinite(t.amountPaise) &&
+        t.amountPaise > 0 &&
+        Number.isFinite(t.timestampMs)
+      ) {
+        if (t.timestampMs >= monthStartMs && t.timestampMs <= nowMs) {
+          currentPaise += t.amountPaise;
+        } else if (t.timestampMs >= lastMonthStartMs && t.timestampMs <= lastWindowEndMs) {
+          lastMonthPaise += t.amountPaise;
+          lastMonthRows += 1;
+        }
+      }
       if (rec.length < 6) rec.push(t);
     }
+    const homeDelta: HomeDeltaResult | null = homeDeltaInvalid
+      ? null
+      : {
+          currentPaise,
+          lastMonthPaise,
+          deltaPaise: currentPaise - lastMonthPaise,
+          hasLastMonth: lastMonthRows > 0,
+        };
     const balances = derivedBalancesByAccount(transactions, nowMs);
     const accountRowByKey = new Map(accountRows.map((row) => [row.key, row]));
     const wallets = [...balances.entries()].map(([key, bal]) => {
@@ -303,6 +349,8 @@ export default function PulseScreen() {
       wallets,
       derivedTotalPaise,
       accountLines,
+      unsortedCount: unsorted,
+      homeDelta,
     };
   }, [transactions, nowMs, accountRows]);
 
@@ -322,15 +370,6 @@ export default function PulseScreen() {
     const d = new Date(nowMs);
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
   }, [nowMs]);
-
-  const unsortedCount = useMemo(
-    () => transactions.reduce((n, t) => (isUnsortedTx(t) ? n + 1 : n), 0),
-    [transactions],
-  );
-  const homeDelta = useMemo(
-    () => samePointLastMonthDelta(transactions, nowMs),
-    [transactions, nowMs],
-  );
 
   // One breakdown input object feeds both the lite oracle (pill) and
   // the itemised breakdown (sheet), so the two surfaces agree by
@@ -486,6 +525,39 @@ export default function PulseScreen() {
   // hint promised a gesture that could not start there).
   const visibleHomeSections = homeSectionOrder.filter(
     (id) => !homeHiddenSections.includes(id),
+  );
+
+  // Only these two sections have narrow, already-stable inputs, so only
+  // they are memoized. The other cases close over broad figure/array
+  // sets (hero/safe figures, wallets, recent, transactions for the
+  // heatmap); memoizing them would need per-section extraction.
+  const budgetsSection = useMemo(
+    () => (
+      <>
+        <HomeBudgetsPreview nowMs={nowMs} />
+      </>
+    ),
+    [nowMs],
+  );
+  const shortcutsSection = useMemo(
+    () => (
+      <>
+        <HomeShortcutTiles
+          theme={theme}
+          unsortedCount={unsortedCount}
+          onUnsorted={() =>
+            router.push({
+              pathname: '/(tabs)/ledger',
+              params: { filter: 'unsorted' },
+            })
+          }
+          onSearch={() => router.push('/(tabs)/ledger')}
+          onReviews={() => router.push('/reviews')}
+          onCalendar={() => router.push('/calendar')}
+        />
+      </>
+    ),
+    [theme, unsortedCount],
   );
 
   const renderHomeSection = (sectionId: string): React.ReactNode => {
@@ -685,31 +757,11 @@ export default function PulseScreen() {
           </>
         );
       case 'shortcuts':
-        return (
-          <>
-            <HomeShortcutTiles
-              theme={theme}
-              unsortedCount={unsortedCount}
-              onUnsorted={() =>
-                router.push({
-                  pathname: '/(tabs)/ledger',
-                  params: { filter: 'unsorted' },
-                })
-              }
-              onSearch={() => router.push('/(tabs)/ledger')}
-              onReviews={() => router.push('/reviews')}
-              onCalendar={() => router.push('/calendar')}
-            />
-          </>
-        );
+        return shortcutsSection;
       case 'budgets': {
         // Always render the preview: monthly-limit-only users previously had no
         // home entry to budgets at all when no per-category LIMIT row existed.
-        return (
-          <>
-            <HomeBudgetsPreview nowMs={nowMs} />
-          </>
-        );
+        return budgetsSection;
       }
       case 'bankAccounts':
         return (
