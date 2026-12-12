@@ -188,7 +188,7 @@ test('K: label-truth — alert helper, export count and scan result reach the a1
   if (!/accessibilityLabel=\{`Export \/ backup, \$\{transactionCount\}/.test(pss)) {
     problems.push('PSS export row: label does not interpolate transactionCount');
   }
-  const scanLabel = pss.match(/accessibilityLabel=\{[^}]*Scan 30d SMS[^}]*\}/);
+  const scanLabel = pss.match(/accessibilityLabel=\{[^}]*Scan SMS inbox[^}]*\}/);
   if (!scanLabel || !scanLabel[0].includes('scanResult')) {
     problems.push('PSS scan row: label does not interpolate scanResult');
   }
@@ -240,18 +240,22 @@ test('Radio hint: no redundant Selected accessibilityHint in AppearancePicker', 
 
 // Spec H (literal half, gating): option labels are not pinned to one line —
 // the micro wave already wraps to 2 lines (AppearancePicker numberOfLines={2}),
-// so labels wrap instead of truncating. The computed column-width half
-// (lock-timeout 43.2dp at 320dp < 44) needs the deferred wrap/stack layout
-// decision (memo P1-1, §9 Defer) — skipped, not gating.
+// so labels wrap instead of truncating. The column-width half is gating in
+// H-width below (wrap + >=64dp lock-preset chips, memo P1-1).
 test('H: radio option labels are not single-line truncated', () => {
   assert.doesNotMatch(ap, /numberOfLines=\{1\}/, 'AppearancePicker still truncates option labels to 1 line');
 });
 
-// Deferred specs (memo §7/§9): skipped with reasons; promote to gating when
-// their fix lands.
-test.skip('H-width: lock-timeout column >=44dp at 320dp width', () => {
-  // DEFERRED (memo P1-1): needs the ≤2-per-row wrap / stack layout decision.
-  // Computed at audit HEAD: (320-40-32-4*8)/5 = 43.2dp < 44.
+// Spec H-width (gating, memo P1-1): the 5 lock-timeout presets no longer
+// squeeze into one row at ~43.2dp each — the row wraps (flexWrap) and each
+// chip keeps a >=64dp minWidth, so narrow widths/font scale get a second row
+// instead of sub-44dp columns.
+test('H-width: lock-timeout column >=44dp at 320dp width', () => {
+  const group = styleBlock(profile, 'lockPresetOptions');
+  assert.ok(group, 'profile.tsx: lockPresetOptions style block missing');
+  assert.match(group, /flexWrap:\s*'wrap'/, 'profile.tsx lock-preset row does not wrap');
+  const chipMinWidth = styleNum(profile, 'lockPresetOption', 'minWidth');
+  assert.ok(chipMinWidth !== null && chipMinWidth >= 64, `profile.tsx lock-preset chip minWidth = ${chipMinWidth} (< 64 or missing)`);
 });
 
 // Spec J (gating after fix, memo P2-3): no whole-control disabled opacity in

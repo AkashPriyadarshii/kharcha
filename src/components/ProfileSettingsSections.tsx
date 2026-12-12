@@ -341,8 +341,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setScanning(true);
     setScanResult(null);
     try {
-      const count = await drainSms();
-      if (count === 0 && Platform.OS === 'android') {
+      const { saved, refreshed, ran } = await drainSms();
+      if (saved === 0 && Platform.OS === 'android') {
         // Report the two grants separately: inbox read can be on while
         // realtime capture is off (and vice versa).
         const readGranted = await PermissionsAndroid.check(
@@ -358,16 +358,32 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           );
           return;
         }
+        if (!ran) {
+          setScanResult('Scan did not run. Check SMS permission in Settings, then retry.');
+          return;
+        }
         if (!receiveGranted) {
           if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           setScanResult('Up to date · realtime SMS off');
           return;
         }
       }
+      if (!ran) {
+        setScanResult(
+          Platform.OS === 'android'
+            ? 'Scan did not run. Check SMS permission in Settings, then retry.'
+            : 'SMS scan is not available on this device',
+        );
+        return;
+      }
+      if (saved > 0 && !refreshed) {
+        setScanResult(`Saved ${saved} on this device — reopen the app to see them.`);
+        return;
+      }
       // Success only for an Android outcome (Imported / Up to date); the
       // non-Android result below is "not available", which is not a success.
       if (hapticsEnabled && Platform.OS === 'android') Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setScanResult(count > 0 ? `Imported ${count} new` : Platform.OS === 'android' ? 'Up to date' : 'SMS scan is not available on this device');
+      setScanResult(saved > 0 ? `Imported ${saved} new` : Platform.OS === 'android' ? 'Up to date' : 'SMS scan is not available on this device');
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       Alert.alert('SMS Scan Failed', err instanceof Error ? err.message : 'Could not scan SMS inbox.');
@@ -684,7 +700,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 <SettingsRow
                   ref={(node) => onRegisterRowRef?.('scan-30d-sms', node)}
                   icon={<MagnifyingGlass size={18} color={theme.ink2} weight="regular" />}
-                  title={scanning ? 'Scanning SMS…' : 'Scan 30d SMS'}
+                  title={scanning ? 'Scanning SMS…' : 'Scan SMS inbox'}
                   value={scanResult ?? undefined}
                   valueColor={theme.accent}
                   valueLiveRegionPolite
@@ -692,7 +708,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('scan-30d-sms', y))}
                   onPress={handleScanSms}
                   disabled={scanning}
-                  accessibilityLabel={scanResult ? `Scan 30d SMS, ${scanResult}` : 'Scan 30d SMS'}
+                  accessibilityLabel={scanResult ? `Scan SMS inbox, ${scanResult}` : 'Scan SMS inbox'}
                   accessibilityState={{ disabled: scanning, busy: scanning }}
                   highlighted={highlightedRowId === 'scan-30d-sms'}
                 />

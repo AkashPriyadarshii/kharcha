@@ -570,7 +570,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
               </Text>
               <Text
                 numberOfLines={1}
-                adjustsFontSizeToFit
+                ellipsizeMode="tail"
                 style={[
                   styles.amountValue,
                   { color: amount ? theme.ink : theme.ink3 },

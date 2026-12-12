@@ -499,6 +499,8 @@ export default function ProfileScreen() {
           onChange={(ms) => setLockTimeoutMs(ms)}
           accessibilityLabel="App lock timeout"
           hapticsEnabled={hapticsEnabled}
+          style={styles.lockPresetOptions}
+          optionWrapStyle={styles.lockPresetOption}
         />
       </View>
       ) : undefined,
@@ -700,7 +702,7 @@ export default function ProfileScreen() {
                   <Text style={[Type.avatar, { color: theme.accent }]}>{avatarInitial}</Text>
                 </View>
                 <View style={styles.identityTextWrap}>
-                  <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.6} style={[Type.cardTitle, styles.identityName, { color: theme.ink }]}>
+                  <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.cardTitle, styles.identityName, { color: theme.ink }]}>
                     {profileName || 'Your profile'}
                   </Text>
                 </View>
@@ -903,6 +905,8 @@ const styles = StyleSheet.create({
   },
   identityName: { flex: 1 },
   themeWrap: { paddingHorizontal: Space[4], paddingVertical: Space[3], gap: Space[2] },
+  lockPresetOptions: { flexWrap: 'wrap' },
+  lockPresetOption: { minWidth: 64, flexGrow: 1 },
   nameEditRow: {
     flexDirection: 'row',
     alignItems: 'center',

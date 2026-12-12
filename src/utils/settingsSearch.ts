@@ -50,7 +50,7 @@ export const SETTINGS_REGISTRY: SettingsEntry[] = [
   {
     id: 'scan-30d-sms',
     rowId: 'scan-30d-sms',
-    title: 'Scan 30d SMS',
+    title: 'Scan SMS inbox',
     keywords: ['sms', 'scan', 'history', 'backfill', 'import sms'],
     section: 'Capture',
     action: settingsSection('capture'),

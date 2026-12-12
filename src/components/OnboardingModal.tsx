@@ -5,6 +5,7 @@ import {
   KeyboardAvoidingView,
   Linking,
   Modal,
+  PermissionsAndroid,
   Platform,
   Pressable,
   ScrollView,
@@ -83,6 +84,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
   const [scanSummary, setScanSummary] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [health, setHealth] = useState<CaptureHealth | null>(null);
+  const [smsReadGranted, setSmsReadGranted] = useState<boolean | null>(null);
+  const [smsReceiveGranted, setSmsReceiveGranted] = useState<boolean | null>(null);
   const [latestRecord, setLatestRecord] = useState<ScanRecord | null>(null);
   const [recordNowMs, setRecordNowMs] = useState(() => Date.now());
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
@@ -99,6 +102,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
       setScanSummary(null);
       setScanError(null);
       setHealth(null);
+      setSmsReadGranted(null);
+      setSmsReceiveGranted(null);
       setLatestRecord(null);
     }
   }
@@ -143,6 +148,25 @@ export function OnboardingModal({ visible, onClose }: Props) {
     }
   }, []);
 
+  const refreshSmsPermissions = useCallback(async () => {
+    if (Platform.OS !== 'android') {
+      setSmsReadGranted(null);
+      setSmsReceiveGranted(null);
+      return;
+    }
+    try {
+      const [readGranted, receiveGranted] = await Promise.all([
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS),
+        PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS),
+      ]);
+      setSmsReadGranted(readGranted);
+      setSmsReceiveGranted(receiveGranted);
+    } catch {
+      setSmsReadGranted(null);
+      setSmsReceiveGranted(null);
+    }
+  }, []);
+
   // Live bridge reads on open/focus and whenever the app returns to the
   // foreground (e.g. after toggling access in OS settings) — permission
   // state is never cached across a trip away from the app. Mirrors the
@@ -152,16 +176,18 @@ export function OnboardingModal({ visible, onClose }: Props) {
       if (!visible) return;
       void refreshHealth();
       void refreshLatestRecord();
+      void refreshSmsPermissions();
       const sub = AppState.addEventListener('change', (nextState) => {
         if (nextState === 'active') {
           void refreshHealth();
           void refreshLatestRecord();
+          void refreshSmsPermissions();
         }
       });
       return () => {
         sub.remove();
       };
-    }, [visible, refreshHealth, refreshLatestRecord])
+    }, [visible, refreshHealth, refreshLatestRecord, refreshSmsPermissions])
   );
 
   // Re-read on entering the checklist / scan steps so a stale running record
@@ -171,7 +197,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
       if (!visible || (step !== 2 && step !== 3)) return;
       void refreshHealth();
       void refreshLatestRecord();
-    }, [visible, step, refreshHealth, refreshLatestRecord])
+      void refreshSmsPermissions();
+    }, [visible, step, refreshHealth, refreshLatestRecord, refreshSmsPermissions])
   );
 
   // Accidental dismiss (X, backdrop, swipe, system back) must not
@@ -252,6 +279,17 @@ export function OnboardingModal({ visible, onClose }: Props) {
     setStep(next);
   };
 
+  const handleAllowSmsPermissions = async () => {
+    if (Platform.OS !== 'android') return;
+    triggerSelectionHaptic();
+    try {
+      await PermissionsAndroid.requestMultiple([PermissionsAndroid.PERMISSIONS.READ_SMS, PermissionsAndroid.PERMISSIONS.RECEIVE_SMS]);
+    } catch {
+      // Fall through to the status re-read below so the rows stay honest.
+    }
+    await refreshSmsPermissions();
+  };
+
   const runningFresh =
     latestRecord !== null &&
     latestRecord.status === 'running' &&
@@ -278,9 +316,19 @@ export function OnboardingModal({ visible, onClose }: Props) {
         record.status !== 'running' &&
         record.status !== 'failed';
       if (ranThisScan && record) {
-        setScanSummary(
-          `Found ${record.saved} new transaction${record.saved === 1 ? '' : 's'} (${record.examined} messages checked)`
-        );
+        let summary = `Found ${record.saved} new transaction${record.saved === 1 ? '' : 's'} (${record.examined} messages checked)`;
+        if (Platform.OS === 'android') {
+          try {
+            const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+            const receiveGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.RECEIVE_SMS);
+            if (readGranted && !receiveGranted) {
+              summary += ' Live capture is off — allow the Messages permission for automatic capture.';
+            }
+          } catch {
+            // Permission re-read failure must not turn a finished scan into an error.
+          }
+        }
+        setScanSummary(summary);
       } else {
         setScanSummary(null);
         setScanError('Scan did not run. You can retry or continue without scanning.');
@@ -431,9 +479,14 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     Check capture access
                   </Text>
                   <Text style={[styles.desc, { color: theme.ink2 }]}>
-                    Live alerts are captured on this device. Check these two settings so new spends
+                    Live alerts are captured on this device. Check these settings so new spends
                     are not missed.
                   </Text>
+                  {Platform.OS === 'android' ? (
+                    <Text style={[styles.desc, { color: theme.ink2 }]}>
+                      Kharcha reads bank and UPI transaction messages on this device to build your ledger. Nothing is uploaded. Personal messages and OTPs are ignored.
+                    </Text>
+                  ) : null}
 
                   <View
                     style={[styles.permCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
@@ -445,20 +498,69 @@ export function OnboardingModal({ visible, onClose }: Props) {
                       tone={health === null ? 'unknown' : listenerOn ? 'ok' : 'warn'}
                     >
                       {health !== null && !listenerOn ? (
+                        <>
+                          <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
+                            Toggle greyed out? App info → menu → &quot;Allow restricted settings&quot;, then come back here.
+                          </Text>
+                          <PressableScale
+                            onPress={() => {
+                              triggerSelectionHaptic();
+                              KharchaEngine.openNotificationListenerSettings();
+                            }}
+                            accessibilityRole="button"
+                            accessibilityLabel="Open notification access settings"
+                            hitSlop={8}
+                            style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+                          >
+                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open settings</Text>
+                          </PressableScale>
+                        </>
+                      ) : null}
+                    </PermissionRow>
+                    {Platform.OS === 'android' ? (
+                      <>
+                    <PermissionRow
+                      theme={theme}
+                      label="Read messages"
+                      status={smsReadGranted === null ? 'Unavailable' : smsReadGranted ? 'On' : 'Off'}
+                      tone={smsReadGranted === null ? 'unknown' : smsReadGranted ? 'ok' : 'warn'}
+                    >
+                      {Platform.OS === 'android' && smsReadGranted === false ? (
                         <PressableScale
                           onPress={() => {
-                            triggerSelectionHaptic();
-                            KharchaEngine.openNotificationListenerSettings();
+                            void handleAllowSmsPermissions();
                           }}
                           accessibilityRole="button"
-                          accessibilityLabel="Open notification access settings"
+                          accessibilityLabel="Allow messages permission"
                           hitSlop={8}
                           style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
                         >
-                          <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open settings</Text>
+                          <Text style={[styles.openSettingsText, { color: theme.ink }]}>Allow</Text>
                         </PressableScale>
                       ) : null}
                     </PermissionRow>
+                    <PermissionRow
+                      theme={theme}
+                      label="Live messages"
+                      status={smsReceiveGranted === null ? 'Unavailable' : smsReceiveGranted ? 'On' : 'Off'}
+                      tone={smsReceiveGranted === null ? 'unknown' : smsReceiveGranted ? 'ok' : 'warn'}
+                    >
+                      {Platform.OS === 'android' && smsReceiveGranted === false ? (
+                        <PressableScale
+                          onPress={() => {
+                            void handleAllowSmsPermissions();
+                          }}
+                          accessibilityRole="button"
+                          accessibilityLabel="Allow live messages permission"
+                          hitSlop={8}
+                          style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
+                        >
+                          <Text style={[styles.openSettingsText, { color: theme.ink }]}>Allow</Text>
+                        </PressableScale>
+                      ) : null}
+                    </PermissionRow>
+                      </>
+                    ) : null}
                     <PermissionRow
                       theme={theme}
                       label="Battery"
@@ -468,8 +570,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
                       {health !== null && !batteryUnrestricted ? (
                         <>
                           <Text style={[styles.guidanceText, { color: theme.ink2 }]}>
-                            Allow unrestricted battery in Android Settings so alerts are not paused in
-                            the background.
+                            Then set Battery to Unrestricted. On Xiaomi, Oppo, Vivo or Realme, also enable Autostart.
                           </Text>
                           <PressableScale
                             onPress={() => {
@@ -477,11 +578,11 @@ export function OnboardingModal({ visible, onClose }: Props) {
                               void Linking.openSettings().catch(() => {});
                             }}
                             accessibilityRole="button"
-                            accessibilityLabel="Open battery settings"
+                            accessibilityLabel="Open app settings"
                             hitSlop={8}
                             style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
                           >
-                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open battery settings</Text>
+                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open app settings</Text>
                           </PressableScale>
                         </>
                       ) : null}

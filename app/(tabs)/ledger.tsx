@@ -54,6 +54,8 @@ export default function LedgerScreen() {
   const softDeleteTx = useKharchaStore((s) => s.softDeleteTx);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const hydrated = useKharchaStore((s) => s.hydrated);
+  const errorMsg = useKharchaStore((s) => s.errorMsg);
+  const hydrate = useKharchaStore((s) => s.hydrate);
   const theme = Palette[themeMode];
   const { filter, category, q } = useLocalSearchParams<{ filter?: string; category?: string; q?: string }>();
   const [query, setQuery] = useState('');
@@ -340,7 +342,9 @@ export default function LedgerScreen() {
               numberOfLines={1}
               style={[Type.sectionTitle, styles.countText, { color: theme.ink2 }]}
             >
-              {filtered.length} transaction{filtered.length === 1 ? '' : 's'}
+              {hydrated
+                ? `${filtered.length} transaction${filtered.length === 1 ? '' : 's'}`
+                : 'Loading…'}
             </Text>
             <View style={styles.metaRight}>
               <PressableScale
@@ -423,6 +427,22 @@ export default function LedgerScreen() {
             </PressableScale>
           ) : null}
         </View>
+        {hydrated && errorMsg ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}>
+            <Text accessibilityRole="alert" style={[styles.errorBannerText, { color: theme.warn }]}>
+              {errorMsg}
+            </Text>
+            <PressableScale
+              onPress={() => void hydrate()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading transactions"
+              hitSlop={6}
+              style={styles.errorRetryBtn}
+            >
+              <Text style={[styles.errorRetryText, { color: theme.warn }]}>Retry</Text>
+            </PressableScale>
+          </View>
+        ) : null}
 
         <FlashList
           data={sortedFiltered}
@@ -673,6 +693,10 @@ const styles = StyleSheet.create({
   metaRight: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   exportBtn: { width: 44, height: 44, borderRadius: 22, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   countText: { fontSize: 12, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
+  errorBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginHorizontal: Space[5], marginBottom: 8, paddingHorizontal: 14, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1 },
+  errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   sortBtn: { minHeight: 44, paddingHorizontal: 12, borderRadius: Radius.pill, borderWidth: 1, flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' },
   sortOption: { minHeight: 44, paddingHorizontal: 14, borderRadius: Radius.md, borderWidth: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
   sortOptionText: { fontSize: 13 },

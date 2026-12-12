@@ -164,6 +164,8 @@ export default function InsightsScreen() {
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
   const hydrated = useKharchaStore((s) => s.hydrated);
+  const errorMsg = useKharchaStore((s) => s.errorMsg);
+  const hydrate = useKharchaStore((s) => s.hydrate);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>('30d');
@@ -926,6 +928,22 @@ export default function InsightsScreen() {
 
     return (
       <>
+        {hydrated && errorMsg ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}>
+            <Text accessibilityRole="alert" style={[styles.errorBannerText, { color: theme.warn }]}>
+              {errorMsg}
+            </Text>
+            <PressableScale
+              onPress={() => void hydrate()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading transactions"
+              hitSlop={6}
+              style={styles.errorRetryBtn}
+            >
+              <Text style={[styles.errorRetryText, { color: theme.warn }]}>Retry</Text>
+            </PressableScale>
+          </View>
+        ) : null}
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
           <View style={styles.cardHead}>
             <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Spend Breakdown</Text>
@@ -1019,7 +1037,7 @@ export default function InsightsScreen() {
                   const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
                   return (
                     <View style={styles.donutCenter} pointerEvents="none">
-                      <Text numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} style={[styles.donutTotal, { color: theme.ink }]}>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.donutTotal, { color: theme.ink }]}>
                         {stealth ? '••••' : formatPaise(centerAmount)}
                       </Text>
                       <Text numberOfLines={1} style={[styles.donutPeriod, { color: theme.ink3 }]}>
@@ -1297,14 +1315,22 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled, hydrated, errorMsg, hydrate]);
 
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setScanning(true);
     try {
-      const count = await drainSms();
-      setSyncMsg(`Synced ${count} new SMS transaction${count === 1 ? '' : 's'}`);
+      const { saved, refreshed, ran } = await drainSms();
+      if (!ran) {
+        setSyncMsg('Scan did not run. Check SMS permission in Settings, then retry.');
+      } else if (saved > 0 && refreshed) {
+        setSyncMsg(`Synced ${saved} new SMS transaction${saved === 1 ? '' : 's'}`);
+      } else if (saved > 0 && !refreshed) {
+        setSyncMsg(`Saved ${saved} on this device — reopen the app to see them.`);
+      } else {
+        setSyncMsg('No new transactions in recent SMS.');
+      }
     } catch {
       setSyncMsg('Failed to scan SMS inbox.');
     } finally {
@@ -1324,7 +1350,7 @@ export default function InsightsScreen() {
           style={[styles.syncBtn, { backgroundColor: theme.accent, opacity: scanning ? 0.6 : 1 }]}
         >
           <Text style={[styles.syncBtnText, { color: theme.accentInk }]}>
-            {scanning ? 'Scanning...' : 'Scan Past 30d SMS Inbox'}
+            {scanning ? 'Scanning...' : 'Scan SMS inbox'}
           </Text>
         </PressableScale>
         {syncMsg ? (
@@ -1523,6 +1549,10 @@ export default function InsightsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  errorBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1, marginBottom: 18 },
+  errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   flex: { flex: 1 },
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
