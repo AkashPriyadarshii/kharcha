@@ -108,6 +108,12 @@ function assertEquivalent(caseName, rows, txs, nowMs = NOW) {
 
 // --- Signature behavior (the TDD red): the 4th param must be consulted ---
 
+test('precomputed validation: fractional or negative currentPaise yields null', () => {
+  const r = row();
+  assert.equal(computeEffectiveBudget(r, [tx()], NOW, { currentPaise: 1.5, previousPaise: 0 }), null);
+  assert.equal(computeEffectiveBudget(r, [tx()], NOW, { currentPaise: -5, previousPaise: 0 }), null);
+});
+
 test('precomputed poison: currentPaise null yields null even when txs sums are clean', () => {
   const clean = [tx({ amountPaise: 3000 })];
   assert.notEqual(computeEffectiveBudget(row(), clean, NOW), null, 'legacy premise: clean txs are non-null');

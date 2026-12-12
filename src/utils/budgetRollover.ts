@@ -174,7 +174,7 @@ export function computeEffectiveBudget(
   const spentPaise = precomputed
     ? precomputed.currentPaise
     : countedSpendPaise(txs, category, window.startMs, nowMs, true);
-  if (spentPaise === null) return null;
+  if (spentPaise === null || !isSafeInt(spentPaise) || spentPaise < 0) return null;
 
   let carryPaise = 0;
   let prevWindowStartMs: number | null = null;
