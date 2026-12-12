@@ -88,8 +88,7 @@ export function MonthBars({ series }: MonthBarsProps) {
           >
             <Text
               numberOfLines={1}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
+              ellipsizeMode="tail"
               style={[styles.valueLabel, { color: theme.ink2 }]}
             >
               {masked(entry.spendPaise)}

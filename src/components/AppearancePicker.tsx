@@ -1,5 +1,5 @@
 import React from 'react';
-import { StyleSheet, Text, View } from 'react-native';
+import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { PressableScale } from './PressableScale';
 import { useKharchaStore } from '../store/useKharchaStore';
@@ -33,6 +33,8 @@ export function OptionRadioGroup<T extends string | number>({
   hapticsEnabled,
   variant = 'tint',
   disabled = false,
+  style,
+  optionWrapStyle,
 }: {
   options: RadioOption<T>[];
   value: T;
@@ -42,12 +44,16 @@ export function OptionRadioGroup<T extends string | number>({
   /** 'tint' = accentTint fill (default); 'solid' = accent fill, accentInk text. */
   variant?: 'tint' | 'solid';
   disabled?: boolean;
+  /** Extra row styles merged after styles.options (e.g. flexWrap for many-option groups). */
+  style?: StyleProp<ViewStyle>;
+  /** Extra chip-wrapper styles merged after styles.optionWrap (e.g. minWidth). */
+  optionWrapStyle?: StyleProp<ViewStyle>;
 }) {
   const themePreference = useKharchaStore((s) => s.themePreference);
   const resolvedThemeMode = useResolvedThemeMode(themePreference);
   const theme = Palette[resolvedThemeMode];
   return (
-    <View accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} style={styles.options}>
+    <View accessibilityRole="radiogroup" accessibilityLabel={accessibilityLabel} style={[styles.options, style]}>
       {options.map((option) => {
         const selected = value === option.value;
         const label =
@@ -67,7 +73,7 @@ export function OptionRadioGroup<T extends string | number>({
             accessibilityState={{ selected, checked: selected, disabled }}
             accessibilityLabel={label}
             hitSlop={0}
-            containerStyle={styles.optionWrap}
+            containerStyle={[styles.optionWrap, optionWrapStyle]}
             style={[
               variant === 'solid' ? styles.optionSolid : styles.option,
               {
@@ -90,8 +96,6 @@ export function OptionRadioGroup<T extends string | number>({
           >
             <Text
               numberOfLines={2}
-              adjustsFontSizeToFit
-              minimumFontScale={0.7}
               style={[
                 variant === 'solid' ? Type.value : Type.rowTitle,
                 styles.optionLabel,
