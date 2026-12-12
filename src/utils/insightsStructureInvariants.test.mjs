@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 const R = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const src = R('../../app/(tabs)/insights.tsx');
-const donutSrc = R('../../src/components/InsightsDonutCard.tsx');
+const donutSrc = R('../../src/components/InsightsDonutCard.tsx').replace(/\r\n/g, '\n');
 
 function donutSlice(from, len) {
   const start = donutSrc.indexOf(from);
@@ -27,7 +27,7 @@ test('Insights: screen title uses Type.screenTitle + header role above Spend Bre
   const around = src.slice(Math.max(0, titleAt - 220), titleAt);
   assert.match(around, /accessibilityRole="header"/, 'title needs header role');
   assert.match(around, /Type\.screenTitle/, 'title needs Type.screenTitle');
-  assert.ok(titleAt < src.indexOf('Spend Breakdown'), 'title must precede the first card');
+  assert.ok(titleAt < src.indexOf('<InsightsDonutCard'), 'title must precede the first card (donut card component)');
 });
 
 test('Insights: donut card carries a trailing-period clock label from PERIOD_OPTIONS', () => {
