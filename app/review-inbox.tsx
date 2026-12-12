@@ -195,12 +195,23 @@ export default function ReviewInboxScreen() {
           </PressableScale>
         </View>
       ) : items.length === 0 ? (
-        <ExpressiveEmptyState
-          theme={theme}
-          icon={<CheckCircle size={36} color={theme.ink3} weight="duotone" />}
-          title="Inbox zero"
-          subtitle="Balance mismatches, unsure transactions, and unrecognized messages will appear here."
-        />
+        transactions.length === 0 ? (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<CheckCircle size={36} color={theme.ink3} weight="duotone" />}
+            title="Nothing captured yet"
+            subtitle="Scan your SMS inbox to pull in transactions to review."
+            actionLabel="Scan SMS inbox"
+            onAction={() => router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0])}
+          />
+        ) : (
+          <ExpressiveEmptyState
+            theme={theme}
+            icon={<CheckCircle size={36} color={theme.ink3} weight="duotone" />}
+            title="Inbox zero"
+            subtitle="Balance mismatches, unsure transactions, and unrecognized messages will appear here."
+          />
+        )
       ) : (
         <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
           <Text style={[styles.evidenceNote, { color: theme.ink3 }]}>
