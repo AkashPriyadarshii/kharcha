@@ -523,6 +523,7 @@ export default function AccountDetailScreen() {
         </View>
       ) : (
         <ScrollView
+          automaticallyAdjustKeyboardInsets
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.content}
