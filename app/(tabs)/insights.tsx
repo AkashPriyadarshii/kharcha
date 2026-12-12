@@ -6,7 +6,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import Svg, { Circle } from 'react-native-svg';
 import * as Haptics from 'expo-haptics';
 import { Repeat, ShareNetwork, X } from 'phosphor-react-native';
-import type { KharchaTransaction, RecurringSubscription } from '../../modules/kharcha-engine';
+import { KharchaEngine, type KharchaTransaction, type RecurringSubscription } from '../../modules/kharcha-engine';
 import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
 import { Dialog } from '../../src/components/Dialog';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
@@ -1364,6 +1364,16 @@ export default function InsightsScreen() {
             {scanning ? 'Scanning...' : 'Scan SMS inbox'}
           </Text>
         </PressableScale>
+        {scanning ? (
+          <PressableScale
+            onPress={() => KharchaEngine.cancelSmsScan()}
+            accessibilityRole="button"
+            accessibilityLabel="Cancel SMS scan"
+            style={[styles.syncBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, borderWidth: 1 }]}
+          >
+            <Text style={[styles.syncBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
+          </PressableScale>
+        ) : null}
         {syncMsg ? (
           <Text accessibilityLiveRegion="polite" style={[styles.syncMsg, { color: theme.ink2 }]}>
             {syncMsg}
@@ -1371,7 +1381,7 @@ export default function InsightsScreen() {
         ) : null}
       </View>
     ),
-    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.ink2, syncMsg]
+    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.ink2, theme.surface2, theme.hairline, syncMsg]
   );
 
   const keyExtractor = useCallback(

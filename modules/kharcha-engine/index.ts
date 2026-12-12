@@ -150,6 +150,7 @@ interface NativeKharchaEngine {
   getBackupDue(): boolean;
   /** Clears the stamped due flag (called after a successful manual export). Sync. */
   clearBackupDue(): void;
+  cancelSmsScan(): void;
   drainSmsInbox(sinceMs: number, rulesJson: string): Promise<DrainSmsResult>;
   getLatestScanRecord(): Promise<ScanRecord | null>;
   getScanHistory(limit: number): Promise<ScanRecord[]>;
@@ -268,6 +269,10 @@ export const KharchaEngine = {
   clearBackupDue(): void {
     if (!Native || typeof Native.clearBackupDue !== 'function') return;
     Native.clearBackupDue();
+  },
+  cancelSmsScan(): void {
+    if (!Native || typeof Native.cancelSmsScan !== 'function') return;
+    Native.cancelSmsScan();
   },
   async drainSmsInbox(sinceMs: number, rulesJson: string = '[]'): Promise<DrainSmsResult> {
     if (!Native) return { saved: 0, blocked: 0, matchedRuleIds: [], ran: false };

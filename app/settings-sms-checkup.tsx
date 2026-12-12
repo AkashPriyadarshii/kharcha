@@ -290,6 +290,17 @@ export default function SmsCheckupScreen() {
           >
             <Text style={[styles.scanBtnText, { color: theme.accentInk }]}>{scanLabel}</Text>
           </PressableScale>
+          {scanning ? (
+            <PressableScale
+              onPress={() => KharchaEngine.cancelSmsScan()}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel SMS scan"
+              hitSlop={8}
+              style={[styles.scanBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, borderWidth: 1 }]}
+            >
+              <Text style={[styles.scanBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
+            </PressableScale>
+          ) : null}
           {scanError ? (
             <Text accessible accessibilityLabel={`Scan error. ${scanError}`} style={[Type.rowSub, { color: theme.spendOver }]}>
               {scanError}
