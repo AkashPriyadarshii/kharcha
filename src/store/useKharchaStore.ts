@@ -2953,7 +2953,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   hydrate: (() => {
     const loadOnce = async (): Promise<boolean> => {
       if (!KharchaEngine.isNativeAvailable()) {
-        set({ hydrated: true, balanceDiscrepancies: computeDiscrepancies(get().transactions) });
+        set({ hydrated: true, errorMsg: null, balanceDiscrepancies: computeDiscrepancies(get().transactions) });
         get().ensureAccountsBackfilled();
         return true;
       }

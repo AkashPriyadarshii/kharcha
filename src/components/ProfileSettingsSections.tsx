@@ -358,13 +358,13 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           );
           return;
         }
+        if (!ran) {
+          setScanResult('Scan did not run. Check SMS permission in Settings, then retry.');
+          return;
+        }
         if (!receiveGranted) {
           if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
           setScanResult('Up to date · realtime SMS off');
-          return;
-        }
-        if (!ran) {
-          setScanResult('Scan did not run. Check SMS permission in Settings, then retry.');
           return;
         }
       }

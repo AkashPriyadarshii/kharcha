@@ -69,6 +69,15 @@ test('See-all closes the sheet before pushing Ledger (category param when single
   assert.match(src, /params:\s*\{\s*category:/, 'single-category sheets must deep-link with the category param');
 });
 
+test('soleCategory derives only when every row shares the first category', () => {
+  assert.match(
+    src,
+    /sorted\.every\(\(tx\) => tx\.category === firstCategory\)/,
+    'soleCategory must require every row to share firstCategory',
+  );
+  assert.match(src, /if \(soleCategory\)/, 'deep-link must gate on soleCategory');
+});
+
 test('row a11y + open-then-close behaviour preserved', () => {
   const rowStart = src.indexOf('const handleRowPress');
   assert.ok(rowStart > 0, 'handleRowPress not found');

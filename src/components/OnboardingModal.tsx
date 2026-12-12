@@ -515,6 +515,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         </>
                       ) : null}
                     </PermissionRow>
+                    {Platform.OS === 'android' ? (
+                      <>
                     <PermissionRow
                       theme={theme}
                       label="Read messages"
@@ -555,6 +557,8 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         </PressableScale>
                       ) : null}
                     </PermissionRow>
+                      </>
+                    ) : null}
                     <PermissionRow
                       theme={theme}
                       label="Battery"
