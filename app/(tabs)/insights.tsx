@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AppState, ActivityIndicator, FlatList, KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { AppState, ActivityIndicator, FlatList, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -8,6 +8,7 @@ import * as Haptics from 'expo-haptics';
 import { Repeat, ShareNetwork, X } from 'phosphor-react-native';
 import type { KharchaTransaction, RecurringSubscription } from '../../modules/kharcha-engine';
 import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
+import { Dialog } from '../../src/components/Dialog';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
@@ -28,6 +29,7 @@ import { computeRecurringCommitments, detectPriceChanges } from '../../src/utils
 import { computeSavingsRate } from '../../src/utils/savingsRate';
 import { buildMonthlySeries } from '../../src/utils/periodSeries';
 import { buildCategoryBreakdown } from '../../src/utils/breakdown';
+import { getCategoryColor } from '../../src/utils/categoryColors';
 import { deriveBalanceAsOf, derivedBalancesByAccount } from '../../src/utils/accountBalance';
 import { accountKeyFor } from '../../src/utils/accountKey';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
@@ -895,6 +897,7 @@ export default function InsightsScreen() {
     const radius = 42;
     const circ = 2 * Math.PI * radius;
     const activePeriodDays = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
+    const activePeriodOption = PERIOD_OPTIONS.find((p) => p.key === period) ?? { key: '30d', label: 'Month', days: 30 };
     const windowLabel = `Last ${activePeriodDays} days · ${formatWindowRange(nowMs - activePeriodDays * 86_400_000, nowMs)}`;
     const shareCardPeriod: ShareCardPeriod = period === '7d' ? 'week' : period === '1y' ? 'year' : 'month';
     // The chart above uses trailing ranges (last 7/30/365 days) while
@@ -928,6 +931,7 @@ export default function InsightsScreen() {
 
     return (
       <>
+        <Text accessibilityRole="header" style={[Type.screenTitle, { color: theme.ink, marginBottom: 14 }]}>Insights</Text>
         {hydrated && errorMsg ? (
           <View style={[styles.errorBanner, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}>
             <Text accessibilityRole="alert" style={[styles.errorBannerText, { color: theme.warn }]}>
@@ -965,6 +969,9 @@ export default function InsightsScreen() {
               </PressableScale>
             ) : null}
           </View>
+          <Text style={[Type.meta, { color: theme.ink3, marginBottom: 8 }]}>
+            {`Trailing ${activePeriodOption.label} · last ${activePeriodOption.days} days`}
+          </Text>
           <View accessibilityRole="tablist" style={[styles.segmented, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}>
             {PERIOD_OPTIONS.map((opt) => {
               const active = period === opt.key;
@@ -997,10 +1004,10 @@ export default function InsightsScreen() {
               title="No expenses logged yet"
               subtitle="Add an expense or scan your SMS inbox to see your category breakdown."
               theme={theme}
-              actionLabel="Go to Pulse"
+              actionLabel="Scan SMS inbox"
               onAction={() => {
                 if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                router.push('/(tabs)');
+                router.push('/settings-sms-checkup' as Parameters<typeof router.push>[0]);
               }}
               style={styles.emptyDonutState}
             />
@@ -1009,7 +1016,7 @@ export default function InsightsScreen() {
               <View style={styles.donutWrap}>
                 <Svg width={116} height={116} viewBox="0 0 116 116" accessibilityLabel={donutA11yLabel}>
                   <Circle cx={58} cy={58} r={radius} fill="none" stroke={theme.surface2} strokeWidth={11} />
-                  {donutSegments.map(({ cat, dash, offset: currentOffset }, idx) => {
+                  {donutSegments.map(({ cat, dash, offset: currentOffset }) => {
                     const isSelected = selectedCategory === cat;
                     const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
                     return (
@@ -1019,7 +1026,7 @@ export default function InsightsScreen() {
                         cy={58}
                         r={radius}
                         fill="none"
-                        stroke={theme.ringColors[idx % theme.ringColors.length]}
+                        stroke={getCategoryColor(cat, theme.ringColors)}
                         strokeWidth={isSelected ? 13 : 11}
                         opacity={hasSelection && !isSelected ? 0.35 : 1}
                         strokeDasharray={`${dash} ${circ - dash}`}
@@ -1036,7 +1043,7 @@ export default function InsightsScreen() {
                   const centerAmount = selectedEntry ? selectedEntry[1] : grandTotal;
                   const centerPct = selectedEntry && grandTotal > 0 ? Math.round((selectedEntry[1] / grandTotal) * 100) : null;
                   return (
-                    <View style={styles.donutCenter} pointerEvents="none">
+                    <View style={styles.donutCenter} pointerEvents="none" accessibilityLiveRegion="polite">
                       <Text numberOfLines={1} ellipsizeMode="tail" style={[styles.donutTotal, { color: theme.ink }]}>
                         {stealth ? '••••' : formatPaise(centerAmount)}
                       </Text>
@@ -1048,7 +1055,7 @@ export default function InsightsScreen() {
                 })()}
               </View>
               <View style={styles.legend}>
-                {displayCategories.map(([cat, amt], idx) => {
+                {displayCategories.map(([cat, amt]) => {
                   const pct = grandTotal > 0 ? Math.round((amt / grandTotal) * 100) : 0;
                   const isSelected = selectedCategory === cat;
                   const hasSelection = selectedCategory !== null && displayCategories.some(([c]) => c === selectedCategory);
@@ -1058,12 +1065,13 @@ export default function InsightsScreen() {
                       hitSlop={0}
                       onPress={() => setSelectedCategory((prev) => (prev === cat ? null : cat))}
                       accessibilityRole="button"
-                      accessibilityLabel={`Select ${cat} category`}
+                      accessibilityLabel={`${cat}, ${stealth ? 'hidden amount' : formatPaise(amt)}, ${pct} percent${isSelected ? ', selected' : ''}. Select ${cat} category.`}
+                      accessibilityState={{ selected: isSelected }}
                       style={[styles.legendRow, hasSelection && !isSelected && { opacity: 0.5 }]}
                     >
                       <View style={styles.legendLeft}>
                         <View
-                          style={[styles.swatch, { backgroundColor: theme.ringColors[idx % theme.ringColors.length] }]}
+                          style={[styles.swatch, { backgroundColor: getCategoryColor(cat, theme.ringColors) }]}
                         />
                         <Text
                           numberOfLines={1}
@@ -1076,7 +1084,9 @@ export default function InsightsScreen() {
                           {cat}
                         </Text>
                       </View>
-                      <Text style={[styles.legendPct, { color: isSelected ? theme.ink : theme.ink2 }]}>{pct}%</Text>
+                      <Text style={[styles.legendPct, { color: isSelected ? theme.ink : theme.ink2 }]}>
+                        {stealth ? '••••' : `${formatPaise(amt)} · ${pct}%`}
+                      </Text>
                     </PressableScale>
                   );
                 })}
@@ -1178,6 +1188,7 @@ export default function InsightsScreen() {
                 {`Month outlook · ${calendarMonthLabel}`}
               </Text>
             </View>
+            <Text style={[Type.meta, { color: theme.ink3, marginBottom: 12 }]}>Calendar month</Text>
             {monthOutlook.forecast.projectedPaise !== null ? (
               <>
                 <View style={styles.cardHead}>
@@ -1235,7 +1246,7 @@ export default function InsightsScreen() {
           totalPaise={whereItWent.totalPaise}
           onSelectCategory={handleSelectCategory}
           onSelectOthers={handleSelectOthers}
-          periodLabel={calendarMonthLabel}
+          periodLabel={`${calendarMonthLabel} · Calendar month`}
         />
 
         {insightFactRows.length > 0 ? (
@@ -1463,77 +1474,61 @@ export default function InsightsScreen() {
         }
         renderItem={renderItem}
       />
-      <Modal
+      <Dialog
         visible={editingCategory !== null}
-        transparent
-        animationType="fade"
         onRequestClose={closeBudgetModal}
+        title={editingCategory ? `${editingCategory} Budget` : 'Budget'}
+        dismissAccessibilityLabel="Close budget modal"
       >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-          style={[styles.modalBackdrop, { backgroundColor: theme.backdrop }]}
-        >
-          <Pressable
-            style={StyleSheet.absoluteFill}
-            onPress={closeBudgetModal}
-            accessibilityLabel="Close budget modal"
-            accessibilityRole="button"
-          />
-          <View style={[styles.modalCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink, marginBottom: 6 }]}>
-              {editingCategory} Budget
-            </Text>
-            <Text style={[styles.emptyLegend, { color: theme.ink2, marginBottom: 12 }]}>
-              Monthly limit in ₹ (leave empty or 0 to clear)
-            </Text>
-            <TextInput
-              value={limitInput}
-              onChangeText={(val) => {
-                setLimitInput(val);
-                if (limitError) setLimitError(null);
+        <Text style={[styles.emptyLegend, { color: theme.ink2, marginBottom: 12 }]}>
+          Monthly limit in ₹ (leave empty or 0 to clear)
+        </Text>
+        <TextInput
+          value={limitInput}
+          onChangeText={(val) => {
+            setLimitInput(val);
+            if (limitError) setLimitError(null);
+          }}
+          keyboardType="numeric"
+          placeholder="e.g. 5000"
+          placeholderTextColor={theme.ink3}
+          accessibilityLabel={`${editingCategory ?? 'Category'} monthly budget in rupees`}
+          autoFocus
+          style={[
+            styles.modalInput,
+            {
+              color: theme.ink,
+              backgroundColor: theme.surface2,
+              borderColor: limitError ? theme.spendOver : theme.hairline,
+            },
+          ]}
+        />
+        <Text accessibilityLiveRegion="polite" style={[styles.modalError, { color: theme.spendOver, opacity: limitError ? 1 : 0 }]}>{limitError ?? ' '}</Text>
+        <View style={styles.modalActions}>
+          {editingCategory && categoryLimitsPaise[editingCategory] ? (
+            <Pressable
+              onPress={() => {
+                setCategoryLimit(editingCategory, null);
+                closeBudgetModal();
               }}
-              keyboardType="numeric"
-              placeholder="e.g. 5000"
-              placeholderTextColor={theme.ink3}
-              accessibilityLabel={`${editingCategory ?? 'Category'} monthly budget in rupees`}
-              autoFocus
-              style={[
-                styles.modalInput,
-                {
-                  color: theme.ink,
-                  backgroundColor: theme.surface2,
-                  borderColor: limitError ? theme.spendOver : theme.hairline,
-                },
-              ]}
-            />
-            <Text accessibilityLiveRegion="polite" style={[styles.modalError, { color: theme.spendOver, opacity: limitError ? 1 : 0 }]}>{limitError ?? ' '}</Text>
-            <View style={styles.modalActions}>
-              {editingCategory && categoryLimitsPaise[editingCategory] ? (
-                <Pressable
-                  onPress={() => {
-                    setCategoryLimit(editingCategory, null);
-                    closeBudgetModal();
-                  }}
-                  accessibilityRole="button"
-                  style={styles.modalBtn}
-                >
-                  <Text style={[styles.modalBtnText, { color: theme.spendOver }]}>Clear</Text>
-                </Pressable>
-              ) : null}
-              <Pressable onPress={closeBudgetModal} accessibilityRole="button" style={styles.modalBtn}>
-                <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
-              </Pressable>
-              <Pressable
-                onPress={saveBudgetLimit}
-                accessibilityRole="button"
-                style={[styles.modalSaveBtn, { backgroundColor: theme.accent }]}
-              >
-                <Text style={[styles.modalBtnText, { color: theme.accentInk }]}>Save</Text>
-              </Pressable>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
+              accessibilityRole="button"
+              style={styles.modalBtn}
+            >
+              <Text style={[styles.modalBtnText, { color: theme.spendOver }]}>Clear</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={closeBudgetModal} accessibilityRole="button" style={styles.modalBtn}>
+            <Text style={[styles.modalBtnText, { color: theme.ink3 }]}>Cancel</Text>
+          </Pressable>
+          <Pressable
+            onPress={saveBudgetLimit}
+            accessibilityRole="button"
+            style={[styles.modalSaveBtn, { backgroundColor: theme.accent }]}
+          >
+            <Text style={[styles.modalBtnText, { color: theme.accentInk }]}>Save</Text>
+          </Pressable>
+        </View>
+      </Dialog>
       <CategoryDetailSheet
         visible={detailSelection !== null}
         title={detailSelection?.title ?? ''}
@@ -1599,8 +1594,6 @@ const styles = StyleSheet.create({
   budgetChipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 4 },
   budgetChip: { minHeight: 36, paddingHorizontal: 10, paddingVertical: 8, justifyContent: 'center', borderRadius: Radius.pill, borderWidth: 1 },
   budgetChipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
-  modalBackdrop: { flex: 1, justifyContent: 'center', padding: Space[5] },
-  modalCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   modalInput: { borderRadius: Radius.md, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontVariant: ['tabular-nums'], marginBottom: 10 },
   modalError: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16, minHeight: 16, marginBottom: 10 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 4 },

@@ -3691,6 +3691,20 @@ if (!cardBillChangedRegistered && typeof KharchaEngine.addCardBillChangedListene
   });
 }
 
+// Realtime transaction capture persists natively with no JS save, so the
+// hydrate-time transactions slice goes stale. The native pipeline bumps a
+// revision and emits onTransactionChanged; hydrate (read-only) on each
+// event. Guarded once at module init like the card-bill listener above;
+// the wrapper no-ops on binaries without the event API, and the store
+// lives for the app's lifetime so no cleanup.
+let transactionChangedRegistered = false;
+if (!transactionChangedRegistered && typeof KharchaEngine.addTransactionChangedListener === 'function') {
+  transactionChangedRegistered = true;
+  KharchaEngine.addTransactionChangedListener(() => {
+    void useKharchaStore.getState().hydrate();
+  });
+}
+
 // Live system-follow: flipping the OS scheme while preference is 'system'
 // updates the resolved themeMode, which re-renders every subscriber.
 if (typeof Appearance.addChangeListener === 'function') {

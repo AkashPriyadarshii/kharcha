@@ -103,6 +103,28 @@ object KharchaCapturePipeline {
         runCatching { listener.invoke(revision) }
     }
 
+    // Same contract as the card-bill revision above, for realtime
+    // transaction inserts: live capture persists natively with no JS save,
+    // so the Expo module re-emits this as an event and the JS store
+    // hydrates. Drain persists stay silent (isRealtime = false): the JS
+    // drain path already hydrates after its scan.
+    @Volatile
+    private var transactionRevision: Long = 0L
+
+    @Volatile
+    private var onTransactionChangedListener: ((Long) -> Unit)? = null
+
+    internal fun setOnTransactionChangedListener(listener: ((Long) -> Unit)?) {
+        onTransactionChangedListener = listener
+    }
+
+    private fun noteTransactionChanged() {
+        val revision = ++transactionRevision
+        val listener = onTransactionChangedListener ?: return
+        // A JS-event emitter failure must never break capture.
+        runCatching { listener.invoke(revision) }
+    }
+
     internal fun isCapturedSmsEmpty(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
         synchronized(capturedSmsEntries) {
             pruneCapturedSms(nowElapsedMs)
@@ -599,6 +621,7 @@ object KharchaCapturePipeline {
                         return IngestOutcome(null, userOutcome.matchedRuleId, blocked = false)
                     }
                     if (isRealtime) {
+                        noteTransactionChanged()
                         recordCapturedSms(body)
                     }
                     IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false)

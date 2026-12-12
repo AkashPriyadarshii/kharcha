@@ -581,10 +581,26 @@ export function AddExpenseModal({ visible, onClose }: Props) {
             </Pressable>
 
             <ScrollView overScrollMode="never"
+              style={styles.scrollBody}
               keyboardShouldPersistTaps="handled"
               bounces={false}
               showsVerticalScrollIndicator={false}
             >
+              <Text style={[styles.label, { color: theme.ink2 }]}>Merchant</Text>
+              <TextInput
+                value={merchant}
+                onChangeText={handleMerchantChange}
+                placeholder="e.g. Chai Point, Auto"
+                placeholderTextColor={theme.ink3}
+                returnKeyType="done"
+                maxLength={80}
+                accessibilityLabel="Expense merchant"
+                style={[
+                  styles.input,
+                  { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
+                ]}
+              />
+
               <View style={styles.chips}>
                 {QUICK_AMOUNTS.map((val) => {
                   const selected = amount === val;
@@ -659,21 +675,6 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                   </View>
                 ))}
               </View>
-
-              <Text style={[styles.label, { color: theme.ink2 }]}>Merchant</Text>
-              <TextInput
-                value={merchant}
-                onChangeText={handleMerchantChange}
-                placeholder="e.g. Chai Point, Auto"
-                placeholderTextColor={theme.ink3}
-                returnKeyType="done"
-                maxLength={80}
-                accessibilityLabel="Expense merchant"
-                style={[
-                  styles.input,
-                  { backgroundColor: theme.surface1, borderColor: theme.hairlineStrong, color: theme.ink },
-                ]}
-              />
 
               {isSubscription ? (
                 <>
@@ -858,9 +859,12 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                 </Text>
               ) : null}
 
+            </ScrollView>
+
+            <View style={[styles.saveFooter, { borderTopColor: theme.hairline }]}>
               {loggedLabel ? (
                 <Animated.View
-                  entering={reduced ? undefined : FadeIn.duration(180)}
+                  entering={reduced ? undefined : FadeIn.duration(TIMING.enterMs)}
                   accessibilityLiveRegion="polite"
                   style={[
                     styles.loggedPill,
@@ -895,7 +899,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
                   </Text>
                 </PressableScale>
               )}
-            </ScrollView>
+            </View>
           </Animated.View>
         </KeyboardAvoidingView>
       </GestureHandlerRootView>
@@ -1018,6 +1022,14 @@ const styles = StyleSheet.create({
   chipText: {
     fontSize: 12,
     fontFamily: AlloFont.semiBold,
+  },
+  scrollBody: {
+    flexShrink: 1,
+  },
+  saveFooter: {
+    borderTopWidth: 1,
+    paddingTop: Space[3],
+    marginTop: Space[2],
   },
   saveBtn: {
     width: '100%',

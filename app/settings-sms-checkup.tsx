@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Linking, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, ChatText, CheckCircle, Warning } from 'phosphor-react-native';
@@ -89,6 +89,7 @@ export default function SmsCheckupScreen() {
   const [latest, setLatest] = useState<ScanRecord | null>(null);
   const [history, setHistory] = useState<ScanRecord[]>([]);
   const [health, setHealth] = useState<CaptureHealth | null>(null);
+  const [unusedRestrictionsStatus, setUnusedRestrictionsStatus] = useState(-1);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [scanning, setScanning] = useState(false);
   const [scanError, setScanError] = useState<string | null>(null);
@@ -101,14 +102,16 @@ export default function SmsCheckupScreen() {
     if (loadInFlight.current) return loadInFlight.current;
     const run = (async () => {
       try {
-        const [latestRes, historyRes, healthRes] = await Promise.all([
+        const [latestRes, historyRes, healthRes, unusedStatusRes] = await Promise.all([
           KharchaEngine.getLatestScanRecord(),
           KharchaEngine.getScanHistory(5),
           KharchaEngine.getCaptureHealth(),
+          KharchaEngine.getUnusedAppRestrictionsStatus(),
         ]);
         setLatest(latestRes);
         setHistory(historyRes);
         setHealth(healthRes);
+        setUnusedRestrictionsStatus(unusedStatusRes);
         setError(null);
         setNowMs(Date.now());
       } catch (e) {
@@ -337,13 +340,50 @@ export default function SmsCheckupScreen() {
               text={health === null ? 'Unavailable' : health.batteryExempt ? 'Unrestricted' : 'Restricted'}
               tone={health === null ? 'unknown' : health.batteryExempt ? 'ok' : 'warn'}
             />
+            {/* UnusedAppRestrictionsConstants: 2 DISABLED = exempt; 1 FEATURE_NOT_AVAILABLE; 3/4/5 enabled (API 30 backport/30/31); anything else unknown. */}
+            <HealthRow
+              theme={theme}
+              label="Hibernation"
+              text={
+                unusedRestrictionsStatus === 2
+                  ? 'Exempt'
+                  : unusedRestrictionsStatus === 1
+                    ? 'Not applicable'
+                    : unusedRestrictionsStatus === 3 || unusedRestrictionsStatus === 4 || unusedRestrictionsStatus === 5
+                      ? 'Applicable'
+                      : 'Unknown'
+              }
+              tone={
+                unusedRestrictionsStatus === 2
+                  ? 'ok'
+                  : unusedRestrictionsStatus === 3 || unusedRestrictionsStatus === 4 || unusedRestrictionsStatus === 5
+                    ? 'warn'
+                    : 'unknown'
+              }
+            />
+            {unusedRestrictionsStatus === 3 || unusedRestrictionsStatus === 4 || unusedRestrictionsStatus === 5 ? (
+              <>
+                <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                  Android can hibernate unused apps and remove permissions. Turn that off for Kharcha in Settings so capture keeps working.
+                </Text>
+                <PressableScale
+                  onPress={() => KharchaEngine.openUnusedAppRestrictionsSettings()}
+                  accessibilityRole="button"
+                  accessibilityLabel="Open unused app restrictions settings"
+                  hitSlop={8}
+                  style={[styles.actionBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline }]}
+                >
+                  <Text style={[Type.rowTitle, { color: theme.ink }]}>Open unused app settings</Text>
+                </PressableScale>
+              </>
+            ) : null}
             {health !== null && !health.batteryExempt ? (
               <>
                 <Text style={[Type.rowSub, { color: theme.ink2 }]}>
                   Allow unrestricted battery use in Android Settings so capture is not delayed in the background.
                 </Text>
                 <PressableScale
-                  onPress={() => void Linking.openSettings().catch(() => {})}
+                  onPress={() => KharchaEngine.openBatteryOptimizationSettings()}
                   accessibilityRole="button"
                   accessibilityLabel="Open battery settings"
                   hitSlop={8}

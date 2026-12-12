@@ -418,6 +418,15 @@ export default function PulseScreen() {
   }, [derivedTotalPaise, transactions, trackedBills, categoryLimitsPaise, budgets, nowMs, accountLines]);
 
   const parts = splitRupeeParts(remaining);
+  const heroAmountPaise = safeToSpend ? safeToSpend.amountPaise : remaining;
+  const heroParts = safeToSpend ? splitRupeeParts(safeToSpend.amountPaise) : parts;
+  const safeWhyText = !safeToSpend
+    ? ''
+    : safeToSpend.cappedBy === 'bills'
+      ? 'After bills due this month'
+      : safeToSpend.cappedBy === 'limit'
+        ? 'Limited by your monthly limit'
+        : 'Limited by your balance';
   const barColor = budgetBarColor(pct, remaining < 0, theme);
 
   // Same-point delta wording carries the sign in words (more/less), never
@@ -436,7 +445,9 @@ export default function PulseScreen() {
     ? deltaText
       ? `Monthly budget summary hidden in stealth mode, ${deltaText}`
       : 'Monthly budget summary hidden in stealth mode'
-    : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
+    : safeToSpend
+      ? `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}, ${remaining < 0 ? 'above monthly target' : 'remaining this month'} ${formatPaise(Math.abs(remaining))} of ${formatPaise(monthlyLimitPaise)} limit, spent ${formatPaise(spend)}, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`
+      : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
 
   const handleEditTx = useCallback((tx: KharchaTransaction) => {
     setSheet({ kind: 'edit', tx });
@@ -467,8 +478,9 @@ export default function PulseScreen() {
   // (visible ids only; the store sanitizer guarantees hero stays first
   // and hero+recent stay visible). Each case below is one pre-existing
   // Pulse block moved verbatim; ids/labels live in storeHelpers
-  // (HOME_SECTION_IDS). The safe-to-spend pill is its own section, not
-  // folded into hero. Edit Home stays reachable from the More menu:
+  // (HOME_SECTION_IDS). The "Why this amount?" pill is its own section,
+  // not folded into hero: the hero already carries the safe-to-spend
+  // figure, the pill only opens its breakdown. Edit Home stays reachable from the More menu:
   // the shortcut tiles claim their own touches, so a wrapper
   // long-press over the tile row never received the gesture (and its
   // hint promised a gesture that could not start there).
@@ -493,7 +505,7 @@ export default function PulseScreen() {
             >
               <View style={styles.heroKickerRow}>
                 <Text style={[styles.heroKicker, { color: theme.ink2 }]}>
-                  {remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
+                  {safeToSpend ? 'Safe to spend' : remaining < 0 ? 'Above monthly target' : 'Remaining this month'}
                 </Text>
                 <Text style={[styles.budgetEditHint, { color: theme.ink3 }]}>
                   {stealth ? '••••' : `${formatPaise(monthlyLimitPaise)} limit`}
@@ -501,19 +513,27 @@ export default function PulseScreen() {
               </View>
               <View style={styles.heroFigureRow}>
                 <RollingCurrencyText
-                  value={stealth ? '₹•••••' : parts.main}
-                  direction={remaining < 0 ? 'down' : 'up'}
+                  value={stealth ? '₹•••••' : heroParts.main}
+                  direction={heroAmountPaise < 0 ? 'down' : 'up'}
                   style={[
                     Type.heroRupees,
-                    { color: remaining < 0 ? theme.spendOver : theme.ink },
+                    { color: heroAmountPaise < 0 ? theme.spendOver : theme.ink },
                   ]}
                 />
                 {!stealth ? (
                   <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}>
-                    {parts.paise}
+                    {heroParts.paise}
                   </Text>
                 ) : null}
+                {safeToSpend?.partial ? (
+                  <Text style={[Type.heroPaise, { color: theme.ink3, fontVariant: ['tabular-nums'] }]}> est.</Text>
+                ) : null}
               </View>
+              {safeToSpend ? (
+                <Text style={[styles.pacingHint, { color: theme.ink2, marginTop: 4 }]} numberOfLines={1}>
+                  {`${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${stealth ? '••••' : formatPaise(Math.abs(remaining))} · ${stealth ? '••••' : formatPaise(monthlyLimitPaise)} limit`}
+                </Text>
+              ) : null}
               {stealth ? (
                 <Text style={[styles.pacingHint, { color: theme.ink2 }]} numberOfLines={1}>
                   ••••
@@ -606,20 +626,18 @@ export default function PulseScreen() {
                 accessibilityRole="button"
                 accessibilityLabel={
                   stealth
-                    ? 'Safe to spend hidden in stealth mode'
-                    : `Safe to spend ${formatPaise(safeToSpend.amountPaise)}${safeToSpend.partial ? ' estimate' : ''}`
+                    ? 'Why this amount? Safe to spend hidden in stealth mode'
+                    : `Why this amount? ${safeWhyText}${safeToSpend.partial ? ', estimate' : ''}`
                 }
                 accessibilityHint="Tap for breakdown"
                 style={[styles.safePill, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
               >
-                <Text style={[styles.safePillText, { color: theme.ink2 }]}>
-                  Safe to spend{' '}
-                  <Text style={[styles.safePillAmount, { color: theme.ink }]}>
-                    {stealth ? '••••' : formatPaise(safeToSpend.amountPaise)}
-                  </Text>
-                  {safeToSpend.partial ? (
-                    <Text style={[styles.safePillText, { color: theme.ink3 }]}> est.</Text>
-                  ) : null}
+                <Text style={[styles.safePillText, { color: theme.ink }]}>
+                  Why this amount?
+                </Text>
+                <Text style={[styles.safePillSubtext, { color: theme.ink2 }]} numberOfLines={1}>
+                  {safeWhyText}
+                  {safeToSpend.partial ? ' · estimate' : ''}
                 </Text>
               </PressableScale>
             ) : null}
@@ -763,11 +781,11 @@ export default function PulseScreen() {
                 theme={theme}
                 icon={<Receipt size={36} color={theme.ink3} weight="duotone" />}
                 title="No transactions yet"
-                subtitle="Tap + to add an expense or enable notification capture."
-                actionLabel="Add expense"
+                subtitle="Scan your SMS inbox to capture expenses automatically, or tap + to add one manually."
+                actionLabel="Scan SMS inbox"
                 onAction={() => {
                   if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
-                  setSheet({ kind: 'add' });
+                  router.push('/settings-sms-checkup');
                 }}
               />
             ) : (
@@ -986,7 +1004,7 @@ const styles = StyleSheet.create({
   setupPillText: { fontSize: 11, fontFamily: AlloFont.bold, lineHeight: 15 },
   safePill: { minHeight: 36, paddingHorizontal: 12, paddingVertical: 6, borderRadius: Radius.pill, borderWidth: 1, alignSelf: 'flex-start', justifyContent: 'center', marginBottom: 16 },
   safePillText: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
-  safePillAmount: { fontFamily: AlloFont.bold, fontVariant: ['tabular-nums'] },
+  safePillSubtext: { fontSize: 11, fontFamily: AlloFont.medium, lineHeight: 15, marginTop: 2 },
   topActions: { flexDirection: 'row', gap: 8 },
   iconBtn: { width: 48, height: 48, borderRadius: 24, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
   stealthBtnOn: { flexDirection: 'column', gap: 1 },

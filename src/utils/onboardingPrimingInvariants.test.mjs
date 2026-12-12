@@ -59,12 +59,11 @@ test('onboarding: restricted-settings rescue phrase is present', () => {
   );
 });
 
-test('onboarding: battery button label is honest ("Open app settings")', () => {
-  assert.ok(onboarding.includes('Open app settings'), '"Open app settings" label missing');
-  assert.equal(
-    onboarding.includes('Open battery settings'),
-    false,
-    'dishonest "Open battery settings" label must be gone (button opens generic app settings)'
+test('onboarding: battery button opens the native battery-optimization settings', () => {
+  assert.ok(onboarding.includes('Open battery settings'), '"Open battery settings" label missing');
+  assert.ok(
+    onboarding.includes('KharchaEngine.openBatteryOptimizationSettings()'),
+    'battery button must call the native ignore-optimizations intent',
   );
 });
 
