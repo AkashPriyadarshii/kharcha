@@ -1,5 +1,5 @@
 import React, { useCallback, useRef, useState } from 'react';
-import { Linking, PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
 import { ArrowLeft, ChatText, CheckCircle, Warning } from 'phosphor-react-native';
@@ -383,7 +383,7 @@ export default function SmsCheckupScreen() {
                   Allow unrestricted battery use in Android Settings so capture is not delayed in the background.
                 </Text>
                 <PressableScale
-                  onPress={() => void Linking.openSettings().catch(() => {})}
+                  onPress={() => KharchaEngine.openBatteryOptimizationSettings()}
                   accessibilityRole="button"
                   accessibilityLabel="Open battery settings"
                   hitSlop={8}
