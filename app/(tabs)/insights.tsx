@@ -164,6 +164,8 @@ export default function InsightsScreen() {
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
   const hydrated = useKharchaStore((s) => s.hydrated);
+  const errorMsg = useKharchaStore((s) => s.errorMsg);
+  const hydrate = useKharchaStore((s) => s.hydrate);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
   const [period, setPeriod] = useState<PeriodFilter>('30d');
@@ -926,6 +928,22 @@ export default function InsightsScreen() {
 
     return (
       <>
+        {hydrated && errorMsg ? (
+          <View style={[styles.errorBanner, { backgroundColor: theme.warnTint, borderColor: theme.warn }]}>
+            <Text accessibilityRole="alert" style={[styles.errorBannerText, { color: theme.warn }]}>
+              {errorMsg}
+            </Text>
+            <PressableScale
+              onPress={() => void hydrate()}
+              accessibilityRole="button"
+              accessibilityLabel="Retry loading transactions"
+              hitSlop={6}
+              style={styles.errorRetryBtn}
+            >
+              <Text style={[styles.errorRetryText, { color: theme.warn }]}>Retry</Text>
+            </PressableScale>
+          </View>
+        ) : null}
         <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
           <View style={styles.cardHead}>
             <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Spend Breakdown</Text>
@@ -1297,7 +1315,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled]);
+  }, [theme, stealth, grandTotal, categories.length, displayCategories, selectedCategory, period, transactions, consistency, visibleRecurring.length, categoryBudgets, unbudgetedCategories, openBudgetModal, statusColor, setCategoryLimit, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled, hydrated, errorMsg, hydrate]);
 
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1523,6 +1541,10 @@ export default function InsightsScreen() {
 const styles = StyleSheet.create({
   safe: { flex: 1 },
   loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  errorBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1, marginBottom: 18 },
+  errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
+  errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   flex: { flex: 1 },
   container: { padding: Space[5] },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },

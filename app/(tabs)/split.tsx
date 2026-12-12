@@ -20,6 +20,7 @@ export default function SplitScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const stealth = useKharchaStore((s) => s.stealth);
   const transactions = useKharchaStore((s) => s.transactions);
+  const hydrated = useKharchaStore((s) => s.hydrated);
   const theme = Palette[themeMode];
 
   const nextBalanceId = React.useRef(3);
@@ -405,7 +406,7 @@ export default function SplitScreen() {
                     Off by {stealth ? '••••' : formatPaise(Math.abs(sumPaise))} — net balances must sum to ₹0.
                   </Text>
                 </View>
-              ) : settlements.length === 0 ? (
+              ) : !hydrated ? null : settlements.length === 0 ? (
                 <View
                   accessibilityLiveRegion="polite"
                   style={[
