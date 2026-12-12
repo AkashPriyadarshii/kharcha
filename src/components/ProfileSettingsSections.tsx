@@ -1872,6 +1872,9 @@ const styles = StyleSheet.create({
   },
   scanCancelBtn: {
     alignSelf: 'flex-start',
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
     marginHorizontal: Space[4],
     marginBottom: Space[3],
     paddingVertical: Space[2],

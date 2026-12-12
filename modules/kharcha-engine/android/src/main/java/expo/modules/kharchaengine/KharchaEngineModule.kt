@@ -298,7 +298,7 @@ class KharchaEngineModule : Module() {
             val matchedRuleIds = mutableListOf<String>()
             var examined = 0L
             var failed = 0L
-            var lastProgressEmitMs = System.nanoTime() / 1_000_000L
+            var lastProgressEmitMs = 0L
             // KharchaCapturePipeline.ingest cannot separate parsed vs duplicate
             // vs unrecognized for the scan record; those counts stay recorded 0
             // (never inferred here). User-rule matches/blocked are tracked via
