@@ -80,6 +80,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
 
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [scanning, setScanning] = useState(false);
+  const [scanProgressExamined, setScanProgressExamined] = useState(0);
   const [scanSummary, setScanSummary] = useState<string | null>(null);
   const [scanError, setScanError] = useState<string | null>(null);
   const [health, setHealth] = useState<CaptureHealth | null>(null);
@@ -106,6 +107,14 @@ export function OnboardingModal({ visible, onClose }: Props) {
       setLatestRecord(null);
     }
   }
+
+  useEffect(() => {
+    if (!scanning) return;
+    const subscription = KharchaEngine.addSmsScanProgressListener((event) => {
+      setScanProgressExamined(event.examined);
+    });
+    return () => subscription.remove();
+  }, [scanning]);
 
   useEffect(() => {
     if (visible) {
@@ -299,6 +308,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
     if (scanning || runningFresh) return;
     triggerSelectionHaptic();
     setScanning(true);
+    setScanProgressExamined(0);
     setScanError(null);
     const scanStartedAt = Date.now();
     try {
@@ -658,6 +668,9 @@ export function OnboardingModal({ visible, onClose }: Props) {
                       <Text style={[styles.desc, { color: theme.ink3 }]}>
                         This can take a few seconds on a large inbox.
                       </Text>
+                      {scanProgressExamined > 0 ? (
+                        <Text style={[Type.meta, { color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
+                      ) : null}
                       <PressableScale
                         onPress={() => KharchaEngine.cancelSmsScan()}
                         accessibilityRole="button"

@@ -24,6 +24,7 @@ import uniffi.kharcha_core.splitBill
 
 private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
 private const val EVENT_TRANSACTION_CHANGED = "onTransactionChanged"
+private const val EVENT_SMS_SCAN_PROGRESS = "onSmsScanProgress"
 
 /** Validates one JS transaction map into a StoredTransaction (shared by replaceTransactions/applyLedgerPatch). Unknown keys (e.g. TS-only userEdited) are ignored. */
 private fun storedTransactionFromMap(raw: Map<String, Any?>): StoredTransaction {
@@ -79,7 +80,7 @@ class KharchaEngineModule : Module() {
     override fun definition() = ModuleDefinition {
         Name("KharchaEngine")
 
-        Events(EVENT_CARD_BILL_CHANGED, EVENT_TRANSACTION_CHANGED)
+        Events(EVENT_CARD_BILL_CHANGED, EVENT_TRANSACTION_CHANGED, EVENT_SMS_SCAN_PROGRESS)
 
         // Capture runs in receiver/listener services with no module handle,
         // so the pipeline notifies this listener and the module (the only
@@ -297,6 +298,7 @@ class KharchaEngineModule : Module() {
             val matchedRuleIds = mutableListOf<String>()
             var examined = 0L
             var failed = 0L
+            var lastProgressEmitMs = System.nanoTime() / 1_000_000L
             // KharchaCapturePipeline.ingest cannot separate parsed vs duplicate
             // vs unrecognized for the scan record; those counts stay recorded 0
             // (never inferred here). User-rule matches/blocked are tracked via
@@ -344,6 +346,15 @@ class KharchaEngineModule : Module() {
                             throw e
                         } catch (_: Exception) {
                             failed += 1
+                        }
+                        val nowMs = System.nanoTime() / 1_000_000L
+                        if (nowMs - lastProgressEmitMs >= 250L) {
+                            lastProgressEmitMs = nowMs
+                            // Progress is fire-and-forget UI state: an emitter
+                            // failure must never break the drain.
+                            runCatching {
+                                sendEvent(EVENT_SMS_SCAN_PROGRESS, mapOf("examined" to examined, "saved" to inserted))
+                            }
                         }
                     }
                 }
