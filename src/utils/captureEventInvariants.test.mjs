@@ -100,8 +100,8 @@ test('capture events: store subscribes to the transaction-changed event and hydr
   assert.ok(at > -1, 'store must subscribe via KharchaEngine.addTransactionChangedListener');
   const snippet = store.slice(at, at + 220);
   assert.ok(
-    snippet.includes('void useKharchaStore.getState().hydrate();'),
-    'transaction-changed subscription must call void useKharchaStore.getState().hydrate()'
+    snippet.includes('void useKharchaStore.getState().hydrate({ forceRerun: true });'),
+    'transaction-changed subscription must force a post-write re-read'
   );
   assert.ok(
     store.includes('typeof KharchaEngine.addTransactionChangedListener === \'function\''),

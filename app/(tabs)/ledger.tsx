@@ -431,13 +431,12 @@ export default function LedgerScreen() {
                 style={[
                   styles.exportBtn,
                   {
-                    backgroundColor: theme.surface1,
+                    backgroundColor: filtered.length === 0 ? theme.surface3 : theme.surface1,
                     borderColor: theme.hairline,
-                    opacity: filtered.length === 0 ? 0.4 : 1,
                   },
                 ]}
               >
-                <Export size={14} color={theme.ink2} weight="bold" />
+                <Export size={14} color={filtered.length === 0 ? theme.ink3 : theme.ink2} weight="bold" />
               </PressableScale>
             </View>
           </View>

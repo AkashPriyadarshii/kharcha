@@ -513,9 +513,9 @@ export default function ImportStatementScreen() {
               accessibilityLabel={parsed ? 'Choose a different file' : 'Choose statement file'}
               accessibilityState={{ disabled: picking }}
               hitSlop={8}
-              style={[styles.primaryBtn, { backgroundColor: theme.accent, opacity: picking ? 0.5 : 1 }]}
+              style={[styles.primaryBtn, { backgroundColor: picking ? theme.surface3 : theme.accent }]}
             >
-              <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+              <Text style={[styles.primaryBtnText, { color: picking ? theme.ink : theme.accentInk }]}>
                 {picking ? 'Reading file…' : parsed ? 'Choose a different file' : 'Choose statement file'}
               </Text>
             </PressableScale>
@@ -687,10 +687,10 @@ export default function ImportStatementScreen() {
                   hitSlop={8}
                   style={[
                     styles.primaryBtn,
-                    { backgroundColor: theme.accent, opacity: columnValidation?.ok ? 1 : 0.5 },
+                    { backgroundColor: columnValidation?.ok ? theme.accent : theme.surface3 },
                   ]}
                 >
-                  <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                  <Text style={[styles.primaryBtnText, { color: columnValidation?.ok ? theme.accentInk : theme.ink }]}>
                     {appliedMapping ? 'Update preview' : 'Preview with these columns'}
                   </Text>
                 </PressableScale>
@@ -839,10 +839,10 @@ export default function ImportStatementScreen() {
                   hitSlop={8}
                   style={[
                     styles.primaryBtn,
-                    { backgroundColor: theme.accent, opacity: tickedNewCount === 0 || committing ? 0.5 : 1 },
+                    { backgroundColor: tickedNewCount === 0 || committing ? theme.surface3 : theme.accent },
                   ]}
                 >
-                  <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                  <Text style={[styles.primaryBtnText, { color: tickedNewCount === 0 || committing ? theme.ink : theme.accentInk }]}>
                     {committing
                       ? 'Importing…'
                       : `Import ${tickedNewCount} transaction${tickedNewCount === 1 ? '' : 's'}`}
@@ -878,8 +878,8 @@ const styles = StyleSheet.create({
     paddingBottom: Space[4],
   },
   backBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',

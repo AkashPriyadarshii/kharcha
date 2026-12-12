@@ -13,6 +13,7 @@ import { resolveThemeMode, type ResolvedThemeMode, type ThemeMode } from '../the
 import { disableBiometricLock } from '../utils/biometric';
 import { createSubmissionDeduper } from '../utils/dedupe';
 import { createHydrateCoordinator } from '../utils/hydrateCoordinator';
+import { mergeHydratedTransactions } from '../utils/transactionMerge';
 import {
   DEFAULT_CONSCIENCE_PREFS,
   applyBudgetWriteThrough,
@@ -1164,7 +1165,7 @@ interface KharchaState {
   undoLastMerge: () => Promise<boolean>;
   applyRulesToAll: () => Promise<{ changedCount: number; blockedCount: number }>;
   undoRuleApply: () => Promise<boolean>;
-  hydrate: () => Promise<boolean>;
+  hydrate: (opts?: { forceRerun?: boolean }) => Promise<boolean>;
   hydrateSettings: () => Promise<void>;
   refreshCardBills: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
@@ -2948,8 +2949,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     get().ensureAccountsBackfilled();
   },
 
-  // Created once with the store: a refresh requested during a flight queues
-  // a rerun pass instead of settling with that flight's snapshot.
+  // Created once with the store: a plain refresh during a flight shares
+  // that pass; a post-write caller (forceRerun) queues one rerun pass
+  // instead of settling with the flight's pre-write snapshot.
   hydrate: (() => {
     const loadOnce = async (): Promise<boolean> => {
       if (!KharchaEngine.isNativeAvailable()) {
@@ -2958,6 +2960,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         return true;
       }
       try {
+        // Snapshot local ids before the read so the set below can union
+        // in rows added during flight and drop rows deleted during it.
+        const localStartIds = new Set(get().transactions.map((t) => t.id));
         const txs = await KharchaEngine.getTransactions();
         const editedSet = new Set(get().userEditedIds);
         // DB v7 outcome fields ride in on every native row; sanitize at
@@ -2967,7 +2972,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
           return editedSet.has(tx.id) ? { ...clean, userEdited: true } : clean;
         });
         const { unique } = dedupeTransactions(annotated);
-        const withLearned = applyLearnedCategories(unique, get().merchantCategories);
+        const merged = mergeHydratedTransactions(unique, localStartIds, get().transactions);
+        const withLearned = applyLearnedCategories(merged, get().merchantCategories);
         set({
           transactions: withLearned,
           hydrated: true,
@@ -3002,7 +3008,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       }
     };
     const coordinator = createHydrateCoordinator(loadOnce);
-    return () => coordinator.run();
+    return (opts?: { forceRerun?: boolean }) => coordinator.run(opts);
   })(),
 
   // Standalone card-bill refresh for paths that capture bills without
@@ -3393,7 +3399,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // saved drain only advances it once the refresh shows the new rows.
     let refreshed = false;
     if (count > 0) {
-      refreshed = await get().hydrate();
+      refreshed = await get().hydrate({ forceRerun: true });
       if (refreshed && result.ran) {
         set({ lastSmsSyncMs: nowMs });
         persistSettings(get());
@@ -3572,7 +3578,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         lastRuleApplyUndo: null,
         errorMsg: null,
       });
-      await get().hydrate();
+      await get().hydrate({ forceRerun: true });
     } else {
       const nextTxs = validTxs.filter((t) => !t.isDeleted);
       set({
@@ -3701,7 +3707,7 @@ let transactionChangedRegistered = false;
 if (!transactionChangedRegistered && typeof KharchaEngine.addTransactionChangedListener === 'function') {
   transactionChangedRegistered = true;
   KharchaEngine.addTransactionChangedListener(() => {
-    void useKharchaStore.getState().hydrate();
+    void useKharchaStore.getState().hydrate({ forceRerun: true });
   });
 }
 

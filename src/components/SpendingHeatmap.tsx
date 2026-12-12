@@ -68,7 +68,7 @@ export function SpendingHeatmap({ transactions, theme, stealth = false }: Spendi
               return (
                 <Pressable
                   key={day.dateKey}
-                  hitSlop={8}
+                  hitSlop={11}
                   onPress={() => {
                     if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
                     setSelectedDateKey((prev) => (prev === day.dateKey ? null : day.dateKey));
@@ -199,6 +199,8 @@ const styles = StyleSheet.create({
   selectedPill: {
     alignSelf: 'flex-start',
     marginTop: 10,
+    minHeight: 44,
+    justifyContent: 'center',
     paddingHorizontal: 10,
     paddingVertical: 5,
     borderRadius: Radius.pill,

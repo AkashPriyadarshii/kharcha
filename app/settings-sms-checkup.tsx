@@ -38,6 +38,9 @@ function statusLine(record: ScanRecord): string {
   if (record.status === 'failed') {
     return `Failed · ${relativeTime(record.endedMs ?? record.startedMs)}`;
   }
+  if (record.status === 'cancelled') {
+    return `Cancelled · ${relativeTime(record.endedMs ?? record.startedMs)}`;
+  }
   if (record.endedMs != null) {
     return `Finished ${relativeTime(record.endedMs)}`;
   }
@@ -47,6 +50,7 @@ function statusLine(record: ScanRecord): string {
 function statusColor(record: ScanRecord, theme: ThemeTokens): string {
   if (record.status === 'running') return theme.warn;
   if (record.status === 'failed') return theme.spendOver;
+  if (record.status === 'cancelled') return theme.ink3;
   return theme.accent;
 }
 
@@ -290,6 +294,17 @@ export default function SmsCheckupScreen() {
           >
             <Text style={[styles.scanBtnText, { color: theme.accentInk }]}>{scanLabel}</Text>
           </PressableScale>
+          {scanning ? (
+            <PressableScale
+              onPress={() => KharchaEngine.cancelSmsScan()}
+              accessibilityRole="button"
+              accessibilityLabel="Cancel SMS scan"
+              hitSlop={8}
+              style={[styles.scanBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, borderWidth: 1 }]}
+            >
+              <Text style={[styles.scanBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
+            </PressableScale>
+          ) : null}
           {scanError ? (
             <Text accessible accessibilityLabel={`Scan error. ${scanError}`} style={[Type.rowSub, { color: theme.spendOver }]}>
               {scanError}
@@ -411,8 +426,8 @@ const styles = StyleSheet.create({
     paddingBottom: Space[4],
   },
   backBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',
