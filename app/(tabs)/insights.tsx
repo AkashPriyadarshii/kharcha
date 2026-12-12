@@ -12,6 +12,8 @@ import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState'
 import { InsightsDonutCard } from '../../src/components/InsightsDonutCard';
 import { InsightsCategoryBudgets, type InsightsCategoryBudgetRow } from '../../src/components/InsightsCategoryBudgets';
 import { InsightsConsistencyCard } from '../../src/components/InsightsConsistencyCard';
+import { InsightsMonthOutlook } from '../../src/components/InsightsMonthOutlook';
+import { InsightsWorthNoting } from '../../src/components/InsightsWorthNoting';
 import { PressableScale } from '../../src/components/PressableScale';
 import { SpendingHeatmap } from '../../src/components/SpendingHeatmap';
 import { MonthBars } from '../../src/components/MonthBars';
@@ -966,6 +968,14 @@ export default function InsightsScreen() {
     router.push('/calendar');
   }, []);
 
+  const handleDismissInsightFact = useCallback(
+    (dismissKey: string) => {
+      if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+      dismissInsight(dismissKey);
+    },
+    [hapticsEnabled, dismissInsight],
+  );
+
   const calendarMonthLabel = MONTH_YEAR_FMT.format(new Date(nowMs));
   const header = useMemo(() => {
     const activePeriodDays = PERIOD_OPTIONS.find((p) => p.key === period)?.days ?? 30;
@@ -1030,65 +1040,18 @@ export default function InsightsScreen() {
           onOpenBudget={openBudgetModal}
           onApplyTemplate={handleApplyBudgetTemplate}
         />
-        {monthOutlook.forecast.projectedPaise !== null ||
-        monthOutlook.savings.ratePct !== null ||
-        monthOutlook.runwayMonths !== null ? (
-          <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <View style={styles.cardHead}>
-              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
-                {`Month outlook · ${calendarMonthLabel}`}
-              </Text>
-            </View>
-            <Text style={[Type.meta, { color: theme.ink3, marginBottom: 12 }]}>Calendar month</Text>
-            {monthOutlook.forecast.projectedPaise !== null ? (
-              <>
-                <View style={styles.cardHead}>
-                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Projection</Text>
-                  <Text style={[Type.amount, { color: theme.ink }]}>
-                    {stealth ? '••••' : formatPaise(monthOutlook.forecast.projectedPaise)}
-                  </Text>
-                </View>
-                <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
-                  {monthOutlook.forecast.usualPaise !== null
-                    ? monthOutlook.forecast.overUsualPaise !== null
-                      ? `${stealth ? '••••' : formatPaise(monthOutlook.forecast.overUsualPaise)} over your usual${monthOutlook.forecast.dailyToStayAtUsualPaise !== null ? ` · ${stealth ? '••••' : formatPaise(monthOutlook.forecast.dailyToStayAtUsualPaise)}/day lands on usual` : ''}`
-                      : `Usual ${stealth ? '••••' : formatPaise(monthOutlook.forecast.usualPaise)}`
-                    : "at this month's pace"}
-                </Text>
-              </>
-            ) : null}
-            {monthOutlook.savings.ratePct !== null ? (
-              <>
-                <View style={styles.cardHead}>
-                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Savings</Text>
-                  <Text style={[Type.amount, { color: theme.ink }]}>
-                    {monthOutlook.savings.ratePct < 0
-                      ? `${monthOutlook.savings.ratePct}% · over income`
-                      : `${monthOutlook.savings.ratePct}% saved`}
-                  </Text>
-                </View>
-                {monthOutlook.savings.band !== null ? (
-                  <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
-                    {monthOutlook.savings.band === 'good'
-                      ? 'Above 20% — nice'
-                      : 'Spent more than income this month'}
-                  </Text>
-                ) : null}
-              </>
-            ) : null}
-            {monthOutlook.runwayMonths !== null && monthOutlook.forecast.usualPaise !== null ? (
-              <>
-                <View style={styles.cardHead}>
-                  <Text style={[Type.rowSub, { color: theme.ink2 }]}>Runway</Text>
-                  <Text style={[Type.amount, { color: theme.ink }]}>{`${monthOutlook.runwayMonths.toFixed(1)} months`}</Text>
-                </View>
-                <Text style={[Type.rowSub, { color: theme.ink3, marginTop: -10, marginBottom: 12 }]}>
-                  {`at your usual ${stealth ? '••••' : formatPaise(monthOutlook.forecast.usualPaise)}/mo${monthOutlook.runwayMonths >= 6 ? ' · 6+ months covered' : ''}`}
-                </Text>
-              </>
-            ) : null}
-          </View>
-        ) : null}
+        <InsightsMonthOutlook
+          calendarMonthLabel={calendarMonthLabel}
+          stealth={stealth}
+          theme={theme}
+          projectedPaise={monthOutlook.forecast.projectedPaise}
+          usualPaise={monthOutlook.forecast.usualPaise}
+          overUsualPaise={monthOutlook.forecast.overUsualPaise}
+          dailyToStayAtUsualPaise={monthOutlook.forecast.dailyToStayAtUsualPaise}
+          savingsRatePct={monthOutlook.savings.ratePct}
+          savingsBand={monthOutlook.savings.band}
+          runwayMonths={monthOutlook.runwayMonths}
+        />
 
         <MonthBars series={monthlySeries} />
 
@@ -1100,34 +1063,11 @@ export default function InsightsScreen() {
           periodLabel={`${calendarMonthLabel} · Calendar month`}
         />
 
-        {insightFactRows.length > 0 ? (
-          <View style={[styles.card, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-            <View style={styles.cardHead}>
-              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Worth noting</Text>
-            </View>
-            <View style={{ gap: 10 }}>
-              {insightFactRows.map((row) => (
-                <View key={row.reactKey} style={styles.factRow}>
-                  <View accessible accessibilityLabel={row.label} style={styles.factTextWrap}>
-                    <Text numberOfLines={2} style={[Type.rowSub, { color: theme.ink }]}>{row.label}</Text>
-                  </View>
-                  <PressableScale
-                    hitSlop={6}
-                    onPress={() => {
-                      if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
-                      dismissInsight(row.dismissKey);
-                    }}
-                    accessibilityRole="button"
-                    accessibilityLabel="Dismiss"
-                    style={styles.dismissBtn}
-                  >
-                    <X size={14} weight="bold" color={theme.ink3} />
-                  </PressableScale>
-                </View>
-              ))}
-            </View>
-          </View>
-        ) : null}
+        <InsightsWorthNoting
+          rows={insightFactRows}
+          theme={theme}
+          onDismiss={handleDismissInsightFact}
+        />
 
         <PaydayCard derivedTotalPaise={paydayDerivedTotalPaise} commitments={paydayCommitments} nowMs={nowMs} timeline={paydayTimeline} />
 
@@ -1157,7 +1097,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, donutRows, handleSelectDonutCategory, handleDonutPeriodChange, handleDonutSharePress, handleDonutScanPress, selectedCategory, period, transactions, consistency, visibleRecurring.length, budgetRows, unbudgetedCategories, openBudgetModal, handleApplyBudgetTemplate, handleOpenCalendar, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, dismissInsight, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hapticsEnabled, hydrated, errorMsg, hydrate]);
+  }, [theme, stealth, grandTotal, donutRows, handleSelectDonutCategory, handleDonutPeriodChange, handleDonutSharePress, handleDonutScanPress, selectedCategory, period, transactions, consistency, visibleRecurring.length, budgetRows, unbudgetedCategories, openBudgetModal, handleApplyBudgetTemplate, handleOpenCalendar, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, handleDismissInsightFact, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hydrated, errorMsg, hydrate]);
 
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1390,12 +1330,10 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   loadingGate: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   errorBanner: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10, borderRadius: Radius.md, borderWidth: 1, marginBottom: 18 },
-  errorBannerText: { flex: 1, fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16 },
+  errorBannerText: { flex: 1, ...Type.chipLabel, lineHeight: 16 },
   errorRetryBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
   errorRetryText: { fontSize: 12, fontFamily: AlloFont.bold, lineHeight: 16 },
   container: { padding: Space[5] },
-  card: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
-  cardHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 14 },
   subLabel: { fontSize: 11, fontFamily: AlloFont.semiBold, fontVariant: ['tabular-nums'] },
   emptyLegend: { fontSize: 12 },
   sectionHead: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 10 },
@@ -1405,19 +1343,17 @@ const styles = StyleSheet.create({
   subRow: { minHeight: 44, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   subInfo: { flex: 1 },
   dismissBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
-  factRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  factTextWrap: { flex: 1 },
   emptyCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   emptyTitle: { fontSize: 14, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   emptySub: { fontSize: 12 },
   footer: { marginTop: 18 },
   syncBtn: { minHeight: 48, borderRadius: Radius.pill, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
-  syncBtnText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
+  syncBtnText: { ...Type.buttonLabel, lineHeight: 18 },
   syncMsg: { fontSize: 12, textAlign: 'center', marginTop: 10 },
   modalInput: { borderRadius: Radius.md, borderWidth: 1, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, fontVariant: ['tabular-nums'], marginBottom: 10 },
-  modalError: { fontSize: 12, fontFamily: AlloFont.semiBold, lineHeight: 16, minHeight: 16, marginBottom: 10 },
+  modalError: { ...Type.chipLabel, lineHeight: 16, minHeight: 16, marginBottom: 10 },
   modalActions: { flexDirection: 'row', justifyContent: 'flex-end', alignItems: 'center', gap: 12, marginTop: 4 },
   modalBtn: { minHeight: 44, minWidth: 44, paddingHorizontal: 12, justifyContent: 'center', alignItems: 'center' },
   modalSaveBtn: { minHeight: 44, paddingHorizontal: 18, borderRadius: Radius.pill, justifyContent: 'center', alignItems: 'center' },
-  modalBtnText: { fontSize: 14, fontFamily: AlloFont.bold, lineHeight: 18 },
+  modalBtnText: { ...Type.buttonLabel, lineHeight: 18 },
 });
