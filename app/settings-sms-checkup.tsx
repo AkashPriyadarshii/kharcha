@@ -138,12 +138,24 @@ export default function SmsCheckupScreen() {
     setScanning(true);
     setScanError(null);
     try {
-      const count = await drainSms();
-      if (count === 0 && Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
-        const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
-        if (!readGranted) {
-          setScanError('SMS permission not granted. Allow SMS access, then scan again.');
+      const { saved, refreshed, ran } = await drainSms();
+      if (!ran) {
+        if (Platform.OS === 'android' && KharchaEngine.isNativeAvailable()) {
+          const readGranted = await PermissionsAndroid.check(PermissionsAndroid.PERMISSIONS.READ_SMS);
+          setScanError(
+            readGranted
+              ? 'Scan did not run. Check SMS permission in Settings, then retry.'
+              : 'SMS permission not granted. Allow SMS access, then scan again.',
+          );
+        } else {
+          setScanError(
+            Platform.OS === 'android'
+              ? 'Scan did not run. Check SMS permission in Settings, then retry.'
+              : 'SMS scan is not available on this device',
+          );
         }
+      } else if (saved > 0 && !refreshed) {
+        setScanError(`Saved ${saved} on this device — reopen the app to see them.`);
       }
     } catch (e) {
       setScanError(e instanceof Error ? e.message : 'Scan failed. Try again.');
@@ -159,9 +171,9 @@ export default function SmsCheckupScreen() {
   const counts = latest
     ? [
         { label: 'Examined', value: countersAvailable ? latest.examined : '—' },
-        { label: 'Parsed', value: countersAvailable ? latest.parsed : '—' },
+        { label: 'Parsed', value: '—' },
         { label: 'Saved', value: countersAvailable ? latest.saved : '—' },
-        { label: 'Duplicates', value: countersAvailable ? latest.duplicates : '—' },
+        { label: 'Duplicates', value: '—' },
         { label: 'Failed', value: countersAvailable ? latest.failed : '—' },
       ]
     : [];

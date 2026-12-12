@@ -1174,7 +1174,7 @@ interface KharchaState {
   undoDelete: () => Promise<void>;
   clearLastDeleted: () => void;
   clearError: () => void;
-  drainSms: () => Promise<number>;
+  drainSms: () => Promise<{ saved: number; refreshed: boolean; ran: boolean }>;
   exportJsonBackup: () => string;
   markBackupExported: () => void;
   restoreFromJson: (raw: string) => Promise<number>;
@@ -3371,7 +3371,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       if (
         results[PermissionsAndroid.PERMISSIONS.READ_SMS] !== PermissionsAndroid.RESULTS.GRANTED
       ) {
-        return 0;
+        return { saved: 0, refreshed: false, ran: false };
       }
     }
     const nowMs = Date.now();
@@ -3391,8 +3391,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // A denied, gated, unavailable, or otherwise skipped native scan must
     // not advance the SMS watermark past messages it never examined, and a
     // saved drain only advances it once the refresh shows the new rows.
+    let refreshed = false;
     if (count > 0) {
-      const refreshed = await get().hydrate();
+      refreshed = await get().hydrate();
       if (refreshed && result.ran) {
         set({ lastSmsSyncMs: nowMs });
         persistSettings(get());
@@ -3401,12 +3402,13 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       // A drain that saved no transactions may still have captured card
       // bills (they never book); refresh that slice directly.
       await get().refreshCardBills();
+      refreshed = result.ran;
       if (result.ran) {
         set({ lastSmsSyncMs: nowMs });
         persistSettings(get());
       }
     }
-    return count;
+    return { saved: count, refreshed, ran: result.ran };
   },
 
   exportJsonBackup: () => {

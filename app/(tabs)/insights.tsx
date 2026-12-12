@@ -1303,8 +1303,16 @@ export default function InsightsScreen() {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setScanning(true);
     try {
-      const count = await drainSms();
-      setSyncMsg(`Synced ${count} new SMS transaction${count === 1 ? '' : 's'}`);
+      const { saved, refreshed, ran } = await drainSms();
+      if (!ran) {
+        setSyncMsg('Scan did not run. Check SMS permission in Settings, then retry.');
+      } else if (saved > 0 && refreshed) {
+        setSyncMsg(`Synced ${saved} new SMS transaction${saved === 1 ? '' : 's'}`);
+      } else if (saved > 0 && !refreshed) {
+        setSyncMsg(`Saved ${saved} on this device — reopen the app to see them.`);
+      } else {
+        setSyncMsg('No new transactions in recent SMS.');
+      }
     } catch {
       setSyncMsg('Failed to scan SMS inbox.');
     } finally {
@@ -1324,7 +1332,7 @@ export default function InsightsScreen() {
           style={[styles.syncBtn, { backgroundColor: theme.accent, opacity: scanning ? 0.6 : 1 }]}
         >
           <Text style={[styles.syncBtnText, { color: theme.accentInk }]}>
-            {scanning ? 'Scanning...' : 'Scan Past 30d SMS Inbox'}
+            {scanning ? 'Scanning...' : 'Scan SMS inbox'}
           </Text>
         </PressableScale>
         {syncMsg ? (
