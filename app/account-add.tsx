@@ -297,8 +297,8 @@ const styles = StyleSheet.create({
     paddingBottom: Space[4],
   },
   backBtn: {
-    width: 38,
-    height: 38,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',

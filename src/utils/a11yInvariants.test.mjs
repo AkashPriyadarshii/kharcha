@@ -19,6 +19,9 @@ const sr = R('../components/SettingsRow.tsx');
 const ebs = R('../components/EncryptedBackupSheet.tsx');
 const ss = R('../components/SettingsSection.tsx');
 const dlg = R('../components/Dialog.tsx');
+const splitScreen = R('../../app/(tabs)/split.tsx');
+const importStatement = R('../../app/import-statement.tsx');
+const ledgerScreen = R('../../app/(tabs)/ledger.tsx');
 const reg = R('./settingsSearch.ts');
 const scoped = { profile, pss, pabout, ap, sr, ebs, ss, dlg };
 
@@ -270,6 +273,9 @@ test('J: no whole-button disabled opacity (bg-mute + visible hints)', () => {
     ['ProfileSettingsSections.tsx', pss],
     ['AppearancePicker.tsx', ap],
     ['EncryptedBackupSheet.tsx', ebs],
+    ['app/(tabs)/split.tsx', splitScreen],
+    ['app/import-statement.tsx', importStatement],
+    ['app/(tabs)/ledger.tsx', ledgerScreen],
   ]) {
     const n = count(src, /opacity:\s*[^\n,}]*\b0\.(?:45|5)\b/g);
     if (n > 0) problems.push(`${name}: ${n} disabled-opacity site(s) remain`);
