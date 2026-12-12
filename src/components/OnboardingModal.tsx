@@ -3,7 +3,6 @@ import {
   ActivityIndicator,
   AppState,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   PermissionsAndroid,
   Platform,
@@ -575,14 +574,14 @@ export function OnboardingModal({ visible, onClose }: Props) {
                           <PressableScale
                             onPress={() => {
                               triggerSelectionHaptic();
-                              void Linking.openSettings().catch(() => {});
+                              KharchaEngine.openBatteryOptimizationSettings();
                             }}
                             accessibilityRole="button"
-                            accessibilityLabel="Open app settings"
+                            accessibilityLabel="Open battery settings"
                             hitSlop={8}
                             style={[styles.openSettingsBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline }]}
                           >
-                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open app settings</Text>
+                            <Text style={[styles.openSettingsText, { color: theme.ink }]}>Open battery settings</Text>
                           </PressableScale>
                         </>
                       ) : null}
