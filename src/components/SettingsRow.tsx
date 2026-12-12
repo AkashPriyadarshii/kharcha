@@ -212,14 +212,18 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
           <View style={styles.right}>
             {value !== undefined ? (
               <Text
+                numberOfLines={1}
+                ellipsizeMode="tail"
                 accessibilityLiveRegion={valueLiveRegionPolite ? 'polite' : undefined}
-                style={[Type.value, { color: valueColor ?? theme.ink3 }]}
+                style={[Type.value, { color: valueColor ?? theme.ink3, flexShrink: 1 }]}
               >
                 {value}
               </Text>
             ) : null}
             {chevron ? (
-              <CaretRight size={15} color={chevronColor ?? theme.ink3} weight="bold" />
+              <View style={styles.chevronWrap}>
+                <CaretRight size={15} color={chevronColor ?? theme.ink3} weight="bold" />
+              </View>
             ) : null}
           </View>
         )}
@@ -290,9 +294,12 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   right: {
-    flexShrink: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: Space[2],
+  },
+  chevronWrap: {
+    flexShrink: 0,
   },
 });

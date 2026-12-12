@@ -48,6 +48,7 @@ import {
   enableBiometricLock,
 } from '../utils/biometric';
 import { summarizeBackupJson } from '../utils/backupPreview';
+import { dialogDismissDecision } from '../utils/dialogDismissOrder';
 import { OSS_NOTICES } from '../generated/notices';
 import { ExportDialog } from './ExportDialog';
 import { EncryptedBackupSheet } from './EncryptedBackupSheet';
@@ -486,44 +487,54 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     }
   };
 
-  // Hardware Back dismisses only the top inner dialog, and never while a
+  // Hardware Back dismisses only the top dialog, and never while a
   // destructive commit is in flight; with no dialog open it falls through
-  // to the host screen's own back handling.
+  // to the host screen's own back handling. Precedence lives in
+  // dialogDismissOrder so it cannot drift from the render stack.
   const handleDismissTopDialog = useCallback((): boolean => {
-    if (restoring || wiping || csvBusy || biometricBusy) return true;
-    if (confirmRestore) {
-      handleCancelRestore();
-      return true;
+    const decision = dialogDismissDecision({
+      aboutSheet: showAboutSheet,
+      restoreSheet: showRestoreSheet,
+      exportSheet: showExportSheet,
+      confirmRestore,
+      confirmWipe,
+      licenses: showLicenses,
+      privacyPolicy: showPrivacyPolicy,
+      confirmSmsDisclosure,
+      restoring,
+      wiping,
+      csvBusy,
+      biometricBusy,
+    });
+    if (decision.action === 'passThrough') return false;
+    if (decision.action === 'consume') return true;
+    switch (decision.dialog) {
+      case 'confirmRestore':
+        handleCancelRestore();
+        break;
+      case 'confirmWipe':
+        handleCancelWipe();
+        break;
+      case 'aboutSheet':
+        setShowAboutSheet(false);
+        break;
+      case 'restoreSheet':
+        setShowRestoreSheet(false);
+        break;
+      case 'exportSheet':
+        setShowExportSheet(false);
+        break;
+      case 'licenses':
+        setShowLicenses(false);
+        break;
+      case 'privacyPolicy':
+        setShowPrivacyPolicy(false);
+        break;
+      case 'confirmSmsDisclosure':
+        setConfirmSmsDisclosure(false);
+        break;
     }
-    if (confirmWipe) {
-      handleCancelWipe();
-      return true;
-    }
-    if (showLicenses) {
-      setShowLicenses(false);
-      return true;
-    }
-    if (showPrivacyPolicy) {
-      setShowPrivacyPolicy(false);
-      return true;
-    }
-    if (confirmSmsDisclosure) {
-      setConfirmSmsDisclosure(false);
-      return true;
-    }
-    if (showExportSheet) {
-      setShowExportSheet(false);
-      return true;
-    }
-    if (showRestoreSheet) {
-      setShowRestoreSheet(false);
-      return true;
-    }
-    if (showAboutSheet) {
-      setShowAboutSheet(false);
-      return true;
-    }
-    return false;
+    return true;
   }, [
     biometricBusy,
     confirmRestore,
@@ -1257,11 +1268,13 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   >
                     <View style={styles.rowLeft}>
                       <Export size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Export transactions</Text>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.rowTitle, { color: theme.ink }]}>Export transactions</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
-                      <CaretRight size={15} color={theme.ink3} weight="bold" />
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.value, { color: theme.ink3, flexShrink: 1 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
+                      <View style={styles.rowChevron}>
+                        <CaretRight size={15} color={theme.ink3} weight="bold" />
+                      </View>
                     </View>
                   </PressableScale>
 
@@ -1280,11 +1293,13 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   >
                     <View style={styles.rowLeft}>
                       <Export size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.rowTitle, { color: theme.ink }]}>Backup JSON</Text>
                     </View>
                     <View style={styles.rowRight}>
-                      <Text style={[Type.value, { color: theme.ink3 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
-                      <CaretRight size={15} color={theme.ink3} weight="bold" />
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.value, { color: theme.ink3, flexShrink: 1 }]}>{transactionCount} transaction{transactionCount === 1 ? '' : 's'}</Text>
+                      <View style={styles.rowChevron}>
+                        <CaretRight size={15} color={theme.ink3} weight="bold" />
+                      </View>
                     </View>
                   </PressableScale>
 
@@ -1310,9 +1325,11 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                   >
                     <View style={styles.rowLeft}>
                       <Lock size={18} color={theme.ink2} weight="regular" />
-                      <Text style={[Type.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
+                      <Text numberOfLines={1} ellipsizeMode="tail" style={[Type.rowTitle, { color: theme.ink }]}>Export encrypted backup</Text>
                     </View>
-                    <CaretRight size={15} color={theme.ink3} weight="bold" />
+                    <View style={styles.rowChevron}>
+                      <CaretRight size={15} color={theme.ink3} weight="bold" />
+                    </View>
                   </PressableScale>
                 </ScrollView>
                 <PressableScale
@@ -1801,20 +1818,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
+    gap: Space[2],
   },
   rowLeft: {
     flex: 1,
     flexShrink: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 12,
     paddingRight: Space[2],
   },
   rowRight: {
-    flexShrink: 0,
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+  },
+  rowChevron: {
+    flexShrink: 0,
   },
   troubleText: {
     ...Type.caption,

@@ -233,12 +233,15 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
               disabled={busy}
               accessibilityRole="button"
               accessibilityLabel="Cancel export"
+              containerStyle={styles.actionSlot}
               style={[
                 styles.actionBtn,
                 { backgroundColor: theme.surface2, borderColor: theme.hairline },
               ]}
             >
-              <Text style={[Type.rowTitle, { color: theme.ink }]}>Cancel</Text>
+              <Text style={[Type.rowTitle, { color: theme.ink }]} numberOfLines={1}>
+                Cancel
+              </Text>
             </PressableScale>
             <PressableScale
               onPress={() => void handleExport()}
@@ -246,6 +249,7 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
               accessibilityRole="button"
               accessibilityLabel={`Export ${countLabel.toLowerCase()} as ${format.toUpperCase()}`}
               accessibilityState={{ disabled: busy || count === 0, busy }}
+              containerStyle={styles.actionSlot}
               style={[
                 styles.actionBtn,
                 styles.exportBtn,
@@ -258,7 +262,9 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
               {busy ? (
                 <ActivityIndicator color={theme.accentInk} />
               ) : (
-                <Text style={[Type.rowTitle, { color: theme.accentInk }]}>Export</Text>
+                <Text style={[Type.rowTitle, { color: theme.accentInk }]} numberOfLines={1}>
+                  Export
+                </Text>
               )}
             </PressableScale>
           </View>
@@ -331,8 +337,12 @@ const styles = StyleSheet.create({
     gap: Space[3],
     marginTop: Space[5],
   },
+  actionSlot: {
+    flex: 1,
+  },
   actionBtn: {
     flex: 1,
+    minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: StyleSheet.hairlineWidth,

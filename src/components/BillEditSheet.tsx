@@ -320,15 +320,20 @@ export function BillEditSheet({ visible, bill, onClose }: Props) {
                     accessibilityRole="button"
                     accessibilityLabel={`Repeat ${option.toLowerCase()}`}
                     accessibilityState={{ selected }}
+                    containerStyle={styles.cadenceChipWrap}
                     style={[
                       styles.chip,
+                      styles.cadenceChip,
                       {
                         backgroundColor: selected ? theme.accent : theme.surface3,
                         borderColor: selected ? theme.accent : theme.hairline,
                       },
                     ]}
                   >
-                    <Text style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}>
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.chipText, { color: selected ? theme.accentInk : theme.ink2 }]}
+                    >
                       {option}
                     </Text>
                   </PressableScale>
@@ -506,6 +511,13 @@ const styles = StyleSheet.create({
     flexWrap: 'wrap',
     gap: 8,
     marginBottom: 18,
+  },
+  cadenceChipWrap: {
+    flexGrow: 1,
+    flexBasis: 0,
+  },
+  cadenceChip: {
+    alignItems: 'center',
   },
   chip: {
     minHeight: 44,
