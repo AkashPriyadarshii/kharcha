@@ -10,8 +10,9 @@
 // equal, or absent from localStartRows) keep the native version. The
 // deleted-during-flight rule is applied first, so an edited-then-deleted
 // row still drops out. Add-then-delete / delete-then-restore inside one
-// flight can stray until the next hydrate self-heals. Pure: inputs are
-// never mutated and the result is a new array.
+// flight can stray until the next hydrate self-heals, as can wholesale
+// replacements (restore/reconcile) whose new row objects read as edits.
+// Pure: inputs are never mutated and the result is a new array.
 export function mergeHydratedTransactions<T extends { id: number }>(
   nativeRows: readonly T[],
   localStartIds: ReadonlySet<number>,

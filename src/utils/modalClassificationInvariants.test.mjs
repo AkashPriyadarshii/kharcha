@@ -52,7 +52,7 @@ function modalFiles() {
     for (const ent of readdirSync(dir, { withFileTypes: true })) {
       const full = path.join(dir, ent.name);
       if (ent.isDirectory()) walk(full);
-      else if (ent.isFile() && ent.name.endsWith('.tsx') && /<Modal[\s>]/.test(readFileSync(full, 'utf8'))) {
+      else if (ent.isFile() && ent.name.endsWith('.tsx') && /<Modal[\s>/]/.test(readFileSync(full, 'utf8'))) {
         found.push(path.relative(root, full).split(path.sep).join('/'));
       }
     }
@@ -76,7 +76,7 @@ test('modal census: every file with <Modal is classified; migrated files no long
 
 test('ExportDialog: migrated to Dialog, copy/handlers/a11y preserved', () => {
   const src = R('src/components/ExportDialog.tsx');
-  assert.doesNotMatch(src, /<Modal[\s>]/);
+  assert.doesNotMatch(src, /<Modal[\s>/]/);
   assert.match(src, /import \{ Dialog \} from '\.\/Dialog';/);
   assert.match(src, /<Dialog\b/);
   assert.match(src, /visible=\{visible\}/);
@@ -90,7 +90,7 @@ test('ExportDialog: migrated to Dialog, copy/handlers/a11y preserved', () => {
 
 test('TrackedAppsDialog: migrated to Dialog, copy/handlers/a11y preserved', () => {
   const src = R('src/components/TrackedAppsDialog.tsx');
-  assert.doesNotMatch(src, /<Modal[\s>]/);
+  assert.doesNotMatch(src, /<Modal[\s>/]/);
   assert.match(src, /import \{ Dialog \} from '\.\/Dialog';/);
   assert.match(src, /<Dialog\b/);
   assert.match(src, /visible=\{visible\}/);
@@ -111,7 +111,7 @@ test('sheet sites unchanged: bottom-anchored flex-end + top-radius sheet (pageSh
       if (!/presentationStyle="pageSheet"/.test(src)) problems.push(`${rel}: pageSheet rationale gone`);
       continue;
     }
-    if (!/<Modal[\s>]/.test(src)) problems.push(`${rel}: sheet lost its <Modal`);
+    if (!/<Modal[\s>/]/.test(src)) problems.push(`${rel}: sheet lost its <Modal`);
     if (!/justifyContent:\s*'flex-end'/.test(src)) problems.push(`${rel}: flex-end backdropWrap gone`);
     if (!/borderTopLeftRadius/.test(src)) problems.push(`${rel}: borderTopLeftRadius sheet gone`);
   }
@@ -120,7 +120,7 @@ test('sheet sites unchanged: bottom-anchored flex-end + top-radius sheet (pageSh
 
 test('BiometricGate: dialog-exception stays opaque and non-dismissible', () => {
   const src = R('src/components/BiometricGate.tsx');
-  assert.match(src, /<Modal[\s>]/);
+  assert.match(src, /<Modal[\s>/]/);
   assert.match(src, /transparent=\{false\}/);
   assert.match(src, /onRequestClose=\{\(\) => \{\}\}/);
   assert.match(src, /Kharcha Locked/);
