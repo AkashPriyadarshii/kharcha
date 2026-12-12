@@ -3,36 +3,73 @@
 // callers) queue exactly one rerun pass, looping until a pass completes
 // with no NEW force joins during it; every joined caller then resolves
 // with that last pass's result. Invariant: at most 4 passes per cycle
-// (1 initial + 3 reruns) — force joins beyond the cap settle with the
-// current/last pass instead of queueing more, so a realtime insert storm
-// cannot starve awaiters. When idle, run() always starts pass 1.
+// (1 initial + 3 reruns) — a force join arriving at the cap (or in the
+// settle window after the loop exits) is never settled with a pass that
+// started before its join: it is parked and resolved by exactly one
+// follow-up cycle, so awaited post-write callers (drain watermark) can
+// never advance on a stale snapshot, while each joiner waits at most
+// one extra cycle. When idle, run() always starts pass 1.
 const MAX_PASSES_PER_CYCLE = 4;
+
 export function createHydrateCoordinator(loadOnce: () => Promise<boolean>): {
   run: (opts?: { forceRerun?: boolean }) => Promise<boolean>;
 } {
-  let inFlight: Promise<boolean> | null = null;
+  let tail: Promise<boolean> | null = null;
   let rerunRequested = false;
   let passCount = 0;
+  let droppedForce: {
+    resolve: (value: boolean) => void;
+    reject: (err: unknown) => void;
+  }[] = [];
 
-  const run = (opts?: { forceRerun?: boolean }): Promise<boolean> => {
-    if (inFlight) {
-      if (opts?.forceRerun && passCount < MAX_PASSES_PER_CYCLE) rerunRequested = true;
-      return inFlight;
-    }
-    inFlight = (async () => {
-      let result: boolean;
+  async function cycle(): Promise<boolean> {
+    passCount = 0;
+    let result = false;
+    try {
       do {
         rerunRequested = false;
         passCount += 1;
         result = await loadOnce();
       } while (rerunRequested && passCount < MAX_PASSES_PER_CYCLE);
-      return result;
-    })().finally(() => {
-      inFlight = null;
+    } catch (err) {
+      const pending = droppedForce;
+      droppedForce = [];
+      tail = null;
       rerunRequested = false;
       passCount = 0;
-    });
-    return inFlight;
+      for (const p of pending) p.reject(err);
+      throw err;
+    }
+    // Settle window: force joins queued at the cap, or after the loop
+    // exited but before this continuation ran, must resolve from a pass
+    // that started after their join — one follow-up cycle covers both.
+    const pending = droppedForce;
+    droppedForce = [];
+    const needsFollowUp = pending.length > 0 || rerunRequested;
+    rerunRequested = false;
+    tail = null;
+    if (!needsFollowUp) return result;
+    const next = cycle();
+    tail = next;
+    for (const p of pending) next.then(p.resolve, p.reject);
+    return next;
+  }
+
+  const run = (opts?: { forceRerun?: boolean }): Promise<boolean> => {
+    if (!tail) {
+      tail = cycle();
+      return tail;
+    }
+    if (opts?.forceRerun) {
+      if (passCount < MAX_PASSES_PER_CYCLE) {
+        rerunRequested = true;
+        return tail;
+      }
+      return new Promise<boolean>((resolve, reject) => {
+        droppedForce.push({ resolve, reject });
+      });
+    }
+    return tail;
   };
 
   return { run };

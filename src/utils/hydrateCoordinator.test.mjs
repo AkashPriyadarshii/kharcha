@@ -160,9 +160,10 @@ test('idle forceRerun run starts exactly one pass', async () => {
 });
 
 // Force storm: a force join on every pass (bounded to passes 1-6 so an
-// uncapped loop terminates at 7 calls instead of hanging) must terminate
-// at the 4-pass cap; joins beyond the cap settle with the pass-4 result.
-test('force storm: continuous force joins during every pass terminate at the cap', async () => {
+// uncapped loop terminates instead of hanging) must terminate, and a
+// force join landing at the 4-pass cap must settle only after a
+// follow-up pass that started after its join (never the capped pass).
+test('force storm: continuous force joins terminate via one follow-up cycle', async () => {
   let calls = 0;
   let plainJoinDuringPass4;
   let forceJoinDuringPass4;
@@ -172,7 +173,7 @@ test('force storm: continuous force joins during every pass terminate at the cap
     const pass = calls;
     const d = deferred();
     if (pass <= 6) {
-      // Deferred to a microtask: coordinator's inFlight is assigned before
+      // Deferred to a microtask: coordinator's tail is assigned before
       // microtasks run, and this runs before the deferred resolves below.
       queueMicrotask(() => {
         const pForce = coord.run({ forceRerun: true });
@@ -182,19 +183,51 @@ test('force storm: continuous force joins during every pass terminate at the cap
         }
       });
     }
-    d.resolve(pass === 4);
+    d.resolve(pass >= 7);
     return d.promise;
   };
   coord = createHydrateCoordinator(loadOnce);
   const outer = coord.run();
   const result = await outer;
-  assert.equal(calls, 4, 'force storm must terminate at 4 passes (1 initial + 3 reruns)');
-  assert.equal(result, true, 'outer run resolves with the pass-4 result');
+  assert.equal(calls, 7, 'storm drains through pass 4 cap plus one follow-up cycle (passes 5-7)');
+  assert.equal(result, true, 'outer run resolves with the final follow-up pass result');
   assert.ok(plainJoinDuringPass4, 'plain join during pass 4 must be captured');
-  assert.equal(await plainJoinDuringPass4, true, 'plain join during pass 4 resolves with pass 4');
+  assert.equal(await plainJoinDuringPass4, true, 'plain join during pass 4 adopts the follow-up result');
   assert.ok(forceJoinDuringPass4, 'force join during pass 4 must be captured');
-  assert.equal(await forceJoinDuringPass4, true, 'force join beyond cap settles with pass 4');
-  assert.equal(calls, 4);
+  assert.equal(await forceJoinDuringPass4, true, 'force join at cap resolves after a post-join pass, not pass 4');
+  assert.equal(calls, 7);
+});
+
+test('force join at cap (drain during pass 4) never settles with the pre-join pass', async () => {
+  const { calls, loadOnce } = controlledLoadOnce();
+  const { run } = createHydrateCoordinator(loadOnce);
+  const pOuter = run();
+  run({ forceRerun: true });
+  calls[0].resolve(false);
+  await flush();
+  assert.equal(calls.length, 2);
+  run({ forceRerun: true });
+  calls[1].resolve(false);
+  await flush();
+  assert.equal(calls.length, 3);
+  run({ forceRerun: true });
+  calls[2].resolve(false);
+  await flush();
+  assert.equal(calls.length, 4, 'cycle reaches the 4-pass cap');
+  // Drain's post-write force join lands during pass 4 (pass started before its writes).
+  let drainSettled = false;
+  const pDrain = run({ forceRerun: true });
+  void pDrain.then(() => {
+    drainSettled = true;
+  });
+  calls[3].resolve(false);
+  await flush();
+  assert.equal(calls.length, 5, 'cap-dropped force join must start a follow-up pass');
+  assert.equal(drainSettled, false, 'drain must not settle with the pre-join pass-4 snapshot');
+  calls[4].resolve(true);
+  assert.equal(await pDrain, true, 'drain resolves with the post-join follow-up pass');
+  assert.equal(await pOuter, true, 'outer awaiter adopts the follow-up result');
+  assert.equal(calls.length, 5);
 });
 
 test('last-result wins with force join: first pass false, rerun true, both resolve true', async () => {
