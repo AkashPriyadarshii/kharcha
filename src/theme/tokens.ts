@@ -135,4 +135,14 @@ export const Type = {
   sheetTitle: alloType(16, '700', { letterSpacing: -0.1 }),
   chipLabel: alloType(12, '600'),
   buttonLabel: alloType(14, '700'),
+  // Gap8 Pulse (wt7): tuples with >=3 verified codebase sites (complete
+  // style blocks; see pulseTokenInvariants header for per-tuple counts).
+  // No lineHeight pinned (typography.ts de-pin); fixed-metric sites
+  // keep their lineHeight at the call site.
+  actionLabel: alloType(12, '700'),
+  tagLabel: alloType(11, '700'),
+  fieldLabel: alloType(11, '600'),
+  subLabel: alloType(11, '600', { tabular: true }),
+  segmentLabel: alloType(13, '600'),
+  hintLabel: alloType(12, '500'),
 } as const;
