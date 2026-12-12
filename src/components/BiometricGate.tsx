@@ -232,9 +232,9 @@ export function BiometricGate() {
               accessibilityRole="button"
               accessibilityLabel="Unlock"
               accessibilityState={{ disabled: verifying, busy: verifying }}
-              style={[styles.primaryBtn, { backgroundColor: theme.accent, opacity: verifying ? 0.7 : 1 }]}
+              style={[styles.primaryBtn, { backgroundColor: verifying ? theme.surface3 : theme.accent }]}
             >
-              <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+              <Text style={[styles.primaryBtnText, { color: verifying ? theme.ink3 : theme.accentInk }]}>
                 {verifying ? 'Unlocking…' : 'Unlock'}
               </Text>
             </PressableScale>
@@ -248,10 +248,10 @@ export function BiometricGate() {
                 accessibilityState={{ disabled: verifying, busy: verifying }}
                 style={[
                   styles.secondaryBtn,
-                  { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: verifying ? 0.7 : 1 },
+                  { backgroundColor: verifying ? theme.surface3 : theme.surface2, borderColor: theme.hairline },
                 ]}
               >
-                <Text style={[styles.secondaryBtnText, { color: theme.spendOver }]}>Reset Lock</Text>
+                <Text style={[styles.secondaryBtnText, { color: verifying ? theme.ink3 : theme.spendOver }]}>Reset Lock</Text>
               </PressableScale>
             )}
           </View>

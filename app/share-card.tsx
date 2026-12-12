@@ -180,11 +180,10 @@ export default function ShareCardScreen() {
               }}
               style={[
                 styles.primaryBtn,
-                { backgroundColor: theme.accent },
-                (sharing || !ready) && styles.disabledBtn,
+                { backgroundColor: sharing || !ready ? theme.surface3 : theme.accent },
               ]}
             >
-              <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+              <Text style={[styles.primaryBtnText, { color: sharing || !ready ? theme.ink3 : theme.accentInk }]}>
                 {sharing ? 'Preparing…' : 'Share'}
               </Text>
             </PressableScale>
@@ -259,7 +258,6 @@ const styles = StyleSheet.create({
     paddingVertical: Space[3],
   },
   primaryBtnText: { ...Type.rowTitle, color: '#032217' },
-  disabledBtn: { opacity: 0.55 },
   footnote: { ...Type.meta, lineHeight: 18 },
   error: { ...Type.meta, lineHeight: 18 },
   empty: {

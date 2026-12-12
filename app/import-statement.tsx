@@ -564,10 +564,10 @@ export default function ImportStatementScreen() {
                       accessibilityLabel={`Sheet ${candidate.name}${selected ? ', selected' : ''}${manuallyMappable ? '' : ', not enough columns'}`}
                       accessibilityState={{ selected, disabled: !manuallyMappable }}
                       hitSlop={8}
-                      style={[styles.row, manuallyMappable ? null : styles.rowLocked]}
+                      style={styles.row}
                     >
                       {selected ? (
-                        <CheckCircle size={20} color={theme.accent} weight="fill" />
+                        <CheckCircle size={20} color={!manuallyMappable ? theme.ink3 : theme.accent} weight="fill" />
                       ) : (
                         <View
                           style={[
@@ -577,10 +577,10 @@ export default function ImportStatementScreen() {
                         />
                       )}
                       <View style={styles.flex}>
-                        <Text numberOfLines={1} style={[Type.rowTitle, { color: theme.ink }]}>
+                        <Text numberOfLines={1} style={[Type.rowTitle, { color: !manuallyMappable ? theme.ink3 : theme.ink }]}>
                           {candidate.name}
                         </Text>
-                        <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                        <Text style={[Type.rowSub, { color: !manuallyMappable ? theme.ink3 : theme.ink2 }]}>
                           {candidate.mappable
                             ? `${candidate.dataRows} rows`
                             : manuallyMappable
@@ -786,7 +786,7 @@ export default function ImportStatementScreen() {
                         accessibilityRole="button"
                         accessibilityLabel={rowLabel}
                         accessibilityState={{ disabled: locked, selected: ticked }}
-                        style={[styles.row, idx > 0 ? styles.rowSpaced : null, locked ? styles.rowLocked : null]}
+                        style={[styles.row, idx > 0 ? styles.rowSpaced : null]}
                       >
                         {isNew ? (
                           ticked ? (
@@ -809,7 +809,7 @@ export default function ImportStatementScreen() {
                           >
                             {merchantText(row)}
                           </Text>
-                          <Text style={[Type.rowSub, { color: theme.ink2 }]}>
+                          <Text style={[Type.rowSub, { color: locked ? theme.ink3 : theme.ink2 }]}>
                             {dateText(row)} · {label}
                           </Text>
                         </View>
@@ -906,7 +906,6 @@ const styles = StyleSheet.create({
   },
   row: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: Space[1] },
   rowSpaced: { marginTop: Space[3] },
-  rowLocked: { opacity: 0.55 },
   rowSpacer: { width: 20 },
   checkboxEmpty: { width: 20, height: 20, borderRadius: 6, borderWidth: 1.5 },
   flex: { flex: 1 },

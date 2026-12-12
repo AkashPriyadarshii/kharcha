@@ -59,7 +59,7 @@ export function EditHomeSheet({ visible, onClose }: Props) {
       accessibilityRole="button"
       accessibilityLabel={`Move ${label} ${direction}`}
       accessibilityState={{ disabled }}
-      style={[styles.moveBtn, { backgroundColor: theme.surface3 }, disabled ? styles.btnDisabled : null]}
+      style={[styles.moveBtn, { backgroundColor: theme.surface3 }]}
     >
       {direction === 'up' ? (
         <CaretUp size={18} color={disabled ? theme.ink3 : theme.ink2} />
@@ -165,11 +165,10 @@ export function EditHomeSheet({ visible, onClose }: Props) {
                       style={[
                         styles.moveBtn,
                         { backgroundColor: theme.surface3 },
-                        locked ? styles.btnDisabled : null,
                       ]}
                     >
                       {hidden ? (
-                        <EyeSlash size={18} color={theme.ink2} />
+                        <EyeSlash size={18} color={locked ? theme.ink3 : theme.ink2} />
                       ) : (
                         <Eye size={18} color={locked ? theme.ink3 : theme.ink2} />
                       )}
@@ -235,6 +234,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  btnDisabled: { opacity: 0.45 },
   flex: { flex: 1 },
 });

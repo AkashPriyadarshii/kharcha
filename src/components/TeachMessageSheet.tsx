@@ -410,9 +410,9 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
                   accessibilityRole="button"
                   accessibilityLabel="Save category"
                   accessibilityState={{ disabled: busy || !selected }}
-                  style={[styles.saveBtn, { backgroundColor: theme.accent, opacity: busy || !selected ? 0.5 : 1 }]}
+                  style={[styles.saveBtn, { backgroundColor: busy || !selected ? theme.surface3 : theme.accent }]}
                 >
-                  <Text style={[styles.actionText, { color: theme.accentInk }]}>Save category</Text>
+                  <Text style={[styles.actionText, { color: busy || !selected ? theme.ink3 : theme.accentInk }]}>Save category</Text>
                 </PressableScale>
               </View>
             </ScrollView>

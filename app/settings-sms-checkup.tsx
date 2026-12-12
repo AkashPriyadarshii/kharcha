@@ -234,9 +234,9 @@ export default function SmsCheckupScreen() {
                 accessibilityLabel="Retry loading scan records"
                 accessibilityState={{ disabled: scanDisabled }}
                 hitSlop={8}
-                style={[styles.retryBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: scanDisabled ? 0.5 : 1 }]}
+                style={[styles.retryBtn, { backgroundColor: scanDisabled ? theme.surface3 : theme.surface2, borderColor: theme.hairline }]}
               >
-                <Text style={[Type.rowTitle, { color: theme.ink }]}>Retry</Text>
+                <Text style={[Type.rowTitle, { color: scanDisabled ? theme.ink3 : theme.ink }]}>Retry</Text>
               </PressableScale>
             </View>
           ) : null}
@@ -289,10 +289,10 @@ export default function SmsCheckupScreen() {
             hitSlop={8}
             style={[
               styles.scanBtn,
-              { backgroundColor: theme.accent, opacity: scanDisabled ? 0.5 : 1 },
+              { backgroundColor: scanDisabled ? theme.surface3 : theme.accent },
             ]}
           >
-            <Text style={[styles.scanBtnText, { color: theme.accentInk }]}>{scanLabel}</Text>
+            <Text style={[styles.scanBtnText, { color: scanDisabled ? theme.ink3 : theme.accentInk }]}>{scanLabel}</Text>
           </PressableScale>
           {scanning ? (
             <PressableScale
