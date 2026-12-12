@@ -7,9 +7,10 @@
  * total precomputed over the whole input, so same-day transactions share a
  * single header even if a later sort ever interleaves them.
  *
- * daySpendPaise sums only spend: non-income rows whose category is not
- * 'Transfer'. Income and transfers still appear as tx rows under the
- * header; they just do not count toward the day total.
+ * daySpendPaise sums only spend, mirroring computeFilteredTotals
+ * exclusions exactly: deleted rows, income, category 'Transfer', and
+ * paymentMethod 'TRANSFER' never count. Excluded rows still appear as tx
+ * rows under the header; they just do not count toward the day total.
  */
 
 export interface DayGroupableTransaction {
@@ -18,6 +19,9 @@ export interface DayGroupableTransaction {
   amountPaise: number;
   isIncome: boolean;
   category: string;
+  paymentMethod?: string | null;
+  isDeleted?: boolean;
+  deleted?: boolean;
 }
 
 export type LedgerDayRow<T extends DayGroupableTransaction> =
@@ -44,7 +48,7 @@ export function buildDayRows<T extends DayGroupableTransaction>(
 ): LedgerDayRow<T>[] {
   const daySpendByKey = new Map<string, number>();
   for (const tx of txs) {
-    if (tx.isIncome || tx.category === 'Transfer') continue;
+    if (tx.isDeleted || tx.deleted || tx.isIncome || tx.category === 'Transfer' || tx.paymentMethod === 'TRANSFER') continue;
     const { key } = dayKeyOf(tx.timestampMs);
     daySpendByKey.set(key, (daySpendByKey.get(key) ?? 0) + tx.amountPaise);
   }

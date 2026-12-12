@@ -83,6 +83,18 @@ test('buildDayRows: non-consecutive same-day rows still share one header (first-
   assert.equal(headers[0].daySpendPaise, 20000);
 });
 
+test('buildDayRows: day total mirrors ledgerTotals exclusions (TRANSFER payment + deleted)', () => {
+  const rows = buildDayRows([
+    tx({ id: 4, timestampMs: at(5, 20), amountPaise: 10000 }),
+    tx({ id: 3, timestampMs: at(5, 15), amountPaise: 8888, category: 'Food', paymentMethod: 'TRANSFER' }),
+    tx({ id: 2, timestampMs: at(5, 12), amountPaise: 6666, isDeleted: true }),
+    tx({ id: 1, timestampMs: at(5, 9), amountPaise: 5555, deleted: true }),
+  ]);
+  const headers = rows.filter((r) => r.type === 'header');
+  assert.equal(headers.length, 1);
+  assert.equal(headers[0].daySpendPaise, 10000);
+});
+
 test('buildDayRows: preserves tx identity and does not mutate input', () => {
   const a = tx({ id: 2, timestampMs: at(5, 10) });
   const b = tx({ id: 1, timestampMs: at(5, 9) });
