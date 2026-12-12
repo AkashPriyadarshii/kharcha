@@ -171,6 +171,15 @@ export default function InsightsScreen() {
   const hydrate = useKharchaStore((s) => s.hydrate);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [scanning, setScanning] = useState(false);
+  const [scanProgressExamined, setScanProgressExamined] = useState(0);
+
+  useEffect(() => {
+    if (!scanning) return;
+    const subscription = KharchaEngine.addSmsScanProgressListener((event) => {
+      setScanProgressExamined(event.examined);
+    });
+    return () => subscription.remove();
+  }, [scanning]);
   const [period, setPeriod] = useState<PeriodFilter>('30d');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [editingCategory, setEditingCategory] = useState<string | null>(null);
@@ -1153,6 +1162,7 @@ export default function InsightsScreen() {
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
     setScanning(true);
+    setScanProgressExamined(0);
     try {
       const { saved, refreshed, ran } = await drainSms();
       if (!ran) {
@@ -1196,6 +1206,9 @@ export default function InsightsScreen() {
             <Text style={[styles.syncBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
           </PressableScale>
         ) : null}
+        {scanning && scanProgressExamined > 0 ? (
+          <Text style={[Type.meta, styles.syncMsg, { color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
+        ) : null}
         {syncMsg ? (
           <Text accessibilityLiveRegion="polite" style={[styles.syncMsg, { color: theme.ink2 }]}>
             {syncMsg}
@@ -1203,7 +1216,7 @@ export default function InsightsScreen() {
         ) : null}
       </View>
     ),
-    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.surface3, theme.ink3, theme.ink2, theme.surface2, theme.hairline, syncMsg]
+    [scanning, handleScanSms, theme.accent, theme.accentInk, theme.surface3, theme.ink3, theme.ink2, theme.surface2, theme.hairline, syncMsg, scanProgressExamined]
   );
 
   const keyExtractor = useCallback(
