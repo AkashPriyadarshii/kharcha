@@ -154,10 +154,10 @@ export default function SplitScreen() {
                     accessibilityLabel="Decrease people"
                     style={[
                       styles.stepperBtn,
-                      { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: peopleCount <= 1 ? 0.4 : 1 },
+                      { backgroundColor: peopleCount <= 1 ? theme.surface3 : theme.surface2, borderColor: theme.hairline },
                     ]}
                   >
-                    <Text style={[styles.stepperText, { color: theme.ink }]}>−</Text>
+                    <Text style={[styles.stepperText, { color: peopleCount <= 1 ? theme.ink3 : theme.ink }]}>−</Text>
                   </PressableScale>
                   <TextInput
                     value={peopleInput}
@@ -178,10 +178,10 @@ export default function SplitScreen() {
                     accessibilityLabel="Increase people"
                     style={[
                       styles.stepperBtn,
-                      { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: peopleCount >= 20 ? 0.4 : 1 },
+                      { backgroundColor: peopleCount >= 20 ? theme.surface3 : theme.surface2, borderColor: theme.hairline },
                     ]}
                   >
-                    <Text style={[styles.stepperText, { color: theme.ink }]}>+</Text>
+                    <Text style={[styles.stepperText, { color: peopleCount >= 20 ? theme.ink3 : theme.ink }]}>+</Text>
                   </PressableScale>
                 </View>
                 <View style={styles.presetRow}>
