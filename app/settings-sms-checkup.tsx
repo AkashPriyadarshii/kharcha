@@ -1,4 +1,4 @@
-import React, { useCallback, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { PermissionsAndroid, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect } from 'expo-router';
@@ -96,6 +96,15 @@ export default function SmsCheckupScreen() {
   const [unusedRestrictionsStatus, setUnusedRestrictionsStatus] = useState(-1);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [scanning, setScanning] = useState(false);
+  const [scanProgressExamined, setScanProgressExamined] = useState(0);
+
+  useEffect(() => {
+    if (!scanning) return;
+    const subscription = KharchaEngine.addSmsScanProgressListener((event) => {
+      setScanProgressExamined(event.examined);
+    });
+    return () => subscription.remove();
+  }, [scanning]);
   const [scanError, setScanError] = useState<string | null>(null);
 
   // Coalesce overlapping refreshes (focus + retry + post-scan reload) so
@@ -143,6 +152,7 @@ export default function SmsCheckupScreen() {
   const onScanAgain = async () => {
     if (scanDisabled) return;
     setScanning(true);
+    setScanProgressExamined(0);
     setScanError(null);
     try {
       const { saved, refreshed, ran } = await drainSms();
@@ -234,9 +244,9 @@ export default function SmsCheckupScreen() {
                 accessibilityLabel="Retry loading scan records"
                 accessibilityState={{ disabled: scanDisabled }}
                 hitSlop={8}
-                style={[styles.retryBtn, { backgroundColor: theme.surface2, borderColor: theme.hairline, opacity: scanDisabled ? 0.5 : 1 }]}
+                style={[styles.retryBtn, { backgroundColor: scanDisabled ? theme.surface3 : theme.surface2, borderColor: theme.hairline }]}
               >
-                <Text style={[Type.rowTitle, { color: theme.ink }]}>Retry</Text>
+                <Text style={[Type.rowTitle, { color: scanDisabled ? theme.ink3 : theme.ink }]}>Retry</Text>
               </PressableScale>
             </View>
           ) : null}
@@ -289,10 +299,10 @@ export default function SmsCheckupScreen() {
             hitSlop={8}
             style={[
               styles.scanBtn,
-              { backgroundColor: theme.accent, opacity: scanDisabled ? 0.5 : 1 },
+              { backgroundColor: scanDisabled ? theme.surface3 : theme.accent },
             ]}
           >
-            <Text style={[styles.scanBtnText, { color: theme.accentInk }]}>{scanLabel}</Text>
+            <Text style={[styles.scanBtnText, { color: scanDisabled ? theme.ink3 : theme.accentInk }]}>{scanLabel}</Text>
           </PressableScale>
           {scanning ? (
             <PressableScale
@@ -304,6 +314,9 @@ export default function SmsCheckupScreen() {
             >
               <Text style={[styles.scanBtnText, { color: theme.ink2 }]}>Cancel scan</Text>
             </PressableScale>
+          ) : null}
+          {scanning && scanProgressExamined > 0 ? (
+            <Text style={[Type.meta, { color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
           ) : null}
           {scanError ? (
             <Text accessible accessibilityLabel={`Scan error. ${scanError}`} style={[Type.rowSub, { color: theme.spendOver }]}>

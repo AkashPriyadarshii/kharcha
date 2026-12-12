@@ -713,10 +713,10 @@ export function OnboardingModal({ visible, onClose }: Props) {
                         accessibilityState={{ disabled: scanDisabled, busy: scanning }}
                         style={[
                           styles.primaryBtn,
-                          { backgroundColor: theme.accent, opacity: scanDisabled ? 0.5 : 1 },
+                          { backgroundColor: scanDisabled ? theme.surface3 : theme.accent },
                         ]}
                       >
-                        <Text style={[styles.primaryBtnText, { color: theme.accentInk }]}>
+                        <Text style={[styles.primaryBtnText, { color: scanDisabled ? theme.ink3 : theme.accentInk }]}>
                           {runningFresh
                             ? 'Scan already in progress…'
                             : scanning
@@ -753,9 +753,9 @@ export function OnboardingModal({ visible, onClose }: Props) {
                     accessibilityRole="button"
                     accessibilityLabel="Back to capture access"
                     accessibilityState={{ disabled: scanning }}
-                    style={[styles.ghostBtn, { borderColor: theme.hairline, opacity: scanning ? 0.5 : 1 }]}
+                    style={[styles.ghostBtn, { borderColor: theme.hairline, backgroundColor: scanning ? theme.surface3 : 'transparent' }]}
                   >
-                    <Text style={[styles.ghostBtnText, { color: theme.ink2 }]}>Back</Text>
+                    <Text style={[styles.ghostBtnText, { color: scanning ? theme.ink3 : theme.ink2 }]}>Back</Text>
                   </PressableScale>
                 </View>
               ) : (

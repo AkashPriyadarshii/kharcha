@@ -8,6 +8,7 @@ import { readFileSync } from 'node:fs';
 const R = (rel) => readFileSync(new URL(rel, import.meta.url), 'utf8');
 const src = R('../../app/(tabs)/insights.tsx');
 const donutSrc = R('../../src/components/InsightsDonutCard.tsx').replace(/\r\n/g, '\n');
+const outlookSrc = R('../../src/components/InsightsMonthOutlook.tsx').replace(/\r\n/g, '\n');
 
 function donutSlice(from, len) {
   const start = donutSrc.indexOf(from);
@@ -42,7 +43,9 @@ test('Insights: donut card carries a trailing-period clock label from PERIOD_OPT
 });
 
 test('Insights: Month Outlook header carries a Calendar month Type.meta footnote', () => {
-  const region = slice('Month outlook', 500);
+  const at = outlookSrc.indexOf('Month outlook ·');
+  assert.ok(at > -1, 'Month outlook title not found in InsightsMonthOutlook.tsx');
+  const region = outlookSrc.slice(at, at + 500);
   assert.match(region, /Type\.meta/, 'Month Outlook footnote needs Type.meta');
   assert.ok(region.includes('>Calendar month</Text>'), 'Month Outlook footnote text missing');
 });

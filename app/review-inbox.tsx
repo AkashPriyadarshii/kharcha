@@ -22,6 +22,11 @@ import {
 // deep-link into the existing ledger / unrecognized flows).
 const FETCH_LIMIT = 200;
 
+// Bounds PressableScale mounts per section; the remainder stays reachable
+// via the section footer (Ledger for balance/review, Unrecognized for
+// unparsed) — CategoryDetailSheet wave-2 pattern.
+const MAX_VISIBLE_ROWS_PER_SECTION = 50;
+
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
 function relativeTime(ts: number): string {
@@ -221,6 +226,17 @@ export default function ReviewInboxScreen() {
           {SECTIONS.map((section) => {
             const rows = items.filter((item) => item.source === section.source);
             if (rows.length === 0) return null;
+            const visibleRows = rows.slice(0, MAX_VISIBLE_ROWS_PER_SECTION);
+            const openSectionAll = () => {
+              tick();
+              if (section.source === 'unparsed') {
+                router.push({ pathname: '/unrecognized' });
+              } else if (section.source === 'review') {
+                router.push({ pathname: '/(tabs)/ledger', params: { filter: 'review' } });
+              } else {
+                router.push('/(tabs)/ledger');
+              }
+            };
             return (
               <View key={section.source} style={styles.section}>
                 <View style={styles.sectionHeader}>
@@ -236,7 +252,7 @@ export default function ReviewInboxScreen() {
                     <Text style={[styles.badgeText, { color: theme.ink2 }]}>{rows.length}</Text>
                   </View>
                 </View>
-                {rows.map((item, idx) => {
+                {visibleRows.map((item, idx) => {
                   const detail = rowDetail(item);
                   const amount = item.source === 'balance' ? null : signedMoney(item);
                   return (
@@ -276,6 +292,22 @@ export default function ReviewInboxScreen() {
                     </PressableScale>
                   );
                 })}
+                {rows.length > MAX_VISIBLE_ROWS_PER_SECTION ? (
+                  <>
+                    <Text style={[styles.cappedNote, { color: theme.ink3 }]}>
+                      Showing {MAX_VISIBLE_ROWS_PER_SECTION} of {rows.length} in this group
+                    </Text>
+                    <PressableScale
+                      onPress={openSectionAll}
+                      accessibilityRole="button"
+                      accessibilityLabel={`See all ${rows.length} — ${section.title}`}
+                      hitSlop={8}
+                      style={styles.seeAllBtn}
+                    >
+                      <Text style={[Type.rowTitle, { color: theme.accent }]}>See all ›</Text>
+                    </PressableScale>
+                  </>
+                ) : null}
               </View>
             );
           })}
@@ -335,4 +367,6 @@ const styles = StyleSheet.create({
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
   metaLine: { marginTop: 2 },
   bodyPreview: { marginTop: Space[2] },
+  cappedNote: { fontSize: 12, lineHeight: 17, marginTop: Space[3] },
+  seeAllBtn: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
 });

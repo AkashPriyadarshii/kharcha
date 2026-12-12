@@ -1,5 +1,7 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import {
+  AccessibilityInfo,
+  findNodeHandle,
   KeyboardAvoidingView,
   Modal,
   Platform,
@@ -66,6 +68,7 @@ export function Dialog({
   const cardOpacity = useSharedValue(0);
   const cardScale = useSharedValue(0.95);
   const cardTranslateY = useSharedValue(10);
+  const titleRef = useRef<React.ElementRef<typeof Text>>(null);
 
   useEffect(() => {
     if (!visible) {
@@ -92,6 +95,21 @@ export function Dialog({
       cardTranslateY.set(withTiming(0, { duration: DIALOG.enterMs, easing: EASE_OUT }));
     }
   }, [visible, destructive, reduced, backdropOpacity, cardOpacity, cardScale, cardTranslateY]);
+
+  // Static half of P2-1: move SR focus into the dialog on open (title
+  // header; title-less dialogs no-op). Return-focus on close stays with
+  // the deferred device protocol in a11yInvariants.test.mjs.
+  useEffect(() => {
+    if (!visible) return;
+    const node = titleRef.current;
+    if (!node) return;
+    try {
+      const tag = findNodeHandle(node as React.ComponentRef<typeof View>);
+      if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+    } catch {
+      return;
+    }
+  }, [visible]);
 
   const backdropAnimStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.get(),
@@ -124,6 +142,7 @@ export function Dialog({
           >
             {title ? (
               <Text
+                ref={titleRef}
                 accessibilityRole="header"
                 style={[Type.cardTitle, styles.title, { color: destructive ? theme.spendOver : theme.ink }]}
               >
