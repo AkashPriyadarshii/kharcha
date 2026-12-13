@@ -98,6 +98,13 @@ export default function LedgerScreen() {
     setSelectedIds(next);
   }, []);
 
+  // Event-time ref sync (same pattern as toggle): a state-only clear
+  // would let the same-commit extraData recall read a stale ref.
+  const clearSelection = useCallback(() => {
+    selectedIdsRef.current = new Set();
+    setSelectedIds(selectedIdsRef.current);
+  }, []);
+
   const enterSelectionMode = useCallback(
     (id: number) => {
       if (hapticsEnabled) Haptics.selectionAsync();
@@ -566,7 +573,7 @@ export default function LedgerScreen() {
               <Text style={[styles.batchBtnText, { color: theme.spendOverInk }]}>Delete</Text>
             </PressableScale>
             <PressableScale
-              onPress={() => setSelectedIds(new Set())}
+              onPress={clearSelection}
               accessibilityRole="button"
               accessibilityLabel="Cancel selection"
               style={[styles.batchBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline, borderWidth: 1 }]}
@@ -655,7 +662,7 @@ export default function LedgerScreen() {
                 const ids = Array.from(selectedIds);
                 await Promise.allSettled(ids.map((id) => softDeleteTx(id)));
                 if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                setSelectedIds(new Set());
+                clearSelection();
               }}
               accessibilityRole="button"
               accessibilityLabel="Confirm delete selected transactions"

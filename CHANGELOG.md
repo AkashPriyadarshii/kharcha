@@ -5,13 +5,13 @@
 Performance and startup patch on top of v1.0.5.
 
 ### Startup
-- Splash gate gets a 3000ms failsafe: if hydration or font loading stalls, the gate opens with defaults instead of stranding the native splash (observed cold-relaunch hang). Fonts-error path now hides the splash. `syncNativeRules` (sync UniFFI) is deferred past the first frame in `hydrateSettings`.
+- Splash gate gets a 3000ms failsafe: if hydration or font loading stalls asynchronously, the gate opens with defaults instead of stranding the native splash (observed cold-relaunch hang). Fonts-error path now hides the splash. `syncNativeRules` (sync UniFFI) is deferred off the hydration path in `hydrateSettings` (double-rAF, try-wrapped) so it cannot block the render/splash-hide that follows the hydration `set()`.
 
 ### Bundle
 - Phosphor icons via per-icon deep imports (barrel banned by invariant test) instead of the whole `phosphor-react-native` barrel.
 - SheetJS (`xlsx`) loads lazily via dynamic `import()` at statement file-pick time instead of at module load.
 - Release: `shrinkResources` on, unused GIF/WebP natives off (`plugins/withPerfGradleProps.js`).
-- Dropped unused deps `expo-symbols` and `react-native-quick-base64` (OSS notices regenerated).
+- Dropped unused direct deps `expo-symbols` (fully removed) and `react-native-quick-base64` (direct dep only; still transitive via `react-native-quick-crypto`, so its native module remains autolinked). OSS notices regenerated.
 
 ### Rendering
 - Ledger: stable `renderItem` across selection toggles (event-time `selectedIdsRef` sync), `getItemType`, `drawDistance={800}`.

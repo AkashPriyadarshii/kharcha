@@ -28,13 +28,14 @@ test('font error dismisses splash before throwing', () => {
   assert.match(layout, /if \(error\) \{[\s\S]{0,200}hideAsync\(\)/);
 });
 
-test('hydrateSettings defers native rule sync past first frame', () => {
+test('hydrateSettings defers native rule sync past first frames', () => {
   const start = store.indexOf('hydrateSettings: async');
   const end = store.indexOf('hydrate: (() =>', start);
   assert.ok(start > 0 && end > start, 'hydrateSettings region found');
   const region = store.slice(start, end);
-  assert.doesNotMatch(region, /(?<!setTimeout\(\(\) => \{ try \{ )syncNativeRules\(get\(\)\);/);
-  assert.match(region, /setTimeout\(\(\) => \{ try \{ syncNativeRules\(get\(\)\);/);
+  assert.doesNotMatch(region, /(?<!deferAfterFrames\(\(\) => )syncNativeRules\(get\(\)\);/);
+  assert.match(region, /deferAfterFrames\(\(\) => syncNativeRules\(get\(\)\)\)/);
+  assert.match(store, /function deferAfterFrames[\s\S]{0,600}requestAnimationFrame/);
 });
 
 test('syncNativeRules cannot throw into hydration', () => {

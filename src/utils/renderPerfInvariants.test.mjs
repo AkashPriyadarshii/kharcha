@@ -19,6 +19,10 @@ test('Ledger renderItem is stable across selection toggles', () => {
   assert.doesNotMatch(ledger, /selectedIds, listRows\]/);
   assert.doesNotMatch(ledger, /handleSplit, selectedIds\]/);
   assert.match(ledger, /selectedIdsRef\.current\.has\(tx\.id\)/);
+  // Clears must sync the ref at event time too: a state-only clear lets
+  // the same-commit recall render stale selected styling.
+  assert.match(ledger, /const clearSelection = useCallback\(\(\) => \{[\s\S]{0,160}selectedIdsRef\.current = new Set\(\);[\s\S]{0,160}setSelectedIds\(selectedIdsRef\.current\)/);
+  assert.doesNotMatch(ledger, /setSelectedIds\(new Set\(\)\)/);
   assert.match(ledger, /getItemType=\{getItemType\}/);
   assert.match(ledger, /drawDistance=\{800\}/);
 });

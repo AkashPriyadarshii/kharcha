@@ -303,6 +303,24 @@ function markSettingDirty(key: keyof PersistedSettings, settingsHydrated: boolea
   }
 }
 
+/**
+ * Run fn after two animation frames (setTimeout fallback where rAF is
+ * absent, e.g. node tests). Startup sync work scheduled this way cannot
+ * block the hydration set()/render/splash-hide that precedes it.
+ * Best-effort: a throw inside fn is swallowed by design.
+ */
+function deferAfterFrames(fn: () => void): void {
+  const run = () => {
+    try { fn(); } catch { /* best-effort deferred work */ }
+  };
+  const raf = (globalThis as { requestAnimationFrame?: (cb: (t: number) => void) => number }).requestAnimationFrame;
+  if (typeof raf === 'function') {
+    raf(() => raf(() => run()));
+  } else {
+    setTimeout(run, 0);
+  }
+}
+
 /** Keep native live-capture evaluation in lockstep with the validated slice. */
 function syncNativeRules(state: { rules?: StoredRule[] }): void {
   if (!KharchaEngine.isNativeAvailable()) return;
@@ -2908,9 +2926,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         }));
         // Every formatPaise call now reads the hydrated grouping.
         setNumberGroupingConfig(get().numberFormat);
-        // Deferred past first frame: sync UniFFI calls here must not
-        // block the render/splash-hide that follows this set().
-        setTimeout(() => { try { syncNativeRules(get()); } catch { /* best-effort deferred native sync */ } }, 0);
+        // Deferred past the first frames: sync UniFFI calls here must
+        // not block the render/splash-hide that follows this set().
+        deferAfterFrames(() => syncNativeRules(get()));
         // Re-assert the native periodic schedule from the hydrated pref
         // (covers native prefs cleared while JS settings survived), then
         // surface any due backup for the existing manual export flow.
@@ -2944,7 +2962,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // No/corrupt stored settings: keep the in-memory pref (a pre-hydrate
     // tap already set the module config) and re-assert it either way.
     setNumberGroupingConfig(get().numberFormat);
-    setTimeout(() => { try { syncNativeRules(get()); } catch { /* best-effort deferred native sync */ } }, 0);
+    deferAfterFrames(() => syncNativeRules(get()));
     if (
       hadDirty ||
       mergedRules.length !== rulesBefore.length ||
