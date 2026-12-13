@@ -25,6 +25,7 @@ import { buildTransactionsCsv } from '../../src/utils/csv';
 import { formatDateDefault } from '../../src/utils/dateFormat';
 import {
   filterTransactions,
+  parseLedgerDateKey,
   sortTransactions,
   type LedgerFilterId,
   type LedgerSortKey,
@@ -67,11 +68,13 @@ export default function LedgerScreen() {
   const errorMsg = useKharchaStore((s) => s.errorMsg);
   const hydrate = useKharchaStore((s) => s.hydrate);
   const theme = Palette[themeMode];
-  const { filter, category, q } = useLocalSearchParams<{ filter?: string; category?: string; q?: string }>();
+  const { filter, category, q, date } = useLocalSearchParams<{ filter?: string; category?: string; q?: string; date?: string }>();
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [activeFilter, setActiveFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  // Wave C C2: calendar deep-link date (local YYYY-MM-DD); null = no date filter.
+  const [activeDate, setActiveDate] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
@@ -159,10 +162,17 @@ export default function LedgerScreen() {
       setActiveCategory(null);
     }
   }
+  const [prevDateParam, setPrevDateParam] = useState<string | undefined>(undefined);
+  if (date !== prevDateParam) {
+    setPrevDateParam(date);
+    // Malformed date params are dropped honestly (no restriction) rather
+    // than hiding every row behind an unparseable filter.
+    setActiveDate(parseLedgerDateKey(date) !== null ? (date ?? null) : null);
+  }
 
   const filtered = useMemo(
-    () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
-    [transactions, deferredQuery, activeFilter, activeCategory]
+    () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory, activeDate),
+    [transactions, deferredQuery, activeFilter, activeCategory, activeDate]
   );
   const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
   // Day grouping only reads correctly newest-first; other sorts keep the
@@ -263,7 +273,9 @@ export default function LedgerScreen() {
   // list. Clears the docked batch bar (bottom offset + ~66pt bar) and the
   // floating tab capsule beneath it, so the last row rests above both.
   const listBottomPad = Math.max(insets.bottom, 10) + 84 + 66 + 24;
-  const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
+  const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null || activeDate !== null;
+  const activeDateMs = activeDate ? parseLedgerDateKey(activeDate) : null;
+  const activeDateLabel = activeDateMs !== null ? formatDateDefault(activeDateMs, dateFormat) : null;
   const isEmptyLedger = transactions.length === 0;
 
   return (
@@ -346,6 +358,31 @@ export default function LedgerScreen() {
               >
                 <Text numberOfLines={1} style={[styles.chipText, { color: theme.accent, maxWidth: 180 }]}>
                   Category: {activeCategory}
+                </Text>
+                <X size={12} color={theme.accent} weight="bold" />
+              </PressableScale>
+            ) : null}
+            {activeDate && activeDateLabel ? (
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setActiveDate(null);
+                  router.setParams({ date: undefined });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Clear date filter ${activeDateLabel}`}
+                style={[
+                  styles.chip,
+                  styles.categoryChip,
+                  {
+                    backgroundColor: theme.accentTint,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.chipText, { color: theme.accent, maxWidth: 180 }]}>
+                  {activeDateLabel}
                 </Text>
                 <X size={12} color={theme.accent} weight="bold" />
               </PressableScale>
@@ -536,7 +573,8 @@ export default function LedgerScreen() {
                       setQuery('');
                       setActiveFilter('all');
                       setActiveCategory(null);
-                      router.setParams({ filter: undefined, category: undefined, q: undefined });
+                      setActiveDate(null);
+                      router.setParams({ filter: undefined, category: undefined, q: undefined, date: undefined });
                     }
                   : isEmptyLedger
                     ? () => {

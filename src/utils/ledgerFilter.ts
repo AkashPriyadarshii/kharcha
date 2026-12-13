@@ -18,15 +18,46 @@ export interface FilterableTransaction {
   upiRef?: string | null;
 }
 
+/**
+ * Parses a local-date key (`YYYY-MM-DD`, the calendar screen's
+ * `dateKeyLocal` format) to local-midnight ms. Returns null for any
+ * malformed/impossible key (incl. overflow dates like 2026-02-31, which
+ * Date would silently roll over) so callers can treat it as "no date".
+ */
+export function parseLedgerDateKey(key: string | null | undefined): number | null {
+  if (!key) return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
+  if (!m) return null;
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const ms = new Date(year, month - 1, day).getTime();
+  if (!Number.isFinite(ms)) return null;
+  const d = new Date(ms);
+  if (d.getFullYear() !== year || d.getMonth() !== month - 1 || d.getDate() !== day) return null;
+  return ms;
+}
+
 /** Filters transactions by chip category and multi-token search query. */
 export function filterTransactions<T extends FilterableTransaction>(
   transactions: readonly T[],
   query: string,
   activeFilter: LedgerFilterId,
-  category?: string | null
+  category?: string | null,
+  dateKey?: string | null
 ): T[] {
   const tokens = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  // Wave C C2: optional local-date restriction (calendar deep-link). A
+  // malformed key parses to null and imposes no restriction; a valid key
+  // keeps only rows whose local calendar day matches exactly.
+  const dateMs = parseLedgerDateKey(dateKey);
   return transactions.filter((t) => {
+    if (dateMs !== null) {
+      if (t.timestampMs == null || !Number.isFinite(t.timestampMs)) return false;
+      const d = new Date(t.timestampMs);
+      const start = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+      if (start !== dateMs) return false;
+    }
     if (category && t.category !== category) return false;
     if (activeFilter === 'debit' && t.isIncome) return false;
     if (activeFilter === 'income' && !t.isIncome) return false;
