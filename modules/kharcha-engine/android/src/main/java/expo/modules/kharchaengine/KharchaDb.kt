@@ -766,12 +766,21 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
 
     fun wipeAllTransactions() = synchronized(writeLock) {
         val db = writableDatabase
-        db.execSQL("DELETE FROM transactions")
-        // Wipe deletes queued unrecognized bodies too (before VACUUM below,
-        // so no queued body lingers in freed pages).
-        InboxQueue.clearInbox(db)
-        // v7 sharp edge: card bills must die with the wipe, before VACUUM.
-        CardBillStore.clearCardBills(db)
+        // K6/MEDIUM-3: the three DELETEs are one transaction so process death
+        // mid-wipe cannot leave queued bodies behind a cleared ledger.
+        // VACUUM cannot run inside a transaction, so it stays after commit.
+        db.beginTransaction()
+        try {
+            db.execSQL("DELETE FROM transactions")
+            // Wipe deletes queued unrecognized bodies too (before VACUUM
+            // below, so no queued body lingers in freed pages).
+            InboxQueue.clearInbox(db)
+            // v7 sharp edge: card bills must die with the wipe, before VACUUM.
+            CardBillStore.clearCardBills(db)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
         db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
         db.execSQL("VACUUM")
         KharchaCapturePipeline.clearUnrecognized()
