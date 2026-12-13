@@ -114,7 +114,11 @@ export default function ReviewInboxScreen() {
   const balanceGaps = useMemo(
     () =>
       findBalanceGaps(balanceDiscrepancies, {
-        balancePaiseByKey: derivedBalancesByAccount(transactions, Date.now()),
+        // As-of the newest transaction (pure; no clock read in render).
+        balancePaiseByKey: derivedBalancesByAccount(
+          transactions,
+          transactions.reduce((max, t) => Math.max(max, t.timestampMs), 0),
+        ),
       }).filter((gap) => {
         const key = balanceGapDismissalKey(gap);
         return key !== null && !isInsightDismissed(insightDismissals, key);
