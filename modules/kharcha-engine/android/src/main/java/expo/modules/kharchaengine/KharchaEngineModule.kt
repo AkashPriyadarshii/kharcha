@@ -10,6 +10,7 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.View
+import android.view.ViewGroup
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -153,7 +154,7 @@ class KharchaEngineModule : Module() {
                         // ViewGroup votes do not auto-propagate (scout risk i):
                         // also vote on the RN root child when reachable.
                         runCatching {
-                            val rootChild = activity.findViewById<View>(android.R.id.content)?.getChildAt(0)
+                            val rootChild = activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
                             rootChild?.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
                         }
                     }
