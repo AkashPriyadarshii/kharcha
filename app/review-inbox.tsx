@@ -11,7 +11,6 @@ import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
-import { countReviewOutcomes } from '../src/utils/reviewOutcomes';
 import {
   mergeReviewInbox,
   type ReviewInboxItem,
@@ -69,6 +68,7 @@ export default function ReviewInboxScreen() {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const transactions = useKharchaStore((s) => s.transactions);
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
+  const correctionEventCounters = useKharchaStore((s) => s.correctionEventCounters);
   const theme = Palette[themeMode];
 
   const [inboxRows, setInboxRows] = useState<UnrecognizedInboxItem[]>([]);
@@ -103,11 +103,18 @@ export default function ReviewInboxScreen() {
     [transactions, balanceDiscrepancies, inboxRows],
   );
 
-  const outcomes = useMemo(
-    () => countReviewOutcomes(transactions, inboxRows),
-    [transactions, inboxRows],
-  );
-  const checkedPool = outcomes.corrected + outcomes.pendingReview;
+  // Honest EVENT counts (persisted at each editor save), not the old
+  // conflated snapshot share that merged approve-as-is with fixes.
+  // Shown only once any event has been recorded.
+  const correctionParts = [
+    correctionEventCounters.approveAsIs > 0
+      ? `${correctionEventCounters.approveAsIs} approved as-is`
+      : null,
+    correctionEventCounters.fixFields > 0 ? `${correctionEventCounters.fixFields} fixed` : null,
+    correctionEventCounters.editNeverReviewed > 0
+      ? `${correctionEventCounters.editNeverReviewed} edited (wasn’t flagged)`
+      : null,
+  ].filter((part): part is string => part !== null);
 
   const balanceCount = items.filter((item) => item.source === 'balance').length;
   const reviewCount = items.filter((item) => item.source === 'review').length;
@@ -188,7 +195,7 @@ export default function ReviewInboxScreen() {
 
       <Text style={[styles.countLine, { color: theme.ink2 }]}>
         {items.length} to review{queueParts.length > 0 ? `: ${queueParts.join(' · ')}` : ''}
-        {checkedPool > 0 ? ` · ${outcomes.corrected} checked of ${checkedPool} flagged` : ''}
+        {correctionParts.length > 0 ? ` · ${correctionParts.join(' · ')}` : ''}
       </Text>
 
       {loading ? (

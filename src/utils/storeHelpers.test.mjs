@@ -35,6 +35,10 @@ import {
   sanitizeNumberFormat,
   sanitizeDateFormat,
   sanitizeBackupIntervalHours,
+  sanitizeCorrectionEventCounters,
+  classifyCorrectionEvent,
+  applyCorrectionEvent,
+  DEFAULT_CORRECTION_EVENT_COUNTERS,
   isScheduledBackupDue,
   BACKUP_INTERVAL_MAX_HOURS,
 } from './storeHelpers.ts';
@@ -2160,6 +2164,48 @@ test('isScheduledBackupDue: exact interval equality is due; 1ms before is not', 
   // Rounding: 1.5h sanitizes to 2h, so 1h elapsed is not yet due, 2h is.
   assert.equal(isScheduledBackupDue(last, 1.5, last + 3_600_000), false);
   assert.equal(isScheduledBackupDue(last, 1.5, last + 2 * 3_600_000), true);
+});
+
+test('sanitizeCorrectionEventCounters: absent/corrupt shapes yield defaults; fields sanitize independently', () => {
+  const d = { approveAsIs: 0, fixFields: 0, editNeverReviewed: 0 };
+  assert.deepEqual(DEFAULT_CORRECTION_EVENT_COUNTERS, d);
+  for (const bad of [null, undefined, 42, 'x', [], true]) {
+    assert.deepEqual(sanitizeCorrectionEventCounters(bad), d, `raw=${String(bad)}`);
+  }
+  assert.deepEqual(sanitizeCorrectionEventCounters({ approveAsIs: 3, fixFields: 2, editNeverReviewed: 1 }), {
+    approveAsIs: 3,
+    fixFields: 2,
+    editNeverReviewed: 1,
+  });
+  // One bad field never nukes the surviving counts; floats/negatives/strings -> 0.
+  assert.deepEqual(
+    sanitizeCorrectionEventCounters({ approveAsIs: 5, fixFields: -1, editNeverReviewed: '9' }),
+    { approveAsIs: 5, fixFields: 0, editNeverReviewed: 0 },
+  );
+  assert.deepEqual(
+    sanitizeCorrectionEventCounters({ approveAsIs: 1.5, fixFields: Number.NaN, editNeverReviewed: 2 ** 53 }),
+    { approveAsIs: 0, fixFields: 0, editNeverReviewed: 0 },
+  );
+  // Fresh object every call; defaults never mutated.
+  const a = sanitizeCorrectionEventCounters(null);
+  a.approveAsIs = 99;
+  assert.equal(DEFAULT_CORRECTION_EVENT_COUNTERS.approveAsIs, 0);
+});
+
+test('classifyCorrectionEvent: approve-as-is vs fix vs edit-never-reviewed vs no-op save', () => {
+  assert.equal(classifyCorrectionEvent(true, false), 'approveAsIs');
+  assert.equal(classifyCorrectionEvent(true, true), 'fixFields');
+  assert.equal(classifyCorrectionEvent(false, true), 'editNeverReviewed');
+  assert.equal(classifyCorrectionEvent(false, false), null);
+});
+
+test('applyCorrectionEvent: increments exactly one counter, never mutates input', () => {
+  const start = Object.freeze({ approveAsIs: 1, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'approveAsIs'), { approveAsIs: 2, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'fixFields'), { approveAsIs: 1, fixFields: 3, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'editNeverReviewed'), { approveAsIs: 1, fixFields: 2, editNeverReviewed: 4 });
+  assert.deepEqual(applyCorrectionEvent(start, null), { approveAsIs: 1, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(null, 'fixFields'), { approveAsIs: 0, fixFields: 1, editNeverReviewed: 0 });
 });
 
 test('isScheduledBackupDue: future lastBackup -> not due (computed, negative elapsed)', () => {
