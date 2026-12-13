@@ -762,6 +762,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_capture_outcome(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_parse_capture_outcomes(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_parse_captures(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_sender_trust_class(
@@ -815,6 +817,8 @@ internal object UniffiLib {
     external fun uniffi_kharcha_core_fn_func_parse_capture(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_parse_capture_outcome(`smsBody`: RustBuffer.ByValue,`sender`: RustBuffer.ByValue,`timestampMs`: Long,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_parse_capture_outcomes(`items`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_parse_captures(`items`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
@@ -986,6 +990,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_parse_capture_outcome() and 0xFFFF) != 15880) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_parse_capture_outcomes() and 0xFFFF) != 17039) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_parse_captures() and 0xFFFF) != 47514) {
@@ -1589,7 +1596,9 @@ data class ParseOutcome (
     , 
     /**
      * Informational codes with no confidence deduction and no review
-     * flag: `bounce_charge_only`, `secret_context`.
+     * flag: `bounce_charge_only`, `secret_context`, `direction_ambiguous`,
+     * `reversal`, `merchant_truncated_suspect`, `balance_fragment_suspect`
+     * (staged signals, v1.0.7: measured before any review gate).
      */
     var `infoReasons`: List<kotlin.String>
     , 
@@ -2881,6 +2890,34 @@ public object FfiConverterSequenceTypeExistingRow: FfiConverterRustBuffer<List<E
 /**
  * @suppress
  */
+public object FfiConverterSequenceTypeParseOutcome: FfiConverterRustBuffer<List<ParseOutcome>> {
+    override fun read(buf: ByteBuffer): List<ParseOutcome> {
+        val len = buf.getInt()
+        return List<ParseOutcome>(len) {
+            FfiConverterTypeParseOutcome.read(buf)
+        }
+    }
+
+    override fun allocationSize(value: List<ParseOutcome>): ULong {
+        val sizeForLength = 4UL
+        val sizeForItems = value.map { FfiConverterTypeParseOutcome.allocationSize(it) }.sum()
+        return sizeForLength + sizeForItems
+    }
+
+    override fun write(value: List<ParseOutcome>, buf: ByteBuffer) {
+        buf.putInt(value.size)
+        value.iterator().forEach {
+            FfiConverterTypeParseOutcome.write(it, buf)
+        }
+    }
+}
+
+
+
+
+/**
+ * @suppress
+ */
 public object FfiConverterSequenceTypeRecurringInput: FfiConverterRustBuffer<List<RecurringInput>> {
     override fun read(buf: ByteBuffer): List<RecurringInput> {
         val len = buf.getInt()
@@ -3219,6 +3256,24 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
         FfiConverterString.lower(`smsBody`),
         FfiConverterString.lower(`sender`),
         FfiConverterLong.lower(`timestampMs`),_status)
+}
+    )
+    }
+    
+
+        /**
+         * Batch structured outcomes (v1.0.7 C7, additive): same per-item
+         * semantics as `parse_capture_outcome` — closed kinds incl. `card_bill`,
+         * confidence, reason codes — in one call for drain loops. Count-capped
+         * like `parse_captures` (tail past `MAX_BATCH_ITEMS` is
+         * `non_financial`/`oversize`, order and length preserved).
+         */ fun `parseCaptureOutcomes`(`items`: List<CaptureInput>): List<ParseOutcome> {
+            return FfiConverterSequenceTypeParseOutcome.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_parse_capture_outcomes(
+    
+        
+        FfiConverterSequenceTypeCaptureInput.lower(`items`),_status)
 }
     )
     }
