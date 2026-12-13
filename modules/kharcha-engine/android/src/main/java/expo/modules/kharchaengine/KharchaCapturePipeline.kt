@@ -298,6 +298,20 @@ object KharchaCapturePipeline {
         }
     }
 
+    /**
+     * Log-free error queue for realtime executor boundaries (K5/MEDIUM-1):
+     * queue the capture as a parse error without logging its body or any
+     * exception text. Swallows its own failures: the executor must not die.
+     */
+    internal fun queueRealtimeError(context: Context, body: String, sender: String, timestampMs: Long) {
+        runCatching {
+            queueUnrecognized(
+                context.applicationContext, body, sender, timestampMs,
+                "parse_error:realtime", kind = "parse_error"
+            )
+        }
+    }
+
     fun getRecentUnrecognized(): List<UnrecognizedCapture> = synchronized(unrecognizedBuffer) {
         unrecognizedBuffer.toList()
     }
@@ -441,6 +455,45 @@ object KharchaCapturePipeline {
         SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
     )
 
+    /**
+     * Card-bill persist with fail-closed queueing (K5/MEDIUM-1): an FFI/DB
+     * throw queues the body as a parse error instead of propagating out of
+     * ingest. Static reason token only — never exception text or bodies.
+     */
+    private fun insertCardBillGuarded(
+        context: Context,
+        body: String,
+        sender: String,
+        safeTimestampMs: Long,
+        outcome: ParseOutcome,
+        isRealtime: Boolean
+    ): IngestOutcome {
+        val none = IngestOutcome(null, null, false)
+        val cb = outcome.cardBill
+        try {
+            KharchaDb.getInstance(context.applicationContext).insertCardBill(
+                StoredCardBill(
+                    id = 0L,
+                    sender = sender,
+                    bankName = cb?.bankName,
+                    accountMask = cb?.accountMask,
+                    totalDuePaise = cb?.totalDuePaise,
+                    minDuePaise = cb?.minDuePaise,
+                    dueMs = cb?.dueMs,
+                    receivedMs = safeTimestampMs
+                )
+            )
+        } catch (_: Exception) {
+            queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error:card_bill", kind = "parse_error")
+            return none
+        }
+        if (isRealtime) {
+            noteCardBillChanged()
+            recordCapturedSms(body)
+        }
+        return none
+    }
+
     // Drain passes JS-validated enabled rules explicitly. Live receiver /
     // listener calls use [ingestLive], which reads locally-stored rules JSON.
     // Both use this same builtin-first + RuleEngineNative evaluator.
@@ -482,25 +535,7 @@ object KharchaCapturePipeline {
         // so booking below reads payment fields verbatim (never re-derived).
         when (outcome.kind) {
             "card_bill" -> {
-                val cb = outcome.cardBill
-                val db = KharchaDb.getInstance(context.applicationContext)
-                db.insertCardBill(
-                    StoredCardBill(
-                        id = 0L,
-                        sender = sender,
-                        bankName = cb?.bankName,
-                        accountMask = cb?.accountMask,
-                        totalDuePaise = cb?.totalDuePaise,
-                        minDuePaise = cb?.minDuePaise,
-                        dueMs = cb?.dueMs,
-                        receivedMs = safeTimestampMs
-                    )
-                )
-                if (isRealtime) {
-                    noteCardBillChanged()
-                    recordCapturedSms(body)
-                }
-                return none
+                return insertCardBillGuarded(context, body, sender, safeTimestampMs, outcome, isRealtime)
             }
             "upcoming", "financial_unparsed" -> {
                 val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -587,11 +622,17 @@ object KharchaCapturePipeline {
         // chunk-window prefetch filtered per candidate to that same query's
         // semantics (window ±5min OR ref nocase OR hash), pool order kept.
         val dedupePairs: List<Pair<DedupePoolEntry, ExistingRow>> = if (chunk == null) {
-            db.queryRowsForDedupe(
-                hit.payment.upiRef,
-                safeHitTimestampMs,
-                hit.contentHash.toString()
-            ).map { (id, row) -> DedupePoolEntry(id, row) to row }
+            val singlePairs = try {
+                db.queryRowsForDedupe(
+                    hit.payment.upiRef,
+                    safeHitTimestampMs,
+                    hit.contentHash.toString()
+                )
+            } catch (_: Exception) {
+                queueUnrecognized(context, body, sender, safeHitTimestampMs, "parse_error:dedupe_query", kind = "parse_error")
+                return PaymentProcessingResult(none)
+            }
+            singlePairs.map { (id, row) -> DedupePoolEntry(id, row) to row }
         } else {
             val candidateRefRaw = hit.payment.upiRef
             val candidateHashStr = hit.contentHash.toString()
@@ -621,14 +662,19 @@ object KharchaCapturePipeline {
         }
         val existingRows = dedupePairs.map { it.second }
 
-        val decision = checkCapture(
-            candidateRef = hit.payment.upiRef,
-            amountPaise = hit.payment.amountPaise,
-            isIncome = hit.payment.isIncome,
-            txnMs = safeHitTimestampMs,
-            candidateHash = hit.contentHash,
-            existing = existingRows
-        )
+        val decision = try {
+            checkCapture(
+                candidateRef = hit.payment.upiRef,
+                amountPaise = hit.payment.amountPaise,
+                isIncome = hit.payment.isIncome,
+                txnMs = safeHitTimestampMs,
+                candidateHash = hit.contentHash,
+                existing = existingRows
+            )
+        } catch (_: Exception) {
+            queueUnrecognized(context, body, sender, safeHitTimestampMs, "parse_error:check_capture", kind = "parse_error")
+            return PaymentProcessingResult(none)
+        }
 
         return when (decision) {
             is CaptureDecision.Skip -> {
@@ -668,7 +714,12 @@ object KharchaCapturePipeline {
                 // builtin-only behaviour identical to before this slice.
                 // Builtins are gated per-rule by the
                 // `system_rule_enabled_<id>` prefs (default true).
-                val ruleMatch = applySmartRules(hit.payment.merchant, enabledBuiltinRules(context))
+                val ruleMatch = try {
+                    applySmartRules(hit.payment.merchant, enabledBuiltinRules(context))
+                } catch (_: Exception) {
+                    queueUnrecognized(context, body, sender, safeHitTimestampMs, "parse_error:smart_rules", kind = "parse_error")
+                    return PaymentProcessingResult(none)
+                }
                 val builtinMerchant = ruleMatch?.normalizedMerchant ?: hit.payment.merchant
                 // Own-transfer legs must store category "Transfer": JS spend /
                 // income filters key on it, so a rule category (or "Other")
@@ -829,6 +880,7 @@ object KharchaCapturePipeline {
             }
             // K4: prefetch dedupe rows once for the whole chunk window
             // (widest candidate ±5min, plus every chunk ref/hash at any time).
+            var dedupePrefetchFailed = false
             val chunkContext: ChunkWriteContext? = run {
                 val paymentTimestamps = chunkOutcomes.mapNotNull { chunkOutcome ->
                     chunkOutcome.payment?.let { clampIngestTimestampMs(it.timestampMs) }
@@ -842,12 +894,29 @@ object KharchaCapturePipeline {
                     val hashes = chunkOutcomes.mapNotNull { chunkOutcome ->
                         chunkOutcome.payment?.contentHash?.toString()?.takeIf { hash -> hash.isNotBlank() && hash != "0" }
                     }.distinct()
-                    val prefetched = KharchaDb.getInstance(context.applicationContext).queryRowsForDedupeWindow(
-                        paymentTimestamps.min() - 300_000L,
-                        paymentTimestamps.max() + 300_000L,
-                        refs,
-                        hashes
-                    )
+                    val prefetched = try {
+                        KharchaDb.getInstance(context.applicationContext).queryRowsForDedupeWindow(
+                            paymentTimestamps.min() - 300_000L,
+                            paymentTimestamps.max() + 300_000L,
+                            refs,
+                            hashes
+                        )
+                    } catch (_: Exception) {
+                        // Fail closed per payment item (K5): queue, never book
+                        // against an unknown dedupe pool.
+                        dedupePrefetchFailed = true
+                        chunk.forEachIndexed { chunkPos, itemIndex ->
+                            if (chunkOutcomes[chunkPos].payment != null) {
+                                val paymentItem = items[itemIndex]
+                                queueUnrecognized(
+                                    context, paymentItem.body, paymentItem.sender,
+                                    clampIngestTimestampMs(paymentItem.timestampMs),
+                                    "parse_error:dedupe_query", kind = "parse_error"
+                                )
+                            }
+                        }
+                        emptyList()
+                    }
                     ChunkWriteContext(prefetched.map { (id, row) -> DedupePoolEntry(id, row) }.toMutableList())
                 }
             }
@@ -858,24 +927,7 @@ object KharchaCapturePipeline {
                 val safeTs = clampIngestTimestampMs(item.timestampMs)
                 results[itemIndex] = when (outcome.kind) {
                     "card_bill" -> {
-                        val cb = outcome.cardBill
-                        KharchaDb.getInstance(context.applicationContext).insertCardBill(
-                            StoredCardBill(
-                                id = 0L,
-                                sender = item.sender,
-                                bankName = cb?.bankName,
-                                accountMask = cb?.accountMask,
-                                totalDuePaise = cb?.totalDuePaise,
-                                minDuePaise = cb?.minDuePaise,
-                                dueMs = cb?.dueMs,
-                                receivedMs = safeTs
-                            )
-                        )
-                        if (isRealtime) {
-                            noteCardBillChanged()
-                            recordCapturedSms(item.body)
-                        }
-                        none
+                        insertCardBillGuarded(context, item.body, item.sender, safeTs, outcome, isRealtime)
                     }
                     "financial_unparsed" -> {
                         val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
@@ -903,6 +955,9 @@ object KharchaCapturePipeline {
                                 "parse_outcome:${outcome.kind}:$primary",
                                 kind = outcome.kind
                             )
+                            none
+                        } else if (dedupePrefetchFailed) {
+                            // Already queued by the prefetch guard above.
                             none
                         } else {
                             val processed = processPayment(context, item.body, item.sender, outcome, hit, rulesJson, isRealtime, chunkContext)

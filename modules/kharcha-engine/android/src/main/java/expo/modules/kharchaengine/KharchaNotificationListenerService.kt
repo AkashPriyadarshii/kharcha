@@ -250,7 +250,12 @@ class KharchaNotificationListenerService : NotificationListenerService() {
 
         // pkg is an Android package name from DEFAULT_UPI_PACKAGES, not a DLT
         // sender ID: skip the sender-trust gate applied to SMS/provider drains.
-        KharchaCapturePipeline.ingestLive(applicationContext, combined, pkg, sbn.postTime, isPackageSender = true)
+        try {
+            KharchaCapturePipeline.ingestLive(applicationContext, combined, pkg, sbn.postTime, isPackageSender = true)
+        } catch (_: Exception) {
+            // K5: queue log-free; never log the notification body.
+            KharchaCapturePipeline.queueRealtimeError(applicationContext, combined, pkg, sbn.postTime)
+        }
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
@@ -264,6 +269,23 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         }
 
         val posted = sbn
-        executor.execute { ingestNotification(posted) }
+        executor.execute {
+            try {
+                ingestNotification(posted)
+            } catch (_: Exception) {
+                // K5: extraction failures land here before ingestNotification's
+                // own guard sees a body; re-extract best-effort for the queue.
+                val fallbackBody = runCatching {
+                    val extras = posted.notification?.extras
+                    listOf(
+                        extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty(),
+                        extras?.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
+                    ).filter { it.isNotEmpty() }.joinToString(" · ")
+                }.getOrDefault("")
+                KharchaCapturePipeline.queueRealtimeError(
+                    applicationContext, fallbackBody, posted.packageName ?: "", posted.postTime
+                )
+            }
+        }
     }
 }
