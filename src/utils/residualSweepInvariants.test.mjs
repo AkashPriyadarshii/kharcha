@@ -218,10 +218,11 @@ test('review-inbox: each section caps rendered rows at 50 with footer + see-all 
   assert.match(chunk, /section\.source === 'unparsed'/, 'see-all destination per section missing');
 });
 
-test('PSS licenses: OSS_NOTICES is a static generated list (37 entries), rendered uncapped by design', () => {
+test('PSS licenses: OSS_NOTICES is a static generated list (35 entries), rendered uncapped by design', () => {
   const notices = R('../generated/notices.ts');
-  // Measured at c9ba9f6: 37 `"name":` entries (parent memo estimated ~29).
-  assert.equal(count(notices, /"name":/g), 37, 'OSS_NOTICES count changed — re-run the boundedness census');
+  // Measured at c4407a0: 35 `"name":` entries (37 at c9ba9f6, minus the
+  // two unused deps dropped for v1.0.6: expo-symbols, quick-base64).
+  assert.equal(count(notices, /"name":/g), 35, 'OSS_NOTICES count changed — re-run the boundedness census');
   const pss = R('../components/ProfileSettingsSections.tsx');
   const chunk = sliceFrom(pss, '{OSS_NOTICES.map((notice) => (', '</ScrollView>');
   assert.match(chunk, /\{OSS_NOTICES\.map\(\(notice\) => \(/);
