@@ -42,6 +42,7 @@ import {
   resolveManualEntryConfig,
 } from '../utils/manualEntryMode';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 const QUICK_AMOUNTS = ['50', '100', '200', '500'] as const;
 
@@ -150,9 +151,11 @@ interface Props {
     isIncome?: boolean;
     note?: string;
   };
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function AddExpenseModal({ visible, onClose, initial }: Props) {
+export function AddExpenseModal({ visible, onClose, initial, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
   const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
@@ -163,6 +166,7 @@ export function AddExpenseModal({ visible, onClose, initial }: Props) {
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(visible, restoreFocusTo);
 
   const [mode, setMode] = useState<EntryMode>('expense');
   const [subCadence, setSubCadence] = useState<TrackedBill['cadence']>('Monthly');

@@ -300,7 +300,13 @@ test('I2: About dialog carries a Dialog title prop', () => {
   );
 });
 
-test.skip('P2-1: dialog focus in/out management', () => {
-  // DEFERRED (memo §9): RN Modal/Android focus behaviour must be observed
-  // on device (memo §8 step 6) before implementing focus-in/return.
+// P2-1 (static half, Wave C C4): focus-in ships in Dialog (titleRef
+// effect) and return-focus is implemented via restoreFocusTo +
+// useRestoreFocusOnClose (close edge + unmount cleanup) in Dialog and
+// the major sheets. Static assertions only: TalkBack landing on device
+// remains unverified until the §8 protocol walk (see dialogFocusInvariants).
+test('P2-1: dialog focus in/out management (static half)', () => {
+  assert.match(dlg, /restoreFocusTo\?:/, 'Dialog has no restoreFocusTo prop');
+  assert.match(dlg, /useRestoreFocusOnClose\(visible, restoreFocusTo\)/, 'Dialog does not wire return-focus on close');
+  assert.match(dlg, /AccessibilityInfo\.setAccessibilityFocus\(tag\)/, 'return-focus never calls setAccessibilityFocus');
 });

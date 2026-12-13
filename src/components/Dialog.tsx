@@ -33,7 +33,65 @@ interface Props {
   destructive?: boolean;
   /** Backdrop press a11y label, e.g. "Dismiss wipe confirmation". */
   dismissAccessibilityLabel: string;
+  /**
+   * Wave C C4 (P2-1 static half): trigger ref to return accessibility
+   * focus to on close. Captured on open; restored on the close edge and
+   * on unmount (conditionally-mounted callers). Omit = no-op beyond
+   * focus-in. Device TalkBack landing remains unverified.
+   */
+  restoreFocusTo?: { current: unknown };
   children: React.ReactNode;
+}
+
+function restoreAccessibilityFocus(node: unknown): void {
+  if (node == null) return;
+  try {
+    const tag = findNodeHandle(node as React.ComponentRef<typeof View>);
+    if (tag != null) AccessibilityInfo.setAccessibilityFocus(tag);
+  } catch {
+    return;
+  }
+}
+
+/**
+ * Return-focus for Dialog + Modal sheets (P2-1 return half): captures
+ * `restoreFocusTo.current` on the rising edge of `active`, then restores
+ * accessibility focus to it when `active` falls OR on unmount (the
+ * conditionally-mounted pattern unmounts instead of flipping visible).
+ * Guarded throughout — a stale/unmounted trigger is a silent no-op.
+ */
+export function useRestoreFocusOnClose(
+  active: boolean,
+  restoreFocusTo?: { current: unknown } | null,
+): void {
+  const wasActiveRef = useRef(false);
+  const capturedRef = useRef<unknown>(null);
+  const latestRef = useRef(restoreFocusTo);
+  latestRef.current = restoreFocusTo;
+
+  useEffect(() => {
+    if (active) {
+      if (!wasActiveRef.current) capturedRef.current = restoreFocusTo?.current ?? null;
+      wasActiveRef.current = true;
+      return;
+    }
+    if (wasActiveRef.current) {
+      wasActiveRef.current = false;
+      restoreAccessibilityFocus(capturedRef.current ?? latestRef.current?.current ?? null);
+      capturedRef.current = null;
+    }
+  }, [active, restoreFocusTo]);
+
+  useEffect(
+    () => () => {
+      if (wasActiveRef.current) {
+        wasActiveRef.current = false;
+        restoreAccessibilityFocus(capturedRef.current ?? latestRef.current?.current ?? null);
+        capturedRef.current = null;
+      }
+    },
+    [],
+  );
 }
 
 /**
@@ -58,6 +116,7 @@ export function Dialog({
   title,
   destructive = false,
   dismissAccessibilityLabel,
+  restoreFocusTo,
   children,
 }: Props) {
   const themePreference = useKharchaStore((s) => s.themePreference);
@@ -97,8 +156,9 @@ export function Dialog({
   }, [visible, destructive, reduced, backdropOpacity, cardOpacity, cardScale, cardTranslateY]);
 
   // Static half of P2-1: move SR focus into the dialog on open (title
-  // header; title-less dialogs no-op). Return-focus on close stays with
-  // the deferred device protocol in a11yInvariants.test.mjs.
+  // header; title-less dialogs no-op). Return-focus on close is wired
+  // below via useRestoreFocusOnClose (C4); device landing stays
+  // unverified until the TalkBack protocol walk.
   useEffect(() => {
     if (!visible) return;
     const node = titleRef.current;
@@ -110,6 +170,8 @@ export function Dialog({
       return;
     }
   }, [visible]);
+
+  useRestoreFocusOnClose(visible, restoreFocusTo);
 
   const backdropAnimStyle = useAnimatedStyle(() => ({
     opacity: backdropOpacity.get(),

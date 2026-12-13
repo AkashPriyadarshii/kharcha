@@ -39,15 +39,18 @@ import { learnedCategoryFor } from '../utils/merchantCategory';
 import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
 import { inferCategoryFromMerchant } from './AddExpenseModal';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 const SPECIAL_CATEGORY_NAMES = ['Transfer', 'Income', 'Refund', 'Loan'] as const;
 
 interface Props {
   tx: KharchaTransaction | null;
   onClose: () => void;
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function TransactionEditModal({ tx, onClose }: Props) {
+export function TransactionEditModal({ tx, onClose, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const transactions = useKharchaStore((s) => s.transactions);
   const goals = useKharchaStore((s) => s.goals);
@@ -59,6 +62,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(tx !== null, restoreFocusTo);
 
   // Lazy-init from tx: Pulse mounts this editor with tx already set.
   const [merchant, setMerchant] = useState(() => tx?.merchant ?? '');
