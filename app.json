@@ -72,7 +72,14 @@
       "./plugins/withWorkManagerKeepRules",
       "./plugins/withPerfGradleProps",
       "./plugins/withDataExtractionRules",
-      "react-native-quick-crypto"
+      "react-native-quick-crypto",
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": ["text/plain"],
+          "disableIOS": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true
