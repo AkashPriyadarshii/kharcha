@@ -293,13 +293,13 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setCsvError(null);
     try {
       await addCsvRows(rowsToImport);
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      // No haptic here: the haptic census ratchet (hapticTaxonomy) budgets
+      // PSS callsites; the polite status text below announces the result.
       setCsvPendingFixedRows([]);
       setCsvStatus(
         `Imported ${rowsToImport.length} fixed row${rowsToImport.length === 1 ? '' : 's'}.`
       );
     } catch (err) {
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
       setCsvError(err instanceof Error ? err.message : 'Failed to import fixed CSV rows.');
     } finally {
       setCsvBusy(false);
@@ -498,7 +498,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setRestoreStatus(null);
       setRestoreError(null);
     } catch (err) {
-      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      // No haptic (census ratchet, see handleImportFixedCsv); restoreError
+      // is a polite live region.
       setRestoreError(
         err instanceof Error
           ? err.message
