@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -23,7 +23,6 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
 import { Trash } from 'phosphor-react-native/src/icons/Trash';
 import { X } from 'phosphor-react-native/src/icons/X';
 import { router } from 'expo-router';
@@ -67,21 +66,10 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [preselectAppliedFor, setPreselectAppliedFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [savedLabel, setSavedLabel] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearSavedTimer = () => {
-    if (savedTimerRef.current) {
-      clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => clearSavedTimer, []);
 
   const closeSheet = () => {
     if (reduced) {
@@ -96,7 +84,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   };
 
   const handleClose = () => {
-    if (saving || savedLabel) return;
+    if (saving) return;
     if (confirmDelete) {
       setConfirmDelete(false);
       return;
@@ -104,14 +92,11 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     closeSheet();
   };
 
-  // Mirrors the AddExpenseModal "Logged" pill: confirm in-sheet, then close.
-  const showSavedAndClose = (label: string) => {
-    setSavedLabel(label);
-    clearSavedTimer();
-    savedTimerRef.current = setTimeout(() => {
-      savedTimerRef.current = null;
-      closeSheet();
-    }, 1100);
+  // Instant close after a successful save (no post-save pill lockout;
+  // the undo toast covers mistakes).
+  const closeAfterSave = () => {
+    setSaving(false);
+    closeSheet();
   };
 
   const recentNotes = useMemo(() => {
@@ -140,7 +125,6 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       setCategoryTouched(false);
       setPreselectAppliedFor(null);
       setSaving(false);
-      setSavedLabel(null);
       setConfirmDelete(false);
       setError(null);
     }
@@ -169,7 +153,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   }, [tx, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
-    .enabled(!saving && !confirmDelete && !savedLabel)
+    .enabled(!saving && !confirmDelete)
     .onStart(() => {
       cancelAnimation(translateY);
     })
@@ -200,7 +184,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   }));
 
   const handleSave = async () => {
-    if (!tx || saving || savedLabel) return;
+    if (!tx || saving) return;
     const trimmedMerchant = merchant.trim() || tx.merchant;
     const trimmedNote = note.trim() || null;
     setSaving(true);
@@ -210,7 +194,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      showSavedAndClose(`Saved · ${category}`);
+      closeAfterSave();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save changes');
     } finally {
@@ -221,7 +205,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   // Distinct from Save: approves the transaction as-is (original fields),
   // discarding in-form edits. updateTx clears the review flag on any edit.
   const handleApprove = async () => {
-    if (!tx || saving || savedLabel) return;
+    if (!tx || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -231,7 +215,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      showSavedAndClose(`Approved · ${tx.category}`);
+      closeAfterSave();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to approve transaction');
     } finally {
@@ -681,26 +665,13 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 ) : null}
               </ScrollView>
 
-              {tx.needsReview && !savedLabel ? (
+              {tx.needsReview ? (
                 <Text style={[styles.approveHint, { color: theme.ink3 }]}>
                   Approve keeps this transaction as-is and clears the review flag. Save applies
                   your edits above (and also clears review).
                 </Text>
               ) : null}
-              {savedLabel ? (
-                <Animated.View
-                  entering={reduced ? undefined : FadeIn.duration(180)}
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.savedPill,
-                    { backgroundColor: theme.accentTint, borderColor: theme.accentBorder },
-                  ]}
-                >
-                  <CheckCircle size={18} color={theme.accent} weight="fill" />
-                  <Text style={[styles.savedPillText, { color: theme.accent }]}>{savedLabel}</Text>
-                </Animated.View>
-              ) : (
-                <View style={styles.actions}>
+              <View style={styles.actions}>
                   <PressableScale
                     disabled={saving}
                     onPress={handleDelete}
@@ -752,8 +723,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                       {saving ? 'Saving...' : 'Save Changes'}
                     </Text>
                   </PressableScale>
-                </View>
-              )}
+              </View>
             </Animated.View>
             {confirmDelete ? (
               <Animated.View
@@ -864,21 +834,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontFamily: AlloFont.medium,
     marginBottom: 8,
-  },
-  savedPill: {
-    width: '100%',
-    height: 48,
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  savedPillText: {
-    fontSize: 14,
-    fontFamily: AlloFont.bold,
-    lineHeight: 18,
   },
   approveBtn: {
     width: '100%',
