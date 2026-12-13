@@ -17,18 +17,6 @@
 //   Validation rejects missing required roles, out-of-range or duplicated
 //   columns, and a signed Amount combined with Debit/Credit columns.
 
-// Lazy dynamic import: SheetJS (~882KB) evaluates only when an .xlsx
-// file is actually picked, not on every import-screen mount. Metro
-// defers evaluation of import() targets; node ESM tests import fine.
-type XlsxModule = typeof import('xlsx');
-let cachedXlsx: XlsxModule | null = null;
-async function loadXlsx(): Promise<XlsxModule> {
-  if (!cachedXlsx) {
-    // eslint-disable-next-line import/first -- intentional deferred eval
-    cachedXlsx = (await import('xlsx')) as XlsxModule;
-  }
-  return cachedXlsx;
-}
 import {
   mapStatementHeaders,
   parseCsvText,
@@ -36,6 +24,18 @@ import {
   type ParseStatementResult,
   type StatementHeaderMapping,
 } from './statementTable.ts';
+
+// Lazy dynamic import: SheetJS (~882KB) evaluates only when an .xlsx
+// file is actually picked, not on every import-screen mount. Metro
+// defers evaluation of import() targets; node ESM tests import fine.
+type XlsxModule = typeof import('xlsx');
+let cachedXlsx: XlsxModule | null = null;
+async function loadXlsx(): Promise<XlsxModule> {
+  if (!cachedXlsx) {
+    cachedXlsx = (await import('xlsx')) as XlsxModule;
+  }
+  return cachedXlsx;
+}
 
 export interface SheetCandidate {
   name: string;
