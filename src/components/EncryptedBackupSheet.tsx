@@ -317,6 +317,8 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   onChange={handleSelectSchedule}
                   accessibilityLabel="Backup reminder schedule"
                   hapticsEnabled={false}
+                  style={styles.backupScheduleOptions}
+                  optionWrapStyle={styles.backupScheduleOption}
                 />
                 <Text style={[Type.meta, styles.scheduleExplainer, { color: theme.ink3 }]}>
                   {BACKUP_REMINDER_EXPLAINER}
@@ -565,6 +567,10 @@ const styles = StyleSheet.create({
   scheduleExplainer: {
     marginTop: Space[2],
   },
+  // Wrap instead of squeezing four pillars at 320dp, where "Monthly"
+  // broke mid-word; minWidth keeps the longest label on one line.
+  backupScheduleOptions: { flexWrap: 'wrap' },
+  backupScheduleOption: { minWidth: 76, flexGrow: 1 },
   dueNotice: {
     marginTop: Space[3],
   },
