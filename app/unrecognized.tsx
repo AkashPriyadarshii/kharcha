@@ -18,6 +18,10 @@ import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 // taught/dismissed rows can crowd out older pending ones at the cap.
 const FETCH_LIMIT = 200;
 
+// Bounds PressableScale/card mounts per chip (established cap pattern:
+// CategoryDetailSheet MAX_VISIBLE_ROWS). Full set stays in state.
+const MAX_VISIBLE_ITEMS = 50;
+
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
 function relativeTime(ts: number): string {
@@ -100,6 +104,10 @@ export default function UnrecognizedScreen() {
   }, [items]);
 
   const visibleItems = useMemo(() => items.filter((row) => row.status === chip), [items, chip]);
+  const cappedVisibleItems = useMemo(
+    () => visibleItems.slice(0, MAX_VISIBLE_ITEMS),
+    [visibleItems]
+  );
 
   // Land on the deep-linked card once: switch to its tab if needed, then
   // scroll to its measured offset (double rAF, after layout settles).
@@ -328,7 +336,7 @@ export default function UnrecognizedScreen() {
         <Text style={[styles.plainEmpty, { color: theme.ink2 }]}>Nothing here yet.</Text>
       ) : (
         <ScrollView ref={scrollViewRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          {visibleItems.map((row, idx) => (
+          {cappedVisibleItems.map((row, idx) => (
             <View
               key={row.id}
               onLayout={(e) => {
@@ -381,6 +389,11 @@ export default function UnrecognizedScreen() {
               ) : null}
             </View>
           ))}
+          {visibleItems.length > MAX_VISIBLE_ITEMS ? (
+            <Text style={[styles.plainEmpty, { color: theme.ink3 }]}>
+              Showing {MAX_VISIBLE_ITEMS} of {visibleItems.length} — older messages stay on this device; act on these first.
+            </Text>
+          ) : null}
         </ScrollView>
       )}
 

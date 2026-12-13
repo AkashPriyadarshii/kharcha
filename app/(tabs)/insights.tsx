@@ -1161,7 +1161,7 @@ export default function InsightsScreen() {
   );
 
   const keyExtractor = useCallback(
-    (sub: RecurringSubscription, index: number) => `${sub.merchant}-${sub.amountPaise}-${sub.cadence}-${index}`,
+    (sub: RecurringSubscription) => `${sub.merchant}-${sub.amountPaise}-${sub.cadence}`,
     []
   );
 

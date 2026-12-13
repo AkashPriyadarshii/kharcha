@@ -242,13 +242,17 @@ test('TrackedAppsDialog: ScrollView maps static copy only (4 how-lines, 3 steps)
   assert.match(src, /\{REVIEW_STEPS\.map\(/);
 });
 
-test('unrecognized: list is bounded by the 200-row native queue/fetch cap — rendered uncapped by design', () => {
+test('unrecognized: 200-row fetch cap + 50 mounted-row cap with queue-drain footer', () => {
   const src = R('../../app/unrecognized.tsx');
   assert.match(src, /const FETCH_LIMIT = 200;/);
   assert.match(src, /getUnrecognizedInbox\(FETCH_LIMIT\)/);
   assert.match(src, /keeps newest 200 on this device/);
-  assert.match(src, /\{visibleItems\.map\(\(row, idx\) => \(/);
-  assert.doesNotMatch(src, /MAX_VISIBLE_ROWS_PER_SECTION/, 'unrecognized must not gain a render cap (remainder has no other surface)');
+  // v1.6.0 perf Wave 2 supersedes the earlier uncapped decision: the
+  // 50-row slice is a queue, not a filter — acting on visible rows
+  // reveals the next 50, and the footer states the remainder count.
+  assert.match(src, /const MAX_VISIBLE_ITEMS = 50;/);
+  assert.match(src, /\{cappedVisibleItems\.map\(\(row, idx\) => \(/);
+  assert.match(src, /Showing \{MAX_VISIBLE_ITEMS\} of \{visibleItems\.length\}/);
 });
 
 // --- fontSize literal census (Pulse exact-tuple codemod swept in wave 7; Insights wave 5) ---
