@@ -1,6 +1,6 @@
 import React from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
-import { X } from 'phosphor-react-native';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import { Dialog } from './Dialog';

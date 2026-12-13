@@ -3,7 +3,8 @@ import { Platform, Pressable, ScrollView, StyleSheet, Switch, Text, TextInput, V
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams, useNavigation } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, Copy } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
+import { Copy } from 'phosphor-react-native/src/icons/Copy';
 import { PressableScale } from '../src/components/PressableScale';
 import { RuleActionEditor } from '../src/components/RuleActionEditor';
 import { RuleConditionEditor } from '../src/components/RuleConditionEditor';

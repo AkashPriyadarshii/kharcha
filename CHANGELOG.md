@@ -1,5 +1,30 @@
 # Changelog
 
+## [1.0.6] - 2026-12-13
+
+Performance and startup patch on top of v1.0.5.
+
+### Startup
+- Splash gate gets a 3000ms failsafe: if hydration or font loading stalls asynchronously, the gate opens with defaults instead of stranding the native splash (observed cold-relaunch hang). Fonts-error path now hides the splash. `syncNativeRules` (sync UniFFI) is deferred off the hydration path in `hydrateSettings` (double-rAF, try-wrapped) so it cannot block the render/splash-hide that follows the hydration `set()`.
+
+### Bundle
+- Phosphor icons via per-icon deep imports (barrel banned by invariant test) instead of the whole `phosphor-react-native` barrel.
+- SheetJS (`xlsx`) loads lazily via dynamic `import()` at statement file-pick time instead of at module load.
+- Release: `shrinkResources` on, unused GIF/WebP natives off (`plugins/withPerfGradleProps.js`).
+- Dropped unused direct deps `expo-symbols` (fully removed) and `react-native-quick-base64` (direct dep only; still transitive via `react-native-quick-crypto`, so its native module remains autolinked). OSS notices regenerated.
+
+### Rendering
+- Ledger: stable `renderItem` across selection toggles (event-time `selectedIdsRef` sync), `getItemType`, `drawDistance={800}`.
+- `PressableScale` wrapped in `React.memo`.
+- Unrecognized list mounts at most 50 rows plus a footer; remainder reveals after acting.
+- Insights: recurring-row keys no longer include the array index.
+
+### Verification
+- `npm test` @ `9166691`: 1444 pass / 0 fail / 1 skip (1445 total).
+- `npx tsc --noEmit`: exit 0. `npx expo lint`: exit 0.
+- Release APK (arm64-v8a): 47,743,477 B (v1.0.5: 55,456,874 B, −13.9%), versionName 1.0.6 / versionCode 7, zipalign -P 16 clean, signed (real keystore).
+- On-device (RMX5061, release): cold start TotalTime ×5 = 611/428/623/495/530 ms (median 530 ms); splash released <300 ms after launch in timed captures; Ledger scroll jank 2.93% (580 frames, p95 12 ms, p99 14 ms); PSS 160,666 KB after settle. Fresh-install SMS scan repopulated the ledger (15 transactions from 128 messages) in the same session.
+
 ## [1.0.5] - 2026-12-11
 
 Hotfix: release builds crashed on startup (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`) because R8 stripped Room's reflective `WorkDatabase_Impl` constructor — no WorkManager/Room keep rules existed. Affects fresh installs of v1.0.4 (and latent in earlier releases). Fix: `plugins/withWorkManagerKeepRules.js` appends `-keep` rules for `WorkDatabase_Impl` and all `RoomDatabase` subclasses to `proguard-rules.pro` at prebuild time. No JS/TS changes.

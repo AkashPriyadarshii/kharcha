@@ -1,6 +1,9 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { CalendarBlank, ChartLine, MagnifyingGlass, Tag } from 'phosphor-react-native';
+import { CalendarBlank } from 'phosphor-react-native/src/icons/CalendarBlank';
+import { ChartLine } from 'phosphor-react-native/src/icons/ChartLine';
+import { MagnifyingGlass } from 'phosphor-react-native/src/icons/MagnifyingGlass';
+import { Tag } from 'phosphor-react-native/src/icons/Tag';
 import { PressableScale } from './PressableScale';
 import { AlloFont, Radius, type ThemeTokens } from '../theme/tokens';
 

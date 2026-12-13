@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Lock } from 'phosphor-react-native';
+import { Lock } from 'phosphor-react-native/src/icons/Lock';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { resetBiometricWithDeviceAuth, verifyBiometricUnlock } from '../utils/biometric';
@@ -254,6 +254,18 @@ export function BiometricGate() {
                 <Text style={[styles.secondaryBtnText, { color: verifying ? theme.ink3 : theme.spendOver }]}>Reset Lock</Text>
               </PressableScale>
             )}
+          </View>
+        ) : !settingsHydrated ? (
+          // Hydration pending (incl. the 3000ms splash-gate timeout path in
+          // _layout): show a loading state, never a blank modal and never
+          // controls — the saved lock stays fully in force until hydrated.
+          <View style={[styles.card, { alignItems: 'center' }]}>
+            <View style={[styles.iconWrap, { backgroundColor: theme.accentTint }]}>
+              <Lock size={28} color={theme.accent} weight="bold" />
+            </View>
+            <Text style={[Type.rowSub, styles.subtitle, { color: theme.ink2 }]}>
+              Loading your ledger…
+            </Text>
           </View>
         ) : null}
       </View>

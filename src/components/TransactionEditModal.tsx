@@ -23,7 +23,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { CheckCircle, Trash, X } from 'phosphor-react-native';
+import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
+import { Trash } from 'phosphor-react-native/src/icons/Trash';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { router } from 'expo-router';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';

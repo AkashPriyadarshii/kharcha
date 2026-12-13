@@ -5,7 +5,9 @@ import { router } from 'expo-router';
 import * as DocumentPicker from 'expo-document-picker';
 import { File } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, CheckCircle, Warning } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
+import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
+import { Warning } from 'phosphor-react-native/src/icons/Warning';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
@@ -175,7 +177,7 @@ export default function ImportStatementScreen() {
       if (kind === 'spreadsheet') {
         // SDK 58 File.arrayBuffer() (Blob API): binary read for XLSX.read.
         const buf = await new File(asset.uri).arrayBuffer();
-        const listed = listXlsxSheetCandidates(buf);
+        const listed = await listXlsxSheetCandidates(buf);
         if ('error' in listed) {
           setParsed(null);
           setFileName('');

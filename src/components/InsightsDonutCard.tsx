@@ -1,7 +1,7 @@
 import React, { useMemo } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { ShareNetwork } from 'phosphor-react-native';
+import { ShareNetwork } from 'phosphor-react-native/src/icons/ShareNetwork';
 import { ExpressiveEmptyState } from './ExpressiveEmptyState';
 import { PressableScale } from './PressableScale';
 import { AlloFont, Radius, Type, type ThemeTokens } from '../theme/tokens';

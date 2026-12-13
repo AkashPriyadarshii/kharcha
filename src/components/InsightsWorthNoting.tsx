@@ -1,6 +1,6 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
-import { X } from 'phosphor-react-native';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { PressableScale } from './PressableScale';
 import { Radius, Type, type ThemeTokens } from '../theme/tokens';
 

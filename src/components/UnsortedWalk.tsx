@@ -12,20 +12,18 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import {
-  AirplaneTilt,
-  Basket,
-  Car,
-  Coffee,
-  ForkKnife,
-  Heartbeat,
-  Receipt,
-  Repeat,
-  ShoppingBag,
-  Tag,
-  X,
-  type IconProps,
-} from 'phosphor-react-native';
+import type { IconProps } from 'phosphor-react-native';
+import { AirplaneTilt } from 'phosphor-react-native/src/icons/AirplaneTilt';
+import { Basket } from 'phosphor-react-native/src/icons/Basket';
+import { Car } from 'phosphor-react-native/src/icons/Car';
+import { Coffee } from 'phosphor-react-native/src/icons/Coffee';
+import { ForkKnife } from 'phosphor-react-native/src/icons/ForkKnife';
+import { Heartbeat } from 'phosphor-react-native/src/icons/Heartbeat';
+import { Receipt } from 'phosphor-react-native/src/icons/Receipt';
+import { Repeat } from 'phosphor-react-native/src/icons/Repeat';
+import { ShoppingBag } from 'phosphor-react-native/src/icons/ShoppingBag';
+import { Tag } from 'phosphor-react-native/src/icons/Tag';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';

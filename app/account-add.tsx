@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
-import { ArrowLeft } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore, type AccountType } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';

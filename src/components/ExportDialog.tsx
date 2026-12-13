@@ -3,7 +3,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
 import * as Haptics from 'expo-haptics';
 import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import { X } from 'phosphor-react-native';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import {

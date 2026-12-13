@@ -174,13 +174,13 @@ function buildXlsx(sheets) {
   return XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 }
 
-test('real XLSX: two mappable sheets enumerated, default first mappable, each csv parses', () => {
+test('real XLSX: two mappable sheets enumerated, default first mappable, each csv parses', async () => {
   const buf = buildXlsx([
     ['Cover', [['Welcome']]],
     ['Jan', [['Date', 'Description', 'Debit', 'Credit'], ['01/02/2026', 'Tea', '10.00', '']]],
     ['Feb', [['Date', 'Description', 'Amount'], ['03/02/2026', 'Bus', '-45.50']]],
   ]);
-  const listed = listXlsxSheetCandidates(buf);
+  const listed = await listXlsxSheetCandidates(buf);
   assert.equal(listed.error, undefined);
   assert.deepEqual(listed.candidates.map((c) => c.name), ['Cover', 'Jan', 'Feb']);
   assert.equal(needsSheetPicker(listed.candidates), true);
@@ -189,21 +189,21 @@ test('real XLSX: two mappable sheets enumerated, default first mappable, each cs
   assert.deepEqual(parseStatementCsv(feb.csvText).rows.map((r) => r.description), ['Bus']);
 });
 
-test('real XLSX: unmappable-but-usable sheet listed for column mapping; cover-only is no-sheet', () => {
-  const usable = listXlsxSheetCandidates(
+test('real XLSX: unmappable-but-usable sheet listed for column mapping; cover-only is no-sheet', async () => {
+  const usable = await listXlsxSheetCandidates(
     buildXlsx([['Odd', [['Txn Dt', 'Particulars', 'Amt'], ['01/02/2026', 'Tea', '-10.00']]]]),
   );
   assert.equal(usable.error, undefined);
   assert.equal(usable.candidates[0].mappable, false);
   assert.equal(defaultSheetCandidate(usable.candidates).name, 'Odd');
 
-  const coverOnly = listXlsxSheetCandidates(buildXlsx([['Cover', [['Welcome']]]]));
+  const coverOnly = await listXlsxSheetCandidates(buildXlsx([['Cover', [['Welcome']]]]));
   assert.deepEqual(coverOnly, { error: 'no-sheet' });
-  assert.deepEqual(listXlsxSheetCandidates(buildXlsx([['Empty', []]])), { error: 'no-sheet' });
-  assert.deepEqual(listXlsxSheetCandidates(new ArrayBuffer(0)), { error: 'no-sheet' });
+  assert.deepEqual(await listXlsxSheetCandidates(buildXlsx([['Empty', []]])), { error: 'no-sheet' });
+  assert.deepEqual(await listXlsxSheetCandidates(new ArrayBuffer(0)), { error: 'no-sheet' });
 });
 
-test('real XLSX: numeric Excel dates formatted m/d/yy normalize to yyyy-mm-dd (Feb 1 and Feb 13)', () => {
+test('real XLSX: numeric Excel dates formatted m/d/yy normalize to yyyy-mm-dd (Feb 1 and Feb 13)', async () => {
   const serial = (y, m, d) => Date.UTC(y, m - 1, d) / 86400000 + 25569;
   const ws = XLSX.utils.aoa_to_sheet([
     ['Date', 'Description', 'Debit'],
@@ -216,7 +216,7 @@ test('real XLSX: numeric Excel dates formatted m/d/yy normalize to yyyy-mm-dd (F
   XLSX.utils.book_append_sheet(wb, ws, 'Statement');
   const buf = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
 
-  const listed = listXlsxSheetCandidates(buf);
+  const listed = await listXlsxSheetCandidates(buf);
   assert.equal(listed.error, undefined);
   const csvText = listed.candidates[0].csvText;
   assert.match(csvText, /2026-02-01/);
@@ -226,11 +226,8 @@ test('real XLSX: numeric Excel dates formatted m/d/yy normalize to yyyy-mm-dd (F
   assert.deepEqual(parsed.rows.map((r) => r.description), ['Feb one', 'Feb thirteen']);
 });
 
-test('real XLSX: garbage bytes -> unreadable, no throw', () => {
+test('real XLSX: garbage bytes -> unreadable, no throw', async () => {
   const garbage = new Uint8Array([0x50, 0x4b, 0x03, 0x04, 0xff, 0x00, 0x42, 0x13, 0x37]);
-  let listed;
-  assert.doesNotThrow(() => {
-    listed = listXlsxSheetCandidates(garbage);
-  });
+  const listed = await listXlsxSheetCandidates(garbage);
   assert.deepEqual(listed, { error: 'unreadable' });
 });

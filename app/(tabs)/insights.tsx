@@ -4,7 +4,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router, useFocusEffect } from 'expo-router';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Repeat, X } from 'phosphor-react-native';
+import { Repeat } from 'phosphor-react-native/src/icons/Repeat';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { KharchaEngine, type KharchaTransaction, type RecurringSubscription } from '../../modules/kharcha-engine';
 import { CategoryDetailSheet } from '../../src/components/CategoryDetailSheet';
 import { Dialog } from '../../src/components/Dialog';
@@ -1160,7 +1161,7 @@ export default function InsightsScreen() {
   );
 
   const keyExtractor = useCallback(
-    (sub: RecurringSubscription, index: number) => `${sub.merchant}-${sub.amountPaise}-${sub.cadence}-${index}`,
+    (sub: RecurringSubscription) => `${sub.merchant}-${sub.amountPaise}-${sub.cadence}`,
     []
   );
 

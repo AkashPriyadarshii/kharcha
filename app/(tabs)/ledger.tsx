@@ -4,7 +4,13 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { FlashList } from '@shopify/flash-list';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { CaretRight, Check, Export, FunnelSimple, MagnifyingGlass, Receipt, X } from 'phosphor-react-native';
+import { CaretRight } from 'phosphor-react-native/src/icons/CaretRight';
+import { Check } from 'phosphor-react-native/src/icons/Check';
+import { Export } from 'phosphor-react-native/src/icons/Export';
+import { FunnelSimple } from 'phosphor-react-native/src/icons/FunnelSimple';
+import { MagnifyingGlass } from 'phosphor-react-native/src/icons/MagnifyingGlass';
+import { Receipt } from 'phosphor-react-native/src/icons/Receipt';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { type KharchaTransaction } from '../../modules/kharcha-engine';
 import { Dialog } from '../../src/components/Dialog';
 import { ExpressiveEmptyState } from '../../src/components/ExpressiveEmptyState';
@@ -81,23 +87,31 @@ export default function LedgerScreen() {
     selectedIdsRef.current = selectedIds;
   }, [selectedIds]);
 
+  // Selection ref is synced at event time (handlers below) plus the
+  // effect above, so the stable renderItem reads the new selection
+  // during the extraData recall in the same commit.
   const toggleSelection = useCallback((id: number) => {
-    setSelectedIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
+    const next = new Set(selectedIdsRef.current);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    selectedIdsRef.current = next;
+    setSelectedIds(next);
+  }, []);
+
+  // Event-time ref sync (same pattern as toggle): a state-only clear
+  // would let the same-commit extraData recall read a stale ref.
+  const clearSelection = useCallback(() => {
+    selectedIdsRef.current = new Set();
+    setSelectedIds(selectedIdsRef.current);
   }, []);
 
   const enterSelectionMode = useCallback(
     (id: number) => {
       if (hapticsEnabled) Haptics.selectionAsync();
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.add(id);
-        return next;
-      });
+      const next = new Set(selectedIdsRef.current);
+      next.add(id);
+      selectedIdsRef.current = next;
+      setSelectedIds(next);
     },
     [hapticsEnabled]
   );
@@ -181,6 +195,11 @@ export default function LedgerScreen() {
     []
   );
 
+  const getItemType = useCallback(
+    (item: LedgerDayRow<KharchaTransaction>) => item.type,
+    []
+  );
+
   const handleSplit = useCallback((t: KharchaTransaction) => {
     router.push({
       pathname: '/(tabs)/split',
@@ -205,7 +224,7 @@ export default function LedgerScreen() {
         );
       }
       const tx = item.tx;
-      const isSelected = selectedIds.has(tx.id);
+      const isSelected = selectedIdsRef.current.has(tx.id);
       // Card rounding/divider suppression is per day-group (header or list
       // edge), so each day reads as its own card under its header.
       const isFirstInGroup = index === 0 || listRows[index - 1]?.type === 'header';
@@ -236,7 +255,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, selectedIds, listRows]
+    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, listRows]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the
@@ -478,6 +497,8 @@ export default function LedgerScreen() {
           data={listRows}
           extraData={selectedIds}
           keyExtractor={keyExtractor}
+          getItemType={getItemType}
+          drawDistance={800}
           keyboardShouldPersistTaps="handled"
           contentContainerStyle={[styles.listContent, { paddingBottom: listBottomPad }]}
           renderItem={renderItem}
@@ -552,7 +573,7 @@ export default function LedgerScreen() {
               <Text style={[styles.batchBtnText, { color: theme.spendOverInk }]}>Delete</Text>
             </PressableScale>
             <PressableScale
-              onPress={() => setSelectedIds(new Set())}
+              onPress={clearSelection}
               accessibilityRole="button"
               accessibilityLabel="Cancel selection"
               style={[styles.batchBtn, { backgroundColor: theme.surface3, borderColor: theme.hairline, borderWidth: 1 }]}
@@ -641,7 +662,7 @@ export default function LedgerScreen() {
                 const ids = Array.from(selectedIds);
                 await Promise.allSettled(ids.map((id) => softDeleteTx(id)));
                 if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                setSelectedIds(new Set());
+                clearSelection();
               }}
               accessibilityRole="button"
               accessibilityLabel="Confirm delete selected transactions"

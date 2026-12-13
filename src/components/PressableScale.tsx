@@ -1,4 +1,4 @@
-import React, { forwardRef, useEffect } from 'react';
+import React, { forwardRef, memo, useEffect } from 'react';
 import {
   Pressable,
   StyleSheet,
@@ -29,7 +29,7 @@ interface Props extends Omit<PressableProps, 'style'> {
   tintColor?: string;
 }
 
-export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Props>(function PressableScale(
+const PressableScaleInner = forwardRef<React.ElementRef<typeof Pressable>, Props>(function PressableScaleInner(
   {
     style,
     containerStyle,
@@ -102,6 +102,11 @@ export const PressableScale = forwardRef<React.ElementRef<typeof Pressable>, Pro
     </Pressable>
   );
 });
+
+// Memoized: this wraps nearly every tappable surface (rows, chips,
+// buttons); without it every parent render re-renders all mounted
+// pressables. Props are primitives/stable callbacks at call sites.
+export const PressableScale = memo(PressableScaleInner);
 
 const styles = StyleSheet.create({
   tintFill: {

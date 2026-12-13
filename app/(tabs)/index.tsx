@@ -2,7 +2,15 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, FlatList, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { DotsThreeVertical, Eye, EyeSlash, Moon, Plus, Receipt, Sun, UserCircle, X } from 'phosphor-react-native';
+import { DotsThreeVertical } from 'phosphor-react-native/src/icons/DotsThreeVertical';
+import { Eye } from 'phosphor-react-native/src/icons/Eye';
+import { EyeSlash } from 'phosphor-react-native/src/icons/EyeSlash';
+import { Moon } from 'phosphor-react-native/src/icons/Moon';
+import { Plus } from 'phosphor-react-native/src/icons/Plus';
+import { Receipt } from 'phosphor-react-native/src/icons/Receipt';
+import { Sun } from 'phosphor-react-native/src/icons/Sun';
+import { UserCircle } from 'phosphor-react-native/src/icons/UserCircle';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { router, useFocusEffect } from 'expo-router';
 import { KharchaEngine, type KharchaTransaction } from '../../modules/kharcha-engine';
 import { AddExpenseModal } from '../../src/components/AddExpenseModal';

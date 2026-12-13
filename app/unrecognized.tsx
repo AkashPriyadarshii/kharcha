@@ -3,7 +3,9 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, ChatText, X } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
+import { ChatText } from 'phosphor-react-native/src/icons/ChatText';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { KharchaEngine, type InboxStatus, type UnrecognizedInboxItem } from '../modules/kharcha-engine';
 import { ExpressiveEmptyState } from '../src/components/ExpressiveEmptyState';
 import { PressableScale } from '../src/components/PressableScale';
@@ -15,6 +17,10 @@ import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 // client-side. The native queue keeps only the newest 200 overall, so older
 // taught/dismissed rows can crowd out older pending ones at the cap.
 const FETCH_LIMIT = 200;
+
+// Bounds PressableScale/card mounts per chip (established cap pattern:
+// CategoryDetailSheet MAX_VISIBLE_ROWS). Full set stays in state.
+const MAX_VISIBLE_ITEMS = 50;
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 
@@ -47,6 +53,14 @@ export default function UnrecognizedScreen() {
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chip, setChip] = useState<InboxStatus>('pending');
+  // Pagination window: at most MAX_VISIBLE_ITEMS cards mount initially;
+  // the footer expands the window so every fetched message stays reachable.
+  const [visibleCount, setVisibleCount] = useState(MAX_VISIBLE_ITEMS);
+  const [prevChip, setPrevChip] = useState(chip);
+  if (chip !== prevChip) {
+    setPrevChip(chip);
+    setVisibleCount(MAX_VISIBLE_ITEMS);
+  }
   const [teachItem, setTeachItem] = useState<UnrecognizedInboxItem | null>(null);
   const [undoInfo, setUndoInfo] = useState<{ item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' } | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
@@ -98,6 +112,16 @@ export default function UnrecognizedScreen() {
   }, [items]);
 
   const visibleItems = useMemo(() => items.filter((row) => row.status === chip), [items, chip]);
+  // Deep-link guarantee: a highlighted card beyond the window expands it
+  // (derived during render) so the target always mounts.
+  const highlightIndex =
+    highlightId === null ? -1 : visibleItems.findIndex((row) => row.id === highlightId);
+  const effectiveVisibleCount =
+    highlightIndex >= 0 ? Math.max(visibleCount, highlightIndex + 1) : visibleCount;
+  const cappedVisibleItems = useMemo(
+    () => visibleItems.slice(0, effectiveVisibleCount),
+    [visibleItems, effectiveVisibleCount]
+  );
 
   // Land on the deep-linked card once: switch to its tab if needed, then
   // scroll to its measured offset (double rAF, after layout settles).
@@ -113,8 +137,10 @@ export default function UnrecognizedScreen() {
         const y = cardOffsetsRef.current.get(highlightId);
         if (y !== undefined) {
           scrollViewRef.current?.scrollTo({ y: Math.max(0, y - Space[3]), animated: false });
+          // Mark handled only once the card actually mounted + measured;
+          // otherwise a later layout pass must retry the scroll.
+          scrolledHighlightRef.current = highlightId;
         }
-        scrolledHighlightRef.current = highlightId;
       });
     });
     return () => {
@@ -326,7 +352,7 @@ export default function UnrecognizedScreen() {
         <Text style={[styles.plainEmpty, { color: theme.ink2 }]}>Nothing here yet.</Text>
       ) : (
         <ScrollView ref={scrollViewRef} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
-          {visibleItems.map((row, idx) => (
+          {cappedVisibleItems.map((row, idx) => (
             <View
               key={row.id}
               onLayout={(e) => {
@@ -379,6 +405,21 @@ export default function UnrecognizedScreen() {
               ) : null}
             </View>
           ))}
+          {visibleItems.length > cappedVisibleItems.length ? (
+            <PressableScale
+              onPress={() => {
+                tick();
+                setVisibleCount((count) => count + MAX_VISIBLE_ITEMS);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Show older messages, ${visibleItems.length - cappedVisibleItems.length} remaining`}
+              style={styles.showMore}
+            >
+              <Text style={[styles.plainEmpty, { color: theme.ink3 }]}>
+                Showing {cappedVisibleItems.length} of {visibleItems.length} — show older messages
+              </Text>
+            </PressableScale>
+          ) : null}
         </ScrollView>
       )}
 
@@ -417,6 +458,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   actionError: { fontSize: 12, fontFamily: AlloFont.semiBold, paddingHorizontal: Space[5], marginBottom: Space[2] },
   plainEmpty: { textAlign: 'center', paddingVertical: Space[8] },
+  showMore: { alignItems: 'center', paddingVertical: Space[2] },
   plainEmptyWrap: { alignItems: 'center', gap: Space[4], paddingVertical: Space[8] },
   retryBtn: {
     minHeight: 48,

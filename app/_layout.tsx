@@ -2,7 +2,7 @@ import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
@@ -35,10 +35,26 @@ export default function RootLayout() {
   });
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const splashHiddenRef = useRef(false);
+  // Failsafe: never strand the native splash if hydration or font
+  // loading stalls (observed cold-relaunch hang). After 3s (startup
+  // deadline budget) the gate opens with defaults; late hydration
+  // still applies via the store.
+  const [gateTimedOut, setGateTimedOut] = useState(false);
+
+  useEffect(() => {
+    const t = setTimeout(() => setGateTimedOut(true), 3000);
+    return () => clearTimeout(t);
+  }, []);
 
   // Expo Router uses Error Boundaries to catch errors in the navigation tree.
   useEffect(() => {
-    if (error) throw error;
+    if (error) {
+      // Dismiss the native splash before the boundary replaces us, or
+      // a font failure would strand the splash over the error UI.
+      splashHiddenRef.current = true;
+      SplashScreen.hideAsync().catch(() => {});
+      throw error;
+    }
   }, [error]);
 
   useEffect(() => {
@@ -47,7 +63,10 @@ export default function RootLayout() {
   }, []);
 
   useEffect(() => {
-    if (!fontsLoaded || !settingsHydrated || splashHiddenRef.current) {
+    if (splashHiddenRef.current) {
+      return;
+    }
+    if (!(fontsLoaded || gateTimedOut) || !(settingsHydrated || gateTimedOut)) {
       return;
     }
     splashHiddenRef.current = true;
@@ -60,9 +79,9 @@ export default function RootLayout() {
       // Fade config failed; hideAsync below still dismisses the splash.
     }
     SplashScreen.hideAsync().catch(() => {});
-  }, [fontsLoaded, settingsHydrated]);
+  }, [fontsLoaded, settingsHydrated, gateTimedOut]);
 
-  if (!settingsHydrated) {
+  if (!settingsHydrated && !gateTimedOut) {
     return null;
   }
 

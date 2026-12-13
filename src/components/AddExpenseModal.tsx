@@ -24,7 +24,9 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Backspace, CheckCircle, X } from 'phosphor-react-native';
+import { Backspace } from 'phosphor-react-native/src/icons/Backspace';
+import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';

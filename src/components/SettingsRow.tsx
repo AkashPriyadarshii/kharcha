@@ -8,7 +8,7 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
-import { CaretRight } from 'phosphor-react-native';
+import { CaretRight } from 'phosphor-react-native/src/icons/CaretRight';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
