@@ -584,24 +584,31 @@ export default function LedgerScreen() {
           </View>
         </View>
       ) : null}
-      <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
-      <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />
-      <TransactionFiltersSheet
-        visible={filtersVisible}
-        onClose={() => setFiltersVisible(false)}
-        activeFilter={activeFilter}
-        activeCategory={activeCategory}
-        transactions={transactions}
-        searchQuery={deferredQuery}
-        onApply={(filterId, category) => {
-          setActiveFilter(filterId);
-          setActiveCategory(category);
-          router.setParams({
-            filter: filterId === 'all' ? undefined : filterId,
-            category: category ?? undefined,
-          });
-        }}
-      />
+      {/* C1: conditional mounts (memo10 P1-4) — sheets mount only while
+          open; their internal close animations call onClose only after
+          finishing, so unmounting on the flipped state is safe. */}
+      {selectedTx && (
+        <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+      )}
+      {showWalk && <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />}
+      {filtersVisible && (
+        <TransactionFiltersSheet
+          visible={filtersVisible}
+          onClose={() => setFiltersVisible(false)}
+          activeFilter={activeFilter}
+          activeCategory={activeCategory}
+          transactions={transactions}
+          searchQuery={deferredQuery}
+          onApply={(filterId, category) => {
+            setActiveFilter(filterId);
+            setActiveCategory(category);
+            router.setParams({
+              filter: filterId === 'all' ? undefined : filterId,
+              category: category ?? undefined,
+            });
+          }}
+        />
+      )}
       {sortMenuVisible && (
         <Dialog
           visible={sortMenuVisible}
