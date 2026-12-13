@@ -61,6 +61,54 @@ object KharchaCapturePipeline {
 
     private val rulePrefsLock = Any()
 
+    // K1: sender trust is a pure function of the sender string and senders
+    // repeat heavily in a drain, so cache it (bounded LRU). Failures are
+    // never cached: a throw propagates to the caller's fail-closed queue.
+    private const val MAX_CACHED_SENDER_TRUST = 256
+
+    private val senderTrustCache = object : LinkedHashMap<String, String>(MAX_CACHED_SENDER_TRUST, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > MAX_CACHED_SENDER_TRUST
+    }
+
+    private fun trustClassCached(sender: String): String {
+        synchronized(senderTrustCache) {
+            senderTrustCache[sender]?.let { return it }
+        }
+        val trust = senderTrustClass(sender)
+        synchronized(senderTrustCache) {
+            senderTrustCache[sender] = trust
+        }
+        return trust
+    }
+
+    /**
+     * Booking-authority gate shared by single + batch ingest: bank/commercial
+     * pass; blank sender is absent noise (false, no queue); untrusted/unknown/
+     * error are queued as sender_trust and never book. Returns true to parse.
+     */
+    private fun passesSenderTrust(context: Context, body: String, sender: String, safeTimestampMs: Long): Boolean {
+        if (sender.isBlank()) return false
+        val trust = try {
+            trustClassCached(sender)
+        } catch (e: Exception) {
+            // Fail closed, but keep the miss reviewable.
+            queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}", kind = "sender_trust")
+            return false
+        }
+        return when (trust) {
+            "bank", "commercial" -> true
+            "untrusted" -> {
+                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted", kind = "sender_trust")
+                false
+            }
+            else -> {
+                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust", kind = "sender_trust")
+                false
+            }
+        }
+    }
+
     /** Ingest-side timestamp invariant: zero/negative/too-far-future -> now. */
     internal fun clampIngestTimestampMs(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): Long =
         when {
@@ -341,20 +389,38 @@ object KharchaCapturePipeline {
      * (plus its English placeholder); redacted bodies are skipped entirely,
      * never sent to inbox. SMS_RECEIVED remains the primary SMS path.
      */
+    // K1: the system marker + English fallbacks are process-stable, so
+    // resolve once instead of a getIdentifier lookup per message. A failed
+    // system-marker resolution is NOT cached (retried next call, as before);
+    // only a successfully resolved non-blank system marker populates this.
+    @Volatile
+    private var cachedRedactedMarkers: List<String>? = null
+
+    private val redactedMarkersLock = Any()
+
+    private fun redactedMarkers(): List<String> {
+        cachedRedactedMarkers?.let { return it }
+        return synchronized(redactedMarkersLock) {
+            cachedRedactedMarkers?.let { return it }
+            val markers = mutableListOf("sensitive notification content hidden", "hidden sensitive notification content")
+            val systemMarker = runCatching {
+                val resources = Resources.getSystem()
+                val id = resources.getIdentifier("redacted_notification_message", "string", "android")
+                if (id != 0) resources.getString(id) else null
+            }.getOrNull()
+            if (!systemMarker.isNullOrBlank()) markers.add(systemMarker)
+            val normalized = markers.map { it.trim().lowercase(Locale.ROOT) }.filter { it.isNotEmpty() }
+            if (!systemMarker.isNullOrBlank()) {
+                cachedRedactedMarkers = normalized
+            }
+            normalized
+        }
+    }
+
     fun isAndroidRedactedContent(text: String): Boolean {
         if (text.isBlank()) return false
-        val markers = mutableListOf("sensitive notification content hidden", "hidden sensitive notification content")
-        val systemMarker = runCatching {
-            val resources = Resources.getSystem()
-            val id = resources.getIdentifier("redacted_notification_message", "string", "android")
-            if (id != 0) resources.getString(id) else null
-        }.getOrNull()
-        if (!systemMarker.isNullOrBlank()) markers.add(systemMarker)
         val normalized = text.lowercase(Locale.ROOT)
-        return markers.any { marker ->
-            val normalizedMarker = marker.trim().lowercase(Locale.ROOT)
-            normalizedMarker.isNotEmpty() && normalized.contains(normalizedMarker)
-        }
+        return redactedMarkers().any { normalized.contains(it) }
     }
 
     private val BUILTIN_RULES = listOf(
@@ -397,26 +463,8 @@ object KharchaCapturePipeline {
         // sender is "untrusted" there, treated here as absent noise (no parse,
         // no queue). Non-blank untrusted senders stay visible in the pending
         // inbox queue with a trust reason, never in the ledger.
-        if (!isPackageSender) {
-            if (sender.isBlank()) return none
-            val trust = try {
-                senderTrustClass(sender)
-            } catch (e: Exception) {
-                // Fail closed, but keep the miss reviewable.
-                queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:error: ${e.message ?: e::class.java.simpleName}", kind = "sender_trust")
-                return none
-            }
-            when (trust) {
-                "bank", "commercial" -> Unit
-                "untrusted" -> {
-                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:untrusted", kind = "sender_trust")
-                    return none
-                }
-                else -> {
-                    queueUnrecognized(context, body, sender, safeTimestampMs, "sender_trust:unknown:$trust", kind = "sender_trust")
-                    return none
-                }
-            }
+        if (!isPackageSender && !passesSenderTrust(context, body, sender, safeTimestampMs)) {
+            return none
         }
         val outcome = try {
             parseCaptureOutcome(body, sender, safeTimestampMs)
