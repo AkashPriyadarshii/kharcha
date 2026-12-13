@@ -14,7 +14,7 @@ import { GitFork } from 'phosphor-react-native/src/icons/GitFork';
 import { ListBullets } from 'phosphor-react-native/src/icons/ListBullets';
 import { Pulse } from 'phosphor-react-native/src/icons/Pulse';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { SPRING } from '../theme/motion';
+import { SPRING_DURATION } from '../theme/motion';
 import { AlloFont, Palette, Radius } from '../theme/tokens';
 import { useKharchaStore } from '../store/useKharchaStore';
 
@@ -94,7 +94,7 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
       hasMeasuredRef.current = true;
       translateX.set(target);
     } else {
-      translateX.set(withSpring(target, SPRING.snap));
+      translateX.set(withSpring(target, SPRING_DURATION.tabPill));
     }
   }, [state.index, slotWidth, reduced, translateX]);
 
