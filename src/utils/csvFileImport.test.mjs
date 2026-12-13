@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   applyRowFixAndReparse,
   csvFileNameLabel,
+  newlyValidRowsAfterFix,
   rejectedRowFixText,
   splitCsvPhysicalLines,
 } from './csvFileImport.ts';
+import { parseTransactionsCsv } from './csvImport.ts';
 
 /* ---------------- csvFileNameLabel ---------------- */
 
@@ -152,4 +154,39 @@ test('applyRowFixAndReparse: out-of-range line is a no-op (source and fresh erro
   assert.deepEqual(result.errors, [{ line: 2, message: 'Invalid amount "xyz".' }]);
   assert.equal(result.rows.length, 1);
   assert.equal(result.rows[0].merchant, 'Valid');
+});
+
+/* ---------------- newlyValidRowsAfterFix (post-import row fixes) ---------------- */
+
+test('newlyValidRowsAfterFix: fixing a rejected row yields only the newly fixed row, not already-imported rows', () => {
+  const source = 'merchant,category,amount_inr\nBad Shop,Food,xyz\nValid,Food,50';
+  const before = parseTransactionsCsv(source);
+  const { result } = applyRowFixAndReparse(source, 2, 'Bad Shop,Food,100');
+  const newly = newlyValidRowsAfterFix(before, result);
+  assert.equal(newly.length, 1);
+  assert.equal(newly[0].merchant, 'Bad Shop');
+  assert.equal(newly[0].amountPaise, 10000);
+});
+
+test('newlyValidRowsAfterFix: a still-invalid fix yields no importable rows', () => {
+  const source = 'merchant,category,amount_inr\nBad Shop,Food,xyz\nValid,Food,50';
+  const before = parseTransactionsCsv(source);
+  const { result } = applyRowFixAndReparse(source, 2, 'Bad Shop,Food,abc');
+  assert.deepEqual(newlyValidRowsAfterFix(before, result), []);
+});
+
+test('newlyValidRowsAfterFix: fixing a row to duplicate an existing valid row still counts the new copy once', () => {
+  const source = 'merchant,category,amount_inr\nBad Shop,Food,xyz\nValid,Food,50';
+  const before = parseTransactionsCsv(source);
+  const { result } = applyRowFixAndReparse(source, 2, 'Valid,Food,50');
+  const newly = newlyValidRowsAfterFix(before, result);
+  assert.equal(newly.length, 1);
+  assert.equal(newly[0].merchant, 'Valid');
+  assert.equal(newly[0].amountPaise, 5000);
+});
+
+test('newlyValidRowsAfterFix: identical before/after parses yield no rows (no duplicate import)', () => {
+  const source = 'merchant,category,amount_inr\nValid,Food,50';
+  const before = parseTransactionsCsv(source);
+  assert.deepEqual(newlyValidRowsAfterFix(before, parseTransactionsCsv(source)), []);
 });

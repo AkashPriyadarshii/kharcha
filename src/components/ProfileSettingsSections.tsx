@@ -50,10 +50,16 @@ import { dialogDismissDecision } from '../utils/dialogDismissOrder';
 import { OSS_NOTICES } from '../generated/notices';
 import { ExportDialog } from './ExportDialog';
 import { EncryptedBackupSheet } from './EncryptedBackupSheet';
-import { formatCsvErrorReport, parseTransactionsCsv, type CsvParseError } from '../utils/csvImport';
+import {
+  formatCsvErrorReport,
+  parseTransactionsCsv,
+  type CsvParseError,
+  type ParsedCsvTransaction,
+} from '../utils/csvImport';
 import {
   applyRowFixAndReparse,
   csvFileNameLabel,
+  newlyValidRowsAfterFix,
   pickCsvText,
   splitCsvPhysicalLines,
 } from '../utils/csvFileImport';
@@ -218,6 +224,9 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const [csvPickedFileName, setCsvPickedFileName] = useState<string | null>(null);
   const [csvFixLine, setCsvFixLine] = useState<number | null>(null);
   const [csvFixDraft, setCsvFixDraft] = useState('');
+  // Post-import row fixes queue here: rows a fix made valid, not yet
+  // imported (the valid rows of the original source were imported already).
+  const [csvPendingFixedRows, setCsvPendingFixedRows] = useState<ParsedCsvTransaction[]>([]);
   const [showExport, setShowExport] = useState(false);
   const [encryptedMode, setEncryptedMode] = useState<'export' | 'import' | null>(null);
   const [showExportSheet, setShowExportSheet] = useState(false);
@@ -243,6 +252,53 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     [showCsvImport, csvText]
   );
 
+  const addCsvRows = async (rowsToImport: ParsedCsvTransaction[]) => {
+    if (typeof addManualBatch === 'function') {
+      await addManualBatch(
+        rowsToImport.map((row) => ({
+          amountPaise: row.amountPaise,
+          merchant: row.merchant,
+          category: row.category,
+          note: row.note,
+          isIncome: row.isIncome,
+          timestampMs: row.timestampMs,
+          paymentMethod: row.paymentMethod,
+          upiRef: row.upiRef,
+          sender: 'CSV_IMPORT',
+        }))
+      );
+    } else {
+      await Promise.all(
+        rowsToImport.map((row) =>
+          addManual(row.amountPaise, row.merchant, row.category, row.note, {
+            isIncome: row.isIncome,
+          })
+        )
+      );
+    }
+  };
+
+  const handleImportFixedCsv = async () => {
+    if (csvBusy || csvPendingFixedRows.length === 0) return;
+    const rowsToImport = csvPendingFixedRows;
+    setCsvBusy(true);
+    setCsvStatus(null);
+    setCsvError(null);
+    try {
+      await addCsvRows(rowsToImport);
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      setCsvPendingFixedRows([]);
+      setCsvStatus(
+        `Imported ${rowsToImport.length} fixed row${rowsToImport.length === 1 ? '' : 's'}.`
+      );
+    } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setCsvError(err instanceof Error ? err.message : 'Failed to import fixed CSV rows.');
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
   const handleImportCsv = async () => {
     if (csvBusy || csvPreview.rows.length === 0) return;
     const source = csvText;
@@ -252,29 +308,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setCsvError(null);
     setCsvCopyFeedback(null);
     try {
-      if (typeof addManualBatch === 'function') {
-        await addManualBatch(
-          csvPreview.rows.map((row) => ({
-            amountPaise: row.amountPaise,
-            merchant: row.merchant,
-            category: row.category,
-            note: row.note,
-            isIncome: row.isIncome,
-            timestampMs: row.timestampMs,
-            paymentMethod: row.paymentMethod,
-            upiRef: row.upiRef,
-            sender: 'CSV_IMPORT',
-          }))
-        );
-      } else {
-        await Promise.all(
-          csvPreview.rows.map((row) =>
-            addManual(row.amountPaise, row.merchant, row.category, row.note, {
-              isIncome: row.isIncome,
-            })
-          )
-        );
-      }
+      await addCsvRows(csvPreview.rows);
       const skipped = rejectedRows.length;
       if (hapticsEnabled) Haptics.notificationAsync(skipped > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success);
       setCsvStatus(
@@ -284,6 +318,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       );
       setCsvRejectedRows(rejectedRows);
       setCsvRejectedSource(skipped > 0 ? source : '');
+      setCsvPendingFixedRows([]);
       setCsvText('');
       setCsvPickedFileName(null);
       setCsvFixLine(null);
@@ -630,6 +665,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvText(text);
       setCsvRejectedRows([]);
       setCsvRejectedSource(text);
+      setCsvPendingFixedRows([]);
       setCsvStatus(null);
       setCsvError(null);
       setCsvCopyFeedback(null);
@@ -652,24 +688,38 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const handleSaveCsvRowFix = () => {
     if (csvBusy || csvFixLine === null) return;
     if (hapticsEnabled) Haptics.selectionAsync();
-    const { fixed, result } = applyRowFixAndReparse(csvRejectedSourceSnapshot, csvFixLine, csvFixDraft);
     const isPreImport = csvText.trim().length > 0;
+    const before = isPreImport ? null : parseTransactionsCsv(csvRejectedSourceSnapshot);
+    const { fixed, result } = applyRowFixAndReparse(csvRejectedSourceSnapshot, csvFixLine, csvFixDraft);
     setCsvRejectedSource(fixed);
     setCsvRejectedRows(result.errors);
     setCsvError(null);
     setCsvCopyFeedback(null);
-    // Announce in both branches via the polite csvStatus region: pre-import
-    // (csvText still holds the source — the preview memo re-parses it) and
-    // post-import (csvText cleared, rejected list refreshed from the parse).
-    // Fixed rows are NOT imported here — importing stays the existing
-    // Import button flow on csvText.
-    setCsvStatus(
-      result.errors.length > 0
-        ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — not imported automatically.`
-        : 'All rejected rows now parse — not imported automatically.'
-    );
     if (isPreImport) {
+      // csvText still holds the source — the preview memo re-parses it and
+      // the Import button imports every valid row (fixed ones included).
       setCsvText(fixed);
+      setCsvStatus(
+        result.errors.length > 0
+          ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — tap Import to import.`
+          : 'All rejected rows now parse — tap Import to import.'
+      );
+    } else {
+      // Post-import: csvText was cleared after the first import, so the
+      // fixed source alone is not importable. Queue exactly the rows this
+      // fix made valid for the Import fixed rows CTA — re-importing the
+      // whole fixed parse would duplicate the already-imported rows.
+      const newlyFixed = before ? newlyValidRowsAfterFix(before, result) : [];
+      if (newlyFixed.length > 0) {
+        setCsvPendingFixedRows((prev) => [...prev, ...newlyFixed]);
+      }
+      setCsvStatus(
+        newlyFixed.length > 0
+          ? `Row fixed. ${newlyFixed.length} fixed row${newlyFixed.length === 1 ? '' : 's'} ready — tap Import fixed rows.`
+          : result.errors.length > 0
+            ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain.`
+            : 'All rejected rows now parse.'
+      );
     }
     setCsvFixLine(null);
     setCsvFixDraft('');
@@ -1568,6 +1618,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         setCsvText(text);
                         setCsvRejectedRows([]);
                         setCsvRejectedSource(text);
+                        setCsvPendingFixedRows([]);
                         setCsvStatus(null);
                         setCsvError(null);
                         setCsvCopyFeedback(null);
@@ -1589,6 +1640,33 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         },
                       ]}
                     />
+                    {csvPendingFixedRows.length > 0 ? (
+                      <PressableScale
+                        onPress={handleImportFixedCsv}
+                        disabled={csvBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Import ${csvPendingFixedRows.length} fixed CSV row${csvPendingFixedRows.length === 1 ? '' : 's'}`}
+                        accessibilityState={{ disabled: csvBusy, busy: csvBusy }}
+                        style={[
+                          styles.restoreBtn,
+                          styles.csvImportFixedBtn,
+                          {
+                            backgroundColor: csvBusy ? theme.surface3 : theme.accent,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.restoreBtnText,
+                            {
+                              color: csvBusy ? theme.ink : theme.accentInk,
+                            },
+                          ]}
+                        >
+                          {csvBusy ? 'Importing…' : `Import fixed rows (${csvPendingFixedRows.length})`}
+                        </Text>
+                      </PressableScale>
+                    ) : null}
                     <View style={styles.restoreFooter}>
                       <View style={styles.restoreFeedback}>
                         {csvText.trim().length > 0 && (
@@ -1691,7 +1769,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                     </View>
                                     <Text style={[Type.rowSub, { color: theme.ink3 }]}>
                                       Replaces only this physical line. Saving updates the error
-                                      list — it does not import automatically.
+                                      list — then tap Import or Import fixed rows.
                                     </Text>
                                   </View>
                                 ) : (
@@ -1950,6 +2028,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.md,
   },
+  csvImportFixedBtn: { alignSelf: 'flex-end', marginTop: Space[2] },
   csvFixEditor: { marginTop: Space[1], gap: Space[1] },
   csvFixActions: { flexDirection: 'row', gap: Space[2] },
   csvFixBtn: {
