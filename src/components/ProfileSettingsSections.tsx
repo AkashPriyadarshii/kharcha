@@ -141,6 +141,11 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const wipeAllData = useKharchaStore((s) => s.wipeAllData);
 
   const theme = Palette[themeMode];
+  // The capture engine (notification listener, SMS receive/scan) exists
+  // only in the Android native module; off-Android its reads stub to
+  // false, which rendered as misleading "Off" rows. Gate those rows and
+  // show honest copy instead (review/rules rows below still apply).
+  const supportsOnDeviceCapture = Platform.OS === 'android';
   const reducedMotion = useReducedMotion();
 
   // Memo 02 P4: one justified layout animation — accordion expansions
@@ -225,7 +230,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const [csvFixLine, setCsvFixLine] = useState<number | null>(null);
   const [csvFixDraft, setCsvFixDraft] = useState('');
   // Post-import row fixes queue here: rows a fix made valid, not yet
-  // imported (the valid rows of the original source were imported already).
+  // imported (the rows that parsed originally were imported already).
   const [csvPendingFixedRows, setCsvPendingFixedRows] = useState<ParsedCsvTransaction[]>([]);
   const [showExport, setShowExport] = useState(false);
   const [encryptedMode, setEncryptedMode] = useState<'export' | 'import' | null>(null);
@@ -695,31 +700,29 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setCsvRejectedRows(result.errors);
     setCsvError(null);
     setCsvCopyFeedback(null);
-    if (isPreImport) {
-      // csvText still holds the source — the preview memo re-parses it and
-      // the Import button imports every valid row (fixed ones included).
-      setCsvText(fixed);
-      setCsvStatus(
-        result.errors.length > 0
+    // Post-import: csvText was cleared after the first import, so the
+    // fixed source alone is not importable. Queue exactly the rows this
+    // fix made valid for the Import fixed rows CTA — re-importing the
+    // whole fixed parse would duplicate the already-imported rows.
+    const newlyFixed = before ? newlyValidRowsAfterFix(before, result) : [];
+    if (newlyFixed.length > 0) {
+      setCsvPendingFixedRows((prev) => [...prev, ...newlyFixed]);
+    }
+    // One status announcement for both branches (a11y F2): pre-import the
+    // preview memo re-parses csvText and Import covers the fixed rows.
+    setCsvStatus(
+      isPreImport
+        ? result.errors.length > 0
           ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — tap Import to import.`
           : 'All rejected rows now parse — tap Import to import.'
-      );
-    } else {
-      // Post-import: csvText was cleared after the first import, so the
-      // fixed source alone is not importable. Queue exactly the rows this
-      // fix made valid for the Import fixed rows CTA — re-importing the
-      // whole fixed parse would duplicate the already-imported rows.
-      const newlyFixed = before ? newlyValidRowsAfterFix(before, result) : [];
-      if (newlyFixed.length > 0) {
-        setCsvPendingFixedRows((prev) => [...prev, ...newlyFixed]);
-      }
-      setCsvStatus(
-        newlyFixed.length > 0
+        : newlyFixed.length > 0
           ? `Row fixed. ${newlyFixed.length} fixed row${newlyFixed.length === 1 ? '' : 's'} ready — tap Import fixed rows.`
           : result.errors.length > 0
             ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain.`
             : 'All rejected rows now parse.'
-      );
+    );
+    if (isPreImport) {
+      setCsvText(fixed);
     }
     setCsvFixLine(null);
     setCsvFixDraft('');
@@ -732,6 +735,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 title="ON-DEVICE CAPTURE"
                 headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('capture', y))}
               >
+                {supportsOnDeviceCapture ? (
                 <>
                   <SettingsRow
                     ref={(node) => onRegisterRowRef?.('notification-listener', node)}
@@ -754,7 +758,15 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     then App info → ⋮ → Allow restricted settings, then come back here.
                   </Text>
                 </>
+                ) : (
+                  <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                    Automatic SMS and notification capture is available on Android only. On this
+                    device, add transactions manually or import a CSV or statement.
+                  </Text>
+                )}
 
+                {supportsOnDeviceCapture ? (
+                <>
                 <SettingsRow
                   ref={(node) => onRegisterRowRef?.('scan-30d-sms', node)}
                   icon={<MagnifyingGlass size={18} color={theme.ink2} weight="regular" />}
@@ -782,6 +794,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 ) : null}
                 {scanning && scanProgressExamined > 0 ? (
                   <Text style={[Type.meta, { paddingHorizontal: Space[4], paddingBottom: Space[3], color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
+                ) : null}
+                </>
                 ) : null}
 
                 <SettingsRow
