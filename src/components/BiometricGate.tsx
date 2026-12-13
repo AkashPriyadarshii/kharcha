@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AppState, Modal, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Lock } from 'phosphor-react-native';
+import { Lock } from 'phosphor-react-native/src/icons/Lock';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { resetBiometricWithDeviceAuth, verifyBiometricUnlock } from '../utils/biometric';

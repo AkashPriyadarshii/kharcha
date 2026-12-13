@@ -12,7 +12,7 @@ import * as DocumentPicker from 'expo-document-picker';
 import { File, Paths } from 'expo-file-system';
 import * as Haptics from 'expo-haptics';
 import * as Sharing from 'expo-sharing';
-import { X } from 'phosphor-react-native';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Palette, Radius, Space, Type } from '../theme/tokens';
 import { decryptBackup, encryptBackup } from '../utils/backupCrypto';

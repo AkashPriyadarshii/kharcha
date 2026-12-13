@@ -18,26 +18,24 @@ import { useReducedMotion } from 'react-native-reanimated';
 import { router } from 'expo-router';
 import * as Clipboard from 'expo-clipboard';
 import * as Haptics from 'expo-haptics';
-import {
-  ArrowCounterClockwise,
-  Bell,
-  CaretRight,
-  ChatText,
-  DownloadSimple,
-  Export,
-  Eye,
-  EyeSlash,
-  FunnelSimple,
-  Heartbeat,
-  Info,
-  Lock,
-  MagnifyingGlass,
-  Receipt,
-  ShieldCheck,
-  Trash,
-  Vibrate,
-  Wallet,
-} from 'phosphor-react-native';
+import { ArrowCounterClockwise } from 'phosphor-react-native/src/icons/ArrowCounterClockwise';
+import { Bell } from 'phosphor-react-native/src/icons/Bell';
+import { CaretRight } from 'phosphor-react-native/src/icons/CaretRight';
+import { ChatText } from 'phosphor-react-native/src/icons/ChatText';
+import { DownloadSimple } from 'phosphor-react-native/src/icons/DownloadSimple';
+import { Export } from 'phosphor-react-native/src/icons/Export';
+import { Eye } from 'phosphor-react-native/src/icons/Eye';
+import { EyeSlash } from 'phosphor-react-native/src/icons/EyeSlash';
+import { FunnelSimple } from 'phosphor-react-native/src/icons/FunnelSimple';
+import { Heartbeat } from 'phosphor-react-native/src/icons/Heartbeat';
+import { Info } from 'phosphor-react-native/src/icons/Info';
+import { Lock } from 'phosphor-react-native/src/icons/Lock';
+import { MagnifyingGlass } from 'phosphor-react-native/src/icons/MagnifyingGlass';
+import { Receipt } from 'phosphor-react-native/src/icons/Receipt';
+import { ShieldCheck } from 'phosphor-react-native/src/icons/ShieldCheck';
+import { Trash } from 'phosphor-react-native/src/icons/Trash';
+import { Vibrate } from 'phosphor-react-native/src/icons/Vibrate';
+import { Wallet } from 'phosphor-react-native/src/icons/Wallet';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { UnrecognizedSmsModal } from './UnrecognizedSmsModal';
 import { useKharchaStore } from '../store/useKharchaStore';

@@ -10,7 +10,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { ChatText, ShareNetwork, Trash, X } from 'phosphor-react-native';
+import { ChatText } from 'phosphor-react-native/src/icons/ChatText';
+import { ShareNetwork } from 'phosphor-react-native/src/icons/ShareNetwork';
+import { Trash } from 'phosphor-react-native/src/icons/Trash';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { KharchaEngine, type UnrecognizedCapture } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Radius, Space, Type, type ThemeTokens } from '../theme/tokens';

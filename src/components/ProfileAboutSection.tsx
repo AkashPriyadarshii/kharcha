@@ -13,15 +13,13 @@ import * as Application from 'expo-application';
 import * as Clipboard from 'expo-clipboard';
 import * as Device from 'expo-device';
 import * as Haptics from 'expo-haptics';
-import {
-  Bug,
-  Copy,
-  EnvelopeSimple,
-  GithubLogo,
-  Globe,
-  Heart,
-  Info,
-} from 'phosphor-react-native';
+import { Bug } from 'phosphor-react-native/src/icons/Bug';
+import { Copy } from 'phosphor-react-native/src/icons/Copy';
+import { EnvelopeSimple } from 'phosphor-react-native/src/icons/EnvelopeSimple';
+import { GithubLogo } from 'phosphor-react-native/src/icons/GithubLogo';
+import { Globe } from 'phosphor-react-native/src/icons/Globe';
+import { Heart } from 'phosphor-react-native/src/icons/Heart';
+import { Info } from 'phosphor-react-native/src/icons/Info';
 import { KharchaEngine } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { Type, type ThemeTokens } from '../theme/tokens';

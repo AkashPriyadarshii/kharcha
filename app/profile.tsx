@@ -14,7 +14,11 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useLocalSearchParams } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { ArrowLeft, CaretRight, MagnifyingGlass, Trophy, X } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
+import { CaretRight } from 'phosphor-react-native/src/icons/CaretRight';
+import { MagnifyingGlass } from 'phosphor-react-native/src/icons/MagnifyingGlass';
+import { Trophy } from 'phosphor-react-native/src/icons/Trophy';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { AppearancePicker, OptionRadioGroup } from '../src/components/AppearancePicker';
 import { HighlightOverlay, SettingsRow } from '../src/components/SettingsRow';
 import { SettingsSection } from '../src/components/SettingsSection';

@@ -2,7 +2,9 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
-import { ArrowLeft, ArrowsLeftRight, Trash } from 'phosphor-react-native';
+import { ArrowLeft } from 'phosphor-react-native/src/icons/ArrowLeft';
+import { ArrowsLeftRight } from 'phosphor-react-native/src/icons/ArrowsLeftRight';
+import { Trash } from 'phosphor-react-native/src/icons/Trash';
 import { PressableScale } from '../../src/components/PressableScale';
 import {
   useKharchaStore,

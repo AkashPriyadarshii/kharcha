@@ -19,28 +19,26 @@ import { scheduleOnRN } from 'react-native-worklets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import { SPRING, TIMING } from '../theme/motion';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  AirplaneTilt,
-  ArrowsLeftRight,
-  ArrowUUpLeft,
-  Basket,
-  Car,
-  Check,
-  Coffee,
-  CreditCard,
-  ForkKnife,
-  HandCoins,
-  Heartbeat,
-  Money,
-  QrCode,
-  Receipt,
-  Repeat,
-  ShoppingBag,
-  Tag,
-  TrendUp,
-  Warning,
-  type IconProps,
-} from 'phosphor-react-native';
+import type { IconProps } from 'phosphor-react-native';
+import { AirplaneTilt } from 'phosphor-react-native/src/icons/AirplaneTilt';
+import { ArrowsLeftRight } from 'phosphor-react-native/src/icons/ArrowsLeftRight';
+import { ArrowUUpLeft } from 'phosphor-react-native/src/icons/ArrowUUpLeft';
+import { Basket } from 'phosphor-react-native/src/icons/Basket';
+import { Car } from 'phosphor-react-native/src/icons/Car';
+import { Check } from 'phosphor-react-native/src/icons/Check';
+import { Coffee } from 'phosphor-react-native/src/icons/Coffee';
+import { CreditCard } from 'phosphor-react-native/src/icons/CreditCard';
+import { ForkKnife } from 'phosphor-react-native/src/icons/ForkKnife';
+import { HandCoins } from 'phosphor-react-native/src/icons/HandCoins';
+import { Heartbeat } from 'phosphor-react-native/src/icons/Heartbeat';
+import { Money } from 'phosphor-react-native/src/icons/Money';
+import { QrCode } from 'phosphor-react-native/src/icons/QrCode';
+import { Receipt } from 'phosphor-react-native/src/icons/Receipt';
+import { Repeat } from 'phosphor-react-native/src/icons/Repeat';
+import { ShoppingBag } from 'phosphor-react-native/src/icons/ShoppingBag';
+import { Tag } from 'phosphor-react-native/src/icons/Tag';
+import { TrendUp } from 'phosphor-react-native/src/icons/TrendUp';
+import { Warning } from 'phosphor-react-native/src/icons/Warning';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { PressableScale } from './PressableScale';
 import { useKharchaStore } from '../store/useKharchaStore';

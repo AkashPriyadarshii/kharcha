@@ -9,7 +9,10 @@ import Animated, {
   useSharedValue,
   withSpring,
 } from 'react-native-reanimated';
-import { ChartBar, GitFork, ListBullets, Pulse } from 'phosphor-react-native';
+import { ChartBar } from 'phosphor-react-native/src/icons/ChartBar';
+import { GitFork } from 'phosphor-react-native/src/icons/GitFork';
+import { ListBullets } from 'phosphor-react-native/src/icons/ListBullets';
+import { Pulse } from 'phosphor-react-native/src/icons/Pulse';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { SPRING } from '../theme/motion';
 import { AlloFont, Palette, Radius } from '../theme/tokens';

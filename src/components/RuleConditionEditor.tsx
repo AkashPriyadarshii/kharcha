@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
-import { Plus, Trash } from 'phosphor-react-native';
+import { Plus } from 'phosphor-react-native/src/icons/Plus';
+import { Trash } from 'phosphor-react-native/src/icons/Trash';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space } from '../theme/tokens';
 import {

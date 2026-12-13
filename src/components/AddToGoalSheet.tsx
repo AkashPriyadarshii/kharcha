@@ -12,7 +12,8 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
-import { Check, X } from 'phosphor-react-native';
+import { Check } from 'phosphor-react-native/src/icons/Check';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore, type Goal, type StoreTransaction } from '../store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { formatDateDefault, type DateFormatPref } from '../utils/dateFormat';

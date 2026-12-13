@@ -25,7 +25,13 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { Bell, ChatText, CheckCircle, ShieldCheck, Wallet, Warning, X } from 'phosphor-react-native';
+import { Bell } from 'phosphor-react-native/src/icons/Bell';
+import { ChatText } from 'phosphor-react-native/src/icons/ChatText';
+import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
+import { ShieldCheck } from 'phosphor-react-native/src/icons/ShieldCheck';
+import { Wallet } from 'phosphor-react-native/src/icons/Wallet';
+import { Warning } from 'phosphor-react-native/src/icons/Warning';
+import { X } from 'phosphor-react-native/src/icons/X';
 import { KharchaEngine, type CaptureHealth, type ScanRecord } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
