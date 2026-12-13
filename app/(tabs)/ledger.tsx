@@ -731,7 +731,8 @@ const styles = StyleSheet.create({
   screenTitle: { fontSize: 22, fontFamily: AlloFont.bold, letterSpacing: -0.4, marginBottom: 10 },
   searchWrap: { position: 'relative', justifyContent: 'center', marginBottom: 10 },
   searchInput: { minHeight: 46, borderRadius: Radius.md, borderWidth: 1, paddingLeft: 14, paddingRight: 40, fontSize: 14 },
-  searchClearBtn: { position: 'absolute', right: 6, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  // C6: 44dp visual floor (WCAG AAA; see touchTarget48Invariants waiver registry).
+  searchClearBtn: { position: 'absolute', right: 6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   batchBar: {
     position: 'absolute',
     left: Space[5],
