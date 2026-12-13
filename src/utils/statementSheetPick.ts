@@ -24,6 +24,7 @@ type XlsxModule = typeof import('xlsx');
 let cachedXlsx: XlsxModule | null = null;
 async function loadXlsx(): Promise<XlsxModule> {
   if (!cachedXlsx) {
+    // eslint-disable-next-line import/first -- intentional deferred eval
     cachedXlsx = (await import('xlsx')) as XlsxModule;
   }
   return cachedXlsx;
