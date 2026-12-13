@@ -65,6 +65,26 @@ test('M2 TransactionRow: settle springs inject clamped velocityX (onEnd + onFina
   assert.ok(!row.includes('withSpring(-OPEN_WIDTH, SPRING.snap)') && !row.includes('withSpring(OPEN_WIDTH, SPRING.snap)'), 'gesture settle must not use physics SPRING.snap');
 });
 
+test('M4 TransactionRow: full-bleed row uses tint press feedback', () => {
+  assert.ok(row.includes('pressFeedback="tint"'), 'TransactionRow must use pressFeedback="tint"');
+  assert.ok(row.includes('tintColor={theme.accentTint}'), 'TransactionRow tint must use theme.accentTint');
+});
+
+test('M4 FloatingTabBar: press feedback present, zero selection haptic on tab switch', () => {
+  assert.ok(tabBar.includes('PressableScale'), 'tab buttons must use PressableScale press feedback');
+  assert.ok(!tabBar.includes('selectionAsync'), 'tab switch must not fire selectionAsync haptic');
+  assert.ok(!tabBar.includes('Haptics.'), 'FloatingTabBar must contain zero Haptics callsites');
+});
+
+test('M4 root layout: reduced-motion listener switches stack animation to fade', () => {
+  const layout = R('../../app/_layout.tsx');
+  assert.ok(layout.includes('AccessibilityInfo'), 'root layout must use AccessibilityInfo');
+  assert.ok(layout.includes('reduceMotionChanged'), 'reduceMotionChanged listener missing');
+  assert.ok(layout.includes("reducedMotion ? 'fade'"), 'stack animation must switch to fade when reduced');
+  const tabs = R('../../app/(tabs)/_layout.tsx');
+  assert.ok(tabs.includes("animation: 'none'"), 'tabs must keep animation none (untouched)');
+});
+
 test('M2 FloatingTabBar: pill uses SPRING_DURATION.tabPill', () => {
   assert.ok(tabBar.includes('SPRING_DURATION.tabPill'), 'pill must use tabPill token');
   assert.ok(!tabBar.includes('withSpring(target, SPRING.snap)'), 'pill must not use SPRING.snap');

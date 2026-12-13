@@ -221,7 +221,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
             onPress={handleClose}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
-            
+
             />
           </Animated.View>
           <Animated.View

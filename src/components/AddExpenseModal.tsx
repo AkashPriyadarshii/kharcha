@@ -491,7 +491,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
             onPress={handleClose}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
-            
+
             />
           </Animated.View>
           <Animated.View

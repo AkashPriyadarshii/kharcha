@@ -391,7 +391,7 @@ export function OnboardingModal({ visible, onClose }: Props) {
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
             onPress={handleClose}
-            
+
             />
           </Animated.View>
           <Animated.View

@@ -444,6 +444,8 @@ export const TransactionRow = React.memo(function TransactionRow({
 
   const rowContent = (
     <PressableScale
+      pressFeedback="tint"
+      tintColor={theme.accentTint}
       onPress={onPress ? handlePress : undefined}
       onLongPress={onLongPress ? handleLongPress : undefined}
       accessibilityRole="button"

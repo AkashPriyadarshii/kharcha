@@ -176,7 +176,7 @@ export function BudgetLimitModal({ visible, onClose }: Props) {
             onPress={handleClose}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
-            
+
             />
           </Animated.View>
           <Animated.View
