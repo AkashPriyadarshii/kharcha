@@ -49,7 +49,13 @@ export type DecryptBackupResult =
 
 export const BACKUP_ENVELOPE_APP = 'kharcha-backup';
 export const BACKUP_ENVELOPE_VERSION = 1;
-export const PBKDF2_ITERATIONS = 210000;
+// OWASP cheatsheet guidance: PBKDF2-HMAC-SHA256 = 600_000 iterations.
+// Iterations are stored per-file, so raising this only affects new
+// encryptions — older envelopes keep decrypting at their stored count.
+export const PBKDF2_ITERATIONS = 600000;
+// Encrypt-side floor only. Decrypt deliberately stays empty-only so legacy
+// backups minted with a shorter passphrase still open.
+export const MIN_PASSPHRASE_LENGTH = 12;
 
 const CIPHER_ALGORITHM = 'aes-256-gcm';
 const KDF_NAME = 'pbkdf2-sha256';
@@ -235,6 +241,9 @@ function parseEnvelope(envelopeJson: string): BackupEnvelope | null {
  * Encrypts a backup JSON string into the envelope JSON string.
  * Throws TypeError('empty-passphrase') for an empty passphrase: an
  * unprotected backup must use the plain Backup JSON path, never this one.
+ * Throws TypeError('short-passphrase') below MIN_PASSPHRASE_LENGTH.
+ * Decrypt has no such floor (legacy backups with short passphrases must
+ * still open); the floor here protects NEW files from offline guessing.
  */
 export function encryptBackup(
   plaintextJson: string,
@@ -242,6 +251,7 @@ export function encryptBackup(
   prims: CryptoPrimitives = defaultPrimitives(),
 ): string {
   if (passphrase.length === 0) throw new TypeError('empty-passphrase');
+  if (passphrase.length < MIN_PASSPHRASE_LENGTH) throw new TypeError('short-passphrase');
   const salt = prims.randomBytes(SALT_LENGTH);
   const iv = prims.randomBytes(IV_LENGTH);
   const key = prims.pbkdf2Sync(passphrase, salt, PBKDF2_ITERATIONS, KEY_LENGTH, 'sha256');

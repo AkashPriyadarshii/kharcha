@@ -128,8 +128,8 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError('Enter a passphrase first.');
       return;
     }
-    if (passphrase.length < 8) {
-      setError('Use a passphrase of at least 8 characters.');
+    if (passphrase.length < 12) {
+      setError('Use a passphrase of at least 12 characters.');
       return;
     }
     if (passphrase !== confirmPassphrase) {
