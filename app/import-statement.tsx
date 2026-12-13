@@ -177,7 +177,7 @@ export default function ImportStatementScreen() {
       if (kind === 'spreadsheet') {
         // SDK 58 File.arrayBuffer() (Blob API): binary read for XLSX.read.
         const buf = await new File(asset.uri).arrayBuffer();
-        const listed = listXlsxSheetCandidates(buf);
+        const listed = await listXlsxSheetCandidates(buf);
         if ('error' in listed) {
           setParsed(null);
           setFileName('');

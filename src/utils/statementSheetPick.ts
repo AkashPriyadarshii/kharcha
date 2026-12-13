@@ -17,7 +17,17 @@
 //   Validation rejects missing required roles, out-of-range or duplicated
 //   columns, and a signed Amount combined with Debit/Credit columns.
 
-import * as XLSX from 'xlsx';
+// Lazy dynamic import: SheetJS (~882KB) evaluates only when an .xlsx
+// file is actually picked, not on every import-screen mount. Metro
+// defers evaluation of import() targets; node ESM tests import fine.
+type XlsxModule = typeof import('xlsx');
+let cachedXlsx: XlsxModule | null = null;
+async function loadXlsx(): Promise<XlsxModule> {
+  if (!cachedXlsx) {
+    cachedXlsx = (await import('xlsx')) as XlsxModule;
+  }
+  return cachedXlsx;
+}
 import {
   mapStatementHeaders,
   parseCsvText,
@@ -84,10 +94,11 @@ export function candidatesFromCsvSheets(
   });
 }
 
-export function listXlsxSheetCandidates(
+export async function listXlsxSheetCandidates(
   buf: ArrayBuffer | Uint8Array,
-): { candidates: SheetCandidate[] } | { error: 'no-sheet' | 'unreadable' } {
+): Promise<{ candidates: SheetCandidate[] } | { error: 'no-sheet' | 'unreadable' }> {
   try {
+    const XLSX = await loadXlsx();
     const workbook = XLSX.read(buf, { type: 'array', dateNF: 'yyyy-mm-dd' });
     const sheets: { name: string; csvText: string }[] = [];
     for (const sheetName of workbook.SheetNames) {

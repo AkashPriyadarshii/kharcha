@@ -70,6 +70,7 @@
       ],
       "./plugins/withReleaseSigning",
       "./plugins/withWorkManagerKeepRules",
+      "./plugins/withPerfGradleProps",
       "react-native-quick-crypto"
     ],
     "experiments": {
