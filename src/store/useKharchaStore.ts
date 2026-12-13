@@ -312,7 +312,11 @@ function syncNativeRules(state: { rules?: StoredRule[] }): void {
   const enabledRules = (state.rules ?? [])
     .filter((rule) => rule.enabled && rule.system !== true)
     .map(withoutUsageCount);
-  KharchaEngine.setNativeRulesJson(JSON.stringify(enabledRules));
+  try {
+    KharchaEngine.setNativeRulesJson(JSON.stringify(enabledRules));
+  } catch {
+    // Best-effort: a native sync failure must never break hydration.
+  }
   // Native3 toggle sync: system rows are excluded from the JSON above, so
   // their on/off state crosses via the native per-builtin pref instead
   // (key `system-builtin-b<N>` is normalized natively to `b<N>`; absent
@@ -2904,7 +2908,9 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         }));
         // Every formatPaise call now reads the hydrated grouping.
         setNumberGroupingConfig(get().numberFormat);
-        syncNativeRules(get());
+        // Deferred past first frame: sync UniFFI calls here must not
+        // block the render/splash-hide that follows this set().
+        setTimeout(() => { try { syncNativeRules(get()); } catch { /* best-effort deferred native sync */ } }, 0);
         // Re-assert the native periodic schedule from the hydrated pref
         // (covers native prefs cleared while JS settings survived), then
         // surface any due backup for the existing manual export flow.
@@ -2938,7 +2944,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // No/corrupt stored settings: keep the in-memory pref (a pre-hydrate
     // tap already set the module config) and re-assert it either way.
     setNumberGroupingConfig(get().numberFormat);
-    syncNativeRules(get());
+    setTimeout(() => { try { syncNativeRules(get()); } catch { /* best-effort deferred native sync */ } }, 0);
     if (
       hadDirty ||
       mergedRules.length !== rulesBefore.length ||
