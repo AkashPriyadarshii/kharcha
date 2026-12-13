@@ -1,5 +1,29 @@
 # Changelog
 
+## [1.0.6] - 2026-12-13
+
+Performance and startup patch on top of v1.0.5.
+
+### Startup
+- Splash gate gets a 3000ms failsafe: if hydration or font loading stalls, the gate opens with defaults instead of stranding the native splash (observed cold-relaunch hang). Fonts-error path now hides the splash. `syncNativeRules` (sync UniFFI) is deferred past the first frame in `hydrateSettings`.
+
+### Bundle
+- Phosphor icons via per-icon deep imports (barrel banned by invariant test) instead of the whole `phosphor-react-native` barrel.
+- SheetJS (`xlsx`) loads lazily via dynamic `import()` at statement file-pick time instead of at module load.
+- Release: `shrinkResources` on, unused GIF/WebP natives off (`plugins/withPerfGradleProps.js`).
+- Dropped unused deps `expo-symbols` and `react-native-quick-base64` (OSS notices regenerated).
+
+### Rendering
+- Ledger: stable `renderItem` across selection toggles (event-time `selectedIdsRef` sync), `getItemType`, `drawDistance={800}`.
+- `PressableScale` wrapped in `React.memo`.
+- Unrecognized list mounts at most 50 rows plus a footer; remainder reveals after acting.
+- Insights: recurring-row keys no longer include the array index.
+
+### Verification
+- `npm test` @ `6211995`: 1444 pass / 0 fail / 1 skip (1445 total).
+- `npx tsc --noEmit`: exit 0. `npx expo lint`: exit 0.
+- Debug APK (arm64-v8a): 93,873,622 B, versionName 1.0.6 / versionCode 7, zipalign -P 16 clean.
+
 ## [1.0.5] - 2026-12-11
 
 Hotfix: release builds crashed on startup (`NoSuchMethodException: androidx.work.impl.WorkDatabase_Impl.<init>`) because R8 stripped Room's reflective `WorkDatabase_Impl` constructor — no WorkManager/Room keep rules existed. Affects fresh installs of v1.0.4 (and latent in earlier releases). Fix: `plugins/withWorkManagerKeepRules.js` appends `-keep` rules for `WorkDatabase_Impl` and all `RoomDatabase` subclasses to `proguard-rules.pro` at prebuild time. No JS/TS changes.
