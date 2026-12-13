@@ -283,7 +283,7 @@ test('J: no whole-button disabled opacity (bg-mute + visible hints)', () => {
   for (const hint of [
     'Type DELETE above to enable',
     'Backup could not be read',
-    'Paste backup JSON to enable restore',
+    'Choose or paste a backup JSON file to enable restore',
     'Paste valid CSV rows to enable import',
   ]) {
     const n = pss.split(hint).length - 1;

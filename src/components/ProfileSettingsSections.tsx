@@ -63,6 +63,7 @@ import {
   pickCsvText,
   splitCsvPhysicalLines,
 } from '../utils/csvFileImport';
+import { pickBackupJsonText } from '../utils/backupJsonFileImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 import { ProfileAboutSection } from './ProfileAboutSection';
@@ -214,6 +215,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   }, [scanning]);
   const [showRestore, setShowRestore] = useState(false);
   const [restoreText, setRestoreText] = useState('');
+  const [restoreFileName, setRestoreFileName] = useState<string | null>(null);
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -484,6 +486,27 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     }
   };
 
+  // Picker parity with the encrypted restore: fills restoreText only, so
+  // handleOpenRestore's preview + explicit confirmation still guard it.
+  const handlePickRestoreFile = async () => {
+    if (restoring) return;
+    try {
+      const picked = await pickBackupJsonText();
+      if (!picked) return;
+      setRestoreText(picked.text);
+      setRestoreFileName(picked.name);
+      setRestoreStatus(null);
+      setRestoreError(null);
+    } catch (err) {
+      if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
+      setRestoreError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read that file — choose the backup JSON file again, or paste its contents instead.',
+      );
+    }
+  };
+
   const handleOpenRestore = () => {
     if (restoring || restoreText.trim().length === 0) return;
     const preview = summarizeBackupJson(restoreText);
@@ -514,6 +537,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setRestoreStatus(`Restored ${count} transaction${count === 1 ? '' : 's'}`);
       setRestoreText('');
+      setRestoreFileName(null);
       setConfirmRestore(false);
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -1493,9 +1517,38 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
                   {showRestore && (
                   <View style={[styles.restoreBox, { borderTopColor: theme.hairline }]}>
+                    <PressableScale
+                      onPress={handlePickRestoreFile}
+                      disabled={restoring}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose backup JSON file"
+                      accessibilityState={{ disabled: restoring }}
+                      style={[
+                        styles.csvChooseFileBtn,
+                        {
+                          borderColor: theme.hairline,
+                          backgroundColor: restoring ? theme.surface3 : theme.surface2,
+                          marginBottom: Space[2],
+                        },
+                      ]}
+                    >
+                      <Text style={[Type.rowSub, { color: theme.ink }]}>Choose backup JSON file</Text>
+                    </PressableScale>
+                    {restoreFileName !== null ? (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        numberOfLines={1}
+                        style={[Type.rowSub, { color: theme.ink2, marginBottom: Space[2] }]}
+                      >
+                        {restoreFileName}
+                      </Text>
+                    ) : null}
                     <TextInput
                       value={restoreText}
-                      onChangeText={setRestoreText}
+                      onChangeText={(text) => {
+                        setRestoreText(text);
+                        setRestoreFileName(null);
+                      }}
                       placeholder="Paste backup JSON here"
                       placeholderTextColor={theme.ink3}
                       editable={!restoring}
@@ -1536,7 +1589,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         accessibilityLabel="Restore backup"
                         accessibilityHint={
                           restoreText.trim().length === 0 && !restoring
-                            ? 'Paste backup JSON to enable restore'
+                            ? 'Choose or paste a backup JSON file to enable restore'
                             : 'Review backup before replacing the ledger'
                         }
                         accessibilityState={{
@@ -1570,7 +1623,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     </View>
                     {restoreText.trim().length === 0 && !restoring ? (
                       <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
-                        Paste backup JSON to enable restore
+                        Choose or paste a backup JSON file to enable restore
                       </Text>
                     ) : null}
                   </View>
