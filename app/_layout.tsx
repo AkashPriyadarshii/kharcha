@@ -3,9 +3,12 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
+
+import { KharchaEngine } from '../modules/kharcha-engine';
 
 import { BiometricGate } from '../src/components/BiometricGate';
 import { UndoToast } from '../src/components/UndoToast';
@@ -60,6 +63,19 @@ export default function RootLayout() {
   useEffect(() => {
     void useKharchaStore.getState().hydrateSettings();
     void useKharchaStore.getState().hydrate();
+  }, []);
+
+  // M1 frame-rate vote: after mount (activity exists) and idempotently on
+  // every AppState 'active' (return from background may reset the vote).
+  // Fire-and-forget: the vote must never gate startup or hydration.
+  useEffect(() => {
+    void KharchaEngine.setHighFrameRate('auto').catch(() => {});
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        void KharchaEngine.setHighFrameRate('auto').catch(() => {});
+      }
+    });
+    return () => sub.remove();
   }, []);
 
   useEffect(() => {
