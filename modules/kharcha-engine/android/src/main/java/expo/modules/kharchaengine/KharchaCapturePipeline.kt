@@ -7,6 +7,7 @@ import android.os.SystemClock
 import java.util.Locale
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.CaptureInput
+import uniffi.kharcha_core.ExistingRow
 import uniffi.kharcha_core.ParseOutcome
 import uniffi.kharcha_core.ParsedTransaction
 import uniffi.kharcha_core.RuleCondition
@@ -549,6 +550,23 @@ object KharchaCapturePipeline {
         val stagedIndex: Int = -1
     )
 
+    // K4 chunk dedupe pool: prefetched DB rows (stagedIndex -1, real id) plus
+    // rows staged by earlier items in the same chunk (stagedIndex >= 0, id 0
+    // until the chunk batch insert assigns one). Kept recency-ordered
+    // (timestamp_ms DESC) so the first window match decides, as in the
+    // per-candidate queryRowsForDedupe ordering.
+    private class DedupePoolEntry(
+        var id: Long,
+        val row: ExistingRow,
+        var stagedIndex: Int = -1
+    )
+
+    private class ChunkWriteContext(
+        val pool: MutableList<DedupePoolEntry>,
+        val stagedTxs: MutableList<StoredTransaction> = mutableListOf(),
+        val deferredBackfills: MutableList<Pair<DedupePoolEntry, String>> = mutableListOf()
+    )
+
     // Shared payment path for single ingest() and batch ingestBatch():
     // dedupe gate, checkCapture decision exactly as the single path, then
     // builtin-first + user-rule enrichment before insert.
@@ -559,16 +577,31 @@ object KharchaCapturePipeline {
         outcome: ParseOutcome,
         hit: ParsedTransaction,
         rulesJson: String,
-        isRealtime: Boolean
+        isRealtime: Boolean,
+        chunk: ChunkWriteContext? = null
     ): PaymentProcessingResult {
         val none = IngestOutcome(null, null, false)
         val safeHitTimestampMs = clampIngestTimestampMs(hit.timestampMs)
         val db = KharchaDb.getInstance(context.applicationContext)
-        val dedupePairs = db.queryRowsForDedupe(
-            hit.payment.upiRef,
-            safeHitTimestampMs,
-            hit.contentHash.toString()
-        )
+        // Single path: per-candidate dedupe query as before. Batch path: the
+        // chunk-window prefetch filtered per candidate to that same query's
+        // semantics (window ±5min OR ref nocase OR hash), pool order kept.
+        val dedupePairs: List<Pair<DedupePoolEntry, ExistingRow>> = if (chunk == null) {
+            db.queryRowsForDedupe(
+                hit.payment.upiRef,
+                safeHitTimestampMs,
+                hit.contentHash.toString()
+            ).map { (id, row) -> DedupePoolEntry(id, row) to row }
+        } else {
+            val candidateRefRaw = hit.payment.upiRef
+            val candidateHashStr = hit.contentHash.toString()
+            chunk.pool.filter { entry ->
+                val row = entry.row
+                (row.txnMs in (safeHitTimestampMs - 300_000L)..(safeHitTimestampMs + 300_000L)) ||
+                    (!candidateRefRaw.isNullOrBlank() && row.upiRef != null && row.upiRef.equals(candidateRefRaw, ignoreCase = true)) ||
+                    (candidateHashStr.isNotBlank() && candidateHashStr != "0" && row.contentHash?.toString() == candidateHashStr)
+            }.map { entry -> entry to entry.row }
+        }
         // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
         // so enforce the deleted-row gate here: same ref or same content_hash
         // on a soft-deleted row must not resurrect on SMS rescan.
@@ -601,14 +634,23 @@ object KharchaCapturePipeline {
             is CaptureDecision.Skip -> {
                 val ref = hit.payment.upiRef
                 if (decision.backfillRef && ref != null) {
-                    val targetId = dedupePairs.firstOrNull { (_, row) ->
+                    val targetEntry = dedupePairs.firstOrNull { (_, row) ->
                         !row.isDeleted &&
                         row.amountPaise == hit.payment.amountPaise &&
                             row.isIncome == hit.payment.isIncome &&
                             row.upiRef == null
                     }?.first
-                    if (targetId != null) {
-                        db.backfillUpiRef(targetId, ref)
+                    if (targetEntry != null) {
+                        if (chunk == null) {
+                            db.backfillUpiRef(targetEntry.id, ref)
+                        } else {
+                            // Staged targets have no DB id until the chunk
+                            // batch insert; defer the write but update the
+                            // pool row now so later chunk items dedupe
+                            // against the backfilled ref.
+                            chunk.deferredBackfills.add(targetEntry to ref)
+                            targetEntry.row.upiRef = ref
+                        }
                     }
                 }
                 if (isRealtime) {
@@ -684,6 +726,35 @@ object KharchaCapturePipeline {
                         reviewReason = outcome.reviewReasons.firstOrNull(),
                         groupId = null
                     )
+                    if (chunk != null) {
+                        // Batch path: stage for the chunk's single
+                        // insertTransactionsBatch and expose the row to later
+                        // chunk items via the dedupe pool (recency-ordered).
+                        val stagedIndex = chunk.stagedTxs.size
+                        chunk.stagedTxs.add(row)
+                        val poolEntry = DedupePoolEntry(
+                            id = 0L,
+                            row = ExistingRow(
+                                row.upiRef,
+                                row.amountPaise,
+                                row.isIncome,
+                                row.timestampMs,
+                                false,
+                                row.contentHash.toULongOrNull()
+                            ),
+                            stagedIndex = stagedIndex
+                        )
+                        val insertAt = chunk.pool.indexOfFirst { it.row.txnMs < poolEntry.row.txnMs }
+                        if (insertAt == -1) {
+                            chunk.pool.add(poolEntry)
+                        } else {
+                            chunk.pool.add(insertAt, poolEntry)
+                        }
+                        return PaymentProcessingResult(
+                            IngestOutcome(null, userOutcome.matchedRuleId, blocked = false),
+                            stagedIndex = stagedIndex
+                        )
+                    }
                     val id = try {
                         db.insertTransaction(row)
                     } catch (_: SQLiteConstraintException) {
@@ -756,6 +827,31 @@ object KharchaCapturePipeline {
                 }
                 continue
             }
+            // K4: prefetch dedupe rows once for the whole chunk window
+            // (widest candidate ±5min, plus every chunk ref/hash at any time).
+            val chunkContext: ChunkWriteContext? = run {
+                val paymentTimestamps = chunkOutcomes.mapNotNull { chunkOutcome ->
+                    chunkOutcome.payment?.let { clampIngestTimestampMs(it.timestampMs) }
+                }
+                if (paymentTimestamps.isEmpty()) {
+                    null
+                } else {
+                    val refs = chunkOutcomes.mapNotNull { chunkOutcome ->
+                        chunkOutcome.payment?.payment?.upiRef?.takeIf { ref -> ref.isNotBlank() }
+                    }.distinct()
+                    val hashes = chunkOutcomes.mapNotNull { chunkOutcome ->
+                        chunkOutcome.payment?.contentHash?.toString()?.takeIf { hash -> hash.isNotBlank() && hash != "0" }
+                    }.distinct()
+                    val prefetched = KharchaDb.getInstance(context.applicationContext).queryRowsForDedupeWindow(
+                        paymentTimestamps.min() - 300_000L,
+                        paymentTimestamps.max() + 300_000L,
+                        refs,
+                        hashes
+                    )
+                    ChunkWriteContext(prefetched.map { (id, row) -> DedupePoolEntry(id, row) }.toMutableList())
+                }
+            }
+            val stagedResults = mutableMapOf<Int, PaymentProcessingResult>()
             chunk.forEachIndexed { chunkPos, itemIndex ->
                 val item = items[itemIndex]
                 val outcome = chunkOutcomes[chunkPos]
@@ -809,7 +905,11 @@ object KharchaCapturePipeline {
                             )
                             none
                         } else {
-                            processPayment(context, item.body, item.sender, outcome, hit, rulesJson, isRealtime).outcome
+                            val processed = processPayment(context, item.body, item.sender, outcome, hit, rulesJson, isRealtime, chunkContext)
+                            if (processed.stagedIndex >= 0) {
+                                stagedResults[itemIndex] = processed
+                            }
+                            processed.outcome
                         }
                     }
                     else -> {
@@ -820,6 +920,51 @@ object KharchaCapturePipeline {
                             kind = outcome.kind
                         )
                         none
+                    }
+                }
+            }
+            // K4: one batch insert per chunk. A batch failure rolls the
+            // chunk transaction back, so retry per row mirroring the single
+            // path: constraint collisions drop only that row (its outcome
+            // stays transaction=null with matchedRuleId preserved); any
+            // other exception propagates to the drain's per-item fallback.
+            if (chunkContext != null && chunkContext.stagedTxs.isNotEmpty()) {
+                val stagedDb = KharchaDb.getInstance(context.applicationContext)
+                val stagedIds = mutableListOf<Long?>()
+                try {
+                    stagedIds.addAll(stagedDb.insertTransactionsBatch(chunkContext.stagedTxs).map { it as Long? })
+                } catch (_: Exception) {
+                    for (tx in chunkContext.stagedTxs) {
+                        val assignedId = try {
+                            stagedDb.insertTransaction(tx)
+                        } catch (_: SQLiteConstraintException) {
+                            null
+                        }
+                        stagedIds.add(assignedId)
+                    }
+                }
+                stagedResults.forEach { (itemIndex, processed) ->
+                    val assignedId = stagedIds.getOrNull(processed.stagedIndex)
+                    if (assignedId != null) {
+                        results[itemIndex] = IngestOutcome(
+                            chunkContext.stagedTxs[processed.stagedIndex].copy(id = assignedId),
+                            processed.outcome.matchedRuleId,
+                            blocked = false
+                        )
+                        if (isRealtime) {
+                            noteTransactionChanged()
+                            recordCapturedSms(items[itemIndex].body)
+                        }
+                    }
+                }
+                for ((entry, ref) in chunkContext.deferredBackfills) {
+                    val targetId = if (entry.stagedIndex >= 0) {
+                        stagedIds.getOrNull(entry.stagedIndex)
+                    } else {
+                        entry.id.takeIf { it > 0L }
+                    }
+                    if (targetId != null) {
+                        stagedDb.backfillUpiRef(targetId, ref)
                     }
                 }
             }

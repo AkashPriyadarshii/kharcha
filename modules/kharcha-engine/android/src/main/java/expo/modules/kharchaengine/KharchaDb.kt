@@ -462,6 +462,56 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return out
     }
 
+    /**
+     * Chunk-prefetch twin of [queryRowsForDedupe] (K4): rows (INCLUDING
+     * soft-deleted) inside one wide timestamp window OR matching any of the
+     * chunk's refs/hashes, recency-ordered exactly like the per-candidate
+     * query so the first window match still decides. Callers filter this
+     * superset per candidate to the per-candidate query's semantics.
+     * All values stay bound; only placeholder counts are interpolated.
+     */
+    fun queryRowsForDedupeWindow(
+        windowStartMs: Long,
+        windowEndMs: Long,
+        upiRefs: List<String>,
+        contentHashes: List<String>
+    ): List<Pair<Long, ExistingRow>> {
+        val db = readableDatabase
+        val clauses = mutableListOf("timestamp_ms BETWEEN ? AND ?")
+        val args = mutableListOf(windowStartMs.toString(), windowEndMs.toString())
+        val refs = upiRefs.filter { it.isNotBlank() }.distinct()
+        if (refs.isNotEmpty()) {
+            clauses.add("upi_ref COLLATE NOCASE IN (${refs.joinToString(",") { "?" }})")
+            args.addAll(refs)
+        }
+        val hashes = contentHashes.filter { it.isNotBlank() && it != "0" }.distinct()
+        if (hashes.isNotEmpty()) {
+            clauses.add("content_hash IN (${hashes.joinToString(",") { "?" }})")
+            args.addAll(hashes)
+        }
+        val sql = """
+            SELECT id, upi_ref, amount_paise, is_income, timestamp_ms, is_deleted, content_hash
+            FROM transactions
+            WHERE ${clauses.joinToString(" OR ")}
+            ORDER BY timestamp_ms DESC
+            """.trimIndent()
+        val argArray = args.toTypedArray()
+        val out = mutableListOf<Pair<Long, ExistingRow>>()
+        db.rawQuery(sql, argArray).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val ref = if (c.isNull(1)) null else c.getString(1)
+                val amt = c.getLong(2)
+                val inc = c.getInt(3) != 0
+                val ts = c.getLong(4)
+                val del = c.getInt(5) != 0
+                val hash = c.getString(6)?.toULongOrNull()
+                out += id to ExistingRow(ref, amt, inc, ts, del, hash)
+            }
+        }
+        return out
+    }
+
     private fun toContentValues(tx: StoredTransaction): ContentValues = ContentValues().apply {
         if (tx.id > 0L) put("id", tx.id)
         put("amount_paise", tx.amountPaise)
