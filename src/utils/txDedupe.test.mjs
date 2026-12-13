@@ -406,3 +406,29 @@ test('isParseArtifact: enforces accountMask compatibility on sameUpi and rejects
   });
   assert.equal(isParseArtifact(smsA, smsB), false);
 });
+
+test('amount-edited row (userEdited) is never repaired back to the parsed amount', () => {
+  // B4 identity contract: an amount edit keeps the capture contentHash and
+  // sets userEdited, so a later re-scan of the same SMS must neither
+  // overwrite the edited amount (parse-artifact repair) nor drop the row.
+  const edited = makeTx({
+    id: 90,
+    amountPaise: 99900,
+    userEdited: true,
+    needsReview: false,
+    contentHash: 'orig-hash',
+  });
+  const rescan = makeTx({
+    id: 91,
+    amountPaise: 34000,
+    needsReview: true,
+    contentHash: 'orig-hash',
+    timestampMs: BASE_TIME + 5 * MINUTE,
+  });
+  assert.equal(isParseArtifact(edited, rescan), false);
+  const { unique } = dedupeTransactions([edited, rescan]);
+  const kept = unique.find((t) => t.id === 90);
+  assert.ok(kept, 'edited row survives dedupe');
+  assert.equal(kept.amountPaise, 99900);
+  assert.equal(kept.contentHash, 'orig-hash');
+});

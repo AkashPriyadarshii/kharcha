@@ -32,7 +32,7 @@ import type { TrackedBill } from '../utils/billSchedule';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { learnedCategoryFor } from '../utils/merchantCategory';
-import { formatPaise, parseRupeesToPaise } from '../utils/money';
+import { parseRupeesToPaise } from '../utils/money';
 import {
   MANUAL_ENTRY_MODES,
   type ManualEntryMode,

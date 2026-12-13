@@ -31,8 +31,8 @@ import { useKharchaStore } from '../store/useKharchaStore';
 import { SPRING, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
+import { formatEditAmountPaise, parseEditAmountPaise } from '../utils/editAmount';
 import { visibleCategories } from '../utils/categoryRegistry';
-import { formatPaise } from '../utils/money';
 import { learnedCategoryFor } from '../utils/merchantCategory';
 import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
 import { inferCategoryFromMerchant } from './AddExpenseModal';
@@ -60,6 +60,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
 
   // Lazy-init from tx: Pulse mounts this editor with tx already set.
   const [merchant, setMerchant] = useState(() => tx?.merchant ?? '');
+  const [amountText, setAmountText] = useState(() => (tx ? formatEditAmountPaise(tx.amountPaise) : ''));
   const [category, setCategory] = useState(() => tx?.category || 'Other');
   const [isIncome, setIsIncome] = useState(() => tx?.isIncome ?? false);
   const [note, setNote] = useState(() => tx?.note ?? '');
@@ -119,6 +120,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setPrevTx(tx);
     if (tx) {
       setMerchant(tx.merchant);
+      setAmountText(formatEditAmountPaise(tx.amountPaise));
       setCategory(tx.category || 'Other');
       setIsIncome(tx.isIncome);
       setNote(tx.note ?? '');
@@ -187,10 +189,15 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     if (!tx || saving) return;
     const trimmedMerchant = merchant.trim() || tx.merchant;
     const trimmedNote = note.trim() || null;
+    const parsedAmountPaise = parseEditAmountPaise(amountText);
+    if (parsedAmountPaise === null) {
+      setError('Enter a valid amount above ₹0');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await updateTx(tx.id, trimmedMerchant, category, trimmedNote, { isIncome });
+      await updateTx(tx.id, trimmedMerchant, category, trimmedNote, { isIncome, amountPaise: parsedAmountPaise });
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
@@ -211,6 +218,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     try {
       await updateTx(tx.id, tx.merchant, tx.category, tx.note ?? null, {
         isIncome: tx.isIncome,
+        amountPaise: tx.amountPaise,
       });
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
@@ -327,11 +335,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setCategory(suggestion.category);
   }
 
-  const amountLabel = tx
-    ? isIncome
-      ? `+${formatPaise(tx.amountPaise)}`
-      : formatPaise(tx.amountPaise)
-    : '';
+  const isAmountInvalid = parseEditAmountPaise(amountText) === null;
 
   return (
     <Modal
@@ -379,17 +383,34 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                       <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
                         {tx.needsReview ? 'Review Transaction' : 'Edit Transaction'}
                       </Text>
-                      <Text
+                      <Text style={[styles.amountCaption, { color: theme.ink3 }]}>Amount (₹)</Text>
+                      <TextInput
+                        value={amountText}
+                        onChangeText={(next) => {
+                          setAmountText(next.replace(/[^0-9.,]/g, ''));
+                          if (error) setError(null);
+                        }}
+                        placeholder="0"
+                        placeholderTextColor={theme.ink3}
+                        keyboardType="decimal-pad"
+                        inputMode="decimal"
+                        maxLength={12}
+                        accessibilityLabel="Amount in rupees"
+                        accessibilityHint="Fix a misread amount; must be above zero"
                         style={[
-                          styles.amountText,
-                          { color: isIncome ? theme.income : theme.ink },
+                          styles.amountInput,
+                          {
+                            color: isIncome ? theme.income : theme.ink,
+                            backgroundColor: theme.surface1,
+                            borderColor: isAmountInvalid && amountText.trim() !== '' ? theme.spendOver : theme.hairlineStrong,
+                          },
                         ]}
-                      >
-                        {amountLabel}
-                      </Text>
-                      <Text style={[styles.amountCaption, { color: theme.ink3 }]}>
-                        Amount · can&apos;t be edited here
-                      </Text>
+                      />
+                      {isAmountInvalid && amountText.trim() !== '' ? (
+                        <Text style={[styles.amountCaption, { color: theme.spendOver }]}>
+                          Enter a valid amount above ₹0
+                        </Text>
+                      ) : null}
                     </View>
                     <PressableScale
                       onPress={handleClose}
@@ -817,11 +838,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  amountText: {
-    fontSize: 24,
+  amountInput: {
+    minWidth: 140,
+    minHeight: 48,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 20,
     fontFamily: AlloFont.bold,
-    letterSpacing: -0.6,
-    marginTop: 2,
+    letterSpacing: -0.4,
+    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
   amountCaption: {

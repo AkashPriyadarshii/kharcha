@@ -1203,7 +1203,7 @@ interface KharchaState {
   refreshCardBills: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
   addManualBatch: (items: ManualTransactionInput[]) => Promise<void>;
-  updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean }) => Promise<void>;
+  updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean; amountPaise?: number }) => Promise<void>;
   softDeleteTx: (id: number) => Promise<void>;
   undoDelete: () => Promise<void>;
   clearLastDeleted: () => void;
@@ -3241,7 +3241,16 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const prevMerchantAliases = get().merchantAliases;
     const prevMerchantAliasesDirty = dirtySettingKeys.has('merchantAliases');
     const nextIsIncome = opts?.isIncome;
+    const nextAmountPaise = opts?.amountPaise;
+    if (
+      nextAmountPaise !== undefined &&
+      (!Number.isSafeInteger(nextAmountPaise) || nextAmountPaise <= 0)
+    ) {
+      throw new Error('Amount must be a positive whole number of paise');
+    }
     const currentTx = prev.find((t) => t.id === id);
+    const amountChanged =
+      nextAmountPaise !== undefined && currentTx !== undefined && nextAmountPaise !== currentTx.amountPaise;
     const finalIsIncome = nextIsIncome ?? currentTx?.isIncome ?? false;
     // Explicit edit back to Other clears the lesson for BOTH merchant keys
     // (old row merchant and the name typed in the editor), so siblings do
@@ -3254,15 +3263,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const nextMerchantCategories = isOtherCategory(category)
       ? clearLearnedCategory(learnedBase, merchant, finalIsIncome)
       : learnCategory(learnedBase, merchant, category, finalIsIncome);
-    // userEdited only when a tracked field actually changed (amount is not
-    // editable through updateTx); a no-change save is an approve-as-is and
-    // must not inflate the corrected count. needsReview still clears below
-    // on any explicit editor save.
+    // userEdited only when a tracked field actually changed; a no-change
+    // save is an approve-as-is and must not inflate the corrected count.
+    // needsReview still clears below on any explicit editor save.
     const fieldChanged =
       currentTx !== undefined &&
       (merchant !== currentTx.merchant ||
         category !== currentTx.category ||
         note !== (currentTx.note ?? null) ||
+        amountChanged ||
         (nextIsIncome !== undefined && nextIsIncome !== currentTx.isIncome));
     const nextEditedIds =
       fieldChanged && !prevEditedIds.includes(id) ? [...prevEditedIds, id] : prevEditedIds;
@@ -3309,6 +3318,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
               note,
               needsReview: false,
               ...(fieldChanged ? { userEdited: true } : {}),
+              ...(amountChanged ? { amountPaise: nextAmountPaise } : {}),
               ...(nextIsIncome !== undefined ? { isIncome: nextIsIncome } : {}),
             }
           : t
@@ -3330,6 +3340,23 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     try {
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
+      if (amountChanged) {
+        // The native updateTransaction has no amount param (and Wave M owns
+        // kharcha-engine this wave), so persist the corrected amount as a
+        // single-row ledger patch. contentHash is deliberately KEPT: it is
+        // the capture identity (re-scans match on it), the same precedent
+        // as merchant/category edits; userEdited (set above) blocks dedupe
+        // repair from resurrecting the misread amount. A stale binary that
+        // applies 0 rows throws into the rollback below rather than
+        // silently losing the edit.
+        const editedRow = get().transactions.find((t) => t.id === id);
+        if (!editedRow) throw new Error('Edited transaction vanished before amount persist');
+        const { userEdited: _dropped, ...payloadRow } = editedRow;
+        const applied = await KharchaEngine.applyLedgerPatch([payloadRow], []);
+        if (applied === 0 && KharchaEngine.isNativeAvailable()) {
+          throw new Error('Amount edit could not be saved on this device');
+        }
+      }
       persistSettings(get());
       await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
