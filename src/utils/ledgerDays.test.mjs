@@ -95,6 +95,30 @@ test('buildDayRows: day total mirrors ledgerTotals exclusions (TRANSFER payment 
   assert.equal(headers[0].daySpendPaise, 10000);
 });
 
+test('buildDayRows: precomputed group edges match neighbour-header derivation (M5)', () => {
+  const rows = buildDayRows([
+    tx({ id: 3, timestampMs: at(5, 18) }),
+    tx({ id: 2, timestampMs: at(5, 9) }),
+    tx({ id: 1, timestampMs: at(4, 12) }),
+  ]);
+  const edges = rows
+    .filter((r) => r.type === 'tx')
+    .map((r) => [r.tx.id, r.isFirstInGroup, r.isLastInGroup]);
+  // tx3 first+last-neighbour rules: first after header, not last (tx2 next);
+  // tx2 last before next header; tx1 first after header AND last overall.
+  assert.deepEqual(edges, [
+    [3, true, false],
+    [2, false, true],
+    [1, true, true],
+  ]);
+  // Provably identical to the old renderItem derivation for every row.
+  rows.forEach((row, i) => {
+    if (row.type !== 'tx') return;
+    assert.equal(row.isFirstInGroup, i === 0 || rows[i - 1]?.type === 'header');
+    assert.equal(row.isLastInGroup, i === rows.length - 1 || rows[i + 1]?.type === 'header');
+  });
+});
+
 test('buildDayRows: preserves tx identity and does not mutate input', () => {
   const a = tx({ id: 2, timestampMs: at(5, 10) });
   const b = tx({ id: 1, timestampMs: at(5, 9) });

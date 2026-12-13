@@ -54,6 +54,10 @@ const SCOPE5_FILES = [
   ['src/components/ProfileAboutSection.tsx', '../components/ProfileAboutSection.tsx'],
   ['src/components/AppearancePicker.tsx', '../components/AppearancePicker.tsx'],
   ['src/components/EncryptedBackupSheet.tsx', '../components/EncryptedBackupSheet.tsx'],
+  // v1.0.7 Wave M (M4): tab switch is navigation -- FloatingTabBar joined
+  // the scope with a zero budget (selectionAsync removed; pill animation
+  // is the feedback). Census budget unchanged: it contributes 0.
+  ['src/components/FloatingTabBar.tsx', '../components/FloatingTabBar.tsx'],
 ];
 // Measured @ 652abfe after haptics wave: profile 3 (3 sel) + sections 26
 // (8 sel, 18 notif) = 29; scope5 adds About 3 (3 notif) + AppearancePicker
@@ -163,6 +167,12 @@ test('G5/memo-03 navigation proximity: selectionAsync within ±6 lines of router
 // fire NO haptic. The haptics wave (652abfe) removed the navigation
 // callsites and ratcheted NAV_PROXIMITY_BUDGET to 0, so this strict test
 // is active with the exact proximity rule asserted above.
+test('M4 (v1.0.7): FloatingTabBar fires zero haptics on tab switch (navigation row 9)', () => {
+  const lines = readCleanLines('../components/FloatingTabBar.tsx');
+  const count = hapticCallCount(lines);
+  assert.equal(count, 0, `FloatingTabBar Haptics.*Async callsites = ${count}, expected 0. Tab switch is navigation (memo 03 row 9): pill animation is the feedback, no haptic.`);
+});
+
 test('strict (memo 03 move 2): zero navigation-proximate selectionAsync callsites', () => {
   const navPattern = /router\.(?:push|replace)\b|Linking\.openURL\b|openNotificationListenerSettings\b/;
   let total = 0;

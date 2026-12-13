@@ -115,6 +115,19 @@ export interface CaptureHealth {
   batteryExempt: boolean;
 }
 
+export type FrameRateMode = 'auto' | 'sticky' | 'off';
+
+export interface HighFrameRateResult {
+  /** Max supported refresh rate at the current resolution (0 when not applied/off). */
+  target: number;
+  /** True when a vote was applied; false for off, <90Hz panels, or no activity. */
+  applied: boolean;
+  /** True on API>=35 (category vote + touch boost arms available). */
+  api35: boolean;
+  /** Display.hasArrSupport() on API>=36; false below API36 or when unknown. */
+  arrSupport: boolean;
+}
+
 export interface ManualTransactionInput {
   amountPaise: number;
   merchant: string;
@@ -131,6 +144,8 @@ export interface ManualTransactionInput {
 
 interface NativeKharchaEngine {
   isAvailable(): boolean;
+  /** High-refresh vote; optional so stale binaries degrade to applied:false. */
+  setHighFrameRate?(mode: FrameRateMode): Promise<HighFrameRateResult>;
   isNotificationListenerEnabled(): boolean;
   isNotificationListenerBound(): boolean;
   rebindNotificationListener(): void;
@@ -220,6 +235,19 @@ const Native = requireOptionalNativeModule<NativeKharchaEngine>('KharchaEngine')
 export const KharchaEngine = {
   isNativeAvailable(): boolean {
     return Boolean(Native);
+  },
+  /**
+   * Asks the window for the panel's max supported refresh rate (>=90Hz
+   * only). 'auto' = API35+ HIGH category vote (idle drops on ARR devices);
+   * 'sticky' = preferred-rate arm only; 'off' = no-op. Idempotent: safe to
+   * re-call after mount and on AppState active. Resolves applied:false when
+   * native is unavailable or a stale binary lacks the function.
+   */
+  async setHighFrameRate(mode: FrameRateMode = 'auto'): Promise<HighFrameRateResult> {
+    if (!Native || typeof Native.setHighFrameRate !== 'function') {
+      return { target: 0, applied: false, api35: false, arrSupport: false };
+    }
+    return Native.setHighFrameRate(mode);
   },
   isNotificationListenerEnabled(): boolean {
     return Native ? Native.isNotificationListenerEnabled() : false;

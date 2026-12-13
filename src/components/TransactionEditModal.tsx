@@ -16,6 +16,8 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import Animated, {
   FadeIn,
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -29,7 +31,7 @@ import { X } from 'phosphor-react-native/src/icons/X';
 import { router } from 'expo-router';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { SPRING, TIMING } from '../theme/motion';
+import { SPRING, SPRING_DURATION, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
@@ -191,12 +193,23 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       } else if (reduced) {
         translateY.set(0);
       } else {
-        translateY.set(withSpring(0, SPRING.snap));
+        translateY.set(
+          withSpring(0, {
+            ...SPRING_DURATION.sheet,
+            velocity: Math.max(-2000, Math.min(2000, e.velocityY)),
+          }),
+        );
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.get() }],
+  }));
+  // Backdrop drag-coupling: fades as the sheet drags down (reduced: static).
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: reduced
+      ? 1
+      : interpolate(translateY.get(), [0, sheetHeight.get()], [1, 0.35], Extrapolation.CLAMP),
   }));
 
   const handleSave = async () => {
@@ -363,12 +376,15 @@ export function TransactionEditModal({ tx, onClose }: Props) {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.backdropWrap}
           >
-            <Pressable
-              style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+            <Animated.View style={[styles.backdrop, { backgroundColor: theme.backdrop }, backdropAnimStyle]}>
+              <Pressable
+                style={styles.backdrop}
               onPress={handleClose}
               accessibilityRole="button"
               accessibilityLabel="Dismiss"
-            />
+
+              />
+            </Animated.View>
             <Animated.View
               accessibilityViewIsModal={!confirmDelete}
               accessibilityElementsHidden={confirmDelete}

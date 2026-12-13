@@ -26,7 +26,7 @@ export interface DayGroupableTransaction {
 
 export type LedgerDayRow<T extends DayGroupableTransaction> =
   | { type: 'header'; key: string; dateMs: number; daySpendPaise: number }
-  | { type: 'tx'; tx: T };
+  | { type: 'tx'; tx: T; isFirstInGroup: boolean; isLastInGroup: boolean };
 
 const pad2 = (value: number): string => String(value).padStart(2, '0');
 
@@ -61,7 +61,19 @@ export function buildDayRows<T extends DayGroupableTransaction>(
       seenDays.add(key);
       rows.push({ type: 'header', key, dateMs, daySpendPaise: daySpendByKey.get(key) ?? 0 });
     }
-    rows.push({ type: 'tx', tx });
+    rows.push({ type: 'tx', tx, isFirstInGroup: false, isLastInGroup: false });
   }
-  return rows;
+  // M5: precompute day-group edges so renderItem never indexes the full
+  // row array (which forced listRows into its deps). Edge rule is exactly
+  // the old derivation: first = index 0 or previous row is a header;
+  // last = final index or next row is a header.
+  return rows.map((row, i) =>
+    row.type === 'tx'
+      ? {
+          ...row,
+          isFirstInGroup: i === 0 || rows[i - 1]?.type === 'header',
+          isLastInGroup: i === rows.length - 1 || rows[i + 1]?.type === 'header',
+        }
+      : row,
+  );
 }

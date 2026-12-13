@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -15,6 +18,8 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.PackageManagerCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import uniffi.kharcha_core.BalanceInput
 import uniffi.kharcha_core.Cadence
 import uniffi.kharcha_core.RecurringInput
@@ -96,6 +101,76 @@ class KharchaEngineModule : Module() {
         }
 
         Function("isAvailable") { true }
+
+        // Frame-rate vote (v1.0.7 M1, scout-stack120 sect.3): one idempotent
+        // call after mount + on AppState active. Target is the max refresh
+        // rate among supportedModes at the current physical resolution
+        // (never hardcoded); under 90Hz is a legit no-op. "auto" adds the
+        // API35+ HIGH category vote (ARR-native: votes only on redraw, idle
+        // drops toward 60 on ARR devices); "sticky" is the preferred-rate
+        // arm alone; "off" touches nothing. Runs on the UI thread via
+        // activityProvider; AsyncFunction blocks briefly on a latch.
+        AsyncFunction("setHighFrameRate") { mode: String ->
+            val api35 = Build.VERSION.SDK_INT >= 35
+            fun frResult(target: Float, applied: Boolean, arrSupport: Boolean?): Map<String, Any> =
+                mapOf(
+                    "target" to target.toDouble(),
+                    "applied" to applied,
+                    "api35" to api35,
+                    "arrSupport" to (arrSupport ?: false)
+                )
+            if (mode == "off") return@AsyncFunction frResult(0f, false, null)
+            val activity = appContext.activityProvider?.currentActivity
+                ?: return@AsyncFunction frResult(0f, false, null)
+            val latch = CountDownLatch(1)
+            val resultRef = arrayOfNulls<Map<String, Any>>(1)
+            activity.runOnUiThread {
+                try {
+                    @Suppress("DEPRECATION")
+                    val display = activity.window.decorView.display ?: activity.windowManager.defaultDisplay
+                    val current = display.mode
+                    val modes = display.supportedModes.filter { supported ->
+                        current == null ||
+                            (supported.physicalWidth == current.physicalWidth &&
+                                supported.physicalHeight == current.physicalHeight)
+                    }
+                    val target = modes.maxByOrNull { it.refreshRate }?.refreshRate
+                        ?: current?.refreshRate ?: 0f
+                    // hasArrSupport is API36+; never call it unguarded.
+                    val arrSupport: Boolean? = if (Build.VERSION.SDK_INT >= 36) {
+                        runCatching { display.hasArrSupport() }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (target < 90f) {
+                        resultRef[0] = frResult(target, false, arrSupport)
+                        return@runOnUiThread
+                    }
+                    val attrs = activity.window.attributes
+                    attrs.preferredRefreshRate = target
+                    activity.window.setAttributes(attrs)
+                    if (mode == "auto" && Build.VERSION.SDK_INT >= 35) {
+                        activity.window.decorView.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+                        // ViewGroup votes do not auto-propagate (scout risk i):
+                        // also vote on the RN root child when reachable.
+                        runCatching {
+                            val rootChild = activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
+                            rootChild?.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        activity.window.setFrameRateBoostOnTouchEnabled(true)
+                    }
+                    resultRef[0] = frResult(target, true, arrSupport)
+                } catch (_: Exception) {
+                    resultRef[0] = frResult(0f, false, null)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await(2, TimeUnit.SECONDS)
+            resultRef[0] ?: frResult(0f, false, null)
+        }
 
         Function("cancelSmsScan") {
             smsScanCancelRequested = true

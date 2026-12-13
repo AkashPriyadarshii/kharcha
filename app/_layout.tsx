@@ -3,9 +3,12 @@ import { DarkTheme, DefaultTheme, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect, useRef, useState } from 'react';
+import { AccessibilityInfo, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import 'react-native-reanimated';
+
+import { KharchaEngine } from '../modules/kharcha-engine';
 
 import { BiometricGate } from '../src/components/BiometricGate';
 import { UndoToast } from '../src/components/UndoToast';
@@ -62,6 +65,19 @@ export default function RootLayout() {
     void useKharchaStore.getState().hydrate();
   }, []);
 
+  // M1 frame-rate vote: after mount (activity exists) and idempotently on
+  // every AppState 'active' (return from background may reset the vote).
+  // Fire-and-forget: the vote must never gate startup or hydration.
+  useEffect(() => {
+    void KharchaEngine.setHighFrameRate('auto').catch(() => {});
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        void KharchaEngine.setHighFrameRate('auto').catch(() => {});
+      }
+    });
+    return () => sub.remove();
+  }, []);
+
   useEffect(() => {
     if (splashHiddenRef.current) {
       return;
@@ -90,6 +106,23 @@ export default function RootLayout() {
 
 function RootLayoutNav() {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  // Reduced motion (v1.0.7 M4): route pushes crossfade instead of sliding
+  // while the OS setting is on. Tabs keep animation:'none' in their own
+  // layout (peer switches never slide either way).
+  const [reducedMotion, setReducedMotion] = useState(false);
+  useEffect(() => {
+    let mounted = true;
+    AccessibilityInfo.isReduceMotionEnabled()
+      .then((enabled) => {
+        if (mounted) setReducedMotion(enabled);
+      })
+      .catch(() => {});
+    const sub = AccessibilityInfo.addEventListener('reduceMotionChanged', setReducedMotion);
+    return () => {
+      mounted = false;
+      sub.remove();
+    };
+  }, []);
 
   return (
     <SafeAreaProvider>
@@ -98,7 +131,7 @@ function RootLayoutNav() {
           {/* Single themed status bar at the root so screens outside (tabs)
               (plan, settings, import, …) don't fall back to `auto`. */}
           <StatusBar style={themeMode === 'dark' ? 'light' : 'dark'} />
-          <Stack>
+          <Stack screenOptions={{ animation: reducedMotion ? 'fade' : 'default' }}>
             <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
             <Stack.Screen name="accounts" options={{ headerShown: false }} />
             <Stack.Screen name="networth" options={{ headerShown: false }} />

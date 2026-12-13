@@ -17,7 +17,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
-import { SPRING, TIMING } from '../theme/motion';
+import { SPRING, SPRING_DURATION, TIMING } from '../theme/motion';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import type { IconProps } from 'phosphor-react-native';
 import { AirplaneTilt } from 'phosphor-react-native/src/icons/AirplaneTilt';
@@ -385,31 +385,33 @@ export const TransactionRow = React.memo(function TransactionRow({
           }
           translateX.set(tx);
         })
-        .onEnd(() => {
+        .onEnd((e) => {
           endedRef.current = true;
           const tx = translateX.get();
+          const velocity = Math.max(-2000, Math.min(2000, e.velocityX));
           if (tx < -OPEN_THRESHOLD && onDelete) {
-            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, SPRING.snap)));
+            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(handleSwipeOpened);
           } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
-            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, SPRING.snap)));
+            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(handleSwipeOpened);
           } else {
-            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, SPRING.snap)));
+            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(closeSwipe);
           }
         })
-        .onFinalize(() => {
+        .onFinalize((e) => {
           if (endedRef.current) return;
           const tx = translateX.get();
+          const velocity = Math.max(-2000, Math.min(2000, e.velocityX));
           if (tx < -OPEN_THRESHOLD && onDelete) {
-            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, SPRING.snap)));
+            translateX.set((reduced ? withTiming(-OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(-OPEN_WIDTH, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(handleSwipeOpened);
           } else if (tx > OPEN_THRESHOLD && hasLeftAction) {
-            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, SPRING.snap)));
+            translateX.set((reduced ? withTiming(OPEN_WIDTH, { duration: TIMING.pressMs }) : withSpring(OPEN_WIDTH, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(handleSwipeOpened);
           } else {
-            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, SPRING.snap)));
+            translateX.set((reduced ? withTiming(0, { duration: TIMING.pressMs }) : withSpring(0, { ...SPRING_DURATION.row, velocity })));
             scheduleOnRN(closeSwipe);
           }
         }),
@@ -442,6 +444,8 @@ export const TransactionRow = React.memo(function TransactionRow({
 
   const rowContent = (
     <PressableScale
+      pressFeedback="tint"
+      tintColor={theme.accentTint}
       onPress={onPress ? handlePress : undefined}
       onLongPress={onLongPress ? handleLongPress : undefined}
       accessibilityRole="button"

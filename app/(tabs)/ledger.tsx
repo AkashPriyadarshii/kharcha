@@ -169,7 +169,7 @@ export default function LedgerScreen() {
   // flat stream (mapped into the same row shape so FlashList has one path).
   const listRows = useMemo<LedgerDayRow<KharchaTransaction>[]>(() => {
     if (sortKey === 'newest') return buildDayRows(sortedFiltered);
-    return sortedFiltered.map((tx) => ({ type: 'tx', tx }));
+    return sortedFiltered.map((tx, idx) => ({ type: 'tx', tx, isFirstInGroup: idx === 0, isLastInGroup: idx === sortedFiltered.length - 1 }));
   }, [sortedFiltered, sortKey]);
   const filteredTotals = useMemo(() => computeFilteredTotals(filtered), [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
@@ -208,7 +208,7 @@ export default function LedgerScreen() {
   }, []);
 
   const renderItem = useCallback(
-    ({ item, index }: { item: LedgerDayRow<KharchaTransaction>; index: number }) => {
+    ({ item }: { item: LedgerDayRow<KharchaTransaction> }) => {
       if (item.type === 'header') {
         const dateLabel = formatDateDefault(item.dateMs, dateFormat) || '—';
         const dayTotal = stealth ? '••••' : formatPaise(item.daySpendPaise);
@@ -226,9 +226,10 @@ export default function LedgerScreen() {
       const tx = item.tx;
       const isSelected = selectedIdsRef.current.has(tx.id);
       // Card rounding/divider suppression is per day-group (header or list
-      // edge), so each day reads as its own card under its header.
-      const isFirstInGroup = index === 0 || listRows[index - 1]?.type === 'header';
-      const isLast = index === listRows.length - 1 || listRows[index + 1]?.type === 'header';
+      // edge), so each day reads as its own card under its header. Edges are
+      // precomputed on the row (M5) -- identical derivation, no listRows dep.
+      const isFirstInGroup = item.isFirstInGroup;
+      const isLast = item.isLastInGroup;
       return (
         <View
           style={[
@@ -255,7 +256,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, listRows]
+    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the
