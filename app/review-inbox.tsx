@@ -11,6 +11,9 @@ import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
+import { derivedBalancesByAccount } from '../src/utils/accountBalance';
+import { balanceGapDismissalKey, findBalanceGaps } from '../src/utils/balanceGaps';
+import { isInsightDismissed } from '../src/utils/storeHelpers';
 import {
   mergeReviewInbox,
   type ReviewInboxItem,
@@ -69,6 +72,8 @@ export default function ReviewInboxScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
   const correctionEventCounters = useKharchaStore((s) => s.correctionEventCounters);
+  const insightDismissals = useKharchaStore((s) => s.insightDismissals);
+  const dismissInsight = useKharchaStore((s) => s.dismissInsight);
   const theme = Palette[themeMode];
 
   const [inboxRows, setInboxRows] = useState<UnrecognizedInboxItem[]>([]);
@@ -101,6 +106,20 @@ export default function ReviewInboxScreen() {
   const items = useMemo(
     () => mergeReviewInbox({ transactions, balanceDiscrepancies, unrecognized: inboxRows }),
     [transactions, balanceDiscrepancies, inboxRows],
+  );
+
+  // Persistent-delta balance gaps: one dismissible card per collapsed run.
+  // Dismissals ride the sanitized insightDismissals record; gaps are
+  // flag-only and never auto-booked.
+  const balanceGaps = useMemo(
+    () =>
+      findBalanceGaps(balanceDiscrepancies, {
+        balancePaiseByKey: derivedBalancesByAccount(transactions, Date.now()),
+      }).filter((gap) => {
+        const key = balanceGapDismissalKey(gap);
+        return key !== null && !isInsightDismissed(insightDismissals, key);
+      }),
+    [balanceDiscrepancies, transactions, insightDismissals],
   );
 
   // Honest EVENT counts (persisted at each editor save), not the old
@@ -270,6 +289,43 @@ export default function ReviewInboxScreen() {
                     <Text style={[styles.badgeText, { color: theme.ink2 }]}>{rows.length}</Text>
                   </View>
                 </View>
+                {section.source === 'balance'
+                  ? balanceGaps.map((gap) => {
+                      const gapKey = balanceGapDismissalKey(gap);
+                      const absPaise = Math.abs(gap.deltaPaise);
+                      const amountText = stealth ? '••••' : formatPaise(absPaise);
+                      const headline =
+                        gap.deltaPaise < 0
+                          ? `${amountText} missing — likely a ≤₹500 no-SMS txn`
+                          : `${amountText} unmatched — likely a ≤₹500 no-SMS txn`;
+                      return (
+                        <View
+                          key={gapKey ?? `${gap.key}:${gap.fromMs}:${gap.deltaPaise}`}
+                          style={[styles.card, styles.gapCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+                        >
+                          <Text style={[Type.rowTitle, { color: theme.ink }]}>{headline}</Text>
+                          <Text style={[Type.rowSub, styles.metaLine, { color: theme.ink3 }]}>
+                            Same difference at {gap.anchorCount} balance reports ·{' '}
+                            {relativeTime(gap.fromMs)} – {relativeTime(gap.toMs)}
+                          </Text>
+                          {gapKey ? (
+                            <PressableScale
+                              onPress={() => {
+                                tick();
+                                dismissInsight(gapKey);
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Dismiss this balance gap"
+                              hitSlop={8}
+                              style={styles.dismissGapBtn}
+                            >
+                              <Text style={[Type.rowTitle, { color: theme.accent }]}>Dismiss</Text>
+                            </PressableScale>
+                          ) : null}
+                        </View>
+                      );
+                    })
+                  : null}
                 {visibleRows.map((item, idx) => {
                   const detail = rowDetail(item);
                   const amount = item.source === 'balance' ? null : signedMoney(item);
@@ -381,6 +437,8 @@ const styles = StyleSheet.create({
   },
   badgeText: { fontSize: 11, fontFamily: AlloFont.bold },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: Space[4] },
+  gapCard: { marginBottom: Space[3] },
+  dismissGapBtn: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: Space[1] },
   cardSpaced: { marginTop: Space[3] },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
   metaLine: { marginTop: 2 },
