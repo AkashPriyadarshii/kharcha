@@ -24,6 +24,11 @@ import {
   nextFallbackIdBase,
   sanitizeBudgets,
   sanitizeConsciencePrefs,
+  applyCorrectionEvent,
+  classifyCorrectionEvent,
+  sanitizeCorrectionEventCounters,
+  DEFAULT_CORRECTION_EVENT_COUNTERS,
+  type CorrectionEventCounters,
   sanitizeHomeBannerDismissedForPeriod,
   sanitizeInsightDismissals,
   sanitizeLockTimeoutMs,
@@ -649,6 +654,9 @@ interface PersistedSettings {
   // and hydrate to the canonical order / nothing hidden untouched.
   homeSectionOrder?: HomeSectionId[];
   homeHiddenSections?: HomeSectionId[];
+  // Optional on read: settings written before correction event counters
+  // existed lack this and hydrate to zeroed counters untouched.
+  correctionEventCounters?: CorrectionEventCounters;
   // Optional on read: settings written before format prefs existed lack
   // these and hydrate to the defaults ('in' / 'DMY') untouched.
   numberFormat?: NumberGrouping;
@@ -861,6 +869,7 @@ function buildSettingsPayload(state: PersistState): PersistedSettings {
     // the !=defaults / non-empty trimming applies only to backup payloads.
     consciencePrefs: state.consciencePrefs,
     insightDismissals: state.insightDismissals,
+    correctionEventCounters: state.correctionEventCounters,
     rules: state.rules,
     // Persisted payload always carries both fields (like goals/accounts);
     // the differ-from-defaults trimming applies only to backup payloads.
@@ -1057,6 +1066,8 @@ interface KharchaState {
   consciencePrefs: ConsciencePrefs;
   /** Severity-versioned dismissal keys -> dismissedAtMs (see insightDismissalKey). */
   insightDismissals: Record<string, number>;
+  /** True correction events (approve-as-is / fix / edit-never-flagged), persisted. */
+  correctionEventCounters: CorrectionEventCounters;
   rules: StoredRule[];
   /** Edit-home layout: sanitized ordered section ids (hero pinned first). */
   homeSectionOrder: HomeSectionId[];
@@ -1192,7 +1203,7 @@ interface KharchaState {
   refreshCardBills: () => Promise<void>;
   addManual: (amountPaise: number, merchant: string, category: string, note?: string, opts?: { isIncome?: boolean }) => Promise<void>;
   addManualBatch: (items: ManualTransactionInput[]) => Promise<void>;
-  updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean }) => Promise<void>;
+  updateTx: (id: number, merchant: string, category: string, note: string | null, opts?: { isIncome?: boolean; amountPaise?: number }) => Promise<void>;
   softDeleteTx: (id: number) => Promise<void>;
   undoDelete: () => Promise<void>;
   clearLastDeleted: () => void;
@@ -1235,6 +1246,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   // Fresh copies, never the shared DEFAULT_CONSCIENCE_PREFS reference.
   consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
   insightDismissals: {},
+  correctionEventCounters: { ...DEFAULT_CORRECTION_EVENT_COUNTERS },
   rules: [],
   // Fresh copies of the canonical defaults, never the shared constants.
   homeSectionOrder: [...HOME_SECTION_IDS],
@@ -2881,6 +2893,17 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ) {
           patch.insightDismissals = sanitizeInsightDismissals(parsed.insightDismissals);
         }
+        // Optional-tolerant: settings written before correction event
+        // counters existed lack this key and hydrate to zeroes untouched.
+        // A present object sanitises field-by-field.
+        if (
+          !dirtySettingKeys.has('correctionEventCounters') &&
+          parsed.correctionEventCounters &&
+          typeof parsed.correctionEventCounters === 'object' &&
+          !Array.isArray(parsed.correctionEventCounters)
+        ) {
+          patch.correctionEventCounters = sanitizeCorrectionEventCounters(parsed.correctionEventCounters);
+        }
         // Optional-tolerant: settings written before smart rules existed
         // lack this key and hydrate with only the system templates added.
         // Invalid rows drop silently in sanitizeRules.
@@ -3213,11 +3236,21 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   updateTx: async (id, merchant, category, note, opts) => {
     const prev = get().transactions;
     const prevEditedIds = get().userEditedIds;
+    const prevCorrectionEventCounters = get().correctionEventCounters;
     const prevMerchantCategories = get().merchantCategories;
     const prevMerchantAliases = get().merchantAliases;
     const prevMerchantAliasesDirty = dirtySettingKeys.has('merchantAliases');
     const nextIsIncome = opts?.isIncome;
+    const nextAmountPaise = opts?.amountPaise;
+    if (
+      nextAmountPaise !== undefined &&
+      (!Number.isSafeInteger(nextAmountPaise) || nextAmountPaise <= 0)
+    ) {
+      throw new Error('Amount must be a positive whole number of paise');
+    }
     const currentTx = prev.find((t) => t.id === id);
+    const amountChanged =
+      nextAmountPaise !== undefined && currentTx !== undefined && nextAmountPaise !== currentTx.amountPaise;
     const finalIsIncome = nextIsIncome ?? currentTx?.isIncome ?? false;
     // Explicit edit back to Other clears the lesson for BOTH merchant keys
     // (old row merchant and the name typed in the editor), so siblings do
@@ -3230,18 +3263,31 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     const nextMerchantCategories = isOtherCategory(category)
       ? clearLearnedCategory(learnedBase, merchant, finalIsIncome)
       : learnCategory(learnedBase, merchant, category, finalIsIncome);
-    // userEdited only when a tracked field actually changed (amount is not
-    // editable through updateTx); a no-change save is an approve-as-is and
-    // must not inflate the corrected count. needsReview still clears below
-    // on any explicit editor save.
+    // userEdited only when a tracked field actually changed; a no-change
+    // save is an approve-as-is and must not inflate the corrected count.
+    // needsReview still clears below on any explicit editor save.
     const fieldChanged =
       currentTx !== undefined &&
       (merchant !== currentTx.merchant ||
         category !== currentTx.category ||
         note !== (currentTx.note ?? null) ||
+        amountChanged ||
         (nextIsIncome !== undefined && nextIsIncome !== currentTx.isIncome));
     const nextEditedIds =
       fieldChanged && !prevEditedIds.includes(id) ? [...prevEditedIds, id] : prevEditedIds;
+    // True correction EVENT (vs the reviewOutcomes snapshot buckets):
+    // classified at this single edit site from the pre-save needsReview
+    // state. Rolled back with everything else if the native write fails.
+    const correctionEvent = currentTx
+      ? classifyCorrectionEvent(currentTx.needsReview === true, fieldChanged)
+      : null;
+    const nextCorrectionEventCounters =
+      correctionEvent !== null
+        ? applyCorrectionEvent(prevCorrectionEventCounters, correctionEvent)
+        : prevCorrectionEventCounters;
+    if (nextCorrectionEventCounters !== prevCorrectionEventCounters) {
+      markSettingDirty('correctionEventCounters', get().settingsHydrated);
+    }
     // Alias lesson on the same user-edit path: raw merchant -> the clean
     // name the user typed. learnAlias itself drops blank/self-alias/no-op
     // edits and never mutates the previous map; placeholder/channel names
@@ -3272,6 +3318,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
               note,
               needsReview: false,
               ...(fieldChanged ? { userEdited: true } : {}),
+              ...(amountChanged ? { amountPaise: nextAmountPaise } : {}),
               ...(nextIsIncome !== undefined ? { isIncome: nextIsIncome } : {}),
             }
           : t
@@ -3284,6 +3331,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       const next = applyLearnedCategories(mapped, nextMerchantCategories);
       return {
         userEditedIds: nextEditedIds,
+        correctionEventCounters: nextCorrectionEventCounters,
         merchantCategories: nextMerchantCategories,
         merchantAliases: nextMerchantAliases,
         transactions: next,
@@ -3292,6 +3340,23 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     });
     try {
       await KharchaEngine.updateTransaction(id, merchant, category, note, nextIsIncome);
+      if (amountChanged) {
+        // The native updateTransaction has no amount param (and Wave M owns
+        // kharcha-engine this wave), so persist the corrected amount as a
+        // single-row ledger patch. contentHash is deliberately KEPT: it is
+        // the capture identity (re-scans match on it), the same precedent
+        // as merchant/category edits; userEdited (set above) blocks dedupe
+        // repair from resurrecting the misread amount. A stale binary that
+        // applies 0 rows throws into the rollback below rather than
+        // silently losing the edit.
+        const editedRow = get().transactions.find((t) => t.id === id);
+        if (!editedRow) throw new Error('Edited transaction vanished before amount persist');
+        const { userEdited: _dropped, ...payloadRow } = editedRow;
+        const applied = await KharchaEngine.applyLedgerPatch([payloadRow], []);
+        if (applied === 0 && KharchaEngine.isNativeAvailable()) {
+          throw new Error('Amount edit could not be saved on this device');
+        }
+      }
       persistSettings(get());
       await refreshRecurringSlice((patch) => set(patch));
     } catch (err) {
@@ -3303,6 +3368,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       set({
         transactions: prev,
         userEditedIds: prevEditedIds,
+        correctionEventCounters: prevCorrectionEventCounters,
         merchantCategories: prevMerchantCategories,
         merchantAliases: prevMerchantAliases,
         balanceDiscrepancies: computeDiscrepancies(prev),
@@ -3474,9 +3540,18 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     // pattern, store-side): buildBackupPayload predates the field, so it is
     // merged here and sanitised again on restore/hydrate.
     const cleanAliases = sanitizeAliasMap(s.merchantAliases);
-    return JSON.stringify(
-      Object.keys(cleanAliases).length ? { ...payload, merchantAliases: cleanAliases } : payload,
-    );
+    // Correction counters ride along only when non-zero (merchantAliases
+    // pattern): older backups lack the field and restore leaves this
+    // device's counters untouched.
+    const cleanCounters = sanitizeCorrectionEventCounters(s.correctionEventCounters);
+    const hasCounters =
+      cleanCounters.approveAsIs > 0 || cleanCounters.fixFields > 0 || cleanCounters.editNeverReviewed > 0;
+    const merged = {
+      ...payload,
+      ...(Object.keys(cleanAliases).length ? { merchantAliases: cleanAliases } : {}),
+      ...(hasCounters ? { correctionEventCounters: cleanCounters } : {}),
+    };
+    return JSON.stringify(merged);
   },
 
   // Device-local only: intentionally excluded from extractBackupSettingsPatch
@@ -3517,6 +3592,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       accounts?: unknown;
       consciencePrefs?: unknown;
       insightDismissals?: unknown;
+      correctionEventCounters?: unknown;
       rules?: unknown;
       homeSectionOrder?: unknown;
       homeHiddenSections?: unknown;
@@ -3587,6 +3663,15 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       !Array.isArray(parsed.merchantAliases)
         ? { merchantAliases: sanitizeAliasMap(parsed.merchantAliases) }
         : {};
+    // Same store-side pattern for correction counters: only a present
+    // object replaces this device's counts; absent (older backups) leaves
+    // them untouched, garbage fields sanitise to zero.
+    const correctionCountersPatch: Partial<KharchaState> =
+      parsed.correctionEventCounters &&
+      typeof parsed.correctionEventCounters === 'object' &&
+      !Array.isArray(parsed.correctionEventCounters)
+        ? { correctionEventCounters: sanitizeCorrectionEventCounters(parsed.correctionEventCounters) }
+        : {};
     if (KharchaEngine.isNativeAvailable()) {
       await KharchaEngine.replaceTransactions(validTxs);
       set({
@@ -3594,6 +3679,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ...themePatch,
         ...categoriesPatch,
         ...merchantAliasesPatch,
+        ...correctionCountersPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
@@ -3612,6 +3698,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ...themePatch,
         ...categoriesPatch,
         ...merchantAliasesPatch,
+        ...correctionCountersPatch,
         userEditedIds: [],
         deletedStack: [],
         lastDeleted: null,
@@ -3671,6 +3758,7 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       homeBannerDismissedForPeriod: '',
       consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
       insightDismissals: {},
+      correctionEventCounters: { ...DEFAULT_CORRECTION_EVENT_COUNTERS },
       rules: [],
       homeSectionOrder: [...HOME_SECTION_IDS],
       homeHiddenSections: [],

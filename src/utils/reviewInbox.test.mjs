@@ -263,6 +263,32 @@ test('null / non-object rows are skipped defensively', () => {
   assert.deepEqual(items.map((i) => i.id), ['balance:balance-tx:3', 'review:1', 'unparsed:8']);
 });
 
+test('review group sorts by confidence ASC, then amount DESC; null/undefined confidence last', () => {
+  const items = mergeReviewInbox({
+    transactions: [
+      tx({ id: 1, confidence: 0.9, amountPaise: 10000, timestampMs: 9000 }),
+      tx({ id: 2, confidence: 0.5, amountPaise: 5000, timestampMs: 1000 }),
+      tx({ id: 3, confidence: 0.5, amountPaise: 90000, timestampMs: 2000 }),
+      tx({ id: 4, amountPaise: 999999, timestampMs: 9999 }), // confidence undefined -> last
+      tx({ id: 5, confidence: null, amountPaise: 1, timestampMs: 1 }), // null -> last, amount desc after 4
+      tx({ id: 6, confidence: Number.NaN, amountPaise: 500000, timestampMs: 5000 }), // non-finite -> null
+    ],
+  });
+  // 0.5 group first (3 before 2: larger amount), then 0.9, then nulls by amount desc.
+  assert.deepEqual(items.map((i) => i.id), ['review:3', 'review:2', 'review:1', 'review:4', 'review:6', 'review:5']);
+  assert.equal(items[0].confidence, 0.5);
+  assert.equal(items[3].confidence, null);
+});
+
+test('review items carry confidence and reviewReason from the tx', () => {
+  const items = mergeReviewInbox({
+    transactions: [tx({ id: 7, confidence: 0.75, reviewReason: 'uncorroborated' })],
+  });
+  assert.equal(items.length, 1);
+  assert.equal(items[0].confidence, 0.75);
+  assert.equal(items[0].reviewReason, 'uncorroborated');
+});
+
 test('frozen inputs are not mutated; output items are fresh objects', () => {
   const transactions = Object.freeze([Object.freeze(tx({ id: 2, timestampMs: 2 })), Object.freeze(tx({ id: 1, timestampMs: 1 }))]);
   const balanceDiscrepancies = Object.freeze([

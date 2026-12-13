@@ -201,6 +201,102 @@ export function detectLargeTransactions(
   return flags;
 }
 
+export interface MerchantOutlierFlag {
+  txId?: string;
+  merchant: string;
+  category: string;
+  amountPaise: number;
+  medianPaise: number;
+  multiple: number;
+  excessPaise: number;
+  /** Modified z-score (0.6745*(x-med)/MAD); null when MAD=0 fallback fired. */
+  modifiedZ: number | null;
+}
+
+export interface MerchantOutlierOptions {
+  /** Normalized merchants removed from pool entirely (recurring subs etc.). */
+  excludeMerchants?: ReadonlySet<string>;
+}
+
+const MERCHANT_OUTLIER_EXCLUDED_CATEGORIES: ReadonlySet<string> = new Set([
+  'Rent',
+  'Loan',
+  'Transfer',
+]);
+
+/**
+ * Per-merchant MAD outliers: a counted expense whose merchant has >=8 other
+ * counted expenses (the baseline excludes the candidate itself). Flags when
+ * the modified z-score 0.6745*(x-median)/MAD exceeds 3.5 AND the amount is
+ * >3x the merchant median AND the excess over the median is >= ₹500
+ * (50_000 paise). When MAD is 0 (majority-identical amounts, e.g. fixed
+ * subscriptions) the z test is meaningless, so it falls back to the bare
+ * 3x-median rule (modifiedZ null) — the ₹500 excess floor still applies.
+ * Rent/Loan/Transfer categories never flag; callers pass recurring
+ * merchants via excludeMerchants. Sorted by amount desc.
+ */
+export function detectMerchantOutliers(
+  txs: readonly InsightTxLike[],
+  nowMs: number,
+  options?: MerchantOutlierOptions,
+): MerchantOutlierFlag[] {
+  const excluded = new Set<string>();
+  if (options?.excludeMerchants) {
+    for (const m of options.excludeMerchants) excluded.add(normalizeMerchant(m));
+  }
+  const groups = new Map<string, InsightTxLike[]>();
+  for (const tx of txs) {
+    if (!isCounted(tx, nowMs)) continue;
+    if (MERCHANT_OUTLIER_EXCLUDED_CATEGORIES.has(tx.category)) continue;
+    const merchant = typeof tx.merchant === 'string' ? tx.merchant.trim() : '';
+    if (merchant === '') continue;
+    if (excluded.has(normalizeMerchant(merchant))) continue;
+    const key = normalizeMerchant(merchant);
+    const group = groups.get(key);
+    if (group) group.push(tx);
+    else groups.set(key, [tx]);
+  }
+
+  const flags: MerchantOutlierFlag[] = [];
+  for (const group of groups.values()) {
+    if (group.length < 9) continue; // candidate + >=8 priors
+    for (const candidate of group) {
+      const baseline = group.filter((tx) => tx !== candidate);
+      if (baseline.length < 8) continue;
+      const amounts = baseline.map((tx) => tx.amountPaise);
+      const medianPaise = median(amounts);
+      if (medianPaise === null || medianPaise <= 0) continue;
+      if (candidate.amountPaise <= 3 * medianPaise) continue;
+      const excessPaise = candidate.amountPaise - medianPaise;
+      if (excessPaise < 50_000) continue;
+      const deviations = amounts.map((a) => Math.abs(a - medianPaise));
+      const mad = median(deviations) ?? 0;
+      let modifiedZ: number | null = null;
+      if (mad > 0) {
+        modifiedZ = (0.6745 * (candidate.amountPaise - medianPaise)) / mad;
+        if (modifiedZ <= 3.5) continue;
+      }
+      flags.push({
+        ...(candidate.id !== undefined ? { txId: candidate.id } : {}),
+        merchant: candidate.merchant?.trim() ?? '',
+        category: candidate.category,
+        amountPaise: candidate.amountPaise,
+        medianPaise,
+        multiple: Math.floor(candidate.amountPaise / medianPaise),
+        excessPaise,
+        modifiedZ,
+      });
+    }
+  }
+
+  flags.sort((a, b) =>
+    b.amountPaise - a.amountPaise ||
+    (a.merchant < b.merchant ? -1 : a.merchant > b.merchant ? 1 : 0) ||
+    (a.category < b.category ? -1 : a.category > b.category ? 1 : 0),
+  );
+  return flags;
+}
+
 /** Structural subset of TrackedBill the bills-due detector reads. */
 export type TrackedBillLike = Pick<
   TrackedBill,

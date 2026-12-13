@@ -38,7 +38,7 @@ import { deriveBalanceAsOf, derivedBalancesByAccount } from '../../src/utils/acc
 import { accountKeyFor } from '../../src/utils/accountKey';
 import type { PaydayCommitmentLike } from '../../src/utils/paydayProjection';
 import { buildPaydayTimeline, type PaydayTimelineBillLike, type PaydayTimelineCardLike } from '../../src/utils/paydayTimeline';
-import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions } from '../../src/utils/insightFacts';
+import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLargeTransactions, detectMerchantOutliers } from '../../src/utils/insightFacts';
 import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
 import { effectiveBudgets, insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
 import { shareCard, type ShareCardPeriod } from '../../src/utils/shareCard';
@@ -509,9 +509,27 @@ export default function InsightsScreen() {
           `large-${f.txId ?? `${merchant}-${f.amountPaise}-${idx}`}`,
         );
       });
+    // Per-merchant MAD outliers (cap 2): recurring merchants (detected subs
+    // + tracked bills) are excluded — a price rise there is not an outlier.
+    const recurringMerchants = new Set<string>([
+      ...visibleRecurring.map((sub) => sub.merchant),
+      ...trackedBills.filter((b) => b.active).map((b) => b.merchant),
+    ]);
+    detectMerchantOutliers(insightTxs, nowMs, { excludeMerchants: recurringMerchants })
+      .slice(0, 2)
+      .forEach((f, idx) => {
+        const label = stealth
+          ? `${f.merchant} charge is much higher than usual`
+          : `${amt(f.amountPaise)} at ${f.merchant} is much higher than usual · usually ${amt(f.medianPaise)}`;
+        pushRow(
+          insightDismissalKey('merchant-outlier', f.txId ?? `${f.merchant}-${f.amountPaise}`, f.multiple),
+          label,
+          `merchant-outlier-${f.txId ?? `${f.merchant}-${f.amountPaise}-${idx}`}`,
+        );
+      });
 
     return rows;
-  }, [transactions, trackedBills, accounts, nowMs, consciencePrefs, insightDismissals, stealth]);
+  }, [transactions, trackedBills, accounts, nowMs, consciencePrefs, insightDismissals, stealth, visibleRecurring]);
 
   const detailTransactions = useMemo(
     () =>

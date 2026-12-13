@@ -9,9 +9,10 @@
  * never-reviewed rows also count as corrected. `editedAmongReviewed` is
  * therefore the userEdited share of the reviewed pool
  * (corrected + still-pending), not a correction/fix rate; `editedAmongLive`
- * is the same bucket over all live rows. True fix-history (approve-as-is vs
- * fix, edits to never-reviewed rows) needs event counters incremented at
- * edit time in the store (future A4).
+ * is the same bucket over all live rows. True fix-history now lives in the
+ * store's persisted correctionEventCounters (approve-as-is vs fix-fields vs
+ * edit-never-reviewed, incremented at edit time in updateTx); this snapshot
+ * util remains for state-shaped queries only.
  *
  * Flags are read strictly (`=== true`), matching the booleans the store
  * writes; truthy non-boolean values do not count.

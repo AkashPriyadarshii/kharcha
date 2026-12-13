@@ -256,6 +256,73 @@ export function sanitizeConsciencePrefs(raw: unknown): ConsciencePrefs {
   };
 }
 
+/**
+ * Persisted correction EVENT counters (true event history, unlike the
+ * reviewOutcomes snapshot buckets): incremented once per editor save in
+ * updateTx and classified by (wasNeedsReview, fieldChanged) at that site.
+ */
+export interface CorrectionEventCounters {
+  /** Needs-review row saved with no field change (approve-as-is). */
+  approveAsIs: number;
+  /** Needs-review row saved with a field change (fix). */
+  fixFields: number;
+  /** Never-flagged row edited through the editor. */
+  editNeverReviewed: number;
+}
+
+export const DEFAULT_CORRECTION_EVENT_COUNTERS: CorrectionEventCounters = {
+  approveAsIs: 0,
+  fixFields: 0,
+  editNeverReviewed: 0,
+};
+
+export type CorrectionEventKind = keyof CorrectionEventCounters;
+
+function sanitizeCounterValue(raw: unknown): number {
+  return typeof raw === 'number' && Number.isSafeInteger(raw) && raw >= 0 ? raw : 0;
+}
+
+/**
+ * Boundary sanitizer for persisted correction counters (settings + backup
+ * payloads). Optional-tolerant like sanitizeConsciencePrefs: non-object
+ * shapes yield the defaults wholesale; inside an object each counter keeps
+ * its value only when it is a safe non-negative integer — otherwise that
+ * field alone falls back to 0. Always returns a fresh object.
+ */
+export function sanitizeCorrectionEventCounters(raw: unknown): CorrectionEventCounters {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ...DEFAULT_CORRECTION_EVENT_COUNTERS };
+  }
+  const p = raw as Record<string, unknown>;
+  return {
+    approveAsIs: sanitizeCounterValue(p.approveAsIs),
+    fixFields: sanitizeCounterValue(p.fixFields),
+    editNeverReviewed: sanitizeCounterValue(p.editNeverReviewed),
+  };
+}
+
+/**
+ * Classifies one editor save. A no-change save on a never-flagged row is
+ * not a correction event (null — no counter moves).
+ */
+export function classifyCorrectionEvent(
+  wasNeedsReview: boolean,
+  fieldChanged: boolean,
+): CorrectionEventKind | null {
+  if (fieldChanged) return wasNeedsReview ? 'fixFields' : 'editNeverReviewed';
+  return wasNeedsReview ? 'approveAsIs' : null;
+}
+
+/** Increments one counter (null kind = unchanged copy). Never mutates input. */
+export function applyCorrectionEvent(
+  counters: CorrectionEventCounters | null | undefined,
+  kind: CorrectionEventKind | null,
+): CorrectionEventCounters {
+  const base = sanitizeCorrectionEventCounters(counters ?? undefined);
+  if (kind === null) return base;
+  return { ...base, [kind]: base[kind] + 1 };
+}
+
 function isDefaultConsciencePrefs(prefs: ConsciencePrefs): boolean {
   return (
     prefs.burst === DEFAULT_CONSCIENCE_PREFS.burst &&
