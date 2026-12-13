@@ -35,7 +35,11 @@ test('PressableScale is memoized', () => {
 test('Unrecognized list is capped at 50 mounted rows', () => {
   const src = R('app/unrecognized.tsx');
   assert.match(src, /const MAX_VISIBLE_ITEMS = 50;/);
-  assert.match(src, /visibleItems\.slice\(0, MAX_VISIBLE_ITEMS\)/);
+  assert.match(src, /visibleItems\.slice\(0, effectiveVisibleCount\)/);
+  // Pagination must keep every fetched message reachable (CodeRabbit #45):
+  // footer expands the window; deep-link highlight expands it by derivation.
+  assert.match(src, /setVisibleCount\(\(count\) => count \+ MAX_VISIBLE_ITEMS\)/);
+  assert.match(src, /Math\.max\(visibleCount, highlightIndex \+ 1\)/);
 });
 
 test('Insights recurring keyExtractor does not embed index', () => {

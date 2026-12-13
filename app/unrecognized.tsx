@@ -53,6 +53,14 @@ export default function UnrecognizedScreen() {
   const [loadError, setLoadError] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const [chip, setChip] = useState<InboxStatus>('pending');
+  // Pagination window: at most MAX_VISIBLE_ITEMS cards mount initially;
+  // the footer expands the window so every fetched message stays reachable.
+  const [visibleCount, setVisibleCount] = useState(MAX_VISIBLE_ITEMS);
+  const [prevChip, setPrevChip] = useState(chip);
+  if (chip !== prevChip) {
+    setPrevChip(chip);
+    setVisibleCount(MAX_VISIBLE_ITEMS);
+  }
   const [teachItem, setTeachItem] = useState<UnrecognizedInboxItem | null>(null);
   const [undoInfo, setUndoInfo] = useState<{ item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' } | null>(null);
   const [undoBusy, setUndoBusy] = useState(false);
@@ -104,9 +112,15 @@ export default function UnrecognizedScreen() {
   }, [items]);
 
   const visibleItems = useMemo(() => items.filter((row) => row.status === chip), [items, chip]);
+  // Deep-link guarantee: a highlighted card beyond the window expands it
+  // (derived during render) so the target always mounts.
+  const highlightIndex =
+    highlightId === null ? -1 : visibleItems.findIndex((row) => row.id === highlightId);
+  const effectiveVisibleCount =
+    highlightIndex >= 0 ? Math.max(visibleCount, highlightIndex + 1) : visibleCount;
   const cappedVisibleItems = useMemo(
-    () => visibleItems.slice(0, MAX_VISIBLE_ITEMS),
-    [visibleItems]
+    () => visibleItems.slice(0, effectiveVisibleCount),
+    [visibleItems, effectiveVisibleCount]
   );
 
   // Land on the deep-linked card once: switch to its tab if needed, then
@@ -123,8 +137,10 @@ export default function UnrecognizedScreen() {
         const y = cardOffsetsRef.current.get(highlightId);
         if (y !== undefined) {
           scrollViewRef.current?.scrollTo({ y: Math.max(0, y - Space[3]), animated: false });
+          // Mark handled only once the card actually mounted + measured;
+          // otherwise a later layout pass must retry the scroll.
+          scrolledHighlightRef.current = highlightId;
         }
-        scrolledHighlightRef.current = highlightId;
       });
     });
     return () => {
@@ -389,10 +405,20 @@ export default function UnrecognizedScreen() {
               ) : null}
             </View>
           ))}
-          {visibleItems.length > MAX_VISIBLE_ITEMS ? (
-            <Text style={[styles.plainEmpty, { color: theme.ink3 }]}>
-              Showing {MAX_VISIBLE_ITEMS} of {visibleItems.length} — older messages stay on this device; act on these first.
-            </Text>
+          {visibleItems.length > cappedVisibleItems.length ? (
+            <PressableScale
+              onPress={() => {
+                tick();
+                setVisibleCount((count) => count + MAX_VISIBLE_ITEMS);
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={`Show older messages, ${visibleItems.length - cappedVisibleItems.length} remaining`}
+              style={styles.showMore}
+            >
+              <Text style={[styles.plainEmpty, { color: theme.ink3 }]}>
+                Showing {cappedVisibleItems.length} of {visibleItems.length} — show older messages
+              </Text>
+            </PressableScale>
           ) : null}
         </ScrollView>
       )}
@@ -432,6 +458,7 @@ const styles = StyleSheet.create({
   chipText: { fontSize: 12, fontFamily: AlloFont.semiBold },
   actionError: { fontSize: 12, fontFamily: AlloFont.semiBold, paddingHorizontal: Space[5], marginBottom: Space[2] },
   plainEmpty: { textAlign: 'center', paddingVertical: Space[8] },
+  showMore: { alignItems: 'center', paddingVertical: Space[2] },
   plainEmptyWrap: { alignItems: 'center', gap: Space[4], paddingVertical: Space[8] },
   retryBtn: {
     minHeight: 48,

@@ -102,9 +102,15 @@ function licenseText(pkgDir) {
   return readFileSync(join(pkgDir, candidates[0]), 'utf8').replace(/\r\n/g, '\n').trim();
 }
 
+// Non-direct packages that still ship in the production runtime closure
+// (their MIT texts must appear in OSS notices):
+// - react-native-quick-base64: transitive via react-native-quick-crypto
+//   (@craftzdog/react-native-buffer). Was a direct dep until v1.0.6.
+const TRANSITIVE_RUNTIME_NOTICES = ['react-native-quick-base64'];
+
 function main() {
   const manifest = JSON.parse(readFileSync(join(rootDir, 'package.json'), 'utf8'));
-  const names = Object.keys(manifest.dependencies || {}).sort();
+  const names = [...new Set([...Object.keys(manifest.dependencies || {}), ...TRANSITIVE_RUNTIME_NOTICES])].sort();
   const notices = names.map((name) => {
     const pkgDir = join(rootDir, 'node_modules', name);
     const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'));

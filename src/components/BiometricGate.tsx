@@ -255,6 +255,18 @@ export function BiometricGate() {
               </PressableScale>
             )}
           </View>
+        ) : !settingsHydrated ? (
+          // Hydration pending (incl. the 3000ms splash-gate timeout path in
+          // _layout): show a loading state, never a blank modal and never
+          // controls — the saved lock stays fully in force until hydrated.
+          <View style={[styles.card, { alignItems: 'center' }]}>
+            <View style={[styles.iconWrap, { backgroundColor: theme.accentTint }]}>
+              <Lock size={28} color={theme.accent} weight="bold" />
+            </View>
+            <Text style={[Type.rowSub, styles.subtitle, { color: theme.ink2 }]}>
+              Loading your ledger…
+            </Text>
+          </View>
         ) : null}
       </View>
     </Modal>

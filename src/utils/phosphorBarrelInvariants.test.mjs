@@ -25,8 +25,8 @@ test('no phosphor barrel value imports', () => {
   for (const dir of ['app', 'src']) {
     for (const full of walk(path.join(root, dir))) {
       const src = readFileSync(full, 'utf8');
-      const stripped = src.replace(/import\s+type\s*\{[^}]*\}\s*from\s*'phosphor-react-native';/g, '');
-      if (/from\s*'phosphor-react-native'/.test(stripped)) {
+      const stripped = src.replace(/import\s+type\s*\{[^}]*\}\s*from\s*['"]phosphor-react-native['"];?/g, '');
+      if (/from\s*['"]phosphor-react-native['"]/.test(stripped)) {
         offenders.push(path.relative(root, full));
       }
     }
