@@ -20,9 +20,10 @@ Performance and startup patch on top of v1.0.5.
 - Insights: recurring-row keys no longer include the array index.
 
 ### Verification
-- `npm test` @ `6211995`: 1444 pass / 0 fail / 1 skip (1445 total).
+- `npm test` @ `9166691`: 1444 pass / 0 fail / 1 skip (1445 total).
 - `npx tsc --noEmit`: exit 0. `npx expo lint`: exit 0.
-- Debug APK (arm64-v8a): 93,873,622 B, versionName 1.0.6 / versionCode 7, zipalign -P 16 clean.
+- Release APK (arm64-v8a): 47,743,477 B (v1.0.5: 55,456,874 B, −13.9%), versionName 1.0.6 / versionCode 7, zipalign -P 16 clean, signed (real keystore).
+- On-device (RMX5061, release): cold start TotalTime ×5 = 611/428/623/495/530 ms (median 530 ms); splash released <300 ms after launch in timed captures; Ledger scroll jank 2.93% (580 frames, p95 12 ms, p99 14 ms); PSS 160,666 KB after settle. Fresh-install SMS scan repopulated the ledger (15 transactions from 128 messages) in the same session.
 
 ## [1.0.5] - 2026-12-11
 
