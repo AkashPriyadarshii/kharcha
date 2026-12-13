@@ -427,6 +427,7 @@ export default function LedgerScreen() {
           <View style={styles.metaRow}>
             <Text
               accessibilityRole="header"
+              accessibilityLiveRegion="polite"
               numberOfLines={1}
               style={[Type.sectionTitle, styles.countText, { color: theme.ink2 }]}
             >
