@@ -6,11 +6,15 @@ import android.database.sqlite.SQLiteConstraintException
 import android.os.SystemClock
 import java.util.Locale
 import uniffi.kharcha_core.CaptureDecision
+import uniffi.kharcha_core.CaptureInput
+import uniffi.kharcha_core.ParseOutcome
+import uniffi.kharcha_core.ParsedTransaction
 import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
 import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.parseCaptureOutcome
+import uniffi.kharcha_core.parseCaptureOutcomes
 import uniffi.kharcha_core.senderTrustClass
 
 data class IngestOutcome(
@@ -537,6 +541,27 @@ object KharchaCapturePipeline {
             )
             return none
         }
+        return processPayment(context, body, sender, outcome, hit, rulesJson, isRealtime).outcome
+    }
+
+    private data class PaymentProcessingResult(
+        val outcome: IngestOutcome,
+        val stagedIndex: Int = -1
+    )
+
+    // Shared payment path for single ingest() and batch ingestBatch():
+    // dedupe gate, checkCapture decision exactly as the single path, then
+    // builtin-first + user-rule enrichment before insert.
+    private fun processPayment(
+        context: Context,
+        body: String,
+        sender: String,
+        outcome: ParseOutcome,
+        hit: ParsedTransaction,
+        rulesJson: String,
+        isRealtime: Boolean
+    ): PaymentProcessingResult {
+        val none = IngestOutcome(null, null, false)
         val safeHitTimestampMs = clampIngestTimestampMs(hit.timestampMs)
         val db = KharchaDb.getInstance(context.applicationContext)
         val dedupePairs = db.queryRowsForDedupe(
@@ -559,7 +584,7 @@ object KharchaCapturePipeline {
             if (isRealtime) {
                 recordCapturedSms(body)
             }
-            return none
+            return PaymentProcessingResult(none)
         }
         val existingRows = dedupePairs.map { it.second }
 
@@ -589,7 +614,7 @@ object KharchaCapturePipeline {
                 if (isRealtime) {
                     recordCapturedSms(body)
                 }
-                none
+                PaymentProcessingResult(none)
             }
             is CaptureDecision.Insert -> {
                 // Builtin order: BUILTIN_RULES run FIRST on the parsed payment
@@ -628,7 +653,7 @@ object KharchaCapturePipeline {
                 if (userOutcome.blocked) {
                     // User-intentional block, not a parser miss: skip insert
                     // AND skip the unrecognized inbox queue.
-                    IngestOutcome(null, userOutcome.matchedRuleId, blocked = true)
+                    PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = true))
                 } else {
                     val merchant = userOutcome.merchantOverride ?: builtinMerchant
                     val category = when {
@@ -666,15 +691,139 @@ object KharchaCapturePipeline {
                         if (isRealtime) {
                             recordCapturedSms(body)
                         }
-                        return IngestOutcome(null, userOutcome.matchedRuleId, blocked = false)
+                        return PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = false))
                     }
                     if (isRealtime) {
                         noteTransactionChanged()
                         recordCapturedSms(body)
                     }
-                    IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false)
+                    PaymentProcessingResult(IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false))
                 }
             }
         }
+    }
+
+    internal const val DRAIN_CHUNK_SIZE = 250
+
+    internal data class DrainCaptureInput(
+        val body: String,
+        val sender: String,
+        val timestampMs: Long
+    )
+
+    /**
+     * Batch drain (K3): one parseCaptureOutcomes call per chunk of
+     * DRAIN_CHUNK_SIZE trust-passing items, then per-outcome routing exactly
+     * as ingest() — payment -> checkCapture decision via processPayment,
+     * card_bill -> insertCardBill, financial_unparsed -> queueUnrecognized,
+     * non_financial/upcoming -> drop (no queue in the batch drain). A chunk
+     * failure (throw or size mismatch) falls back per-item to ingest(), the
+     * existing single-parse path, which queues its own parse errors.
+     */
+    @Synchronized
+    fun ingestBatch(
+        context: Context,
+        items: List<DrainCaptureInput>,
+        rulesJson: String = "[]",
+        isRealtime: Boolean = false,
+        isPackageSender: Boolean = false
+    ): List<IngestOutcome> {
+        val none = IngestOutcome(null, null, false)
+        val results = MutableList(items.size) { none }
+        val candidates = mutableListOf<Int>()
+        items.forEachIndexed { index, item ->
+            if (item.body.isBlank() || KharchaNotificationListenerService.OTP_REGEX.containsMatchIn(item.body) || isAndroidRedactedContent(item.body)) {
+                return@forEachIndexed
+            }
+            val safeTs = clampIngestTimestampMs(item.timestampMs)
+            if (!isPackageSender && !passesSenderTrust(context, item.body, item.sender, safeTs)) {
+                return@forEachIndexed
+            }
+            candidates.add(index)
+        }
+        for (chunk in candidates.chunked(DRAIN_CHUNK_SIZE)) {
+            val chunkItems = chunk.map { items[it] }
+            val chunkOutcomes = try {
+                val parsed = parseCaptureOutcomes(chunkItems.map { item ->
+                    CaptureInput(item.body, item.sender, clampIngestTimestampMs(item.timestampMs))
+                })
+                if (parsed.size != chunkItems.size) throw IllegalStateException("parseCaptureOutcomes size mismatch")
+                parsed
+            } catch (_: Exception) {
+                chunk.forEachIndexed { _, itemIndex ->
+                    val item = items[itemIndex]
+                    results[itemIndex] = ingest(context, item.body, item.sender, item.timestampMs, isRealtime = isRealtime, rulesJson = rulesJson, isPackageSender = isPackageSender)
+                }
+                continue
+            }
+            chunk.forEachIndexed { chunkPos, itemIndex ->
+                val item = items[itemIndex]
+                val outcome = chunkOutcomes[chunkPos]
+                val safeTs = clampIngestTimestampMs(item.timestampMs)
+                results[itemIndex] = when (outcome.kind) {
+                    "card_bill" -> {
+                        val cb = outcome.cardBill
+                        KharchaDb.getInstance(context.applicationContext).insertCardBill(
+                            StoredCardBill(
+                                id = 0L,
+                                sender = item.sender,
+                                bankName = cb?.bankName,
+                                accountMask = cb?.accountMask,
+                                totalDuePaise = cb?.totalDuePaise,
+                                minDuePaise = cb?.minDuePaise,
+                                dueMs = cb?.dueMs,
+                                receivedMs = safeTs
+                            )
+                        )
+                        if (isRealtime) {
+                            noteCardBillChanged()
+                            recordCapturedSms(item.body)
+                        }
+                        none
+                    }
+                    "financial_unparsed" -> {
+                        val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                            ?: outcome.infoReasons.firstOrNull()?.takeIf { it.isNotBlank() }
+                            ?: "unknown"
+                        queueUnrecognized(
+                            context, item.body, item.sender, safeTs,
+                            "parse_outcome:${outcome.kind}:$primary",
+                            kind = outcome.kind
+                        )
+                        none
+                    }
+                    "upcoming", "non_financial" -> {
+                        if (isRealtime && outcome.kind == "non_financial") {
+                            recordCapturedSms(item.body)
+                        }
+                        none
+                    }
+                    "debit", "credit" -> {
+                        val hit = outcome.payment
+                        if (hit == null) {
+                            val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+                            queueUnrecognized(
+                                context, item.body, item.sender, safeTs,
+                                "parse_outcome:${outcome.kind}:$primary",
+                                kind = outcome.kind
+                            )
+                            none
+                        } else {
+                            processPayment(context, item.body, item.sender, outcome, hit, rulesJson, isRealtime).outcome
+                        }
+                    }
+                    else -> {
+                        val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() } ?: "unknown"
+                        queueUnrecognized(
+                            context, item.body, item.sender, safeTs,
+                            "parse_outcome:${outcome.kind}:$primary",
+                            kind = outcome.kind
+                        )
+                        none
+                    }
+                }
+            }
+        }
+        return results
     }
 }
