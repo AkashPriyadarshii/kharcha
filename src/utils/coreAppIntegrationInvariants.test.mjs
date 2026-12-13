@@ -115,7 +115,7 @@ test('K6: wipeAllTransactions deletes atomically, VACUUM outside the transaction
   const begin = body.indexOf('beginTransaction()');
   const successful = body.indexOf('setTransactionSuccessful()');
   const end = body.indexOf('endTransaction()');
-  const vacuum = body.indexOf('VACUUM');
+  const vacuum = body.indexOf('execSQL("VACUUM")');
   assert.ok(begin > 0 && successful > begin && end > successful, 'DELETEs in one transaction');
   assert.ok(vacuum > end, 'VACUUM after endTransaction (cannot run inside a tx)');
 });
