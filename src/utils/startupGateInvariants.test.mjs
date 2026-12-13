@@ -19,7 +19,7 @@ const layout = R('app/_layout.tsx');
 const store = R('src/store/useKharchaStore.ts');
 
 test('splash gate has a timed failsafe', () => {
-  assert.match(layout, /setTimeout\(\(\) => setGateTimedOut\(true\), 4000\)/);
+  assert.match(layout, /setTimeout\(\(\) => setGateTimedOut\(true\), 3000\)/);
   assert.match(layout, /if \(!settingsHydrated && !gateTimedOut\)/);
   assert.match(layout, /settingsHydrated \|\| gateTimedOut/);
 });

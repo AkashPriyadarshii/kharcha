@@ -36,12 +36,13 @@ export default function RootLayout() {
   const settingsHydrated = useKharchaStore((s) => s.settingsHydrated);
   const splashHiddenRef = useRef(false);
   // Failsafe: never strand the native splash if hydration or font
-  // loading stalls (observed cold-relaunch hang). After 4s the gate
-  // opens with defaults; late hydration still applies via the store.
+  // loading stalls (observed cold-relaunch hang). After 3s (startup
+  // deadline budget) the gate opens with defaults; late hydration
+  // still applies via the store.
   const [gateTimedOut, setGateTimedOut] = useState(false);
 
   useEffect(() => {
-    const t = setTimeout(() => setGateTimedOut(true), 4000);
+    const t = setTimeout(() => setGateTimedOut(true), 3000);
     return () => clearTimeout(t);
   }, []);
 
