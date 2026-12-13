@@ -20,8 +20,10 @@
  * item; an exact repeat of every field still dedupes.
  *
  * Order (scout memo A1): balance-mismatch group first, then needsReview,
- * then unparsed. Within a group: newest first (timestampMs desc), ties
- * broken by stable id ascending — deterministic regardless of input order.
+ * then unparsed. Within balance/unparsed: newest first (timestampMs desc).
+ * Within review: confidence ASC (null/unknown LAST), then amount DESC,
+ * then newest first. Ties broken by stable id ascending — deterministic
+ * regardless of input order.
  *
  * Amounts stay raw paise numbers here; formatting and stealth masking are
  * presentation concerns owned by the screen layer.
@@ -39,6 +41,10 @@ export interface ReviewInboxTxLike {
   isDeleted?: boolean | null;
   sender?: string | null;
   timestampMs?: number | null;
+  /** Parser certainty 0..1 (rules/customs/manual rows may lack it). */
+  confidence?: number | null;
+  /** Machine review-reason code (e.g. 'uncorroborated'); display mapping lives in the screen layer. */
+  reviewReason?: string | null;
 }
 
 export interface ReviewInboxBalanceLike {
@@ -77,6 +83,10 @@ export interface ReviewInboxItem {
   deltaPaise: number | null;
   /** Raw message excerpt; only unrecognized rows carry one. */
   body: string | null;
+  /** Parser certainty for the backing tx; null when unknown (legacy/manual rows). */
+  confidence: number | null;
+  /** Machine review-reason code for the backing tx; null when none recorded. */
+  reviewReason: string | null;
 }
 
 export interface ReviewInboxSources {
@@ -97,6 +107,20 @@ function finiteOrNull(value: unknown): number | null {
 
 function finiteOrZero(value: unknown): number {
   return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
+function compareNullableAscNullLast(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return a - b;
+}
+
+function compareNullableDescNullLast(a: number | null, b: number | null): number {
+  if (a === null && b === null) return 0;
+  if (a === null) return 1;
+  if (b === null) return -1;
+  return b - a;
 }
 
 function textOrNull(value: unknown): string | null {
@@ -123,6 +147,8 @@ function makeItem(
     reportedPaise: null,
     deltaPaise: null,
     body: null,
+    confidence: null,
+    reviewReason: null,
     ...fields,
   };
 }
@@ -167,6 +193,8 @@ export function mergeReviewInbox(sources: ReviewInboxSources | null = {}): Revie
         sender: textOrNull(tx?.sender),
         amountPaise: finiteOrNull(tx?.amountPaise),
         isIncome: typeof tx?.isIncome === 'boolean' ? tx.isIncome : null,
+        confidence: finiteOrNull(tx?.confidence),
+        reviewReason: textOrNull(tx?.reviewReason),
         expectedPaise: finiteOrNull(d.expectedPaise),
         reportedPaise: finiteOrNull(d.reportedPaise),
         deltaPaise: finiteOrNull(d.deltaPaise),
@@ -188,6 +216,8 @@ export function mergeReviewInbox(sources: ReviewInboxSources | null = {}): Revie
         sender: textOrNull(tx.sender),
         amountPaise: finiteOrNull(tx.amountPaise),
         isIncome: typeof tx.isIncome === 'boolean' ? tx.isIncome : null,
+        confidence: finiteOrNull(tx.confidence),
+        reviewReason: textOrNull(tx.reviewReason),
       }),
     );
   }
@@ -210,6 +240,15 @@ export function mergeReviewInbox(sources: ReviewInboxSources | null = {}): Revie
   return [...byId.values()].sort((a, b) => {
     const bySource = SOURCE_PRIORITY[a.source] - SOURCE_PRIORITY[b.source];
     if (bySource !== 0) return bySource;
+    if (a.source === 'review') {
+      // Least-certain first; unknown confidence (legacy/manual rows) sorts
+      // LAST — never ahead of a scored row. Ties: larger amount first,
+      // then the shared newest-first / id order below.
+      const byConfidence = compareNullableAscNullLast(a.confidence, b.confidence);
+      if (byConfidence !== 0) return byConfidence;
+      const byAmount = compareNullableDescNullLast(a.amountPaise, b.amountPaise);
+      if (byAmount !== 0) return byAmount;
+    }
     if (a.timestampMs !== b.timestampMs) return b.timestampMs - a.timestampMs;
     return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
   });

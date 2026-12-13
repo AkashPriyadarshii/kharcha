@@ -48,6 +48,15 @@ const SECTIONS: { source: ReviewInboxSource; title: string; reason: string }[] =
   { source: 'unparsed', title: 'Unrecognized messages', reason: 'Message not recognized' },
 ];
 
+// Plain-words labels for the parser's machine review-reason codes
+// (kharcha-core outcome.rs). Raw codes/scores are never shown; unknown
+// codes simply omit the label.
+const REVIEW_REASON_LABELS: Record<string, string> = {
+  uncorroborated: 'Couldn’t confirm the amount',
+  fallback_merchant: 'Merchant name was unclear',
+  contextual_amount: 'Amount needed a second look',
+};
+
 const REASON_BY_SOURCE: Record<ReviewInboxSource, string> = {
   balance: 'Balance doesn’t match',
   review: 'Not sure',
@@ -140,7 +149,8 @@ export default function ReviewInboxScreen() {
     }
     if (item.source === 'review') {
       const amount = signedMoney(item);
-      return [item.category, amount].filter(Boolean).join(' · ') || null;
+      const reasonLabel = item.reviewReason ? REVIEW_REASON_LABELS[item.reviewReason] : undefined;
+      return [item.category, amount, reasonLabel].filter(Boolean).join(' · ') || null;
     }
     return null;
   };
