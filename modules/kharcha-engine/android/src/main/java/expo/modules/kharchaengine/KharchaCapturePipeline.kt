@@ -827,7 +827,7 @@ object KharchaCapturePipeline {
 
     internal const val DRAIN_CHUNK_SIZE = 250
 
-    internal data class DrainCaptureInput(
+    data class DrainCaptureInput(
         val body: String,
         val sender: String,
         val timestampMs: Long
