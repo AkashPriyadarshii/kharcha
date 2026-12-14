@@ -76,6 +76,11 @@ export default function UnrecognizedScreen() {
   })();
   const scrollViewRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
   const cardOffsetsRef = useRef(new Map<number, number>());
+  // Wave C2 C4-call-sites: Teach return-focus. Card nodes register per
+  // row id; the tapped card's node is copied into teachTriggerRef at
+  // press time (a shared callback ref alone would end on the last card).
+  const teachTriggerRef = useRef<unknown>(null);
+  const teachRowNodesRef = useRef(new Map<number, unknown>());
   const scrolledHighlightRef = useRef<number | null>(null);
 
   const load = useCallback(async () => {
@@ -366,8 +371,13 @@ export default function UnrecognizedScreen() {
               ]}
             >
               <PressableScale
+                ref={(node) => {
+                  if (node) teachRowNodesRef.current.set(row.id, node);
+                  else teachRowNodesRef.current.delete(row.id);
+                }}
                 onPress={() => {
                   if (row.status === 'pending') {
+                    teachTriggerRef.current = teachRowNodesRef.current.get(row.id) ?? null;
                     tick();
                     setTeachItem(row);
                   } else {
@@ -428,6 +438,7 @@ export default function UnrecognizedScreen() {
         item={teachItem}
         onClose={() => setTeachItem(null)}
         onTaught={handleTaught}
+        restoreFocusTo={teachTriggerRef}
       />
     </SafeAreaView>
   );

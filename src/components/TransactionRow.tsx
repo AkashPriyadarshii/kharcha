@@ -170,18 +170,24 @@ interface Props {
   onSplit?: (tx: KharchaTransaction) => void;
 }
 
-export const TransactionRow = React.memo(function TransactionRow({
-  tx,
-  theme,
-  stealth,
-  isLast = false,
-  selected = false,
-  onPress,
-  onLongPress,
-  onDelete,
-  onApprove,
-  onSplit,
-}: Props) {
+// Ref forwards to the row PressableScale (Wave C2 C4-call-sites) so list
+// hosts can capture the tapped row as a TransactionEditModal trigger.
+export const TransactionRow = React.memo(
+  React.forwardRef<React.ElementRef<typeof PressableScale>, Props>(function TransactionRow(
+    {
+      tx,
+      theme,
+      stealth,
+      isLast = false,
+      selected = false,
+      onPress,
+      onLongPress,
+      onDelete,
+      onApprove,
+      onSplit,
+    }: Props,
+    ref,
+  ) {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const dateFormat = useKharchaStore((s) => s.dateFormat);
   const resolveMerchantAlias = useKharchaStore((s) => s.resolveMerchantAlias);
@@ -444,6 +450,7 @@ export const TransactionRow = React.memo(function TransactionRow({
 
   const rowContent = (
     <PressableScale
+      ref={ref}
       pressFeedback="tint"
       tintColor={theme.accentTint}
       onPress={onPress ? handlePress : undefined}
@@ -601,7 +608,8 @@ export const TransactionRow = React.memo(function TransactionRow({
     {swipeHintEl}
     </View>
   );
-});
+  }),
+);
 
 const styles = StyleSheet.create({
   row: {

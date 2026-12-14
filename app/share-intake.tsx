@@ -51,6 +51,8 @@ export default function ShareIntakeScreen() {
   const [state, setState] = useState<IntakeState>({ stage: 'loading' });
   const [showModal, setShowModal] = useState(false);
   const processedHashRef = useRef<string | null>(null);
+  // Wave C2 C4-call-sites: AddExpenseModal return-focus target.
+  const reviewTriggerRef = useRef<unknown>(null);
 
   const sharedText = (shareIntent.text ?? shareIntent.webUrl ?? '').trim();
 
@@ -169,6 +171,9 @@ export default function ShareIntakeScreen() {
               <Text style={[Type.body, { color: theme.ink }]}>{stage.text.slice(0, SHARE_TEXT_CAP)}</Text>
             </View>
             <PressableScale
+              ref={(node) => {
+                reviewTriggerRef.current = node;
+              }}
               onPress={() => setShowModal(true)}
               accessibilityRole="button"
               accessibilityLabel="Review and add expense"
@@ -187,7 +192,7 @@ export default function ShareIntakeScreen() {
           <Text style={[Type.buttonLabel, { color: theme.ink }]}>Done</Text>
         </PressableScale>
       </ScrollView>
-      <AddExpenseModal visible={showModal} onClose={closeAll} initial={initial} />
+      <AddExpenseModal visible={showModal} onClose={closeAll} initial={initial} restoreFocusTo={reviewTriggerRef} />
     </SafeAreaView>
   );
 }
