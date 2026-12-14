@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { getCategoryColor } from './categoryColors.ts';
 
 const DARK = ['#22C58B', '#60A5FA', '#FBBF24', '#FB7185', '#A78BFA'];
-const LIGHT = ['#0B6E4F', '#2563EB', '#D97706', '#DC2626', '#7C3AED'];
+const LIGHT = ['#0B6E4F', '#2563EB', '#B45309', '#DC2626', '#7C3AED'];
 const VIOLET = new Set(['#A78BFA', '#7C3AED']);
 
 test('categoryColors: same category keeps the same colour across calls and orders', () => {

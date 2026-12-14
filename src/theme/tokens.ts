@@ -23,7 +23,7 @@ export const Palette = {
     glassPillRim: 'rgba(255, 255, 255, 0.18)',
     ink: '#F4F4F6',
     ink2: '#A1A1AA',
-    ink3: '#8A8A96',
+    ink3: '#9A9AA6',
     accent: '#22C58B',
     accentInk: '#032217',
     accentTint: 'rgba(34, 197, 139, 0.12)',
@@ -68,7 +68,7 @@ export const Palette = {
     warnTint: 'rgba(180, 83, 9, 0.09)',
     backdrop: 'rgba(0, 0, 0, 0.45)',
     tabBarBg: 'rgba(255, 255, 255, 0.97)',
-    ringColors: ['#0B6E4F', '#2563EB', '#D97706', '#DC2626', '#7C3AED'],
+    ringColors: ['#0B6E4F', '#2563EB', '#B45309', '#DC2626', '#7C3AED'],
   },
 } as const;
 
