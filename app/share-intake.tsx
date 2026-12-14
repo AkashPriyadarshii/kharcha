@@ -1,9 +1,9 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useShareIntent } from 'expo-share-intent';
-import { KharchaEngine, type ParseOutcomeLike } from '../modules/kharcha-engine';
+import { KharchaEngine, type ParseOutcomeTextLike } from '../modules/kharcha-engine';
 import { AddExpenseModal } from '../src/components/AddExpenseModal';
 import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
@@ -15,6 +15,8 @@ import {
   SHARE_TEXT_CAP,
   type ShareIntakeResult,
 } from '../src/utils/shareIntake';
+import { buildCategoryModel, suggestFor } from '../src/utils/categorySuggestion';
+import { visibleCategories } from '../src/utils/categoryRegistry';
 
 // Session-lived exactly-once guard: re-delivery of the same share (cold
 // start replay, hook re-emit) must not spawn a second draft.
@@ -23,6 +25,7 @@ const sessionGuard = createShareIntakeGuard();
 type IntakeState =
   | { stage: 'loading' }
   | { stage: 'veto' }
+  | { stage: 'not_payment'; kind: string }
   | { stage: 'reject'; reason: 'empty' | 'too_long' }
   | { stage: 'duplicate' }
   | { stage: 'ready'; result: Extract<ShareIntakeResult, { action: 'prefill' | 'manual' }>; text: string };
@@ -30,20 +33,26 @@ type IntakeState =
 /**
  * Wave C C3 share-intent quick-add (Android ACTION_SEND text/plain via
  * expo-share-intent; iOS share extension disabled in app.json). Shared
- * text is parsed ONLY through the engine's parse-only outcome bridge —
- * never `ingestText`, which books. When no binary exposes that bridge
- * (current builds), intake degrades honestly to manual entry with an
- * empty form. Booking happens exclusively in AddExpenseModal's
- * confirm-save (confirm-tap only). Secret-context outcomes are vetoed:
- * refused with an honest message, never prefilled.
+ * text is parsed ONLY through the engine's parse-only live bridge
+ * (`parseOutcomeText`, Wave C2 C3-live) — never `ingestText`, which
+ * books. When no binary exposes that bridge, or the text parses to no
+ * payment, intake degrades honestly to manual entry with an empty
+ * form; a parsed non-payment kind gets its own honest not-a-payment
+ * message with no prefill. Booking happens exclusively in
+ * AddExpenseModal's confirm-save (confirm-tap only). Secret-context
+ * outcomes are vetoed: refused with an honest message, never prefilled.
  */
 export default function ShareIntakeScreen() {
   const themeMode = useKharchaStore((s) => s.themeMode);
+  const transactions = useKharchaStore((s) => s.transactions);
+  const categories = useKharchaStore((s) => s.categories);
   const theme = Palette[themeMode];
   const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
   const [state, setState] = useState<IntakeState>({ stage: 'loading' });
   const [showModal, setShowModal] = useState(false);
   const processedHashRef = useRef<string | null>(null);
+  // Wave C2 C4-call-sites: AddExpenseModal return-focus target.
+  const reviewTriggerRef = useRef<unknown>(null);
 
   const sharedText = (shareIntent.text ?? shareIntent.webUrl ?? '').trim();
 
@@ -54,9 +63,9 @@ export default function ShareIntakeScreen() {
     processedHashRef.current = hash;
     let cancelled = false;
     (async () => {
-      let outcome: ParseOutcomeLike | null = null;
+      let outcome: ParseOutcomeTextLike | null = null;
       try {
-        outcome = await KharchaEngine.parseCaptureOutcome(sharedText.slice(0, SHARE_TEXT_CAP), 'SHARE');
+        outcome = await KharchaEngine.parseOutcomeText(sharedText.slice(0, SHARE_TEXT_CAP));
       } catch {
         outcome = null;
       }
@@ -64,6 +73,10 @@ export default function ShareIntakeScreen() {
       const result = resolveShareIntake({ text: sharedText, outcome });
       if (result.action === 'veto') {
         setState({ stage: 'veto' });
+        return;
+      }
+      if (result.action === 'not_payment') {
+        setState({ stage: 'not_payment', kind: result.kind });
         return;
       }
       if (result.action === 'reject') {
@@ -92,12 +105,31 @@ export default function ShareIntakeScreen() {
   const stage: IntakeState =
     !hasShareIntent && state.stage === 'loading' ? { stage: 'reject', reason: 'empty' } : state;
   const ready = stage.stage === 'ready' ? stage.result : null;
+  // Category suggestion for the prefill (existing categorySuggestion
+  // seam): only a preselect-tier suggestion seeds the form; hints stay
+  // with AddExpenseModal's own suggestion display. Income never suggests.
+  const categoryModel = useMemo(() => buildCategoryModel(transactions), [transactions]);
+  const visibleCategoryNames = useMemo(
+    () => visibleCategories(categories).map((e) => e.name),
+    [categories],
+  );
+  const suggestedCategory =
+    ready?.action === 'prefill' && !ready.prefill.isIncome
+      ? (() => {
+          const s = suggestFor(
+            { merchant: ready.prefill.merchant, amountPaise: ready.prefill.amountPaise, isIncome: false },
+            categoryModel,
+            visibleCategoryNames,
+          );
+          return s?.tier === 'preselect' ? s.category : undefined;
+        })()
+      : undefined;
   const initial =
     ready?.action === 'prefill'
       ? {
           amountPaise: ready.prefill.amountPaise,
           merchant: ready.prefill.merchant,
-          category: ready.prefill.category,
+          category: suggestedCategory ?? ready.prefill.category,
           isIncome: ready.prefill.isIncome,
         }
       : undefined;
@@ -113,6 +145,10 @@ export default function ShareIntakeScreen() {
         ) : stage.stage === 'veto' ? (
           <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
             This shared text looks like a code or secret, so Kharcha won’t prefill it into an expense. Nothing was added.
+          </Text>
+        ) : stage.stage === 'not_payment' ? (
+          <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
+            This shared text doesn’t look like a payment, so Kharcha won’t prefill it into an expense. Nothing was added.
           </Text>
         ) : stage.stage === 'reject' ? (
           <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
@@ -135,6 +171,9 @@ export default function ShareIntakeScreen() {
               <Text style={[Type.body, { color: theme.ink }]}>{stage.text.slice(0, SHARE_TEXT_CAP)}</Text>
             </View>
             <PressableScale
+              ref={(node) => {
+                reviewTriggerRef.current = node;
+              }}
               onPress={() => setShowModal(true)}
               accessibilityRole="button"
               accessibilityLabel="Review and add expense"
@@ -153,7 +192,7 @@ export default function ShareIntakeScreen() {
           <Text style={[Type.buttonLabel, { color: theme.ink }]}>Done</Text>
         </PressableScale>
       </ScrollView>
-      <AddExpenseModal visible={showModal} onClose={closeAll} initial={initial} />
+      <AddExpenseModal visible={showModal} onClose={closeAll} initial={initial} restoreFocusTo={reviewTriggerRef} />
     </SafeAreaView>
   );
 }

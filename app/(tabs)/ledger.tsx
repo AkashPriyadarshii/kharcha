@@ -77,6 +77,14 @@ export default function LedgerScreen() {
   const [activeDate, setActiveDate] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
+  // Wave C2 C4-call-sites: TxEdit return-focus. Row nodes register per
+  // tx id; the tapped row is copied into editTriggerRef at press time.
+  const editTriggerRef = useRef<unknown>(null);
+  const editRowNodesRef = useRef(new Map<number, unknown>());
+  const registerEditRowNode = useCallback((id: number, node: unknown) => {
+    if (node) editRowNodesRef.current.set(id, node);
+    else editRowNodesRef.current.delete(id);
+  }, []);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [showWalk, setShowWalk] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
@@ -124,6 +132,7 @@ export default function LedgerScreen() {
       if (selectedIdsRef.current.size > 0) {
         toggleSelection(tx.id);
       } else {
+        editTriggerRef.current = editRowNodesRef.current.get(tx.id) ?? null;
         setSelectedTx(tx);
       }
     },
@@ -253,6 +262,7 @@ export default function LedgerScreen() {
           ]}
         >
           <TransactionRow
+            ref={(node) => registerEditRowNode(tx.id, node)}
             tx={tx}
             theme={theme}
             stealth={stealth}
@@ -266,7 +276,7 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit]
+    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, registerEditRowNode]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the
@@ -627,7 +637,7 @@ export default function LedgerScreen() {
           open; their internal close animations call onClose only after
           finishing, so unmounting on the flipped state is safe. */}
       {selectedTx && (
-        <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
+        <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} restoreFocusTo={editTriggerRef} />
       )}
       {showWalk && <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />}
       {filtersVisible && (

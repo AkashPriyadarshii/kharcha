@@ -116,6 +116,11 @@ export default function PulseScreen() {
 
   const theme = Palette[themeMode];
   const [sheet, setSheet] = useState<ActiveSheet>(null);
+  // Wave C2 C4-call-sites: return-focus triggers. Row nodes register per
+  // tx id; the tapped row is copied into editTriggerRef at press time.
+  const fabTriggerRef = useRef<unknown>(null);
+  const editTriggerRef = useRef<unknown>(null);
+  const editRowNodesRef = useRef(new Map<number, unknown>());
   const [listenerOn, setListenerOn] = useState(
     () => !KharchaEngine.isNativeAvailable() || KharchaEngine.isNotificationListenerEnabled()
   );
@@ -586,6 +591,7 @@ export default function PulseScreen() {
       : `${remaining < 0 ? 'Above monthly target' : 'Remaining this month'} ${formatPaise(Math.abs(remaining))}, spent ${formatPaise(spend)} of ${formatPaise(monthlyLimitPaise)} limit, inflow ${formatPaise(income)}${deltaText ? `, ${deltaText}` : ''}`;
 
   const handleEditTx = useCallback((tx: KharchaTransaction) => {
+    editTriggerRef.current = editRowNodesRef.current.get(tx.id) ?? null;
     setSheet({ kind: 'edit', tx });
   }, []);
 
@@ -950,6 +956,10 @@ export default function PulseScreen() {
                 {recent.map((item, idx) => (
                   <TransactionRow
                     key={item.id}
+                    ref={(node) => {
+                      if (node) editRowNodesRef.current.set(item.id, node);
+                      else editRowNodesRef.current.delete(item.id);
+                    }}
                     tx={item}
                     theme={theme}
                     stealth={stealth}
@@ -1095,6 +1105,9 @@ export default function PulseScreen() {
         ))}
       </ScrollView>
       <PressableScale
+        ref={(node) => {
+          fabTriggerRef.current = node;
+        }}
         onPress={() => {
           if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
           setShowQuickAdd(true);
@@ -1107,10 +1120,10 @@ export default function PulseScreen() {
         <Plus size={22} color={theme.accentInk} weight="bold" />
       </PressableScale>
       {sheet?.kind === 'edit' ? (
-        <TransactionEditModal tx={sheet.tx} onClose={closeSheet} />
+        <TransactionEditModal tx={sheet.tx} onClose={closeSheet} restoreFocusTo={editTriggerRef} />
       ) : null}
       {sheet?.kind === 'add' ? (
-        <AddExpenseModal visible onClose={closeSheet} />
+        <AddExpenseModal visible onClose={closeSheet} restoreFocusTo={fabTriggerRef} />
       ) : null}
       <QuickAddSheet
         visible={showQuickAdd}

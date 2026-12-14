@@ -151,6 +151,26 @@ export interface ParseOutcomeLike {
   infoReasons: string[];
 }
 
+/**
+ * Flat map returned by the native `parseOutcomeText` bridge (Wave C2
+ * C3-live): the ParseOutcome with its payment fields flattened to the
+ * top level, plus `secretContext` derived natively from infoReasons.
+ * Resolves null when the text parses to no payment (not an error).
+ */
+export interface ParseOutcomeTextLike {
+  kind: string;
+  amountPaise: number;
+  merchant: string;
+  isIncome: boolean;
+  upiRef: string | null;
+  accountMask: string | null;
+  confidence: number;
+  reviewReasons: string[];
+  infoReasons: string[];
+  secretContext: boolean;
+  evidenceSnippet: string | null;
+}
+
 export interface ManualTransactionInput {
   amountPaise: number;
   merchant: string;
@@ -180,6 +200,8 @@ interface NativeKharchaEngine {
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
   /** Parse-only outcome (no booking). Optional: stale binaries lack it. */
   parseCaptureOutcome?: (body: string, sender: string, timestampMs: number) => Promise<ParseOutcomeLike | null>;
+  /** Flat parse-only outcome for share-intent text. Optional: stale binaries lack it. */
+  parseOutcomeText?: (text: string) => Promise<ParseOutcomeTextLike | null>;
   /** Stores validated enabled rules JSON in local native SharedPreferences. */
   setNativeRulesJson(json: string): void;
   /**
@@ -318,6 +340,17 @@ export const KharchaEngine = {
   async parseCaptureOutcome(body: string, sender: string, timestampMs = Date.now()): Promise<ParseOutcomeLike | null> {
     if (!Native || typeof Native.parseCaptureOutcome !== 'function') return null;
     return Native.parseCaptureOutcome(body, sender, timestampMs);
+  },
+  /**
+   * Live flat parse-only outcome for one shared text (share-intent
+   * intake): NEVER books. Resolves null when native is unavailable, a
+   * stale binary lacks the Expo-module function (same guard pattern as
+   * `setHighFrameRate`), or the text parses to no payment — callers
+   * must treat null as "manual entry", never as a parsed payment.
+   */
+  async parseOutcomeText(text: string): Promise<ParseOutcomeTextLike | null> {
+    if (!Native || typeof Native.parseOutcomeText !== 'function') return null;
+    return Native.parseOutcomeText(text);
   },
   setNativeRulesJson(json: string): void {
     Native?.setNativeRulesJson(json);
