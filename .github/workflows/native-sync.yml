@@ -90,10 +90,16 @@ jobs:
           python3 kharcha-core/scripts/verify_so_sync.py \
             --core-jni kharcha-core/target/jniLibs \
             --app-jni kharcha/modules/kharcha-engine/android/src/main/jniLibs
-      # Bindgen-diff gate (K7): regenerate the Kotlin bindings from the
-      # just-built pinned lib and diff against the committed kharcha_core.kt.
-      # Any drift (stale bindings for this .so, or record-shape changes the
-      # .so hash cannot see) fails here. diff exits 1 on any difference.
+      # Bindgen-diff gate (K7): regenerate the Kotlin bindings from an
+      # unstripped host debug build of the pinned core and diff against the
+      # committed kharcha_core.kt. Any drift (stale bindings for this .so,
+      # or record-shape changes the .so hash cannot see) fails here. diff
+      # exits 1 on any difference.
+      # Why the debug host lib, not the release arm64 .so above: the release
+      # profile strips UniFFI metadata symbols, so generating from it fails
+      # with "No UniFFI metadata found" (CI run 49256491185). Plain
+      # `cargo build` (dev profile, no strip) keeps that metadata; on the
+      # ubuntu host it produces target/debug/libkharcha_core.so.
       # -b: bindgen emits trailing whitespace the committed file strips, so
       # whitespace-amount-only drift must not fail this gate.
       # working-directory: kharcha-core — uniffi-bindgen shells out to
@@ -105,7 +111,8 @@ jobs:
       - name: Bindgen-diff gate (regen Kotlin from built lib vs committed)
         working-directory: kharcha-core
         run: |
+          cargo build
           mkdir -p "$RUNNER_TEMP/bindgen-kotlin"
-          uniffi-bindgen generate --library target/jniLibs/arm64-v8a/libkharcha_core.so --language kotlin --out-dir "$RUNNER_TEMP/bindgen-kotlin"
+          uniffi-bindgen generate --library target/debug/libkharcha_core.so --language kotlin --out-dir "$RUNNER_TEMP/bindgen-kotlin"
           test -f "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
           diff -b -u ../kharcha/modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
