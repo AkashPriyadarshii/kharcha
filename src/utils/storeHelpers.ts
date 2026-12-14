@@ -313,6 +313,94 @@ export function classifyCorrectionEvent(
   return wasNeedsReview ? 'approveAsIs' : null;
 }
 
+/**
+ * Bill-reminder opt-in flag (T-D2). Device-local by construction: the OS
+ * notification permission is per-device/install, so this flag is persisted
+ * in store settings only and NEVER rides backup payloads (see
+ * buildBackupPayload) — restoring a backup on another device must not
+ * claim its permission state. Boundary sanitizer (themeMode pattern):
+ * exact booleans survive, anything else is null so hydrate keeps the
+ * in-memory prior (default false).
+ */
+export function sanitizeBillRemindersOptIn(raw: unknown): boolean | null {
+  return raw === true ? true : raw === false ? false : null;
+}
+
+/**
+ * Overdue once-ever cap (T-D2): one persisted key per (billKey, due date)
+ * whose overdue reminder was already scheduled, so the pure util's
+ * once-per-computation overdue intent cannot re-remind on every sync.
+ * 500 keys bound the settings payload for decades of monthly bills; the
+ * cap keeps the newest (tail), which is safe because an evicted key's due
+ * date is a past occurrence that no longer emits overdue intents once
+ * paid/superseded.
+ */
+export const BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX = 500;
+const BILL_REMINDER_DUE_DATE_KEY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const BILL_REMINDER_KEY_CONTROL_CHARS = /[\u0000-\u001f\u007f]/;
+
+function isValidBillReminderDueDateKey(raw: unknown): raw is string {
+  if (typeof raw !== 'string') return false;
+  const m = BILL_REMINDER_DUE_DATE_KEY_RE.exec(raw);
+  if (!m) return false;
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  return month >= 1 && month <= 12 && day >= 1 && day <= 31;
+}
+
+/**
+ * The one persisted spelling of an overdue fired-set entry:
+ * `${billKey}|${dueDateKey}` (billKey verbatim apart from trimming
+ * surrounding whitespace; pipes inside a billKey ride along — the due
+ * date is always the trailing segment). Null for unusable parts, so a
+ * malformed intent can never mint a persisted key.
+ */
+export function billReminderOverdueKey(billKey: unknown, dueDateKey: unknown): string | null {
+  if (typeof billKey !== 'string') return null;
+  if (BILL_REMINDER_KEY_CONTROL_CHARS.test(billKey)) return null;
+  const cleanBillKey = billKey.trim();
+  if (!cleanBillKey || cleanBillKey.length > 120) return null;
+  if (!isValidBillReminderDueDateKey(dueDateKey)) return null;
+  return `${cleanBillKey}|${dueDateKey}`;
+}
+
+function isValidBillReminderOverdueKey(raw: unknown): raw is string {
+  if (typeof raw !== 'string' || raw.length < 1 || raw.length > 200) return false;
+  if (BILL_REMINDER_KEY_CONTROL_CHARS.test(raw)) return false;
+  const sep = raw.length - 11;
+  if (sep < 1 || raw[sep] !== '|') return false;
+  const billKey = raw.slice(0, sep);
+  if (!billKey || billKey.trim() !== billKey) return false;
+  return isValidBillReminderDueDateKey(raw.slice(sep + 1));
+}
+
+/**
+ * Boundary sanitizer for the persisted overdue fired-set (settings +
+ * store actions): non-arrays yield []; entries survive only as exact
+ * billReminderOverdueKey spellings (validated, never rebuilt, so a pipe
+ * inside a billKey round-trips); duplicates drop (first wins); capped at
+ * BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX keeping the newest tail.
+ */
+export function sanitizeBillReminderOverdueFiredKeys(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (!isValidBillReminderOverdueKey(item) || seen.has(item)) continue;
+    seen.add(item);
+    out.push(item);
+  }
+  return out.slice(-BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX);
+}
+
+/** Merges newly fired overdue keys into the persisted set. Never mutates input. */
+export function withBillReminderOverdueFiredKeys(existing: unknown, additions: unknown): string[] {
+  return sanitizeBillReminderOverdueFiredKeys([
+    ...sanitizeBillReminderOverdueFiredKeys(existing),
+    ...sanitizeBillReminderOverdueFiredKeys(additions),
+  ]);
+}
+
 /** Increments one counter (null kind = unchanged copy). Never mutates input. */
 export function applyCorrectionEvent(
   counters: CorrectionEventCounters | null | undefined,
