@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useShareIntent } from 'expo-share-intent';
+import { useShareIntentContext } from 'expo-share-intent';
 import { KharchaEngine, type ParseOutcomeTextLike } from '../modules/kharcha-engine';
 import { AddExpenseModal } from '../src/components/AddExpenseModal';
 import { PressableScale } from '../src/components/PressableScale';
@@ -47,7 +47,10 @@ export default function ShareIntakeScreen() {
   const transactions = useKharchaStore((s) => s.transactions);
   const categories = useKharchaStore((s) => s.categories);
   const theme = Palette[themeMode];
-  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntent();
+  // Shared root provider state (single hook instance in app/_layout.tsx):
+  // a screen-local useShareIntent would starve — the native module's
+  // getShareIntent consumes its singleton intent on first read.
+  const { hasShareIntent, shareIntent, resetShareIntent } = useShareIntentContext();
   const [state, setState] = useState<IntakeState>({ stage: 'loading' });
   const [showModal, setShowModal] = useState(false);
   const processedHashRef = useRef<string | null>(null);
