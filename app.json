@@ -80,6 +80,7 @@
       "./plugins/withWorkManagerKeepRules",
       "./plugins/withPerfGradleProps",
       "./plugins/withDataExtractionRules",
+      "./plugins/withoutFirebaseMessagingService",
       "react-native-quick-crypto",
       [
         "expo-share-intent",
