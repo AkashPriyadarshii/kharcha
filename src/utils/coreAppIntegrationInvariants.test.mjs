@@ -1,0 +1,131 @@
+// Core-App integration invariants (v1.0.7 K1-K7): Kotlin has no JVM test
+// harness in this repo, so — like startupGateInvariants — these pin the
+// load-bearing source shapes: parse-once rules cache, unchanged-sync skip,
+// batch outcomes drain with per-item fallback, chunked dedupe/inserts,
+// realtime FFI guards, atomic wipe, and pinned core + bindgen-diff CI.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../../', import.meta.url));
+const R = (rel) => readFileSync(path.join(root, rel), 'utf8');
+
+const ruleEngine = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/RuleEngineNative.kt');
+const pipeline = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/KharchaCapturePipeline.kt');
+const db = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/KharchaDb.kt');
+const moduleKt = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/KharchaEngineModule.kt');
+const smsReceiver = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/KharchaSmsReceiver.kt');
+const notifListener = R('modules/kharcha-engine/android/src/main/java/expo/modules/kharchaengine/KharchaNotificationListenerService.kt');
+const store = R('src/store/useKharchaStore.ts');
+const workflow = R('.github/workflows/native-sync.yml');
+
+test('K1: RuleEngineNative caches parsed+sorted rules keyed by rulesJson (bounded)', () => {
+  assert.match(ruleEngine, /parsedRulesCache/);
+  assert.match(ruleEngine, /MAX_CACHED_RULE_SETS\s*=\s*4/);
+  assert.match(ruleEngine, /removeEldestEntry/);
+  // evaluate() must not re-parse per call: JSONArray construction lives in
+  // the cache-fill helper, evaluate reads through it.
+  const evalStart = ruleEngine.indexOf('fun evaluate(');
+  const helperStart = ruleEngine.indexOf('private fun parsedRulesFor(');
+  assert.ok(evalStart > 0 && helperStart > evalStart, 'evaluate + cache helper present');
+  const evalBody = ruleEngine.slice(evalStart, helperStart);
+  assert.match(evalBody, /parsedRulesFor\(/);
+  assert.doesNotMatch(evalBody, /JSONArray\(/);
+  const helperBody = ruleEngine.slice(helperStart);
+  assert.match(helperBody, /JSONArray\(/);
+  assert.match(helperBody, /sorted/);
+});
+
+test('K1: pipeline caches redacted markers + sender trust', () => {
+  assert.match(pipeline, /cachedRedactedMarkers/);
+  assert.match(pipeline, /private fun redactedMarkers\(\)/);
+  assert.match(pipeline, /senderTrustCache/);
+  assert.match(pipeline, /MAX_CACHED_SENDER_TRUST\s*=\s*256/);
+  assert.match(pipeline, /private fun trustClassCached\(/);
+  assert.match(pipeline, /trustClassCached\(sender\)/);
+});
+
+test('K2: syncNativeRules skips unchanged rules JSON + builtin toggles', () => {
+  assert.match(store, /lastSyncedNativeRulesJson/);
+  assert.match(store, /lastSyncedSystemRuleSignature/);
+  const start = store.indexOf('function syncNativeRules');
+  assert.ok(start > 0, 'syncNativeRules found');
+  const body = store.slice(start, store.indexOf('\n/**', start));
+  assert.match(body, /if \(rulesJson !== lastSyncedNativeRulesJson\)/);
+  assert.match(body, /lastSyncedNativeRulesJson = rulesJson/);
+  assert.match(body, /systemSignature !== lastSyncedSystemRuleSignature/);
+  assert.match(body, /lastSyncedSystemRuleSignature = systemSignature/);
+  // Deferred-after-frames hydration behaviour stays intact (also pinned by
+  // startupGateInvariants, restated here so K2 cannot regress it silently).
+  assert.match(store, /deferAfterFrames\(\(\) => syncNativeRules\(get\(\)\)\)/);
+});
+
+test('K3: batch drain uses parseCaptureOutcomes chunked, kind-routed, with per-item fallback', () => {
+  assert.match(pipeline, /parseCaptureOutcomes/);
+  assert.match(pipeline, /DRAIN_CHUNK_SIZE\s*=\s*250/);
+  assert.match(pipeline, /fun ingestBatch\(/);
+  const batchStart = pipeline.indexOf('fun ingestBatch(');
+  assert.ok(batchStart > 0, 'ingestBatch found');
+  const batchBody = pipeline.slice(batchStart);
+  assert.match(batchBody, /CaptureInput\(/);
+  assert.match(batchBody, /chunked\(DRAIN_CHUNK_SIZE\)/);
+  assert.match(batchBody, /"card_bill"/);
+  assert.match(batchBody, /"financial_unparsed"/);
+  assert.match(batchBody, /"non_financial"/);
+  assert.match(batchBody, /"upcoming"/);
+  // sender_trust gate preserved in batch path (untrusted never books).
+  assert.match(batchBody, /passesSenderTrust\(/);
+  // Chunk failure falls back per-item to the existing single-parse path.
+  assert.match(batchBody, /catch \(_: Exception\) \{[\s\S]{0,400}ingest\(/);
+  // Drain module drives the batch, not per-row ingest.
+  assert.match(moduleKt, /ingestBatch\(/);
+});
+
+test('K4: chunked writes + dedupe prefetch once per chunk, recency-ordered', () => {
+  assert.match(pipeline, /queryRowsForDedupeWindow\(/);
+  assert.match(pipeline, /insertTransactionsBatch\(/);
+  const fnStart = db.indexOf('fun queryRowsForDedupeWindow(');
+  assert.ok(fnStart > 0, 'queryRowsForDedupeWindow in KharchaDb');
+  const fnBody = db.slice(fnStart, db.indexOf('\n    private fun toContentValues', fnStart));
+  assert.match(fnBody, /ORDER BY timestamp_ms DESC/);
+  assert.match(fnBody, /BETWEEN \? AND \?/);
+});
+
+test('K5: realtime FFI calls wrapped to error queue; executors catch without logging bodies', () => {
+  for (const token of ['parse_error:card_bill', 'parse_error:dedupe_query', 'parse_error:check_capture', 'parse_error:smart_rules']) {
+    assert.ok(pipeline.includes(token), `pipeline queues ${token}`);
+  }
+  assert.match(pipeline, /fun queueRealtimeError\(/);
+  assert.match(smsReceiver, /catch \(_: Exception\)/);
+  assert.match(smsReceiver, /queueRealtimeError\(/);
+  assert.doesNotMatch(smsReceiver, /Log\./);
+  assert.match(notifListener, /queueRealtimeError\(/);
+  // The ingestLive call inside the listener is try-wrapped.
+  const liveIdx = notifListener.indexOf('KharchaCapturePipeline.ingestLive(applicationContext, combined');
+  assert.ok(liveIdx > 0, 'listener ingestLive found');
+  assert.match(notifListener.slice(Math.max(0, liveIdx - 200), liveIdx), /try \{/);
+});
+
+test('K6: wipeAllTransactions deletes atomically, VACUUM outside the transaction', () => {
+  const start = db.indexOf('fun wipeAllTransactions(');
+  assert.ok(start > 0, 'wipeAllTransactions found');
+  const body = db.slice(start, db.indexOf('\n    fun softDelete', start));
+  const begin = body.indexOf('beginTransaction()');
+  const successful = body.indexOf('setTransactionSuccessful()');
+  const end = body.indexOf('endTransaction()');
+  const vacuum = body.indexOf('execSQL("VACUUM")');
+  assert.ok(begin > 0 && successful > begin && end > successful, 'DELETEs in one transaction');
+  assert.ok(vacuum > end, 'VACUUM after endTransaction (cannot run inside a tx)');
+});
+
+test('K7: native-sync pins CORE_PIN SHA, keeps hash gate, adds bindgen-diff gate', () => {
+  assert.match(workflow, /CORE_PIN:\s*86354f0d5278ca109356104650e5bee3698633bb/);
+  assert.match(workflow, /ref:\s*\$\{\{\s*env\.CORE_PIN\s*\}\}/);
+  assert.match(workflow, /verify_so_sync\.py/);
+  assert.match(workflow, /cargo install uniffi --features cli --bin uniffi-bindgen --version 0\.33\.0/);
+  assert.match(workflow, /uniffi-bindgen generate --library/);
+  assert.match(workflow, /--language kotlin/);
+  assert.match(workflow, /diff -u .*kharcha_core\.kt/);
+});

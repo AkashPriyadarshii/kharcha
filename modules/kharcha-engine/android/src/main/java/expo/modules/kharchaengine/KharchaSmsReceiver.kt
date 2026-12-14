@@ -46,6 +46,10 @@ class KharchaSmsReceiver : BroadcastReceiver() {
         executor.execute {
             try {
                 KharchaCapturePipeline.ingestLive(appContext, body, sender, timestampMs)
+            } catch (_: Exception) {
+                // K5: never let a capture failure kill the executor thread;
+                // queue log-free (body goes to the inbox queue, never a log).
+                KharchaCapturePipeline.queueRealtimeError(appContext, body, sender, timestampMs)
             } finally {
                 pendingResult.finish()
             }

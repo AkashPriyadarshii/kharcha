@@ -64,8 +64,17 @@ test('capture events: pipeline notes realtime inserts only (single call site ins
     'pipeline noteTransactionChanged missing (mirror noteCardBillChanged)'
   );
   // Call sites only: the definition line reads `noteTransactionChanged() {`.
-  const noteCalls = (pipelineKt.match(/noteTransactionChanged\(\)\r?\n/g) ?? []).length;
-  assert.equal(noteCalls, 1, 'noteTransactionChanged must have exactly one call site (the realtime insert)');
+  // K3/K4 batch drain added a second site (chunk flush after the batch
+  // insert); both sites stay under an isRealtime guard, so drain (false)
+  // still never emits.
+  const noteCallIdxs = [...pipelineKt.matchAll(/noteTransactionChanged\(\)\r?\n/g)].map((m) => m.index);
+  assert.equal(noteCallIdxs.length, 2, 'noteTransactionChanged must have exactly two call sites (single insert + batch chunk flush)');
+  for (const idx of noteCallIdxs) {
+    assert.ok(
+      pipelineKt.slice(Math.max(0, idx - 80), idx).includes('if (isRealtime) {'),
+      'every noteTransactionChanged call site must sit under if (isRealtime)',
+    );
+  }
   const insertSlice = sliceBetween(pipelineKt, 'val id = try {', 'IngestOutcome(row.copy(id = id)');
   assert.ok(
     insertSlice.includes('if (isRealtime) {') && insertSlice.includes('noteTransactionChanged()'),

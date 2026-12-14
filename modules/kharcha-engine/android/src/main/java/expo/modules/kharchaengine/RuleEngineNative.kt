@@ -69,30 +69,24 @@ internal object RuleEngineNative {
 
     private val ACTION_TYPES = setOf("setCategory", "renameMerchant", "blockSave")
 
+    private const val MAX_CACHED_RULE_SETS = 4
+
+    // Parse-once cache (K1): the drain evaluates the same rulesJson for
+    // every SMS, so parsed+sorted rules are cached keyed by the JSON
+    // string itself (bounded LRU). A changed rulesJson is a new entry;
+    // stale entries evict instead of being invalidated explicitly.
+    private val parsedRulesCache = object : LinkedHashMap<String, List<ParsedRule>>(MAX_CACHED_RULE_SETS, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, List<ParsedRule>>?): Boolean =
+            size > MAX_CACHED_RULE_SETS
+    }
+
     fun evaluate(rulesJson: String, tx: Tx): Outcome {
         try {
             if (rulesJson.isBlank()) return Outcome.none
             val trimmed = rulesJson.trim()
             if (trimmed == "[]") return Outcome.none
-            val arr = JSONArray(trimmed)
-            val parsed = mutableListOf<ParsedRule>()
-            for (i in 0 until arr.length()) {
-                val obj = arr.optJSONObject(i) ?: continue
-                try {
-                    parseRule(obj)?.let { parsed.add(it) }
-                } catch (_: Exception) {
-                    // One unreadable rule never blocks the rest, never the SMS.
-                    continue
-                }
-            }
-            if (parsed.isEmpty()) return Outcome.none
-            val sorted = parsed.sortedWith { a, b ->
-                when {
-                    a.priority != b.priority -> a.priority.compareTo(b.priority)
-                    a.createdAtMs != b.createdAtMs -> b.createdAtMs.compareTo(a.createdAtMs)
-                    else -> a.id.compareTo(b.id)
-                }
-            }
+            val sorted = parsedRulesFor(trimmed)
+            if (sorted.isEmpty()) return Outcome.none
             for (rule in sorted) {
                 if (!ruleMatches(rule, tx)) continue
                 if (rule.actions.any { it.type == "blockSave" }) {
@@ -122,6 +116,36 @@ internal object RuleEngineNative {
         } catch (e: Exception) {
             Log.w(TAG, "Rule evaluation failed open", e)
             return Outcome.none
+        }
+    }
+
+    private fun parsedRulesFor(rulesJson: String): List<ParsedRule> {
+        synchronized(parsedRulesCache) {
+            parsedRulesCache[rulesJson]?.let { return it }
+            val arr = JSONArray(rulesJson)
+            val parsed = mutableListOf<ParsedRule>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                try {
+                    parseRule(obj)?.let { parsed.add(it) }
+                } catch (_: Exception) {
+                    // One unreadable rule never blocks the rest, never the SMS.
+                    continue
+                }
+            }
+            val sorted = if (parsed.isEmpty()) {
+                emptyList()
+            } else {
+                parsed.sortedWith { a, b ->
+                    when {
+                        a.priority != b.priority -> a.priority.compareTo(b.priority)
+                        a.createdAtMs != b.createdAtMs -> b.createdAtMs.compareTo(a.createdAtMs)
+                        else -> a.id.compareTo(b.id)
+                    }
+                }
+            }
+            parsedRulesCache[rulesJson] = sorted
+            return sorted
         }
     }
 

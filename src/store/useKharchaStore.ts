@@ -326,6 +326,11 @@ function deferAfterFrames(fn: () => void): void {
   }
 }
 
+/** Last rules JSON successfully synced natively; null = never synced. */
+let lastSyncedNativeRulesJson: string | null = null;
+/** Last builtin on/off signature fully synced natively; null = never. */
+let lastSyncedSystemRuleSignature: string | null = null;
+
 /** Keep native live-capture evaluation in lockstep with the validated slice. */
 function syncNativeRules(state: { rules?: StoredRule[] }): void {
   if (!KharchaEngine.isNativeAvailable()) return;
@@ -335,26 +340,45 @@ function syncNativeRules(state: { rules?: StoredRule[] }): void {
   const enabledRules = (state.rules ?? [])
     .filter((rule) => rule.enabled && rule.system !== true)
     .map(withoutUsageCount);
-  try {
-    KharchaEngine.setNativeRulesJson(JSON.stringify(enabledRules));
-  } catch {
-    // Best-effort: a native sync failure must never break hydration.
+  const rulesJson = JSON.stringify(enabledRules);
+  // K2: skip the bridge call + native prefs write when the validated slice
+  // serializes identically to the last successful sync. A failed sync does
+  // not update the cache, so the next persist retries it.
+  if (rulesJson !== lastSyncedNativeRulesJson) {
+    try {
+      KharchaEngine.setNativeRulesJson(rulesJson);
+      lastSyncedNativeRulesJson = rulesJson;
+    } catch {
+      // Best-effort: a native sync failure must never break hydration.
+    }
   }
   // Native3 toggle sync: system rows are excluded from the JSON above, so
   // their on/off state crosses via the native per-builtin pref instead
   // (key `system-builtin-b<N>` is normalized natively to `b<N>`; absent
   // pref defaults to enabled, matched here for a missing row). Best-effort
   // per rule: a native failure must never break the JSON sync above or
-  // any store action that triggered this.
+  // any store action that triggered this. The 10 per-builtin calls are
+  // skipped entirely when the on/off signature matches the last full sync.
   try {
     const rows = state.rules ?? [];
-    for (const template of SYSTEM_BUILTIN_RULES) {
+    const systemStates = SYSTEM_BUILTIN_RULES.map((template) => {
       const row = rows.find((rule) => rule.id === template.id);
       const enabled = row ? row.enabled !== false : template.enabled !== false;
-      try {
-        KharchaEngine.setSystemRuleEnabled(template.id, enabled);
-      } catch {
-        // Best-effort: keep syncing the remaining builtins.
+      return { id: template.id, enabled };
+    });
+    const systemSignature = systemStates.map((s) => `${s.id}:${s.enabled ? 1 : 0}`).join(',');
+    if (systemSignature !== lastSyncedSystemRuleSignature) {
+      let allSynced = true;
+      for (const systemState of systemStates) {
+        try {
+          KharchaEngine.setSystemRuleEnabled(systemState.id, systemState.enabled);
+        } catch {
+          // Best-effort: keep syncing the remaining builtins.
+          allSynced = false;
+        }
+      }
+      if (allSynced) {
+        lastSyncedSystemRuleSignature = systemSignature;
       }
     }
   } catch {

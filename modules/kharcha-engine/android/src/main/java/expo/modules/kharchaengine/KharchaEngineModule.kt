@@ -391,22 +391,33 @@ class KharchaEngineModule : Module() {
                     return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
                 }
                 queryCursor.use { c ->
-                    while (c.moveToNext()) {
-                        if (smsScanCancelRequested) {
-                            ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
-                            return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                    // K3: accumulate cursor rows into chunks and drain each via
+                    // the batch parse path; a batch-level failure falls back
+                    // per-item to ingest(), counting failures per row exactly
+                    // as the old per-row loop did.
+                    val chunk = mutableListOf<KharchaCapturePipeline.DrainCaptureInput>()
+                    fun flushChunk() {
+                        if (chunk.isEmpty()) return
+                        val outcomes: List<IngestOutcome?> = try {
+                            KharchaCapturePipeline.ingestBatch(ctx, chunk.toList(), rulesJson)
+                        } catch (e: SecurityException) {
+                            throw e
+                        } catch (_: Exception) {
+                            chunk.map { item ->
+                                try {
+                                    KharchaCapturePipeline.ingest(
+                                        ctx, item.body, item.sender, item.timestampMs, isRealtime = false, rulesJson = rulesJson
+                                    )
+                                } catch (e: SecurityException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    failed += 1
+                                    null
+                                }
+                            }
                         }
-                        examined += 1
-                        try {
-                            val sender = c.getString(0) ?: ""
-                            val body = c.getString(1) ?: ""
-                            // SMS provider DATE is used when sane; the shared
-                            // ingest clamp replaces absent/invalid, zero,
-                            // negative, or too-far-future values with now.
-                            val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
-                            val outcome = KharchaCapturePipeline.ingest(
-                                ctx, body, sender, dateMs, isRealtime = false, rulesJson = rulesJson
-                            )
+                        chunk.forEachIndexed { chunkPos, item ->
+                            val outcome = outcomes.getOrNull(chunkPos) ?: return@forEachIndexed
                             if (outcome.transaction != null) {
                                 inserted += 1
                             }
@@ -414,14 +425,11 @@ class KharchaEngineModule : Module() {
                                 blocked += 1
                             }
                             outcome.matchedRuleId?.let { ruleId ->
-                                val matchKey = smsRuleMatchKey(sender, body, dateMs, ruleId)
+                                val matchKey = smsRuleMatchKey(item.sender, item.body, item.timestampMs, ruleId)
                                 if (countedSmsRuleMatches.add(matchKey)) matchedRuleIds.add(ruleId)
                             }
-                        } catch (e: SecurityException) {
-                            throw e
-                        } catch (_: Exception) {
-                            failed += 1
                         }
+                        chunk.clear()
                         val nowMs = System.nanoTime() / 1_000_000L
                         if (nowMs - lastProgressEmitMs >= 250L) {
                             lastProgressEmitMs = nowMs
@@ -432,6 +440,24 @@ class KharchaEngineModule : Module() {
                             }
                         }
                     }
+                    while (c.moveToNext()) {
+                        if (smsScanCancelRequested) {
+                            ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
+                            return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                        }
+                        examined += 1
+                        val sender = c.getString(0) ?: ""
+                        val body = c.getString(1) ?: ""
+                        // SMS provider DATE is used when sane; the shared
+                        // ingest clamp replaces absent/invalid, zero,
+                        // negative, or too-far-future values with now.
+                        val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
+                        chunk.add(KharchaCapturePipeline.DrainCaptureInput(body, sender, dateMs))
+                        if (chunk.size >= KharchaCapturePipeline.DRAIN_CHUNK_SIZE) {
+                            flushChunk()
+                        }
+                    }
+                    flushChunk()
                 }
             } catch (_: SecurityException) {
                 ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
