@@ -34,6 +34,7 @@ import type { TrackedBill } from '../utils/billSchedule';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { learnedCategoryFor } from '../utils/merchantCategory';
+import { formatEditAmountPaise } from '../utils/editAmount';
 import { parseRupeesToPaise } from '../utils/money';
 import {
   MANUAL_ENTRY_MODES,
@@ -41,6 +42,7 @@ import {
   resolveManualEntryConfig,
 } from '../utils/manualEntryMode';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 const QUICK_AMOUNTS = ['50', '100', '200', '500'] as const;
 
@@ -137,9 +139,23 @@ export function inferCategoryFromMerchant(merchant: string): string | null {
 interface Props {
   visible: boolean;
   onClose: () => void;
+  /**
+   * Optional prefill from share-intent intake (Wave C C3). Seeds the
+   * form on the rising edge of `visible` only; the user still has to
+   * confirm-save to book (confirm-tap only, never auto-book).
+   */
+  initial?: {
+    amountPaise?: number;
+    merchant?: string;
+    category?: string;
+    isIncome?: boolean;
+    note?: string;
+  };
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function AddExpenseModal({ visible, onClose }: Props) {
+export function AddExpenseModal({ visible, onClose, initial, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
   const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
@@ -150,6 +166,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(visible, restoreFocusTo);
 
   const [mode, setMode] = useState<EntryMode>('expense');
   const [subCadence, setSubCadence] = useState<TrackedBill['cadence']>('Monthly');
@@ -182,13 +199,13 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   if (visible !== prevVisible) {
     setPrevVisible(visible);
     if (visible) {
-      setMode('expense');
+      setMode(initial?.isIncome ? 'income' : 'expense');
       setSubCadence('Monthly');
       setSubTotalPayments('');
-      setAmount('');
-      setMerchant('');
-      setCategory('Food');
-      setNote('');
+      setAmount(initial?.amountPaise ? formatEditAmountPaise(initial.amountPaise) : '');
+      setMerchant(initial?.merchant ?? '');
+      setCategory(initial?.category || 'Food');
+      setNote(initial?.note ?? '');
       setCategoryTouched(false);
       setSaving(false);
       setError(null);

@@ -128,6 +128,29 @@ export interface HighFrameRateResult {
   arrSupport: boolean;
 }
 
+/** JS mirror of the native ParsedPayment inside a parse outcome. */
+export interface ParsedPaymentLike {
+  amountPaise: number;
+  merchant: string;
+  isIncome: boolean;
+  upiRef?: string | null;
+  balancePaise?: number | null;
+  accountMask?: string | null;
+  bankName?: string | null;
+  needsReview?: boolean;
+  paymentMethod?: string | null;
+  note?: string | null;
+}
+
+/** JS mirror of the native ParseOutcome (kind/payment/reasons). */
+export interface ParseOutcomeLike {
+  kind: string;
+  payment: ParsedPaymentLike | null;
+  confidence: number;
+  reviewReasons: string[];
+  infoReasons: string[];
+}
+
 export interface ManualTransactionInput {
   amountPaise: number;
   merchant: string;
@@ -155,6 +178,8 @@ interface NativeKharchaEngine {
   getUnusedAppRestrictionsStatus(): Promise<number>;
   openUnusedAppRestrictionsSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
+  /** Parse-only outcome (no booking). Optional: stale binaries lack it. */
+  parseCaptureOutcome?: (body: string, sender: string, timestampMs: number) => Promise<ParseOutcomeLike | null>;
   /** Stores validated enabled rules JSON in local native SharedPreferences. */
   setNativeRulesJson(json: string): void;
   /**
@@ -281,6 +306,18 @@ export const KharchaEngine = {
   async ingestText(body: string, sender: string, timestampMs = Date.now()): Promise<KharchaTransaction | null> {
     if (!Native) return null;
     return Native.ingestText(body, sender, timestampMs);
+  },
+  /**
+   * Parse-only outcome for one captured text (share-intent intake):
+   * NEVER books. Resolves null when native is unavailable or a stale
+   * binary lacks the Expo-module function (the uniffi
+   * `parseCaptureOutcome` exists natively; exposing it through the Expo
+   * module is the core wave's Kotlin slice) — callers must treat null as
+   * "manual entry", never as a parsed payment.
+   */
+  async parseCaptureOutcome(body: string, sender: string, timestampMs = Date.now()): Promise<ParseOutcomeLike | null> {
+    if (!Native || typeof Native.parseCaptureOutcome !== 'function') return null;
+    return Native.parseCaptureOutcome(body, sender, timestampMs);
   },
   setNativeRulesJson(json: string): void {
     Native?.setNativeRulesJson(json);

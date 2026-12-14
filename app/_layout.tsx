@@ -153,6 +153,7 @@ function RootLayoutNav() {
             <Stack.Screen name="rules" options={{ headerShown: false }} />
             <Stack.Screen name="rule-edit" options={{ headerShown: false }} />
             <Stack.Screen name="import-statement" options={{ headerShown: false }} />
+            <Stack.Screen name="share-intake" options={{ headerShown: false }} />
           </Stack>
           <UndoToast />
           <BiometricGate />

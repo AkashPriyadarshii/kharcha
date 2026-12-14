@@ -781,6 +781,14 @@ export default function PulseScreen() {
                 </View>
               ) : null}
             </PressableScale>
+            {/* C5 settled live region: Text-form (RN #59329), bound to the
+                settled paise value only — never the rolling hero digits. */}
+            <Text
+              accessibilityLiveRegion="polite"
+              style={styles.srOnly}
+            >
+              {stealth ? '' : `Safe to spend ${formatPaise(heroAmountPaise)}`}
+            </Text>
           </>
         );
       case 'safeToSpend':
@@ -1159,6 +1167,8 @@ const styles = StyleSheet.create({
   stealthBtnOn: { flexDirection: 'column', gap: 1 },
   stealthMiniLabel: { fontSize: 8, lineHeight: 10, fontFamily: AlloFont.bold },
   heroBlock: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 22 },
+  // Visually hidden but accessibility-visible live text (C5).
+  srOnly: { position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' },
   heroKickerRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   heroKicker: { ...Type.chipLabel },
   budgetEditHint: { ...Type.subLabel },

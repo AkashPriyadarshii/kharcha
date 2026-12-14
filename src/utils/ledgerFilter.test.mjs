@@ -1,6 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterTransactions, reconcileSelectedIds, sortTransactions } from './ledgerFilter.ts';
+import {
+  filterTransactions,
+  parseLedgerDateKey,
+  reconcileSelectedIds,
+  sortTransactions,
+} from './ledgerFilter.ts';
 
 const SAMPLE = [
   {
@@ -125,6 +130,37 @@ test('sortTransactions: stable for equal keys', () => {
   for (const key of ['newest', 'oldest', 'amountDesc', 'amountAsc', 'name']) {
     assert.deepEqual(sortTransactions(ties, key).map((t) => t.id), [21, 22, 23], key);
   }
+});
+
+// Wave C C2: calendar -> ledger date predicate (local calendar day).
+test('filterTransactions: dateKey keeps only txs on that local date', () => {
+  const day = (y, m, d, h = 12) => new Date(y, m - 1, d, h).getTime();
+  const txs = [
+    { id: 1, merchant: 'A', category: 'Food', amountPaise: 100, isIncome: false, timestampMs: day(2026, 12, 13, 0) },
+    { id: 2, merchant: 'B', category: 'Food', amountPaise: 100, isIncome: false, timestampMs: day(2026, 12, 13, 23) },
+    { id: 3, merchant: 'C', category: 'Food', amountPaise: 100, isIncome: false, timestampMs: day(2026, 12, 14, 0) },
+    { id: 4, merchant: 'D', category: 'Food', amountPaise: 100, isIncome: false, timestampMs: day(2026, 12, 12, 23) },
+    { id: 5, merchant: 'E', category: 'Food', amountPaise: 100, isIncome: false },
+  ];
+  assert.deepEqual(filterTransactions(txs, '', 'all', null, '2026-12-13').map((t) => t.id), [1, 2]);
+  assert.deepEqual(filterTransactions(txs, '', 'all', null, '2026-12-25').map((t) => t.id), []);
+  // Absent/empty dateKey = no date restriction (existing callers unchanged).
+  assert.deepEqual(filterTransactions(txs, '', 'all', null, null).map((t) => t.id), [1, 2, 3, 4, 5]);
+  assert.deepEqual(filterTransactions(txs, '', 'all', null, '').map((t) => t.id), [1, 2, 3, 4, 5]);
+  // Date composes with chip/search filters rather than replacing them.
+  assert.deepEqual(filterTransactions(txs, 'a', 'income', null, '2026-12-13').map((t) => t.id), []);
+});
+
+test('parseLedgerDateKey: valid key -> local midnight; malformed -> null', () => {
+  const ms = parseLedgerDateKey('2026-12-13');
+  assert.equal(ms, new Date(2026, 11, 13).getTime());
+  assert.equal(parseLedgerDateKey(''), null);
+  assert.equal(parseLedgerDateKey(null), null);
+  assert.equal(parseLedgerDateKey(undefined), null);
+  assert.equal(parseLedgerDateKey('13-12-2026'), null);
+  assert.equal(parseLedgerDateKey('2026-13-01'), null);
+  assert.equal(parseLedgerDateKey('2026-02-31'), null);
+  assert.equal(parseLedgerDateKey('2026-12-13x'), null);
 });
 
 test('reconcileSelectedIds: prunes IDs no longer present in visible transactions', () => {

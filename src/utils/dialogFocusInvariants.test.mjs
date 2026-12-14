@@ -1,9 +1,9 @@
-// Dialog focus-in + categories eyeBtn invariants (POV3-M2 static half +
-// wave-3 census leftover, node-runnable source scans). Static-scan limits:
-// these prove the guarded setAccessibilityFocus call and the ref wiring
-// exist in source, not that TalkBack/VoiceOver lands focus inside the
-// dialog on a device — device behaviour and return-focus on close stay
-// deferred (a11yInvariants P2-1 remains test.skip pending the §8 protocol).
+// Dialog focus-in/return-focus + categories eyeBtn invariants (POV3-M2
+// static half + wave-3 census leftover + Wave C C4, node-runnable source
+// scans). Static-scan limits: these prove the guarded setAccessibilityFocus
+// calls and the ref wiring exist in source, not that TalkBack/VoiceOver
+// lands focus inside the dialog or back on the trigger on a device —
+// device behaviour stays unverified pending the §8 protocol walk.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -85,14 +85,37 @@ test('categories eyeBtn declares width/height >= 44', () => {
   }
 });
 
-// Return-focus on close is not statically provable: P2-1 stays skipped
-// with its device-protocol rationale (a11yInvariants.test.mjs).
-test('a11yInvariants P2-1 remains test.skip with deferred rationale', () => {
+// Wave C C4: return-focus implemented statically (close-edge + unmount
+// cleanup restore to the captured trigger ref). Device TalkBack landing
+// is still unverified — the §8 protocol walk owns that verdict; this
+// un-skips P2-1's static half only.
+test('Dialog return-focus: restoreFocusTo prop + useRestoreFocusOnClose hook', () => {
+  assert.match(dlg, /restoreFocusTo\?:\s*\{ current: unknown \}/, 'Dialog restoreFocusTo prop missing');
+  assert.match(dlg, /export function useRestoreFocusOnClose\(/, 'useRestoreFocusOnClose hook missing');
+  assert.match(dlg, /useRestoreFocusOnClose\(visible, restoreFocusTo\)/, 'Dialog does not call the hook');
+  // Capture on open, restore on close edge and on unmount cleanup.
+  assert.match(dlg, /capturedRef\.current = restoreFocusTo\?\.current/, 'hook never captures the trigger ref on open');
+  assert.match(dlg, /if \(wasActiveRef\.current\)/, 'hook has no was-active guard for restore');
+});
+
+test('major sheets accept restoreFocusTo (Teach/AddExpense/TxEdit)', () => {
+  for (const [name, rel] of [
+    ['TeachMessageSheet', '../components/TeachMessageSheet.tsx'],
+    ['AddExpenseModal', '../components/AddExpenseModal.tsx'],
+    ['TransactionEditModal', '../components/TransactionEditModal.tsx'],
+  ]) {
+    const src = R(rel);
+    assert.match(src, /restoreFocusTo\?:/, `${name} has no restoreFocusTo prop`);
+    assert.match(src, /useRestoreFocusOnClose\(/, `${name} does not call useRestoreFocusOnClose`);
+  }
+});
+
+test('a11yInvariants P2-1 is un-skipped (static half) with device caveat', () => {
   assert.match(
     a11y,
-    /test\.skip\('P2-1: dialog focus in\/out management'/,
-    'a11yInvariants P2-1 skip text missing',
+    /test\('P2-1: dialog focus in\/out management \(static half\)'/,
+    'a11yInvariants P2-1 gating spec missing',
   );
-  assert.doesNotMatch(a11y, /^test\('P2-1:/m, 'a11yInvariants P2-1 was un-skipped');
-  assert.match(a11y, /DEFERRED \(memo §9\)/, 'a11yInvariants P2-1 deferred rationale missing');
+  assert.doesNotMatch(a11y, /test\.skip\('P2-1:/, 'a11yInvariants P2-1 still skipped');
+  assert.match(a11y, /remains unverified/, 'P2-1 device-unverified caveat missing');
 });
