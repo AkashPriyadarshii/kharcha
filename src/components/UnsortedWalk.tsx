@@ -5,6 +5,8 @@ import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -25,7 +27,7 @@ import { ShoppingBag } from 'phosphor-react-native/src/icons/ShoppingBag';
 import { Tag } from 'phosphor-react-native/src/icons/Tag';
 import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { SPRING, TIMING } from '../theme/motion';
+import { SPRING, SPRING_DURATION, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
@@ -157,12 +159,23 @@ export function UnsortedWalk({ visible, onClose }: Props) {
       } else if (reduced) {
         translateY.set(0);
       } else {
-        translateY.set(withSpring(0, SPRING.snap));
+        translateY.set(
+          withSpring(0, {
+            ...SPRING_DURATION.sheet,
+            velocity: Math.max(-2000, Math.min(2000, e.velocityY)),
+          }),
+        );
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.get() }],
+  }));
+  // Backdrop drag-coupling: fades as the sheet drags down (reduced: static).
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: reduced
+      ? 1
+      : interpolate(translateY.get(), [0, sheetHeight.get()], [1, 0.35], Extrapolation.CLAMP),
   }));
 
   const markDone = (id: number) => {
@@ -267,12 +280,15 @@ export function UnsortedWalk({ visible, onClose }: Props) {
     >
       <GestureHandlerRootView style={styles.flex}>
         <View style={styles.backdropWrap}>
-          <Pressable
-            style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+          <Animated.View style={[styles.backdrop, { backgroundColor: theme.backdrop }, backdropAnimStyle]}>
+            <Pressable
+              style={styles.backdrop}
             onPress={handleClose}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
-          />
+
+            />
+          </Animated.View>
           <Animated.View
             accessibilityViewIsModal
             onLayout={(e) => {
@@ -491,9 +507,9 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   closeBtn: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

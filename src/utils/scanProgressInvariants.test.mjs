@@ -43,9 +43,13 @@ test('native: Events lists onSmsScanProgress alongside the existing events', () 
   );
 });
 
-test('native: drain loop emits throttled progress after the per-row cancel check', () => {
+test('native: drain emits throttled progress per chunk flush after the per-row cancel check', () => {
+  // K3 chunked the drain: rows accumulate into chunks and flushChunk()
+  // (defined before the cursor loop, invoked per chunk) carries the same
+  // 250ms-throttled emit. The cancel check stays first per row in the loop.
   const slice = drainSlice();
   const initIdx = slice.indexOf('var lastProgressEmitMs = 0L');
+  const flushIdx = slice.indexOf('fun flushChunk()');
   const loopIdx = slice.indexOf('while (c.moveToNext())');
   const cancelIdx = slice.indexOf('if (smsScanCancelRequested) {');
   const examinedIdx = slice.indexOf('examined += 1');
@@ -53,13 +57,16 @@ test('native: drain loop emits throttled progress after the per-row cancel check
   const emitIdx = slice.indexOf(
     'sendEvent(EVENT_SMS_SCAN_PROGRESS, mapOf("examined" to examined, "saved" to inserted))',
   );
-  assert.ok(initIdx > -1, 'drain must init lastProgressEmitMs to 0 so the first row emits immediately');
+  const flushCallIdx = slice.indexOf('flushChunk()', loopIdx);
+  assert.ok(initIdx > -1, 'drain must init lastProgressEmitMs to 0 so the first chunk emits immediately');
   assert.ok(initIdx < loopIdx, 'throttle clock must init before the drain loop');
   assert.ok(cancelIdx > loopIdx, 'cancel check must stay first inside the drain loop (wave 3)');
   assert.ok(examinedIdx > cancelIdx, 'examined must increment after the cancel check');
-  assert.ok(guardIdx > examinedIdx, '250ms throttle guard must gate the emit inside the loop');
+  assert.ok(flushIdx > initIdx && flushIdx < loopIdx, 'flushChunk must be defined before the drain loop');
+  assert.ok(guardIdx > flushIdx, '250ms throttle guard must gate the emit inside flushChunk');
   assert.ok(emitIdx > guardIdx, 'progress sendEvent must sit inside the throttle guard');
-  assert.ok(slice.includes('val nowMs = System.nanoTime() / 1_000_000L'), 'throttle must read the monotonic clock per row');
+  assert.ok(flushCallIdx > examinedIdx, 'flushChunk must be invoked per chunk after rows are examined');
+  assert.ok(slice.includes('val nowMs = System.nanoTime() / 1_000_000L'), 'throttle must read the monotonic clock per flush');
   assert.ok(slice.includes('lastProgressEmitMs = nowMs'), 'throttle guard must stamp the last emit time');
 });
 

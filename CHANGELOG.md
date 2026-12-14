@@ -1,5 +1,43 @@
 # Changelog
 
+## [1.0.7] - 2026-12-14
+
+Big patch: true-auto 120Hz, motion system, parser correctness (live double-leg repro fixed), data-safety hardening, capture-drain performance, share-intent quick-add, bill reminders, accessibility completion.
+
+### Display & motion
+- True-auto 120Hz: Kotlin frame-rate vote in the engine module (Android 15+ ARR category vote auto-steps 60↔120 with activity; sticky `preferredRefreshRate` fallback for pre-ARR devices; <90Hz panels untouched, API<30 safe no-op). Reanimated already ticks at display rate.
+- Velocity-continuous springs: pan sheets, transaction-row settle and tab pill now inject gesture velocity instead of using it only as a dismiss threshold; sheet backdrops fade with drag instead of popping on unmount.
+- TransactionRow uses tint press feedback; tab bar gains press feedback and loses its tab-switch haptic (zero-nav-haptics taxonomy now enforced there too); reduced-motion switches stack transitions to fade. Ledger rows deliberately stay animation-free (recycle-safe), day-group edges precomputed.
+
+### Parser & core (kharcha-core 0.3.0)
+- JioAutoPay double-leg fix: "credited to <biller>" no longer books as income (real-device repro: MyJio ₹931.51 debit + phantom UPI income); refund-worded credits still book. Genuine-refund negative corpus included.
+- Sender-trust booking gate: untrusted senders never book (queued for review); phishing copies from personal numbers no longer book.
+- `direction_ambiguous` and staged `reversal` info signals; BOB balance-fragment tagging, Bihar truncation signal, Airtel pair corpus, failed-vs-reversed corpus.
+- Batch `parse_capture_outcomes` FFI; FFI input caps on all exports; lazy lowercase in parse path.
+- Capture drain: rules JSON parsed once (cached), unchanged rule syncs skipped, chunked batch parse + dedupe prefetch + batch inserts, realtime FFI guards, atomic privacy wipe.
+
+### Data safety & security
+- Backup PBKDF2 raised to OWASP 600k iterations (file-stored, zero migration; legacy envelopes still open) and passphrase floor enforced at the crypto layer (12 chars; decrypt unchanged for legacy short passphrases).
+- `dataExtractionRules`: cloud backup and device-transfer both excluded (allowBackup=false alone no longer governs D2D).
+- SheetJS pinned to fixed 0.20.2 CDN build (CVE-2023-30533, CVE-2024-22363); merged FCM messaging service removed (local notifications only).
+- Split money-safety: invalid balances block, payee VPA keyed by stable id + format validation.
+
+### Features
+- Share-intent quick-add: shared payment text parses on-device (Rust outcome), prefills the add-expense form behind an explicit confirm (secret-context veto, non-payment honest path, duplicate-share idempotent). Never auto-books.
+- Bill & card-due reminders (opt-in): local notifications at due−3d/−1d/day 09:00 (inexact, no exact-alarm permission), paid suppression, overdue once-ever, reschedule on focus/foreground/reboot. Permission requested only from the explicit Reminders toggle.
+- Review inbox sorted by confidence (risk-ranked queue) with plain-word reasons; persisted correction event counters (approve-as-is vs fix vs edit-never-flagged).
+- Balance-gap cards: persistent balance deltas collapse into one dismissible "likely missing ≤₹500 no-SMS txn" card (never auto-booked). Per-merchant MAD outlier facts in Insights.
+- Editable amount in transaction edit (identity-preserving), instant sheet close on save (1100ms pill lockout removed), Calendar day → Ledger date-filtered link, Restore JSON document picker, post-import CSV row fixes now importable.
+
+### Accessibility
+- Dialog/sheet return-focus wired at all major call sites (P2-1 completed); settled-value live regions on Pulse and Ledger; sub-44dp icon targets raised (44dp visual floor waived in census); contrast extended to ring/category/placeholder/warn fills (two tokens darkened to pass); honest capture gating off-Android.
+
+### Verification
+- `npm test` @ `f3be69d`: 1629 pass / 0 fail. `npx tsc --noEmit`: 0. `npx expo lint`: 0. Plain `npm ci` clean on npm 12.
+- Core: `cargo test` 406 pass; `cargo clippy --all-targets -- -D warnings`: 0.
+- Fresh-context auditor: SAFE (all findings closed with pinning tests).
+- Device gates (120Hz proof, TalkBack walk): pending at changelog time — see release notes.
+
 ## [1.0.6] - 2026-12-13
 
 Performance and startup patch on top of v1.0.5.

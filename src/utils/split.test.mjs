@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildSettlementTxPayload,
+  isValidVpa,
   parseSplitPrefillParams,
   prepareBalancesForSettlement,
 } from './split.ts';
@@ -16,8 +17,8 @@ test('prepareBalancesForSettlement: falls back to Person N when name is blank', 
     parseSignedRupeesToPaise,
   );
   assert.deepEqual(res.parsed, [
-    { name: 'Person 1', netBalancePaise: 10000 },
-    { name: 'Bob', netBalancePaise: -10000 },
+    { id: 'row-1', name: 'Person 1', netBalancePaise: 10000 },
+    { id: 'row-2', name: 'Bob', netBalancePaise: -10000 },
   ]);
   assert.equal(res.sumPaise, 0);
   assert.equal(res.hasNonZero, true);
@@ -45,6 +46,24 @@ test('prepareBalancesForSettlement: all empty/zero balances report sumPaise=0 an
   );
   assert.equal(res.sumPaise, 0);
   assert.equal(res.hasNonZero, false);
+  // Untouched draft rows are unset, not invalid: empty must not block.
+  assert.equal(res.hasInvalid, false);
+  assert.deepEqual(res.invalidLabels, []);
+});
+
+test('prepareBalancesForSettlement: carries stable participant ids through (VPA keying)', () => {
+  const res = prepareBalancesForSettlement(
+    [
+      { id: 'p-7', name: 'Bob', netRupees: '10' },
+      { id: 'p-9', name: 'Bob', netRupees: '-10' },
+    ],
+    parseSignedRupeesToPaise,
+  );
+  assert.deepEqual(
+    res.parsed.map((p) => p.id),
+    ['p-7', 'p-9'],
+    'duplicate names must keep distinct stable ids',
+  );
 });
 
 test('parseSplitPrefillParams: returns billRupees and split mode for valid positive amount', () => {
@@ -96,12 +115,30 @@ test('parseSplitPrefillParams: normalizes blank merchant to null and rejects non
   assert.equal(parseSplitPrefillParams({ amount: 'NaN' }), null);
 });
 
-test('prepareBalancesForSettlement: treats invalid rupee strings as 0', () => {
+test('prepareBalancesForSettlement: invalid rupee strings block instead of coercing to 0', () => {
   const res = prepareBalancesForSettlement(
-    [{ name: 'Alice', netRupees: 'not-a-number' }],
+    [
+      { name: 'Alice', netRupees: 'not-a-number' },
+      { name: 'Bob', netRupees: '-100' },
+    ],
     parseSignedRupeesToPaise,
   );
-  assert.deepEqual(res.parsed, [{ name: 'Alice', netBalancePaise: 0 }]);
-  assert.equal(res.sumPaise, 0);
-  assert.equal(res.hasNonZero, false);
+  // Parsed value stays 0 for the invalid row (callers must not settle it),
+  // but hasInvalid/invalidLabels tell the UI to block with a message
+  // instead of silently treating a typo as ₹0 owed.
+  assert.deepEqual(res.parsed, [
+    { id: 'row-1', name: 'Alice', netBalancePaise: 0 },
+    { id: 'row-2', name: 'Bob', netBalancePaise: -10000 },
+  ]);
+  assert.equal(res.hasInvalid, true);
+  assert.deepEqual(res.invalidLabels, ['Alice']);
+});
+
+test('isValidVpa: accepts well-formed UPIs and rejects malformed ones', () => {
+  for (const ok of ['alice@okhdfcbank', 'a.b-c_d@okaxis', 'name@okbank', 'ab@ok']) {
+    assert.equal(isValidVpa(ok), true, `expected valid: ${ok}`);
+  }
+  for (const bad of ['', 'alice', 'alice@', '@okbank', 'alice@@okbank', 'alice @okbank', 'alice@okbank!', 'a@okbank', 'alice@ok_bank']) {
+    assert.equal(isValidVpa(bad), false, `expected invalid: ${bad}`);
+  }
 });

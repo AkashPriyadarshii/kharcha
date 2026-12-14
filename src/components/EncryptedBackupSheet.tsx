@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Platform,
@@ -27,6 +27,8 @@ interface Props {
   visible: boolean;
   mode: EncryptedBackupMode;
   onClose: () => void;
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
 const ENCRYPTED_FILENAME = 'kharcha-backup.enc.json';
@@ -58,7 +60,7 @@ const BACKUP_DUE_COPY = 'A backup reminder is due — export to complete it.';
  * logged. Decrypted plaintext reaches the store only through the existing
  * restoreFromJson path, after decryptBackup has verified the GCM tag.
  */
-export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
+export function EncryptedBackupSheet({ visible, mode, onClose, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const exportJsonBackup = useKharchaStore((s) => s.exportJsonBackup);
@@ -75,6 +77,9 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
   const [envelopeText, setEnvelopeText] = useState('');
   const [fileName, setFileName] = useState('');
   const [pendingRestore, setPendingRestore] = useState<{ plaintext: string; count: number } | null>(null);
+  // C4-call-sites: the Decrypt button opens the pending-restore confirm
+  // and stays mounted behind it, so its node is the return target.
+  const decryptTriggerRef = useRef<unknown>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -128,8 +133,8 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
       setError('Enter a passphrase first.');
       return;
     }
-    if (passphrase.length < 8) {
-      setError('Use a passphrase of at least 8 characters.');
+    if (passphrase.length < 12) {
+      setError('Use a passphrase of at least 12 characters.');
       return;
     }
     if (passphrase !== confirmPassphrase) {
@@ -270,6 +275,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
         visible={visible}
         onRequestClose={handleClose}
         dismissAccessibilityLabel={isExport ? 'Close encrypted backup export' : 'Close encrypted backup restore'}
+        restoreFocusTo={restoreFocusTo}
       >
             <ScrollView overScrollMode="never" keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
             <View style={styles.header}>
@@ -317,6 +323,8 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                   onChange={handleSelectSchedule}
                   accessibilityLabel="Backup reminder schedule"
                   hapticsEnabled={false}
+                  style={styles.backupScheduleOptions}
+                  optionWrapStyle={styles.backupScheduleOption}
                 />
                 <Text style={[Type.meta, styles.scheduleExplainer, { color: theme.ink3 }]}>
                   {BACKUP_REMINDER_EXPLAINER}
@@ -435,6 +443,9 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
                 <Text style={[Type.rowTitle, { color: theme.ink }]}>{status ? 'Done' : 'Cancel'}</Text>
               </PressableScale>
               <PressableScale
+                ref={(node) => {
+                  decryptTriggerRef.current = node;
+                }}
                 onPress={() => void (isExport ? handleExport() : handleRestore())}
                 disabled={primaryDisabled}
                 accessibilityRole="button"
@@ -469,6 +480,7 @@ export function EncryptedBackupSheet({ visible, mode, onClose }: Props) {
           dismissAccessibilityLabel="Cancel encrypted restore"
           title="Replace Ledger?"
           destructive
+          restoreFocusTo={decryptTriggerRef}
         >
               <Text style={[Type.body, styles.copy, { color: theme.ink2 }]}>
                 {`This backup contains ${pendingRestore.count} transaction ${
@@ -565,6 +577,10 @@ const styles = StyleSheet.create({
   scheduleExplainer: {
     marginTop: Space[2],
   },
+  // Wrap instead of squeezing four pillars at 320dp, where "Monthly"
+  // broke mid-word; minWidth keeps the longest label on one line.
+  backupScheduleOptions: { flexWrap: 'wrap' },
+  backupScheduleOption: { minWidth: 76, flexGrow: 1 },
   dueNotice: {
     marginTop: Space[3],
   },

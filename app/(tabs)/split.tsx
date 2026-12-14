@@ -9,6 +9,7 @@ import { AlloFont, Palette, Radius, Space, Type } from '../../src/theme/tokens';
 import { formatPaise, parseRupeesToPaise, parseSignedRupeesToPaise } from '../../src/utils/money';
 import {
   buildSettlementTxPayload,
+  isValidVpa,
   parseSplitPrefillParams,
   prepareBalancesForSettlement,
 } from '../../src/utils/split';
@@ -31,7 +32,10 @@ export default function SplitScreen() {
   const [peopleInput, setPeopleInput] = useState('3');
   const [loggedKeys, setLoggedKeys] = useState<Record<string, boolean>>({});
   const [loggingKey, setLoggingKey] = useState<string | null>(null);
-  const [payeeVpaByCreditor, setPayeeVpaByCreditor] = useState<Record<string, string>>({});
+  // Keyed by stable participant id, never display name: renaming a person
+  // must not orphan their VPA, and renaming someone else TO that name must
+  // not inherit it (wrong-payee risk).
+  const [payeeVpaByCreditorId, setPayeeVpaByCreditorId] = useState<Record<string, string>>({});
   const [upiError, setUpiError] = useState<string | null>(null);
   const params = useLocalSearchParams<{ amount?: string; merchant?: string }>();
 
@@ -73,17 +77,22 @@ export default function SplitScreen() {
     [transactions],
   );
 
-  const { settlements, sumPaise, hasNonZero, idByName } = useMemo(() => {
+  const { settlements, sumPaise, hasNonZero, hasInvalid, invalidLabels, idByName } = useMemo(() => {
     const prepared = prepareBalancesForSettlement(balances, parseSignedRupeesToPaise);
     const ids = new Map<string, string>();
-    balances.forEach((b, idx) => {
-      const key = b.name.trim() || `Person ${idx + 1}`;
-      if (!ids.has(key)) ids.set(key, b.id);
+    prepared.parsed.forEach((p) => {
+      if (!ids.has(p.name)) ids.set(p.name, p.id);
     });
     return {
-      settlements: KharchaEngine.simplifyDebts(prepared.parsed),
+      // The native simplifier speaks name+balance only; ids stay TS-side
+      // for VPA keying.
+      settlements: KharchaEngine.simplifyDebts(
+        prepared.parsed.map(({ name, netBalancePaise }) => ({ name, netBalancePaise }))
+      ),
       sumPaise: prepared.sumPaise,
       hasNonZero: prepared.hasNonZero,
+      hasInvalid: prepared.hasInvalid,
+      invalidLabels: prepared.invalidLabels,
       idByName: ids,
     };
   }, [balances]);
@@ -394,7 +403,20 @@ export default function SplitScreen() {
             ) : null}
 
             <View style={styles.settleList}>
-              {sumPaise !== 0 ? (
+              {hasInvalid ? (
+                <View
+                  accessibilityLiveRegion="polite"
+                  style={[
+                    styles.warnPill,
+                    { backgroundColor: theme.warnTint, borderColor: theme.warn },
+                  ]}
+                >
+                  <Text style={[styles.warnText, { color: theme.warn }]}>
+                    Enter a valid net balance for {invalidLabels.join(', ')} — amounts must be
+                    numbers like 100 or -50. Settlements are blocked until then.
+                  </Text>
+                </View>
+              ) : sumPaise !== 0 ? (
                 <View
                   accessibilityLiveRegion="polite"
                   style={[
@@ -422,7 +444,8 @@ export default function SplitScreen() {
                 </View>
               ) : (
                 settlements.map((s, idx) => {
-                  const rowKey = `${idByName.get(s.debtor) ?? s.debtor}->${idByName.get(s.creditor) ?? s.creditor}:${s.amountPaise}`;
+                  const creditorId = idByName.get(s.creditor) ?? s.creditor;
+                  const rowKey = `${idByName.get(s.debtor) ?? s.debtor}->${creditorId}:${s.amountPaise}`;
                   const isLogged = Boolean(loggedKeys[rowKey]);
                   const isLogging = loggingKey === rowKey;
                   return (
@@ -441,9 +464,9 @@ export default function SplitScreen() {
                           {stealth ? '••••' : formatPaise(s.amountPaise)}
                         </Text>
                         <TextInput
-                          value={payeeVpaByCreditor[s.creditor] ?? ''}
+                          value={payeeVpaByCreditorId[creditorId] ?? ''}
                           onChangeText={(val) => {
-                            setPayeeVpaByCreditor((prev) => ({ ...prev, [s.creditor]: val }));
+                            setPayeeVpaByCreditorId((prev) => ({ ...prev, [creditorId]: val }));
                             if (upiError) setUpiError(null);
                           }}
                           placeholder={`${s.creditor} UPI ID (optional)`}
@@ -460,7 +483,11 @@ export default function SplitScreen() {
                         <PressableScale
                           onPress={async () => {
                             setUpiError(null);
-                            const vpa = (payeeVpaByCreditor[s.creditor] ?? '').trim();
+                            const vpa = (payeeVpaByCreditorId[creditorId] ?? '').trim();
+                            if (vpa && !isValidVpa(vpa)) {
+                              setUpiError('Enter a valid UPI ID (for example name@okbank), or leave the UPI ID blank to pay without prefill.');
+                              return;
+                            }
                             const paParam = vpa ? `&pa=${encodeURIComponent(vpa)}` : '';
                             const url = `upi://pay?pn=${encodeURIComponent(s.creditor)}${paParam}&am=${(s.amountPaise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent('Kharcha split')}`;
                             try {

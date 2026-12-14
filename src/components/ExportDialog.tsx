@@ -23,6 +23,8 @@ interface Props {
   transactions: readonly ExportTxLike[];
   onClose: () => void;
   onDone?: (msg: string) => void;
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
 const FORMAT_OPTIONS: { value: ExportFormat; label: string; hint: string }[] = [
@@ -36,7 +38,7 @@ const RANGE_OPTIONS: { value: ExportRange; label: string }[] = [
   { value: 'all', label: 'All' },
 ];
 
-export function ExportDialog({ visible, transactions, onClose, onDone }: Props) {
+export function ExportDialog({ visible, transactions, onClose, onDone, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const theme = Palette[themeMode];
@@ -110,6 +112,7 @@ export function ExportDialog({ visible, transactions, onClose, onDone }: Props) 
       visible={visible}
       onRequestClose={busy ? () => undefined : onClose}
       dismissAccessibilityLabel="Close export dialog"
+      restoreFocusTo={restoreFocusTo}
     >
           <View style={styles.header}>
             <Text style={[Type.rowTitle, styles.title, { color: theme.ink }]}>

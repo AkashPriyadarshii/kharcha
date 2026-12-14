@@ -5,6 +5,7 @@ import {
   detectCardUseFacts,
   detectCategorySpikes,
   detectLargeTransactions,
+  detectMerchantOutliers,
 } from './insightFacts.ts';
 
 const d = (y, m, day) => new Date(y, m, day, 12, 0, 0).getTime();
@@ -405,6 +406,78 @@ test('card-use: label trims parts and falls back to Card', () => {
   assert.equal(labelOf({ bankName: 'HDFC', mask: '' }), 'HDFC');
   assert.equal(labelOf({ bankName: '', mask: '1234' }), '••1234');
   assert.equal(labelOf({ bankName: ' ', mask: ' ' }), 'Card');
+});
+
+// --- detectMerchantOutliers (MAD-based, per-merchant) ---------------------
+// Baseline median 10000 paise, MAD 350: a ₹2,000 charge at the same merchant
+// is a wild modified-z outlier; the ₹500 excess floor gates smaller spikes.
+const MERCHANT_BASE = [9000, 10000, 10000, 11000, 9500, 10500, 10000, 9800].map((p, i) =>
+  t(MAR - i * 86_400_000, p, 'Food', { merchant: 'Cafe Day', id: `b${i}` }),
+);
+
+test('merchant-outlier: MAD z>3.5 AND >3x median AND excess>=₹500 flags', () => {
+  const out = detectMerchantOutliers(
+    [...MERCHANT_BASE, t(APR, 200000, 'Food', { merchant: 'Cafe Day', id: 'big' })],
+    NOW,
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].txId, 'big');
+  assert.equal(out[0].merchant, 'Cafe Day');
+  assert.equal(out[0].medianPaise, 10000);
+  assert.equal(out[0].multiple, 20);
+  assert.equal(out[0].excessPaise, 190000);
+  assert.ok(out[0].modifiedZ > 3.5, `modifiedZ=${out[0].modifiedZ}`);
+});
+
+test('merchant-outlier: excess below ₹500 gates even a huge z; <3x median never flags', () => {
+  const lowExcess = detectMerchantOutliers(
+    [...MERCHANT_BASE, t(APR, 31000, 'Food', { merchant: 'Cafe Day', id: 'x' })],
+    NOW,
+  );
+  assert.deepEqual(lowExcess, []);
+  const smallMultiple = detectMerchantOutliers(
+    [...MERCHANT_BASE, t(APR, 29000, 'Food', { merchant: 'Cafe Day', id: 'y' })],
+    NOW,
+  );
+  assert.deepEqual(smallMultiple, []);
+  // Fewer than 8 priors for the merchant: no baseline, no flag.
+  const thin = detectMerchantOutliers(
+    [...MERCHANT_BASE.slice(0, 7), t(APR, 200000, 'Food', { merchant: 'Cafe Day', id: 'big' })],
+    NOW,
+  );
+  assert.deepEqual(thin, []);
+});
+
+test('merchant-outlier: MAD=0 falls back to the 3x-median rule (modifiedZ null)', () => {
+  const flat = Array.from({ length: 8 }, (_, i) =>
+    t(MAR - i * 86_400_000, 10000, 'Subscriptions', { merchant: 'StreamCo', id: `s${i}` }),
+  );
+  const out = detectMerchantOutliers(
+    [...flat, t(APR, 70000, 'Subscriptions', { merchant: 'StreamCo', id: 'big' })],
+    NOW,
+  );
+  assert.equal(out.length, 1);
+  assert.equal(out[0].modifiedZ, null);
+  assert.equal(out[0].multiple, 7);
+  // 2.5x median under MAD=0: no flag.
+  assert.deepEqual(
+    detectMerchantOutliers(
+      [...flat, t(APR, 25000, 'Subscriptions', { merchant: 'StreamCo', id: 'small' })],
+      NOW,
+    ),
+    [],
+  );
+});
+
+test('merchant-outlier: Rent/Loan/Transfer, recurring-excluded, blank merchants never flag', () => {
+  const big = (over) => t(APR, 500000, 'Food', { merchant: 'Cafe Day', id: 'big', ...over });
+  assert.deepEqual(detectMerchantOutliers([...MERCHANT_BASE, big({ category: 'Rent' })], NOW), []);
+  assert.deepEqual(detectMerchantOutliers([...MERCHANT_BASE, big({ category: 'Loan' })], NOW), []);
+  assert.deepEqual(
+    detectMerchantOutliers([...MERCHANT_BASE, big({})], NOW, { excludeMerchants: new Set(['cafe day']) }),
+    [],
+  );
+  assert.deepEqual(detectMerchantOutliers([...MERCHANT_BASE, big({ merchant: '  ' })], NOW), []);
 });
 
 test('card-use: sorted by utilization desc, capped at 3', () => {

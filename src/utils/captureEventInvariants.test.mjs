@@ -64,8 +64,17 @@ test('capture events: pipeline notes realtime inserts only (single call site ins
     'pipeline noteTransactionChanged missing (mirror noteCardBillChanged)'
   );
   // Call sites only: the definition line reads `noteTransactionChanged() {`.
-  const noteCalls = (pipelineKt.match(/noteTransactionChanged\(\)\r?\n/g) ?? []).length;
-  assert.equal(noteCalls, 1, 'noteTransactionChanged must have exactly one call site (the realtime insert)');
+  // K3/K4 batch drain added a second site (chunk flush after the batch
+  // insert); both sites stay under an isRealtime guard, so drain (false)
+  // still never emits.
+  const noteCallIdxs = [...pipelineKt.matchAll(/noteTransactionChanged\(\)\r?\n/g)].map((m) => m.index);
+  assert.equal(noteCallIdxs.length, 2, 'noteTransactionChanged must have exactly two call sites (single insert + batch chunk flush)');
+  for (const idx of noteCallIdxs) {
+    assert.ok(
+      pipelineKt.slice(Math.max(0, idx - 80), idx).includes('if (isRealtime) {'),
+      'every noteTransactionChanged call site must sit under if (isRealtime)',
+    );
+  }
   const insertSlice = sliceBetween(pipelineKt, 'val id = try {', 'IngestOutcome(row.copy(id = id)');
   assert.ok(
     insertSlice.includes('if (isRealtime) {') && insertSlice.includes('noteTransactionChanged()'),
@@ -197,24 +206,24 @@ test('hibernation: checkup health card renders the exemption row with verified s
   assert.ok(block.includes('Open unused app settings'), 'applicable row button label missing');
 });
 
-test('passphrase floor: export validation requires at least 8 characters, restore path unchanged', () => {
+test('passphrase floor: export validation requires at least 12 characters, restore path unchanged', () => {
   const exportBranch = sliceBetween(encrypted, 'const handleExport', 'const handlePickFile');
   assert.ok(
-    exportBranch.includes('passphrase.length < 8'),
-    'handleExport must reject passphrases shorter than 8 chars'
+    exportBranch.includes('passphrase.length < 12'),
+    'handleExport must reject passphrases shorter than 12 chars'
   );
   assert.ok(
-    exportBranch.includes("'Use a passphrase of at least 8 characters.'"),
-    'handleExport must show the at-least-8-characters error copy'
+    exportBranch.includes("'Use a passphrase of at least 12 characters.'"),
+    'handleExport must show the at-least-12-characters error copy'
   );
   const restoreBranch = sliceBetween(encrypted, 'const handleRestore', 'const handleConfirmRestore');
   assert.equal(
-    restoreBranch.includes('passphrase.length < 8'),
+    restoreBranch.includes('passphrase.length < 12'),
     false,
     'restore path must not gain the export passphrase floor'
   );
   assert.equal(
-    restoreBranch.includes('at least 8 characters'),
+    restoreBranch.includes('at least 12 characters'),
     false,
     'restore path must not show the export passphrase-floor copy'
   );

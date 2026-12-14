@@ -11,7 +11,9 @@ import { PressableScale } from '../src/components/PressableScale';
 import { useKharchaStore } from '../src/store/useKharchaStore';
 import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
-import { countReviewOutcomes } from '../src/utils/reviewOutcomes';
+import { derivedBalancesByAccount } from '../src/utils/accountBalance';
+import { balanceGapDismissalKey, findBalanceGaps } from '../src/utils/balanceGaps';
+import { isInsightDismissed } from '../src/utils/storeHelpers';
 import {
   mergeReviewInbox,
   type ReviewInboxItem,
@@ -48,6 +50,15 @@ const SECTIONS: { source: ReviewInboxSource; title: string; reason: string }[] =
   { source: 'unparsed', title: 'Unrecognized messages', reason: 'Message not recognized' },
 ];
 
+// Plain-words labels for the parser's machine review-reason codes
+// (kharcha-core outcome.rs). Raw codes/scores are never shown; unknown
+// codes simply omit the label.
+const REVIEW_REASON_LABELS: Record<string, string> = {
+  uncorroborated: 'Couldn’t confirm the amount',
+  fallback_merchant: 'Merchant name was unclear',
+  contextual_amount: 'Amount needed a second look',
+};
+
 const REASON_BY_SOURCE: Record<ReviewInboxSource, string> = {
   balance: 'Balance doesn’t match',
   review: 'Not sure',
@@ -60,6 +71,9 @@ export default function ReviewInboxScreen() {
   const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   const transactions = useKharchaStore((s) => s.transactions);
   const balanceDiscrepancies = useKharchaStore((s) => s.balanceDiscrepancies);
+  const correctionEventCounters = useKharchaStore((s) => s.correctionEventCounters);
+  const insightDismissals = useKharchaStore((s) => s.insightDismissals);
+  const dismissInsight = useKharchaStore((s) => s.dismissInsight);
   const theme = Palette[themeMode];
 
   const [inboxRows, setInboxRows] = useState<UnrecognizedInboxItem[]>([]);
@@ -94,11 +108,36 @@ export default function ReviewInboxScreen() {
     [transactions, balanceDiscrepancies, inboxRows],
   );
 
-  const outcomes = useMemo(
-    () => countReviewOutcomes(transactions, inboxRows),
-    [transactions, inboxRows],
+  // Persistent-delta balance gaps: one dismissible card per collapsed run.
+  // Dismissals ride the sanitized insightDismissals record; gaps are
+  // flag-only and never auto-booked.
+  const balanceGaps = useMemo(
+    () =>
+      findBalanceGaps(balanceDiscrepancies, {
+        // As-of the newest transaction (pure; no clock read in render).
+        balancePaiseByKey: derivedBalancesByAccount(
+          transactions,
+          transactions.reduce((max, t) => Math.max(max, t.timestampMs), 0),
+        ),
+      }).filter((gap) => {
+        const key = balanceGapDismissalKey(gap);
+        return key !== null && !isInsightDismissed(insightDismissals, key);
+      }),
+    [balanceDiscrepancies, transactions, insightDismissals],
   );
-  const checkedPool = outcomes.corrected + outcomes.pendingReview;
+
+  // Honest EVENT counts (persisted at each editor save), not the old
+  // conflated snapshot share that merged approve-as-is with fixes.
+  // Shown only once any event has been recorded.
+  const correctionParts = [
+    correctionEventCounters.approveAsIs > 0
+      ? `${correctionEventCounters.approveAsIs} approved as-is`
+      : null,
+    correctionEventCounters.fixFields > 0 ? `${correctionEventCounters.fixFields} fixed` : null,
+    correctionEventCounters.editNeverReviewed > 0
+      ? `${correctionEventCounters.editNeverReviewed} edited (wasn’t flagged)`
+      : null,
+  ].filter((part): part is string => part !== null);
 
   const balanceCount = items.filter((item) => item.source === 'balance').length;
   const reviewCount = items.filter((item) => item.source === 'review').length;
@@ -140,7 +179,8 @@ export default function ReviewInboxScreen() {
     }
     if (item.source === 'review') {
       const amount = signedMoney(item);
-      return [item.category, amount].filter(Boolean).join(' · ') || null;
+      const reasonLabel = item.reviewReason ? REVIEW_REASON_LABELS[item.reviewReason] : undefined;
+      return [item.category, amount, reasonLabel].filter(Boolean).join(' · ') || null;
     }
     return null;
   };
@@ -178,7 +218,7 @@ export default function ReviewInboxScreen() {
 
       <Text style={[styles.countLine, { color: theme.ink2 }]}>
         {items.length} to review{queueParts.length > 0 ? `: ${queueParts.join(' · ')}` : ''}
-        {checkedPool > 0 ? ` · ${outcomes.corrected} checked of ${checkedPool} flagged` : ''}
+        {correctionParts.length > 0 ? ` · ${correctionParts.join(' · ')}` : ''}
       </Text>
 
       {loading ? (
@@ -253,6 +293,43 @@ export default function ReviewInboxScreen() {
                     <Text style={[styles.badgeText, { color: theme.ink2 }]}>{rows.length}</Text>
                   </View>
                 </View>
+                {section.source === 'balance'
+                  ? balanceGaps.map((gap) => {
+                      const gapKey = balanceGapDismissalKey(gap);
+                      const absPaise = Math.abs(gap.deltaPaise);
+                      const amountText = stealth ? '••••' : formatPaise(absPaise);
+                      const headline =
+                        gap.deltaPaise < 0
+                          ? `${amountText} missing — likely a ≤₹500 no-SMS txn`
+                          : `${amountText} unmatched — likely a ≤₹500 no-SMS txn`;
+                      return (
+                        <View
+                          key={gapKey ?? `${gap.key}:${gap.fromMs}:${gap.deltaPaise}`}
+                          style={[styles.card, styles.gapCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}
+                        >
+                          <Text style={[Type.rowTitle, { color: theme.ink }]}>{headline}</Text>
+                          <Text style={[Type.rowSub, styles.metaLine, { color: theme.ink3 }]}>
+                            Same difference at {gap.anchorCount} balance reports ·{' '}
+                            {relativeTime(gap.fromMs)} – {relativeTime(gap.toMs)}
+                          </Text>
+                          {gapKey ? (
+                            <PressableScale
+                              onPress={() => {
+                                tick();
+                                dismissInsight(gapKey);
+                              }}
+                              accessibilityRole="button"
+                              accessibilityLabel="Dismiss this balance gap"
+                              hitSlop={8}
+                              style={styles.dismissGapBtn}
+                            >
+                              <Text style={[Type.rowTitle, { color: theme.accent }]}>Dismiss</Text>
+                            </PressableScale>
+                          ) : null}
+                        </View>
+                      );
+                    })
+                  : null}
                 {visibleRows.map((item, idx) => {
                   const detail = rowDetail(item);
                   const amount = item.source === 'balance' ? null : signedMoney(item);
@@ -364,6 +441,8 @@ const styles = StyleSheet.create({
   },
   badgeText: { fontSize: 11, fontFamily: AlloFont.bold },
   card: { borderRadius: Radius.lg, borderWidth: 1, padding: Space[4] },
+  gapCard: { marginBottom: Space[3] },
+  dismissGapBtn: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start', marginTop: Space[1] },
   cardSpaced: { marginTop: Space[3] },
   cardTop: { flexDirection: 'row', alignItems: 'center', gap: Space[3] },
   metaLine: { marginTop: 2 },

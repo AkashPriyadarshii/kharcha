@@ -153,7 +153,7 @@ Dynamic Type (`allowFontScaling`) stays enabled everywhere. Stealth Mode masks r
 
 ## Layout
 
-Spacing tokens (`Space` in `src/theme/tokens.ts`) follow a 4dp grid (`4`, `8`, `12`, `16`, `20`, `24`, `32`). Touch targets maintain at least `44–48dp` interactive bounds via `hitSlop` on compact controls.
+Spacing tokens (`Space` in `src/theme/tokens.ts`) follow a 4dp grid (`4`, `8`, `12`, `16`, `20`, `24`, `32`). Touch targets maintain at least `44–48dp` interactive bounds via `hitSlop` on compact controls. 48dp waiver (Wave C C6): icon-only controls keep a deliberate 44dp visual floor (WCAG 2.2 AAA target-size enhanced) instead of Android's 48dp guidance — compact header/sheet rows would churn fleet-wide for no AAA gain; `hitSlop` lifts effective bounds where spacing allows. The per-site waiver registry is enforced by `touchTarget48Invariants.test.mjs`.
 
 ## Elevation & Depth
 

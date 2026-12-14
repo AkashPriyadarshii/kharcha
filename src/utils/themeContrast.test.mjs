@@ -140,6 +140,109 @@ test('light Palette text colors meet WCAG 4.5:1 on bg/surface1/surface2/surface3
   );
 });
 
+// --- Wave C C7 extension: fills, rings, placeholders, glass surfaces -----
+// Parses the extra tokens from the same Palette segments: ringColors hex
+// list, spendOverInk/warnInk fills, and rgba glass/tint tokens composited
+// (alpha-over) the surfaces they actually render on.
+
+function paletteSegment(mode) {
+  const darkStart = tokensSource.indexOf('dark:');
+  const lightStart = tokensSource.indexOf('light:', darkStart);
+  return mode === 'dark'
+    ? tokensSource.slice(darkStart, lightStart)
+    : tokensSource.slice(lightStart, tokensSource.indexOf('} as const', lightStart));
+}
+
+function hexOf(segment, key) {
+  const m = segment.match(new RegExp(`\\b${key}\\s*:\\s*(['"])(#[0-9a-fA-F]{6})\\1`));
+  assert.ok(m, `token ${key} not found`);
+  return m[2];
+}
+
+function rgbaOf(segment, key) {
+  const m = segment.match(new RegExp(`\\b${key}\\s*:\\s*'rgba\\((\\d+), (\\d+), (\\d+), ([\\d.]+)\\)'`));
+  assert.ok(m, `rgba token ${key} not found`);
+  return [Number(m[1]), Number(m[2]), Number(m[3]), Number(m[4])];
+}
+
+function hexToRgb(hex) {
+  return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+}
+
+function rgbContrast(rgbA, rgbB) {
+  const lum = (rgb) => {
+    const ch = (v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+    };
+    return 0.2126 * ch(rgb[0]) + 0.7152 * ch(rgb[1]) + 0.0722 * ch(rgb[2]);
+  };
+  const [hi, lo] = [lum(rgbA), lum(rgbB)].sort((a, b) => b - a);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function compositeOver(rgba, bgRgb) {
+  return rgba.slice(0, 3).map((v, i) => Math.round(v * rgba[3] + bgRgb[i] * (1 - rgba[3])));
+}
+
+test('C7: warnInk on warn and spendOverInk on spendOver fills meet 4.5:1 (both modes)', () => {
+  const failures = [];
+  for (const mode of ['dark', 'light']) {
+    const seg = paletteSegment(mode);
+    for (const [inkKey, fillKey] of [['warnInk', 'warn'], ['spendOverInk', 'spendOver']]) {
+      const ratio = contrastRatio(hexOf(seg, inkKey), hexOf(seg, fillKey));
+      if (ratio < 4.5) failures.push(`${mode} ${inkKey} on ${fillKey} = ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(failures, [], `fill-ink contrast failures:\n${failures.join('\n')}`);
+});
+
+test('C7: ring/category colors meet 3:1 non-text on bg/surface1/surface3 (both modes)', () => {
+  const failures = [];
+  for (const mode of ['dark', 'light']) {
+    const seg = paletteSegment(mode);
+    const rings = seg.match(/ringColors: \[([^\]]+)\]/)[1].match(/#[0-9a-fA-F]{6}/g);
+    assert.ok(rings && rings.length === 5, `${mode} ringColors parse failed`);
+    for (const ring of rings) {
+      for (const surfKey of ['bg', 'surface1', 'surface3']) {
+        const ratio = contrastRatio(ring, hexOf(seg, surfKey));
+        if (ratio < 3) failures.push(`${mode} ring ${ring} on ${surfKey} = ${ratio.toFixed(2)}`);
+      }
+    }
+  }
+  assert.deepEqual(failures, [], `ring non-text contrast failures (< 3:1):\n${failures.join('\n')}`);
+});
+
+test('C7: placeholder ink (ink3) meets 4.5:1 on input surfaces (both modes)', () => {
+  const failures = [];
+  for (const mode of ['dark', 'light']) {
+    const seg = paletteSegment(mode);
+    for (const surfKey of ['surface1', 'surface2', 'surface3']) {
+      const ratio = contrastRatio(hexOf(seg, 'ink3'), hexOf(seg, surfKey));
+      if (ratio < 4.5) failures.push(`${mode} ink3 placeholder on ${surfKey} = ${ratio.toFixed(2)}`);
+    }
+  }
+  assert.deepEqual(failures, [], `placeholder contrast failures:\n${failures.join('\n')}`);
+});
+
+test('C7: ink/ink2/ink3 on glass surfaces (composited over bg/surface1) meet 4.5:1', () => {
+  const failures = [];
+  for (const mode of ['dark', 'light']) {
+    const seg = paletteSegment(mode);
+    for (const glassKey of ['glassPillBg', 'glassSurface', 'glassSurfaceElevated']) {
+      const glass = rgbaOf(seg, glassKey);
+      for (const underKey of ['bg', 'surface1']) {
+        const comp = compositeOver(glass, hexToRgb(hexOf(seg, underKey)));
+        for (const inkKey of ['ink', 'ink2', 'ink3']) {
+          const ratio = rgbContrast(hexToRgb(hexOf(seg, inkKey)), comp);
+          if (ratio < 4.5) failures.push(`${mode} ${inkKey} on ${glassKey}@${underKey} = ${ratio.toFixed(2)}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(failures, [], `glass-surface text contrast failures:\n${failures.join('\n')}`);
+});
+
 // --- Touch targets -------------------------------------------------------
 
 function parseStyles(source) {

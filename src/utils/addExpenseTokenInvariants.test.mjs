@@ -102,16 +102,17 @@ test('Gap8 padding/margin numeric literals <= 11 and gap numeric <= 1 (baselines
   assert.ok(gap <= GAP_BUDGET, `gap numeric literals = ${gap} > budget ${GAP_BUDGET} (baseline 5)`);
 });
 
-test('Gap8 new tokens used at exact-tuple sites: sheetTitle x1, chipLabel x2, buttonLabel x2', () => {
+test('Gap8 new tokens used at exact-tuple sites: sheetTitle x1, chipLabel x2, buttonLabel x1', () => {
   assert.equal(count(/\bType\.sheetTitle\b/g), 1, 'header must use Type.sheetTitle');
   assert.equal(count(/\bType\.chipLabel\b/g), 2, 'chipText + segmentedText must use Type.chipLabel');
-  assert.equal(count(/\bType\.buttonLabel\b/g), 2, 'saveText + loggedPillText must use Type.buttonLabel');
+  // x1 since Wave B B3 removed the logged pill (instant close on save);
+  // saveText is now the only buttonLabel site.
+  assert.equal(count(/\bType\.buttonLabel\b/g), 1, 'saveText must use Type.buttonLabel');
   // Named styles carry the token (spread replaces the whole text-style entry):
   for (const [style, tok] of [
     ['chipText', 'chipLabel'],
     ['segmentedText', 'chipLabel'],
     ['saveText', 'buttonLabel'],
-    ['loggedPillText', 'buttonLabel'],
   ]) {
     assert.match(modal, new RegExp(`${style}:\\s*\\{\\s*\\.\\.\\.Type\\.${tok}\\b`), `${style} must spread Type.${tok}`);
   }
@@ -135,7 +136,9 @@ test('Gap8 new Type tokens in tokens.ts follow typography conventions (no pinned
 
 test('Gap8 exact Space swaps only: Space[...] uses rise 4 -> 12, off-scale literals remain', () => {
   const n = count(/\bSpace\[/g);
-  assert.ok(n >= 12, `Space[...] uses = ${n}, expected >= 12 (baseline 4 + 4 padding/margin + 4 gap exact swaps)`);
+  // >=11 since Wave B B3 removed the logged pill (one Space[2] gap swap
+  // with it); the ratchet still guards the remaining exact swaps.
+  assert.ok(n >= 11, `Space[...] uses = ${n}, expected >= 11 (baseline 4 + 4 padding/margin + 3 gap exact swaps)`);
   // Off-scale values have no Space entry and must stay literal (no rounding):
   assert.match(modal, /paddingTop: 10,/, 'paddingTop 10 has no Space entry — stays literal');
   assert.match(modal, /paddingHorizontal: 14,/, 'paddingHorizontal 14 has no Space entry — stays literal');

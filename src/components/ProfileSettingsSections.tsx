@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert,
   AppState,
@@ -50,13 +50,20 @@ import { dialogDismissDecision } from '../utils/dialogDismissOrder';
 import { OSS_NOTICES } from '../generated/notices';
 import { ExportDialog } from './ExportDialog';
 import { EncryptedBackupSheet } from './EncryptedBackupSheet';
-import { formatCsvErrorReport, parseTransactionsCsv, type CsvParseError } from '../utils/csvImport';
+import {
+  formatCsvErrorReport,
+  parseTransactionsCsv,
+  type CsvParseError,
+  type ParsedCsvTransaction,
+} from '../utils/csvImport';
 import {
   applyRowFixAndReparse,
   csvFileNameLabel,
+  newlyValidRowsAfterFix,
   pickCsvText,
   splitCsvPhysicalLines,
 } from '../utils/csvFileImport';
+import { pickBackupJsonText } from '../utils/backupJsonFileImport';
 import { formatPaise } from '../utils/money';
 import { PressableScale } from './PressableScale';
 import { ProfileAboutSection } from './ProfileAboutSection';
@@ -135,6 +142,11 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const wipeAllData = useKharchaStore((s) => s.wipeAllData);
 
   const theme = Palette[themeMode];
+  // The capture engine (notification listener, SMS receive/scan) exists
+  // only in the Android native module; off-Android its reads stub to
+  // false, which rendered as misleading "Off" rows. Gate those rows and
+  // show honest copy instead (review/rules rows below still apply).
+  const supportsOnDeviceCapture = Platform.OS === 'android';
   const reducedMotion = useReducedMotion();
 
   // Memo 02 P4: one justified layout animation — accordion expansions
@@ -203,6 +215,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   }, [scanning]);
   const [showRestore, setShowRestore] = useState(false);
   const [restoreText, setRestoreText] = useState('');
+  const [restoreFileName, setRestoreFileName] = useState<string | null>(null);
   const [restoreStatus, setRestoreStatus] = useState<string | null>(null);
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -218,6 +231,9 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const [csvPickedFileName, setCsvPickedFileName] = useState<string | null>(null);
   const [csvFixLine, setCsvFixLine] = useState<number | null>(null);
   const [csvFixDraft, setCsvFixDraft] = useState('');
+  // Post-import row fixes queue here: rows a fix made valid, not yet
+  // imported (the rows that parsed originally were imported already).
+  const [csvPendingFixedRows, setCsvPendingFixedRows] = useState<ParsedCsvTransaction[]>([]);
   const [showExport, setShowExport] = useState(false);
   const [encryptedMode, setEncryptedMode] = useState<'export' | 'import' | null>(null);
   const [showExportSheet, setShowExportSheet] = useState(false);
@@ -243,6 +259,53 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     [showCsvImport, csvText]
   );
 
+  const addCsvRows = async (rowsToImport: ParsedCsvTransaction[]) => {
+    if (typeof addManualBatch === 'function') {
+      await addManualBatch(
+        rowsToImport.map((row) => ({
+          amountPaise: row.amountPaise,
+          merchant: row.merchant,
+          category: row.category,
+          note: row.note,
+          isIncome: row.isIncome,
+          timestampMs: row.timestampMs,
+          paymentMethod: row.paymentMethod,
+          upiRef: row.upiRef,
+          sender: 'CSV_IMPORT',
+        }))
+      );
+    } else {
+      await Promise.all(
+        rowsToImport.map((row) =>
+          addManual(row.amountPaise, row.merchant, row.category, row.note, {
+            isIncome: row.isIncome,
+          })
+        )
+      );
+    }
+  };
+
+  const handleImportFixedCsv = async () => {
+    if (csvBusy || csvPendingFixedRows.length === 0) return;
+    const rowsToImport = csvPendingFixedRows;
+    setCsvBusy(true);
+    setCsvStatus(null);
+    setCsvError(null);
+    try {
+      await addCsvRows(rowsToImport);
+      // No haptic here: the haptic census ratchet (hapticTaxonomy) budgets
+      // PSS callsites; the polite status text below announces the result.
+      setCsvPendingFixedRows([]);
+      setCsvStatus(
+        `Imported ${rowsToImport.length} fixed row${rowsToImport.length === 1 ? '' : 's'}.`
+      );
+    } catch (err) {
+      setCsvError(err instanceof Error ? err.message : 'Failed to import fixed CSV rows.');
+    } finally {
+      setCsvBusy(false);
+    }
+  };
+
   const handleImportCsv = async () => {
     if (csvBusy || csvPreview.rows.length === 0) return;
     const source = csvText;
@@ -252,29 +315,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     setCsvError(null);
     setCsvCopyFeedback(null);
     try {
-      if (typeof addManualBatch === 'function') {
-        await addManualBatch(
-          csvPreview.rows.map((row) => ({
-            amountPaise: row.amountPaise,
-            merchant: row.merchant,
-            category: row.category,
-            note: row.note,
-            isIncome: row.isIncome,
-            timestampMs: row.timestampMs,
-            paymentMethod: row.paymentMethod,
-            upiRef: row.upiRef,
-            sender: 'CSV_IMPORT',
-          }))
-        );
-      } else {
-        await Promise.all(
-          csvPreview.rows.map((row) =>
-            addManual(row.amountPaise, row.merchant, row.category, row.note, {
-              isIncome: row.isIncome,
-            })
-          )
-        );
-      }
+      await addCsvRows(csvPreview.rows);
       const skipped = rejectedRows.length;
       if (hapticsEnabled) Haptics.notificationAsync(skipped > 0 ? Haptics.NotificationFeedbackType.Warning : Haptics.NotificationFeedbackType.Success);
       setCsvStatus(
@@ -284,6 +325,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       );
       setCsvRejectedRows(rejectedRows);
       setCsvRejectedSource(skipped > 0 ? source : '');
+      setCsvPendingFixedRows([]);
       setCsvText('');
       setCsvPickedFileName(null);
       setCsvFixLine(null);
@@ -304,6 +346,21 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const [confirmSmsDisclosure, setConfirmSmsDisclosure] = useState(false);
   const [showPrivacyPolicy, setShowPrivacyPolicy] = useState(false);
   const [showUnrecognizedSms, setShowUnrecognizedSms] = useState(false);
+
+  // Wave C2 C4-call-sites: return-focus trigger refs for the dialogs
+  // below, captured from the opening row/button via callback refs (the
+  // SettingsRow refs also keep feeding onRegisterRowRef for search
+  // landings). Licenses/ExportDialog/EBS chain-target the surviving
+  // About/Export/Restore rows: their direct triggers live inside sheets
+  // that close as the next dialog opens, so restoring to them would
+  // no-op on an unmounted node.
+  const smsDisclosureTriggerRef = useRef<unknown>(null);
+  const exportSheetTriggerRef = useRef<unknown>(null);
+  const restoreSheetTriggerRef = useRef<unknown>(null);
+  const privacyTriggerRef = useRef<unknown>(null);
+  const aboutTriggerRef = useRef<unknown>(null);
+  const wipeTriggerRef = useRef<unknown>(null);
+  const confirmRestoreTriggerRef = useRef<unknown>(null);
 
   useEffect(() => {
     const boundTimers: ReturnType<typeof setTimeout>[] = [];
@@ -444,6 +501,28 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
     }
   };
 
+  // Picker parity with the encrypted restore: fills restoreText only, so
+  // handleOpenRestore's preview + explicit confirmation still guard it.
+  const handlePickRestoreFile = async () => {
+    if (restoring) return;
+    try {
+      const picked = await pickBackupJsonText();
+      if (!picked) return;
+      setRestoreText(picked.text);
+      setRestoreFileName(picked.name);
+      setRestoreStatus(null);
+      setRestoreError(null);
+    } catch (err) {
+      // No haptic (census ratchet, see handleImportFixedCsv); restoreError
+      // is a polite live region.
+      setRestoreError(
+        err instanceof Error
+          ? err.message
+          : 'Could not read that file — choose the backup JSON file again, or paste its contents instead.',
+      );
+    }
+  };
+
   const handleOpenRestore = () => {
     if (restoring || restoreText.trim().length === 0) return;
     const preview = summarizeBackupJson(restoreText);
@@ -474,6 +553,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       setRestoreStatus(`Restored ${count} transaction${count === 1 ? '' : 's'}`);
       setRestoreText('');
+      setRestoreFileName(null);
       setConfirmRestore(false);
     } catch (err) {
       if (hapticsEnabled) Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
@@ -630,6 +710,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
       setCsvText(text);
       setCsvRejectedRows([]);
       setCsvRejectedSource(text);
+      setCsvPendingFixedRows([]);
       setCsvStatus(null);
       setCsvError(null);
       setCsvCopyFeedback(null);
@@ -652,21 +733,33 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
   const handleSaveCsvRowFix = () => {
     if (csvBusy || csvFixLine === null) return;
     if (hapticsEnabled) Haptics.selectionAsync();
-    const { fixed, result } = applyRowFixAndReparse(csvRejectedSourceSnapshot, csvFixLine, csvFixDraft);
     const isPreImport = csvText.trim().length > 0;
+    const before = isPreImport ? null : parseTransactionsCsv(csvRejectedSourceSnapshot);
+    const { fixed, result } = applyRowFixAndReparse(csvRejectedSourceSnapshot, csvFixLine, csvFixDraft);
     setCsvRejectedSource(fixed);
     setCsvRejectedRows(result.errors);
     setCsvError(null);
     setCsvCopyFeedback(null);
-    // Announce in both branches via the polite csvStatus region: pre-import
-    // (csvText still holds the source — the preview memo re-parses it) and
-    // post-import (csvText cleared, rejected list refreshed from the parse).
-    // Fixed rows are NOT imported here — importing stays the existing
-    // Import button flow on csvText.
+    // Post-import: csvText was cleared after the first import, so the
+    // fixed source alone is not importable. Queue exactly the rows this
+    // fix made valid for the Import fixed rows CTA — re-importing the
+    // whole fixed parse would duplicate the already-imported rows.
+    const newlyFixed = before ? newlyValidRowsAfterFix(before, result) : [];
+    if (newlyFixed.length > 0) {
+      setCsvPendingFixedRows((prev) => [...prev, ...newlyFixed]);
+    }
+    // One status announcement for both branches (a11y F2): pre-import the
+    // preview memo re-parses csvText and Import covers the fixed rows.
     setCsvStatus(
-      result.errors.length > 0
-        ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — not imported automatically.`
-        : 'All rejected rows now parse — not imported automatically.'
+      isPreImport
+        ? result.errors.length > 0
+          ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain — tap Import to import.`
+          : 'All rejected rows now parse — tap Import to import.'
+        : newlyFixed.length > 0
+          ? `Row fixed. ${newlyFixed.length} fixed row${newlyFixed.length === 1 ? '' : 's'} ready — tap Import fixed rows.`
+          : result.errors.length > 0
+            ? `Row fixed. ${result.errors.length} rejected row${result.errors.length === 1 ? '' : 's'} remain.`
+            : 'All rejected rows now parse.'
     );
     if (isPreImport) {
       setCsvText(fixed);
@@ -682,6 +775,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 title="ON-DEVICE CAPTURE"
                 headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('capture', y))}
               >
+                {supportsOnDeviceCapture ? (
                 <>
                   <SettingsRow
                     ref={(node) => onRegisterRowRef?.('notification-listener', node)}
@@ -704,9 +798,20 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     then App info → ⋮ → Allow restricted settings, then come back here.
                   </Text>
                 </>
+                ) : (
+                  <Text style={[styles.troubleText, { color: theme.ink3 }]}>
+                    Automatic SMS and notification capture is available on Android only. On this
+                    device, add transactions manually or import a CSV or statement.
+                  </Text>
+                )}
 
+                {supportsOnDeviceCapture ? (
+                <>
                 <SettingsRow
-                  ref={(node) => onRegisterRowRef?.('scan-30d-sms', node)}
+                  ref={(node) => {
+                    smsDisclosureTriggerRef.current = node;
+                    onRegisterRowRef?.('scan-30d-sms', node);
+                  }}
                   icon={<MagnifyingGlass size={18} color={theme.ink2} weight="regular" />}
                   title={scanning ? 'Scanning SMS…' : 'Scan SMS inbox'}
                   value={scanResult ?? undefined}
@@ -732,6 +837,8 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 ) : null}
                 {scanning && scanProgressExamined > 0 ? (
                   <Text style={[Type.meta, { paddingHorizontal: Space[4], paddingBottom: Space[3], color: theme.ink3 }]}>{`Checked ${scanProgressExamined} messages…`}</Text>
+                ) : null}
+                </>
                 ) : null}
 
                 <SettingsRow
@@ -876,7 +983,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 headerOnLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('data', y))}
               >
                 <SettingsRow
-                  ref={(node) => onRegisterRowRef?.('data-export', node)}
+                  ref={(node) => {
+                    exportSheetTriggerRef.current = node;
+                    onRegisterRowRef?.('data-export', node);
+                  }}
                   icon={<Export size={18} color={theme.ink2} weight="regular" />}
                   title="Export / backup"
                   value={`${transactionCount} transaction${transactionCount === 1 ? '' : 's'}`}
@@ -891,7 +1001,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 />
 
                 <SettingsRow
-                  ref={(node) => onRegisterRowRef?.('data-restore', node)}
+                  ref={(node) => {
+                    restoreSheetTriggerRef.current = node;
+                    onRegisterRowRef?.('data-restore', node);
+                  }}
                   icon={<ArrowCounterClockwise size={18} color={theme.ink2} weight="regular" />}
                   title="Restore / import"
                   chevron
@@ -905,7 +1018,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 />
 
                 <SettingsRow
-                  ref={(node) => onRegisterRowRef?.('data-privacy', node)}
+                  ref={(node) => {
+                    privacyTriggerRef.current = node;
+                    onRegisterRowRef?.('data-privacy', node);
+                  }}
                   icon={<ShieldCheck size={18} color={theme.ink2} weight="regular" />}
                   title="Privacy & Data Policy"
                   chevron
@@ -923,7 +1039,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                 onLayout={(e) => measureContentY(e.currentTarget, e.nativeEvent.layout.y, (y) => registerSectionOffset('about', y))}
               >
                 <SettingsRow
-                  ref={(node) => onRegisterRowRef?.('about', node)}
+                  ref={(node) => {
+                    aboutTriggerRef.current = node;
+                    onRegisterRowRef?.('about', node);
+                  }}
                   icon={<Info size={18} color={theme.ink2} weight="regular" />}
                   title="About Kharcha"
                   chevron
@@ -943,7 +1062,10 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     Deletes all local transactions. Cannot be undone.
                   </Text>
                   <SettingsRow
-                    ref={(node) => onRegisterRowRef?.('wipe-local-data', node)}
+                    ref={(node) => {
+                      wipeTriggerRef.current = node;
+                      onRegisterRowRef?.('wipe-local-data', node);
+                    }}
                     icon={<Trash size={18} color={theme.spendOver} weight="regular" />}
                     title="Wipe Local Data"
                     titleColor={theme.spendOver}
@@ -959,7 +1081,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 </View>
 
           {confirmSmsDisclosure && (
-          <Dialog visible={confirmSmsDisclosure} onRequestClose={() => setConfirmSmsDisclosure(false)} dismissAccessibilityLabel="Dismiss SMS disclosure" title="SMS Access Disclosure">
+          <Dialog visible={confirmSmsDisclosure} onRequestClose={() => setConfirmSmsDisclosure(false)} dismissAccessibilityLabel="Dismiss SMS disclosure" title="SMS Access Disclosure" restoreFocusTo={smsDisclosureTriggerRef}>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Prominent Disclosure: Kharcha requests SMS access (READ_SMS) to scan your last
                   30 days of bank &amp; UPI transaction alerts locally on your device, and
@@ -1008,6 +1130,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
             visible={showExport}
             transactions={useKharchaStore.getState().transactions}
             onClose={() => setShowExport(false)}
+            restoreFocusTo={exportSheetTriggerRef}
           />
           )}
 
@@ -1016,11 +1139,12 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
             visible={encryptedMode !== null}
             mode={encryptedMode ?? 'export'}
             onClose={() => setEncryptedMode(null)}
+            restoreFocusTo={encryptedMode === 'export' ? exportSheetTriggerRef : restoreSheetTriggerRef}
           />
           )}
 
           {showPrivacyPolicy && (
-          <Dialog visible={showPrivacyPolicy} onRequestClose={() => setShowPrivacyPolicy(false)} dismissAccessibilityLabel="Dismiss privacy policy" title="Privacy &amp; Data Policy">
+          <Dialog visible={showPrivacyPolicy} onRequestClose={() => setShowPrivacyPolicy(false)} dismissAccessibilityLabel="Dismiss privacy policy" title="Privacy &amp; Data Policy" restoreFocusTo={privacyTriggerRef}>
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   Kharcha operates 100% on-device with no cloud servers, analytics, or ad SDKs.
@@ -1067,7 +1191,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {showLicenses && (
-          <Dialog visible={showLicenses} onRequestClose={() => setShowLicenses(false)} dismissAccessibilityLabel="Dismiss open-source licenses" title="Open-Source Licenses">
+          <Dialog visible={showLicenses} onRequestClose={() => setShowLicenses(false)} dismissAccessibilityLabel="Dismiss open-source licenses" title="Open-Source Licenses" restoreFocusTo={aboutTriggerRef}>
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   {OSS_NOTICES.map((notice) => (
                     <View key={notice.name} style={styles.licenseEntry}>
@@ -1099,7 +1223,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {confirmWipe && (
-          <Dialog visible={confirmWipe} onRequestClose={handleCancelWipe} dismissAccessibilityLabel="Dismiss wipe confirmation" destructive title="Wipe Local Data?">
+          <Dialog visible={confirmWipe} onRequestClose={handleCancelWipe} dismissAccessibilityLabel="Dismiss wipe confirmation" destructive title="Wipe Local Data?" restoreFocusTo={wipeTriggerRef}>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   This will permanently delete all {transactionCount}{' '}
                   {transactionCount === 1 ? 'transaction' : 'transactions'} stored on this
@@ -1198,7 +1322,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           </Dialog>
           )}
           {confirmRestore && (
-          <Dialog visible={confirmRestore} onRequestClose={handleCancelRestore} dismissAccessibilityLabel="Dismiss restore confirmation" title={transactionCount === 0 ? 'Restore Ledger?' : 'Replace Ledger?'}>
+          <Dialog visible={confirmRestore} onRequestClose={handleCancelRestore} dismissAccessibilityLabel="Dismiss restore confirmation" title={transactionCount === 0 ? 'Restore Ledger?' : 'Replace Ledger?'} restoreFocusTo={confirmRestoreTriggerRef}>
                 <Text style={[styles.wipeDialogBody, { color: theme.ink2 }]}>
                   {restoreBackupCount !== null
                     ? `This backup contains ${restoreBackupCount} transaction ${
@@ -1290,7 +1414,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {showExportSheet && (
-          <Dialog visible={showExportSheet} onRequestClose={() => setShowExportSheet(false)} dismissAccessibilityLabel="Dismiss export options" title="Export / backup">
+          <Dialog visible={showExportSheet} onRequestClose={() => setShowExportSheet(false)} dismissAccessibilityLabel="Dismiss export options" title="Export / backup" restoreFocusTo={exportSheetTriggerRef}>
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
                     onPress={() => {
@@ -1383,7 +1507,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {showRestoreSheet && (
-          <Dialog visible={showRestoreSheet} onRequestClose={() => setShowRestoreSheet(false)} dismissAccessibilityLabel="Dismiss restore options" title="Restore / import">
+          <Dialog visible={showRestoreSheet} onRequestClose={() => setShowRestoreSheet(false)} dismissAccessibilityLabel="Dismiss restore options" title="Restore / import" restoreFocusTo={restoreSheetTriggerRef}>
                 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <PressableScale
                     onPress={() => {
@@ -1429,9 +1553,38 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
 
                   {showRestore && (
                   <View style={[styles.restoreBox, { borderTopColor: theme.hairline }]}>
+                    <PressableScale
+                      onPress={handlePickRestoreFile}
+                      disabled={restoring}
+                      accessibilityRole="button"
+                      accessibilityLabel="Choose backup JSON file"
+                      accessibilityState={{ disabled: restoring }}
+                      style={[
+                        styles.csvChooseFileBtn,
+                        {
+                          borderColor: theme.hairline,
+                          backgroundColor: restoring ? theme.surface3 : theme.surface2,
+                          marginBottom: Space[2],
+                        },
+                      ]}
+                    >
+                      <Text style={[Type.rowSub, { color: theme.ink }]}>Choose backup JSON file</Text>
+                    </PressableScale>
+                    {restoreFileName !== null ? (
+                      <Text
+                        accessibilityLiveRegion="polite"
+                        numberOfLines={1}
+                        style={[Type.rowSub, { color: theme.ink2, marginBottom: Space[2] }]}
+                      >
+                        {restoreFileName}
+                      </Text>
+                    ) : null}
                     <TextInput
                       value={restoreText}
-                      onChangeText={setRestoreText}
+                      onChangeText={(text) => {
+                        setRestoreText(text);
+                        setRestoreFileName(null);
+                      }}
                       placeholder="Paste backup JSON here"
                       placeholderTextColor={theme.ink3}
                       editable={!restoring}
@@ -1466,13 +1619,16 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         )}
                       </View>
                       <PressableScale
+                        ref={(node) => {
+                          confirmRestoreTriggerRef.current = node;
+                        }}
                         onPress={handleOpenRestore}
                         disabled={restoring || restoreText.trim().length === 0}
                         accessibilityRole="button"
                         accessibilityLabel="Restore backup"
                         accessibilityHint={
                           restoreText.trim().length === 0 && !restoring
-                            ? 'Paste backup JSON to enable restore'
+                            ? 'Choose or paste a backup JSON file to enable restore'
                             : 'Review backup before replacing the ledger'
                         }
                         accessibilityState={{
@@ -1506,7 +1662,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                     </View>
                     {restoreText.trim().length === 0 && !restoring ? (
                       <Text style={[Type.rowSub, styles.disabledHint, { color: theme.ink3 }]}>
-                        Paste backup JSON to enable restore
+                        Choose or paste a backup JSON file to enable restore
                       </Text>
                     ) : null}
                   </View>
@@ -1568,6 +1724,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         setCsvText(text);
                         setCsvRejectedRows([]);
                         setCsvRejectedSource(text);
+                        setCsvPendingFixedRows([]);
                         setCsvStatus(null);
                         setCsvError(null);
                         setCsvCopyFeedback(null);
@@ -1589,6 +1746,33 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                         },
                       ]}
                     />
+                    {csvPendingFixedRows.length > 0 ? (
+                      <PressableScale
+                        onPress={handleImportFixedCsv}
+                        disabled={csvBusy}
+                        accessibilityRole="button"
+                        accessibilityLabel={`Import ${csvPendingFixedRows.length} fixed CSV row${csvPendingFixedRows.length === 1 ? '' : 's'}`}
+                        accessibilityState={{ disabled: csvBusy, busy: csvBusy }}
+                        style={[
+                          styles.restoreBtn,
+                          styles.csvImportFixedBtn,
+                          {
+                            backgroundColor: csvBusy ? theme.surface3 : theme.accent,
+                          },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.restoreBtnText,
+                            {
+                              color: csvBusy ? theme.ink : theme.accentInk,
+                            },
+                          ]}
+                        >
+                          {csvBusy ? 'Importing…' : `Import fixed rows (${csvPendingFixedRows.length})`}
+                        </Text>
+                      </PressableScale>
+                    ) : null}
                     <View style={styles.restoreFooter}>
                       <View style={styles.restoreFeedback}>
                         {csvText.trim().length > 0 && (
@@ -1691,7 +1875,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
                                     </View>
                                     <Text style={[Type.rowSub, { color: theme.ink3 }]}>
                                       Replaces only this physical line. Saving updates the error
-                                      list — it does not import automatically.
+                                      list — then tap Import or Import fixed rows.
                                     </Text>
                                   </View>
                                 ) : (
@@ -1816,7 +2000,7 @@ export const ProfileSettingsSections = React.memo(function ProfileSettingsSectio
           )}
 
           {showAboutSheet && (
-          <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about" title="About Kharcha">
+          <Dialog visible={showAboutSheet} onRequestClose={() => setShowAboutSheet(false)} dismissAccessibilityLabel="Dismiss about" title="About Kharcha" restoreFocusTo={aboutTriggerRef}>
 <ScrollView overScrollMode="never" style={styles.licensesScroll} showsVerticalScrollIndicator={false}>
                   <ProfileAboutSection
                     theme={theme}
@@ -1950,6 +2134,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: Radius.md,
   },
+  csvImportFixedBtn: { alignSelf: 'flex-end', marginTop: Space[2] },
   csvFixEditor: { marginTop: Space[1], gap: Space[1] },
   csvFixActions: { flexDirection: 'row', gap: Space[2] },
   csvFixBtn: {

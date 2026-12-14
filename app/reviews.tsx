@@ -251,8 +251,8 @@ const styles = StyleSheet.create({
   headerRow: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 18 },
   title: { fontSize: 22, fontFamily: AlloFont.bold, letterSpacing: -0.4 },
   iconBtn: {
-    width: 40,
-    height: 40,
+    width: 44,
+    height: 44,
     borderRadius: Radius.pill,
     borderWidth: 1,
     alignItems: 'center',

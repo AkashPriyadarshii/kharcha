@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Keyboard, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Keyboard, Platform, StyleSheet, Text, View } from 'react-native';
 import type { Tabs } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Haptics from 'expo-haptics';
 import Animated, {
   useAnimatedStyle,
   useReducedMotion,
@@ -14,7 +13,8 @@ import { GitFork } from 'phosphor-react-native/src/icons/GitFork';
 import { ListBullets } from 'phosphor-react-native/src/icons/ListBullets';
 import { Pulse } from 'phosphor-react-native/src/icons/Pulse';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { SPRING } from '../theme/motion';
+import { PressableScale } from './PressableScale';
+import { SPRING_DURATION } from '../theme/motion';
 import { AlloFont, Palette, Radius } from '../theme/tokens';
 import { useKharchaStore } from '../store/useKharchaStore';
 
@@ -63,8 +63,9 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
   const safeInsets = useSafeAreaInsets();
   const bottomInset = tabBarInsets?.bottom ?? safeInsets.bottom;
   const themeMode = useKharchaStore((s) => s.themeMode);
-  const hapticsEnabled = useKharchaStore((s) => s.hapticsEnabled);
   // reviewCount is derived by the mounting _layout; this bar never scans the ledger itself.
+  // No haptics here by design (v1.0.7 M4): tab switch is navigation, the
+  // pill animation is the feedback (hapticTaxonomy scope, budget 0).
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
 
@@ -94,7 +95,7 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
       hasMeasuredRef.current = true;
       translateX.set(target);
     } else {
-      translateX.set(withSpring(target, SPRING.snap));
+      translateX.set(withSpring(target, SPRING_DURATION.tabPill));
     }
   }, [state.index, slotWidth, reduced, translateX]);
 
@@ -188,7 +189,6 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
               canPreventDefault: true,
             });
             if (!focused && !event.defaultPrevented) {
-              if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
               navigateToTab(route.key);
             }
           };
@@ -201,8 +201,11 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
           };
 
           return (
-            <Pressable
+            <PressableScale
               key={route.key}
+              pressFeedback="tint"
+              tintColor={theme.accentTint}
+              hitSlop={0}
               onPress={onPress}
               onLongPress={onLongPress}
               accessibilityRole="tab"
@@ -212,7 +215,8 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
                   ? `${label}, ${reviewCount} needs review`
                   : options.tabBarAccessibilityLabel ?? label
               }
-              style={styles.tabBtn}
+              containerStyle={styles.tabBtn}
+              style={styles.tabBtnInner}
             >
               <View style={styles.iconWrap}>
                 <TabGlyph
@@ -249,7 +253,7 @@ export const FloatingTabBar = React.memo(function FloatingTabBar({
               >
                 {label}
               </Text>
-            </Pressable>
+            </PressableScale>
           );
         })}
       </View>
@@ -318,9 +322,15 @@ const styles = StyleSheet.create({
   tabBtn: {
     flex: 1,
     height: '100%',
+  },
+  tabBtnInner: {
+    flex: 1,
+    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 2,
+    borderRadius: Radius.pill,
+    overflow: 'hidden',
   },
   iconWrap: {
     position: 'relative',

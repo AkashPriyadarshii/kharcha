@@ -1,6 +1,6 @@
 // Add-sheet + empty-state invariants: the primary Save CTA must be pinned
-// outside the scrollable body (it can otherwise scroll off-screen), the
-// logged-pill entrance must use a TIMING token, merchant sits directly
+// outside the scrollable body (it can otherwise scroll off-screen), saving
+// closes instantly with no post-save pill lockout, merchant sits directly
 // under the amount display (before the numpad), and the review-inbox /
 // unrecognized empty states must offer a recovery action that distinguishes
 // "nothing ever captured" (empty ledger) from "all processed".
@@ -41,13 +41,10 @@ test('AddExpenseModal: Save CTA is after the main ScrollView close, inside a sav
   );
 });
 
-test('AddExpenseModal: logged-pill FadeIn uses a TIMING token, not a hardcoded duration', () => {
+test('AddExpenseModal: no post-save pill (instant close on save, Wave B B3)', () => {
   assert.ok(!addSheet.includes('FadeIn.duration(180)'), 'hardcoded FadeIn.duration(180) must be gone');
-  assert.match(
-    addSheet,
-    /FadeIn\.duration\(TIMING\.enterMs\)/,
-    'FadeIn entering animation must use TIMING.enterMs',
-  );
+  assert.ok(!addSheet.includes('loggedLabel'), 'logged-pill state must be gone (no 1100ms lockout)');
+  assert.ok(!addSheet.includes('setTimeout'), 'save must close instantly, not on a timer');
 });
 
 test('AddExpenseModal: merchant sits directly under amount, before the numpad', () => {

@@ -25,6 +25,7 @@ import { buildTransactionsCsv } from '../../src/utils/csv';
 import { formatDateDefault } from '../../src/utils/dateFormat';
 import {
   filterTransactions,
+  parseLedgerDateKey,
   sortTransactions,
   type LedgerFilterId,
   type LedgerSortKey,
@@ -67,13 +68,23 @@ export default function LedgerScreen() {
   const errorMsg = useKharchaStore((s) => s.errorMsg);
   const hydrate = useKharchaStore((s) => s.hydrate);
   const theme = Palette[themeMode];
-  const { filter, category, q } = useLocalSearchParams<{ filter?: string; category?: string; q?: string }>();
+  const { filter, category, q, date } = useLocalSearchParams<{ filter?: string; category?: string; q?: string; date?: string }>();
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
   const [activeFilter, setActiveFilter] = useState<(typeof FILTERS)[number]['id']>('all');
   const [activeCategory, setActiveCategory] = useState<string | null>(null);
+  // Wave C C2: calendar deep-link date (local YYYY-MM-DD); null = no date filter.
+  const [activeDate, setActiveDate] = useState<string | null>(null);
   const [sortKey, setSortKey] = useState<LedgerSortKey>('newest');
   const [selectedTx, setSelectedTx] = useState<KharchaTransaction | null>(null);
+  // Wave C2 C4-call-sites: TxEdit return-focus. Row nodes register per
+  // tx id; the tapped row is copied into editTriggerRef at press time.
+  const editTriggerRef = useRef<unknown>(null);
+  const editRowNodesRef = useRef(new Map<number, unknown>());
+  const registerEditRowNode = useCallback((id: number, node: unknown) => {
+    if (node) editRowNodesRef.current.set(id, node);
+    else editRowNodesRef.current.delete(id);
+  }, []);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
   const [showWalk, setShowWalk] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
@@ -121,6 +132,7 @@ export default function LedgerScreen() {
       if (selectedIdsRef.current.size > 0) {
         toggleSelection(tx.id);
       } else {
+        editTriggerRef.current = editRowNodesRef.current.get(tx.id) ?? null;
         setSelectedTx(tx);
       }
     },
@@ -159,17 +171,24 @@ export default function LedgerScreen() {
       setActiveCategory(null);
     }
   }
+  const [prevDateParam, setPrevDateParam] = useState<string | undefined>(undefined);
+  if (date !== prevDateParam) {
+    setPrevDateParam(date);
+    // Malformed date params are dropped honestly (no restriction) rather
+    // than hiding every row behind an unparseable filter.
+    setActiveDate(parseLedgerDateKey(date) !== null ? (date ?? null) : null);
+  }
 
   const filtered = useMemo(
-    () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory),
-    [transactions, deferredQuery, activeFilter, activeCategory]
+    () => filterTransactions(transactions, deferredQuery, activeFilter, activeCategory, activeDate),
+    [transactions, deferredQuery, activeFilter, activeCategory, activeDate]
   );
   const sortedFiltered = useMemo(() => sortTransactions(filtered, sortKey), [filtered, sortKey]);
   // Day grouping only reads correctly newest-first; other sorts keep the
   // flat stream (mapped into the same row shape so FlashList has one path).
   const listRows = useMemo<LedgerDayRow<KharchaTransaction>[]>(() => {
     if (sortKey === 'newest') return buildDayRows(sortedFiltered);
-    return sortedFiltered.map((tx) => ({ type: 'tx', tx }));
+    return sortedFiltered.map((tx, idx) => ({ type: 'tx', tx, isFirstInGroup: idx === 0, isLastInGroup: idx === sortedFiltered.length - 1 }));
   }, [sortedFiltered, sortKey]);
   const filteredTotals = useMemo(() => computeFilteredTotals(filtered), [filtered]);
   const [prevFiltered, setPrevFiltered] = useState(filtered);
@@ -208,7 +227,7 @@ export default function LedgerScreen() {
   }, []);
 
   const renderItem = useCallback(
-    ({ item, index }: { item: LedgerDayRow<KharchaTransaction>; index: number }) => {
+    ({ item }: { item: LedgerDayRow<KharchaTransaction> }) => {
       if (item.type === 'header') {
         const dateLabel = formatDateDefault(item.dateMs, dateFormat) || '—';
         const dayTotal = stealth ? '••••' : formatPaise(item.daySpendPaise);
@@ -226,9 +245,10 @@ export default function LedgerScreen() {
       const tx = item.tx;
       const isSelected = selectedIdsRef.current.has(tx.id);
       // Card rounding/divider suppression is per day-group (header or list
-      // edge), so each day reads as its own card under its header.
-      const isFirstInGroup = index === 0 || listRows[index - 1]?.type === 'header';
-      const isLast = index === listRows.length - 1 || listRows[index + 1]?.type === 'header';
+      // edge), so each day reads as its own card under its header. Edges are
+      // precomputed on the row (M5) -- identical derivation, no listRows dep.
+      const isFirstInGroup = item.isFirstInGroup;
+      const isLast = item.isLastInGroup;
       return (
         <View
           style={[
@@ -242,6 +262,7 @@ export default function LedgerScreen() {
           ]}
         >
           <TransactionRow
+            ref={(node) => registerEditRowNode(tx.id, node)}
             tx={tx}
             theme={theme}
             stealth={stealth}
@@ -255,14 +276,16 @@ export default function LedgerScreen() {
         </View>
       );
     },
-    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, listRows]
+    [theme, stealth, dateFormat, softDeleteTx, handleRowPress, handleRowLongPress, handleSplit, registerEditRowNode]
   );
 
   // Batch-bar space reserved always so selection start does not reflow the
   // list. Clears the docked batch bar (bottom offset + ~66pt bar) and the
   // floating tab capsule beneath it, so the last row rests above both.
   const listBottomPad = Math.max(insets.bottom, 10) + 84 + 66 + 24;
-  const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null;
+  const hasActiveFilters = query.length > 0 || activeFilter !== 'all' || activeCategory !== null || activeDate !== null;
+  const activeDateMs = activeDate ? parseLedgerDateKey(activeDate) : null;
+  const activeDateLabel = activeDateMs !== null ? formatDateDefault(activeDateMs, dateFormat) : null;
   const isEmptyLedger = transactions.length === 0;
 
   return (
@@ -349,6 +372,31 @@ export default function LedgerScreen() {
                 <X size={12} color={theme.accent} weight="bold" />
               </PressableScale>
             ) : null}
+            {activeDate && activeDateLabel ? (
+              <PressableScale
+                hitSlop={6}
+                onPress={() => {
+                  if (hapticsEnabled) Haptics.selectionAsync();
+                  setActiveDate(null);
+                  router.setParams({ date: undefined });
+                }}
+                accessibilityRole="button"
+                accessibilityLabel={`Clear date filter ${activeDateLabel}`}
+                style={[
+                  styles.chip,
+                  styles.categoryChip,
+                  {
+                    backgroundColor: theme.accentTint,
+                    borderColor: theme.accentBorder,
+                  },
+                ]}
+              >
+                <Text numberOfLines={1} style={[styles.chipText, { color: theme.accent, maxWidth: 180 }]}>
+                  {activeDateLabel}
+                </Text>
+                <X size={12} color={theme.accent} weight="bold" />
+              </PressableScale>
+            ) : null}
             {FILTERS.map((f) => {
               const selected = activeFilter === f.id;
               return (
@@ -389,6 +437,7 @@ export default function LedgerScreen() {
           <View style={styles.metaRow}>
             <Text
               accessibilityRole="header"
+              accessibilityLiveRegion="polite"
               numberOfLines={1}
               style={[Type.sectionTitle, styles.countText, { color: theme.ink2 }]}
             >
@@ -535,7 +584,8 @@ export default function LedgerScreen() {
                       setQuery('');
                       setActiveFilter('all');
                       setActiveCategory(null);
-                      router.setParams({ filter: undefined, category: undefined, q: undefined });
+                      setActiveDate(null);
+                      router.setParams({ filter: undefined, category: undefined, q: undefined, date: undefined });
                     }
                   : isEmptyLedger
                     ? () => {
@@ -583,24 +633,31 @@ export default function LedgerScreen() {
           </View>
         </View>
       ) : null}
-      <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} />
-      <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />
-      <TransactionFiltersSheet
-        visible={filtersVisible}
-        onClose={() => setFiltersVisible(false)}
-        activeFilter={activeFilter}
-        activeCategory={activeCategory}
-        transactions={transactions}
-        searchQuery={deferredQuery}
-        onApply={(filterId, category) => {
-          setActiveFilter(filterId);
-          setActiveCategory(category);
-          router.setParams({
-            filter: filterId === 'all' ? undefined : filterId,
-            category: category ?? undefined,
-          });
-        }}
-      />
+      {/* C1: conditional mounts (memo10 P1-4) — sheets mount only while
+          open; their internal close animations call onClose only after
+          finishing, so unmounting on the flipped state is safe. */}
+      {selectedTx && (
+        <TransactionEditModal tx={selectedTx} onClose={() => setSelectedTx(null)} restoreFocusTo={editTriggerRef} />
+      )}
+      {showWalk && <UnsortedWalk visible={showWalk} onClose={() => setShowWalk(false)} />}
+      {filtersVisible && (
+        <TransactionFiltersSheet
+          visible={filtersVisible}
+          onClose={() => setFiltersVisible(false)}
+          activeFilter={activeFilter}
+          activeCategory={activeCategory}
+          transactions={transactions}
+          searchQuery={deferredQuery}
+          onApply={(filterId, category) => {
+            setActiveFilter(filterId);
+            setActiveCategory(category);
+            router.setParams({
+              filter: filterId === 'all' ? undefined : filterId,
+              category: category ?? undefined,
+            });
+          }}
+        />
+      )}
       {sortMenuVisible && (
         <Dialog
           visible={sortMenuVisible}
@@ -684,7 +741,8 @@ const styles = StyleSheet.create({
   screenTitle: { fontSize: 22, fontFamily: AlloFont.bold, letterSpacing: -0.4, marginBottom: 10 },
   searchWrap: { position: 'relative', justifyContent: 'center', marginBottom: 10 },
   searchInput: { minHeight: 46, borderRadius: Radius.md, borderWidth: 1, paddingLeft: 14, paddingRight: 40, fontSize: 14 },
-  searchClearBtn: { position: 'absolute', right: 6, width: 36, height: 36, alignItems: 'center', justifyContent: 'center' },
+  // C6: 44dp visual floor (WCAG AAA; see touchTarget48Invariants waiver registry).
+  searchClearBtn: { position: 'absolute', right: 6, width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   batchBar: {
     position: 'absolute',
     left: Space[5],

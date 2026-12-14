@@ -18,6 +18,7 @@ import {
   merchantCategoryKey,
 } from '../utils/merchantCategory';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 function timestampTextOf(ms: number, dateFormat: DateFormatPref): string {
   const date = formatDateDefault(ms, dateFormat);
@@ -32,9 +33,11 @@ interface Props {
   item: UnrecognizedInboxItem | null;
   onClose: () => void;
   onTaught: (info: { item: UnrecognizedInboxItem; kind: 'taught' | 'dismissed' }) => void;
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
+export function TeachMessageSheet({ visible, item, onClose, onTaught, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const transactions = useKharchaStore((s) => s.transactions);
   const merchantCategories = useKharchaStore((s) => s.merchantCategories);
@@ -44,6 +47,7 @@ export function TeachMessageSheet({ visible, item, onClose, onTaught }: Props) {
   const addRule = useKharchaStore((s) => s.addRule);
   const theme = Palette[themeMode];
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(visible, restoreFocusTo);
 
   const [selected, setSelected] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

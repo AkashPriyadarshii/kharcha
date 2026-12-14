@@ -24,7 +24,11 @@
  * truncated here.
  */
 
-import { parseTransactionsCsv, type CsvImportResult } from './csvImport.ts';
+import {
+  parseTransactionsCsv,
+  type CsvImportResult,
+  type ParsedCsvTransaction,
+} from './csvImport.ts';
 
 const CSV_READ_ERROR = 'Could not read that file — choose the CSV file again, or paste its rows instead.';
 export const DEFAULT_CSV_FILE_LABEL = 'Selected CSV';
@@ -169,4 +173,48 @@ export function applyRowFixAndReparse(
 ): RowFixReparse {
   const fixed = rejectedRowFixText(source, errorLine, replacementLine);
   return { fixed, result: parseTransactionsCsv(fixed) };
+}
+
+function parsedRowKey(row: ParsedCsvTransaction): string {
+  return JSON.stringify([
+    row.amountPaise,
+    row.merchant,
+    row.category,
+    row.note ?? '',
+    row.timestampMs ?? '',
+    row.isIncome ?? false,
+    row.upiRef ?? '',
+    row.paymentMethod ?? '',
+  ]);
+}
+
+/**
+ * Rows present in `after` beyond the multiset of rows in `before`, in
+ * `after` order. This is the post-import row-fix import set: after a first
+ * import, the already-valid rows in the fixed source were imported, so
+ * re-importing the whole fixed parse would duplicate them. Diffing the
+ * pre-fix parse against the post-fix parse (multiset, so a fix that
+ * legitimately duplicates an existing row still counts the new copy)
+ * yields exactly the rows the fix made valid.
+ */
+export function newlyValidRowsAfterFix(
+  before: CsvImportResult,
+  after: CsvImportResult,
+): ParsedCsvTransaction[] {
+  const remaining = new Map<string, number>();
+  for (const row of before.rows) {
+    const key = parsedRowKey(row);
+    remaining.set(key, (remaining.get(key) ?? 0) + 1);
+  }
+  const newly: ParsedCsvTransaction[] = [];
+  for (const row of after.rows) {
+    const key = parsedRowKey(row);
+    const count = remaining.get(key) ?? 0;
+    if (count > 0) {
+      remaining.set(key, count - 1);
+    } else {
+      newly.push(row);
+    }
+  }
+  return newly;
 }

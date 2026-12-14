@@ -161,6 +161,14 @@ test('OnboardingModal: scan primary + back ghost disabled use surface3/ink3, no 
 // src/components/MonthBars.tsx:103 PARTIAL_OPACITY (partial-month data viz)
 // src/components/FloatingTabBar.tsx:115 keyboardVisible ? 0 : 1 (hide chrome)
 // src/components/InsightsDonutCard.tsx:200 hasSelection dim (selection state)
+// v1.0.7 Wave M M3 exceptions (ratchet raise 19->25, owner: Wave M ticket):
+// six pan-sheet backdrop drag-couplings, opacity from translateY interpolate.
+// src/components/AddExpenseModal.tsx:263 backdropAnimStyle (drag-coupled)
+// src/components/BudgetLimitModal.tsx:143 backdropAnimStyle (drag-coupled)
+// src/components/QuickAddSheet.tsx:165 backdropAnimStyle (drag-coupled)
+// src/components/TransactionEditModal.tsx:210 backdropAnimStyle (drag-coupled)
+// src/components/OnboardingModal.tsx:293 backdropAnimStyle (drag-coupled)
+// src/components/UnsortedWalk.tsx:176 backdropAnimStyle (drag-coupled)
 const ALLOWED_OPACITY_SITES = [
   ['app/categories.tsx', 'rowHidden: { opacity: 0.55 }'],
   ['app/achievements.tsx', 'rowLocked: { opacity: 0.75 }'],
@@ -168,6 +176,8 @@ const ALLOWED_OPACITY_SITES = [
   ['app/rules.tsx', 'ruleCardInactive: { opacity: 0.55 }'],
   ['app/(tabs)/insights.tsx', 'opacity: limitError ? 1 : 0'],
   ['app/(tabs)/ledger.tsx', 'opacity: 0.9'],
+  // Wave C C5: visually-hidden settled live-region text (not a disabled fade).
+  ['app/(tabs)/index.tsx', 'srOnly: { position:'],
   ['src/components/TransactionRow.tsx', 'opacity: translateX.get() > 0 ? 1 : 0'],
   ['src/components/TransactionRow.tsx', 'opacity: translateX.get() < 0 ? 1 : 0'],
   ['src/components/ExpressiveEmptyState.tsx', 'opacity: opacity.get()'],
@@ -181,10 +191,16 @@ const ALLOWED_OPACITY_SITES = [
   ['src/components/MonthBars.tsx', 'opacity: entry.complete ? 1 : PARTIAL_OPACITY'],
   ['src/components/FloatingTabBar.tsx', 'opacity: keyboardVisible ? 0 : 1'],
   ['src/components/InsightsDonutCard.tsx', 'hasSelection && !isSelected && { opacity: 0.5 }'],
+  ['src/components/AddExpenseModal.tsx', 'opacity: reduced'],
+  ['src/components/BudgetLimitModal.tsx', 'opacity: reduced'],
+  ['src/components/QuickAddSheet.tsx', 'opacity: reduced'],
+  ['src/components/TransactionEditModal.tsx', 'opacity: reduced'],
+  ['src/components/OnboardingModal.tsx', 'opacity: reduced'],
+  ['src/components/UnsortedWalk.tsx', 'opacity: reduced'],
 ];
 
-test('opacity census: app+src tsx opacity: total equals the 19 allowed sites (6 app + 13 src)', () => {
-  assert.equal(ALLOWED_OPACITY_SITES.length, 19, 'allowed list drift — recount the census before editing this test');
+test('opacity census: app+src tsx opacity: total equals the 26 allowed sites (7 app + 19 src)', () => {
+  assert.equal(ALLOWED_OPACITY_SITES.length, 26, 'allowed list drift — recount the census before editing this test');
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const files = [];
   const walk = (dir) => {

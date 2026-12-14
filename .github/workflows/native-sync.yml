@@ -1,82 +1,58 @@
 ﻿name: Native Sync (Rust .so hash)
 
+# Pinned kharcha-core commit (K7): the built .so pair + generated Kotlin in
+# this repo must match a rebuild of kharcha-core at exactly this SHA. Bump
+# CORE_PIN only together with the synced .so pair + kharcha_core.kt in the
+# same commit (pin is the truth, the committed pair is the shipped witness,
+# the bindgen-diff + hash gates below prove equality).
+env:
+  CORE_PIN: 86354f0d5278ca109356104650e5bee3698633bb
+
 on:
   pull_request:
     paths:
       - "modules/kharcha-engine/android/src/main/jniLibs/**"
+      - "modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt"
       - ".github/workflows/native-sync.yml"
       - "scripts/verify_so_sync.py"
   push:
     branches: [main]
     paths:
       - "modules/kharcha-engine/android/src/main/jniLibs/**"
+      - "modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt"
       - ".github/workflows/native-sync.yml"
       - "scripts/verify_so_sync.py"
   workflow_dispatch:
-    inputs:
-      core_ref:
-        description: "kharcha-core ref for manual dispatch only (PR/push auto-resolve below)"
-        required: false
-        type: string
-        default: main
 
 permissions:
   contents: read
 
 jobs:
   verify-so-sync:
-    name: Verify .so hash vs kharcha-core main
+    name: Verify .so hash vs pinned kharcha-core
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - name: Checkout kharcha
         uses: actions/checkout@v4
         with:
           persist-credentials: false
           path: kharcha
-      # kharcha-core PR #1 merged feat/v102-core into main (a2f0ea7); feat is now
-      # an ancestor left behind main, so auto-resolve yields main. Auto (PR/push):
-      # feat branch only while it carries commits not on main, else main (covers
-      # merge + branch deletion with no workflow edit; manual dispatch defaults
-      # to main via core_ref). Do NOT default dispatch to feat/v102-core: that
-      # stale branch still exists at 9ea00e1 and builds pre-merge code.
-      - name: Resolve kharcha-core ref
-        id: core-ref
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          CORE_EVENT: ${{ github.event_name }}
-          CORE_INPUT_REF: ${{ inputs.core_ref }}
-        run: |
-          if [ "$CORE_EVENT" = "workflow_dispatch" ] && [ -n "$CORE_INPUT_REF" ]; then
-            ref="$CORE_INPUT_REF"
-          else
-            status=$(gh api "repos/AkashPriyadarshii/kharcha-core/compare/main...feat/v102-core" --jq .status 2>/dev/null || true)
-            case "$status" in
-              ahead|diverged) ref="feat/v102-core" ;;
-              behind|identical) ref="main" ;;
-              *)
-                if git ls-remote "https://github.com/AkashPriyadarshii/kharcha-core.git" "refs/heads/feat/v102-core" | grep -q .; then
-                  ref="feat/v102-core"
-                else
-                  ref="main"
-                fi
-                ;;
-            esac
-          fi
-          echo "kharcha-core ref: $ref"
-          echo "ref=$ref" >> "$GITHUB_OUTPUT"
-      - name: Checkout kharcha-core
+      # K7: no branch auto-resolution — always build kharcha-core at the
+      # pinned CORE_PIN SHA above (fail loud if that commit is unreachable).
+      - name: Checkout kharcha-core at CORE_PIN
         uses: actions/checkout@v4
         with:
           repository: AkashPriyadarshii/kharcha-core
-          ref: ${{ steps.core-ref.outputs.ref }}
+          ref: ${{ env.CORE_PIN }}
           persist-credentials: false
           path: kharcha-core
-      - name: Log resolved kharcha-core ref + SHA
+      - name: Log pinned kharcha-core SHA
         shell: bash
         run: |
-          echo "kharcha-core resolved ref=${{ steps.core-ref.outputs.ref }} sha=$(git -C kharcha-core rev-parse HEAD)"
+          pinned="$(git -C kharcha-core rev-parse HEAD)"
+          echo "kharcha-core pinned sha=$pinned (CORE_PIN=${{ env.CORE_PIN }})"
+          test "$pinned" = "${{ env.CORE_PIN }}"
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android,x86_64-linux-android
@@ -114,3 +90,29 @@ jobs:
           python3 kharcha-core/scripts/verify_so_sync.py \
             --core-jni kharcha-core/target/jniLibs \
             --app-jni kharcha/modules/kharcha-engine/android/src/main/jniLibs
+      # Bindgen-diff gate (K7): regenerate the Kotlin bindings from an
+      # unstripped host debug build of the pinned core and diff against the
+      # committed kharcha_core.kt. Any drift (stale bindings for this .so,
+      # or record-shape changes the .so hash cannot see) fails here. diff
+      # exits 1 on any difference.
+      # Why the debug host lib, not the release arm64 .so above: the release
+      # profile strips UniFFI metadata symbols, so generating from it fails
+      # with "No UniFFI metadata found" (CI run 49256491185). Plain
+      # `cargo build` (dev profile, no strip) keeps that metadata; on the
+      # ubuntu host it produces target/debug/libkharcha_core.so.
+      # -b: bindgen emits trailing whitespace the committed file strips, so
+      # whitespace-amount-only drift must not fail this gate.
+      # working-directory: kharcha-core — uniffi-bindgen shells out to
+      # `cargo metadata` from cwd, which fails from the app checkout root
+      # (no Cargo.toml there; CI run 49256491185). Paths below are relative
+      # to kharcha-core; the sibling app checkout sits at ../kharcha.
+      - name: Install uniffi-bindgen 0.33
+        run: cargo install uniffi --features cli --bin uniffi-bindgen --version 0.33.0
+      - name: Bindgen-diff gate (regen Kotlin from built lib vs committed)
+        working-directory: kharcha-core
+        run: |
+          cargo build
+          mkdir -p "$RUNNER_TEMP/bindgen-kotlin"
+          uniffi-bindgen generate --library target/debug/libkharcha_core.so --language kotlin --out-dir "$RUNNER_TEMP/bindgen-kotlin"
+          test -f "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
+          diff -b -u ../kharcha/modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"

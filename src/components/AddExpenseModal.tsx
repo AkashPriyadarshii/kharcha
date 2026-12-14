@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
@@ -15,8 +15,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as Haptics from 'expo-haptics';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
-  FadeIn,
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -25,22 +26,23 @@ import Animated, {
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
 import { Backspace } from 'phosphor-react-native/src/icons/Backspace';
-import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
 import { X } from 'phosphor-react-native/src/icons/X';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { SPRING, TIMING } from '../theme/motion';
+import { SPRING, SPRING_DURATION, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import type { TrackedBill } from '../utils/billSchedule';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
 import { visibleCategories } from '../utils/categoryRegistry';
 import { learnedCategoryFor } from '../utils/merchantCategory';
-import { formatPaise, parseRupeesToPaise } from '../utils/money';
+import { formatEditAmountPaise } from '../utils/editAmount';
+import { parseRupeesToPaise } from '../utils/money';
 import {
   MANUAL_ENTRY_MODES,
   type ManualEntryMode,
   resolveManualEntryConfig,
 } from '../utils/manualEntryMode';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 const QUICK_AMOUNTS = ['50', '100', '200', '500'] as const;
 
@@ -137,9 +139,23 @@ export function inferCategoryFromMerchant(merchant: string): string | null {
 interface Props {
   visible: boolean;
   onClose: () => void;
+  /**
+   * Optional prefill from share-intent intake (Wave C C3). Seeds the
+   * form on the rising edge of `visible` only; the user still has to
+   * confirm-save to book (confirm-tap only, never auto-book).
+   */
+  initial?: {
+    amountPaise?: number;
+    merchant?: string;
+    category?: string;
+    isIncome?: boolean;
+    note?: string;
+  };
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function AddExpenseModal({ visible, onClose }: Props) {
+export function AddExpenseModal({ visible, onClose, initial, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const addManual = useKharchaStore((s) => s.addManual);
   const addTrackedBill = useKharchaStore((s) => s.addTrackedBill);
@@ -150,6 +166,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(visible, restoreFocusTo);
 
   const [mode, setMode] = useState<EntryMode>('expense');
   const [subCadence, setSubCadence] = useState<TrackedBill['cadence']>('Monthly');
@@ -160,22 +177,12 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const [note, setNote] = useState('');
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [loggedLabel, setLoggedLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const closeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(560);
 
-  const clearCloseTimer = () => {
-    if (closeTimerRef.current) {
-      clearTimeout(closeTimerRef.current);
-      closeTimerRef.current = null;
-    }
-  };
-
   const handleClose = () => {
     if (saving) return;
-    clearCloseTimer();
     if (reduced) {
       onClose();
       return;
@@ -192,16 +199,15 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   if (visible !== prevVisible) {
     setPrevVisible(visible);
     if (visible) {
-      setMode('expense');
+      setMode(initial?.isIncome ? 'income' : 'expense');
       setSubCadence('Monthly');
       setSubTotalPayments('');
-      setAmount('');
-      setMerchant('');
-      setCategory('Food');
-      setNote('');
+      setAmount(initial?.amountPaise ? formatEditAmountPaise(initial.amountPaise) : '');
+      setMerchant(initial?.merchant ?? '');
+      setCategory(initial?.category || 'Food');
+      setNote(initial?.note ?? '');
       setCategoryTouched(false);
       setSaving(false);
-      setLoggedLabel(null);
       setError(null);
     }
   }
@@ -209,7 +215,6 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   useEffect(() => {
     if (!visible) {
       cancelAnimation(translateY);
-      clearCloseTimer();
       return;
     }
     if (reduced) {
@@ -218,7 +223,6 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       translateY.set(sheetHeight.get());
       translateY.set(withSpring(0, SPRING.snap));
     }
-    return () => clearCloseTimer();
   }, [visible, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
@@ -244,12 +248,23 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       } else if (reduced) {
         translateY.set(0);
       } else {
-        translateY.set(withSpring(0, SPRING.snap));
+        translateY.set(
+          withSpring(0, {
+            ...SPRING_DURATION.sheet,
+            velocity: Math.max(-2000, Math.min(2000, e.velocityY)),
+          }),
+        );
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.get() }],
+  }));
+  // Backdrop drag-coupling: fades as the sheet drags down (reduced: static).
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: reduced
+      ? 1
+      : interpolate(translateY.get(), [0, sheetHeight.get()], [1, 0.35], Extrapolation.CLAMP),
   }));
 
   const isSubscription = mode === 'subscription';
@@ -348,12 +363,12 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   const subTotalValid =
     trimmedSubTotal === '' ||
     (parsedSubTotal !== null && Number.isSafeInteger(parsedSubTotal) && parsedSubTotal > 0);
-  const amountSaveable = parsedPaise != null && parsedPaise > 0 && !saving && !loggedLabel;
+  const amountSaveable = parsedPaise != null && parsedPaise > 0 && !saving;
   const canSave =
     amountSaveable && (!isSubscription || (subMerchantValid && subTotalValid));
 
   const handleNumpadPress = (key: NumpadKey) => {
-    if (saving || loggedLabel) return;
+    if (saving) return;
     Keyboard.dismiss();
     triggerImpactHaptic(Haptics.ImpactFeedbackStyle.Light);
     if (key === 'backspace') {
@@ -381,14 +396,14 @@ export function AddExpenseModal({ visible, onClose }: Props) {
   };
 
   const handleNumpadClear = () => {
-    if (saving || loggedLabel) return;
+    if (saving) return;
     Keyboard.dismiss();
     triggerImpactHaptic(Haptics.ImpactFeedbackStyle.Medium);
     setAmount('');
   };
 
   const handleSaveSubscription = () => {
-    if (!parsedPaise || parsedPaise <= 0 || saving || loggedLabel) return;
+    if (!parsedPaise || parsedPaise <= 0 || saving) return;
     if (!subMerchantValid) {
       setError('Enter a merchant for this subscription');
       return;
@@ -413,12 +428,9 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      setLoggedLabel(`Subscription added · ${formatPaise(parsedPaise)}`);
-      clearCloseTimer();
-      closeTimerRef.current = setTimeout(() => {
-        closeTimerRef.current = null;
-        handleClose();
-      }, 1100);
+      // Instant close on save (no post-save pill lockout; undo toast covers mistakes).
+      setSaving(false);
+      handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to add subscription');
     } finally {
@@ -431,7 +443,7 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       handleSaveSubscription();
       return;
     }
-    if (!parsedPaise || parsedPaise <= 0 || saving || loggedLabel) return;
+    if (!parsedPaise || parsedPaise <= 0 || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -446,12 +458,9 @@ export function AddExpenseModal({ visible, onClose }: Props) {
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      setLoggedLabel(`Logged · ${formatPaise(parsedPaise)}`);
-      clearCloseTimer();
-      closeTimerRef.current = setTimeout(() => {
-        closeTimerRef.current = null;
-        handleClose();
-      }, 1100);
+      // Instant close on save (no post-save pill lockout; undo toast covers mistakes).
+      setSaving(false);
+      handleClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save expense');
     } finally {
@@ -472,12 +481,15 @@ export function AddExpenseModal({ visible, onClose }: Props) {
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
           style={styles.backdropWrap}
         >
-          <Pressable
-            style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+          <Animated.View style={[styles.backdrop, { backgroundColor: theme.backdrop }, backdropAnimStyle]}>
+            <Pressable
+              style={styles.backdrop}
             onPress={handleClose}
             accessibilityRole="button"
             accessibilityLabel="Dismiss"
-          />
+
+            />
+          </Animated.View>
           <Animated.View
             accessibilityViewIsModal
             onLayout={(e) => {
@@ -864,43 +876,24 @@ export function AddExpenseModal({ visible, onClose }: Props) {
             </ScrollView>
 
             <View style={[styles.saveFooter, { borderTopColor: theme.hairline }]}>
-              {loggedLabel ? (
-                <Animated.View
-                  entering={reduced ? undefined : FadeIn.duration(TIMING.enterMs)}
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.loggedPill,
-                    {
-                      backgroundColor: theme.accentTint,
-                      borderColor: theme.accentBorder,
-                    },
-                  ]}
-                >
-                  <CheckCircle size={18} color={theme.accent} weight="fill" />
-                  <Text style={[styles.loggedPillText, { color: theme.accent }]}>
-                    {loggedLabel}
-                  </Text>
-                </Animated.View>
-              ) : (
-                <PressableScale
-                  disabled={!canSave}
-                  onPress={handleSave}
-                  accessibilityRole="button"
-                  accessibilityLabel={isSubscription ? 'Add subscription' : 'Save expense'}
-                  accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
-                  accessibilityState={{ disabled: !canSave, busy: saving }}
-                  style={[
-                    styles.saveBtn,
-                    {
-                      backgroundColor: canSave ? theme.accent : theme.surface3,
-                    },
-                  ]}
-                >
-                  <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
-                    {saving ? 'Adding...' : modeConfig.submitLabel}
-                  </Text>
-                </PressableScale>
-              )}
+              <PressableScale
+                disabled={!canSave}
+                onPress={handleSave}
+                accessibilityRole="button"
+                accessibilityLabel={isSubscription ? 'Add subscription' : 'Save expense'}
+                accessibilityHint={!canSave && !saving ? 'Enter a valid amount and merchant to save' : undefined}
+                accessibilityState={{ disabled: !canSave, busy: saving }}
+                style={[
+                  styles.saveBtn,
+                  {
+                    backgroundColor: canSave ? theme.accent : theme.surface3,
+                  },
+                ]}
+              >
+                <Text style={[styles.saveText, { color: canSave ? theme.accentInk : theme.ink2 }]}>
+                  {saving ? 'Adding...' : modeConfig.submitLabel}
+                </Text>
+              </PressableScale>
             </View>
           </Animated.View>
         </KeyboardAvoidingView>
@@ -1042,21 +1035,6 @@ const styles = StyleSheet.create({
   saveText: {
     ...Type.buttonLabel,
     lineHeight: 18,
-  },
-  loggedPill: {
-    width: '100%',
-    height: 48,
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: Space[2],
-  },
-  loggedPillText: {
-    ...Type.buttonLabel,
-    lineHeight: 18,
-    fontVariant: ['tabular-nums'],
   },
   errorText: {
     fontSize: 12,

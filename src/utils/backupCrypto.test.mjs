@@ -93,7 +93,7 @@ test('envelope records algorithm, kdf, iterations, salt and iv sizes', () => {
   assert.equal(env.cipher, 'aes-256-gcm');
   assert.equal(env.kdf, 'pbkdf2-sha256');
   assert.equal(env.iterations, PBKDF2_ITERATIONS);
-  assert.equal(env.iterations, 210000);
+  assert.equal(env.iterations, 600000);
   assert.equal(base64Decode(env.salt).length, 16);
   assert.equal(base64Decode(env.iv).length, 12);
   assert.equal(base64Decode(env.tag).length, 16);
@@ -186,6 +186,65 @@ test('corrupt JSON and malformed envelopes report corrupt', () => {
       error: 'corrupt',
     });
   }
+});
+
+// Builds an envelope by hand at a chosen iteration count / passphrase so
+// legacy-format fixtures (210k iterations, short passphrase) can be fed to
+// decryptBackup without going through encryptBackup's current floors.
+function makeEnvelope({ iterations, passphrase }) {
+  const salt = nodePrims.randomBytes(16);
+  const iv = nodePrims.randomBytes(12);
+  const key = nodePrims.pbkdf2Sync(passphrase, salt, iterations, 32, 'sha256');
+  const cipher = nodePrims.createCipheriv('aes-256-gcm', key, iv);
+  cipher.setAAD(new TextEncoder().encode('kharcha-backup:v1'));
+  const body = new Uint8Array([
+    ...cipher.update(new TextEncoder().encode(PLAINTEXT)),
+    ...cipher.final(),
+  ]);
+  return JSON.stringify({
+    app: 'kharcha-backup',
+    version: 1,
+    cipher: 'aes-256-gcm',
+    kdf: 'pbkdf2-sha256',
+    iterations,
+    salt: base64Encode(salt),
+    iv: base64Encode(iv),
+    tag: base64Encode(cipher.getAuthTag()),
+    data: base64Encode(body),
+  });
+}
+
+test('encrypt throws on passphrases shorter than 12 characters', () => {
+  for (const short of ['a', '12345678', '12345678901']) {
+    assert.throws(
+      () => encryptBackup(PLAINTEXT, short, nodePrims),
+      (err) => err instanceof TypeError && err.message === 'short-passphrase',
+      `passphrase of length ${short.length} must throw short-passphrase`,
+    );
+  }
+  // Exactly 12 characters is accepted.
+  const envelopeJson = encryptBackup(PLAINTEXT, '123456789012', nodePrims);
+  assert.deepEqual(decryptBackup(envelopeJson, '123456789012', nodePrims), {
+    ok: true,
+    plaintext: PLAINTEXT,
+  });
+});
+
+test('decrypt opens legacy 210k-iteration envelopes (iterations are file-stored)', () => {
+  const legacy = makeEnvelope({ iterations: 210000, passphrase: PASSPHRASE });
+  assert.equal(JSON.parse(legacy).iterations, 210000);
+  assert.deepEqual(decryptBackup(legacy, PASSPHRASE, nodePrims), {
+    ok: true,
+    plaintext: PLAINTEXT,
+  });
+});
+
+test('decrypt has no length floor: legacy short passphrases still open their backups', () => {
+  const legacyShort = makeEnvelope({ iterations: 210000, passphrase: 'abc123' });
+  assert.deepEqual(decryptBackup(legacyShort, 'abc123', nodePrims), {
+    ok: true,
+    plaintext: PLAINTEXT,
+  });
 });
 
 test('empty passphrase throws on encrypt and never decrypts', () => {

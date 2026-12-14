@@ -2,7 +2,7 @@
   "expo": {
     "name": "Kharcha",
     "slug": "kharcha",
-    "version": "1.0.6",
+    "version": "1.0.7",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "kharcha",
@@ -21,7 +21,7 @@
       },
       "predictiveBackGestureEnabled": false,
       "package": "com.akashpriyadarshii.kharcha",
-      "versionCode": 7
+      "versionCode": 8
     },
     "web": {
       "bundler": "metro",
@@ -68,10 +68,27 @@
           ]
         }
       ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/icon.png",
+          "color": "#22C58B",
+          "enableRemoteNotifications": false
+        }
+      ],
       "./plugins/withReleaseSigning",
       "./plugins/withWorkManagerKeepRules",
       "./plugins/withPerfGradleProps",
-      "react-native-quick-crypto"
+      "./plugins/withDataExtractionRules",
+      "./plugins/withoutFirebaseMessagingService",
+      "react-native-quick-crypto",
+      [
+        "expo-share-intent",
+        {
+          "androidIntentFilters": ["text/plain"],
+          "disableIOS": true
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true

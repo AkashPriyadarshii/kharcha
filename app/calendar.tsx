@@ -62,6 +62,16 @@ export default function SpendingCalendarScreen() {
   const selectedDate = selectedDay !== null ? new Date(cursor.year, cursor.month, selectedDay) : null;
   const selectedIsDue = selectedDate !== null && dueKeys.has(dateKeyLocal(selectedDate.getTime()));
 
+  // Wave C C2: day detail links into Ledger filtered to this local date.
+  const openLedgerForDay = () => {
+    if (!selectedDate) return;
+    if (hapticsEnabled) Haptics.selectionAsync().catch(() => {});
+    router.push({
+      pathname: '/(tabs)/ledger',
+      params: { date: dateKeyLocal(selectedDate.getTime()) },
+    });
+  };
+
   const selectedTransactions = useMemo(() => {
     if (selectedDay === null) return [];
     return transactions
@@ -188,15 +198,24 @@ export default function SpendingCalendarScreen() {
                 {stealth ? '••••' : formatPaise(selected.spentPaise)} spent
                 {selectedIsDue ? ' · Bill due' : ''}
               </Text>
+              <Pressable
+                onPress={openLedgerForDay}
+                accessibilityRole="button"
+                accessibilityLabel="View this day in Ledger"
+                style={styles.moreRow}
+              >
+                <Text style={[Type.rowSub, { color: theme.accent }]}>View in Ledger</Text>
+              </Pressable>
               {selectedTransactions.length > 0 ? (
                 <ScrollView showsVerticalScrollIndicator={false} style={styles.dayList}>
                   {selectedTransactions.slice(0, 8).map((tx, idx) => (
-                    <View
+                    <Pressable
                       key={`tx-${tx.id}-${idx}`}
-                      accessible
+                      onPress={openLedgerForDay}
+                      accessibilityRole="button"
                       accessibilityLabel={`${tx.merchant || tx.category}, ${
                         stealth ? 'hidden amount' : formatPaise(tx.amountPaise)
-                      }`}
+                      }, view in Ledger`}
                       style={styles.dayRow}
                     >
                       <Text numberOfLines={1} style={[Type.rowSub, styles.dayMerchant, { color: theme.ink2 }]}>
@@ -205,12 +224,19 @@ export default function SpendingCalendarScreen() {
                       <Text style={[Type.amount, { color: theme.ink }]}>
                         {stealth ? '••••' : formatPaise(tx.amountPaise)}
                       </Text>
-                    </View>
+                    </Pressable>
                   ))}
                   {selectedTransactions.length > 8 ? (
-                    <Text style={[Type.rowSub, { color: theme.ink3 }]}>
-                      +{selectedTransactions.length - 8} more
-                    </Text>
+                    <Pressable
+                      onPress={openLedgerForDay}
+                      accessibilityRole="button"
+                      accessibilityLabel={`View ${selectedTransactions.length - 8} more in Ledger`}
+                      style={styles.moreRow}
+                    >
+                      <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                        +{selectedTransactions.length - 8} more
+                      </Text>
+                    </Pressable>
                   ) : null}
                 </ScrollView>
               ) : null}
@@ -273,7 +299,8 @@ const styles = StyleSheet.create({
   dueDot: { position: 'absolute', bottom: 5, width: 5, height: 5, borderRadius: Radius.pill },
   detail: { minHeight: 24, marginTop: Space[4], justifyContent: 'center' },
   dayList: { marginTop: Space[2], maxHeight: 248 },
-  dayRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: 2 },
+  dayRow: { flexDirection: 'row', alignItems: 'center', gap: Space[3], paddingVertical: 2, minHeight: 44 },
+  moreRow: { minHeight: 44, justifyContent: 'center' },
   dayMerchant: { flex: 1 },
   legend: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: Space[3] },
   legendText: { fontSize: 13, fontFamily: AlloFont.medium },

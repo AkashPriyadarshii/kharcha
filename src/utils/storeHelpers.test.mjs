@@ -35,8 +35,17 @@ import {
   sanitizeNumberFormat,
   sanitizeDateFormat,
   sanitizeBackupIntervalHours,
+  sanitizeCorrectionEventCounters,
+  classifyCorrectionEvent,
+  applyCorrectionEvent,
+  DEFAULT_CORRECTION_EVENT_COUNTERS,
   isScheduledBackupDue,
   BACKUP_INTERVAL_MAX_HOURS,
+  sanitizeBillRemindersOptIn,
+  billReminderOverdueKey,
+  sanitizeBillReminderOverdueFiredKeys,
+  withBillReminderOverdueFiredKeys,
+  BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX,
 } from './storeHelpers.ts';
 import { accountKeyFor } from './accountKey.ts';
 
@@ -2162,10 +2171,116 @@ test('isScheduledBackupDue: exact interval equality is due; 1ms before is not', 
   assert.equal(isScheduledBackupDue(last, 1.5, last + 2 * 3_600_000), true);
 });
 
+test('sanitizeCorrectionEventCounters: absent/corrupt shapes yield defaults; fields sanitize independently', () => {
+  const d = { approveAsIs: 0, fixFields: 0, editNeverReviewed: 0 };
+  assert.deepEqual(DEFAULT_CORRECTION_EVENT_COUNTERS, d);
+  for (const bad of [null, undefined, 42, 'x', [], true]) {
+    assert.deepEqual(sanitizeCorrectionEventCounters(bad), d, `raw=${String(bad)}`);
+  }
+  assert.deepEqual(sanitizeCorrectionEventCounters({ approveAsIs: 3, fixFields: 2, editNeverReviewed: 1 }), {
+    approveAsIs: 3,
+    fixFields: 2,
+    editNeverReviewed: 1,
+  });
+  // One bad field never nukes the surviving counts; floats/negatives/strings -> 0.
+  assert.deepEqual(
+    sanitizeCorrectionEventCounters({ approveAsIs: 5, fixFields: -1, editNeverReviewed: '9' }),
+    { approveAsIs: 5, fixFields: 0, editNeverReviewed: 0 },
+  );
+  assert.deepEqual(
+    sanitizeCorrectionEventCounters({ approveAsIs: 1.5, fixFields: Number.NaN, editNeverReviewed: 2 ** 53 }),
+    { approveAsIs: 0, fixFields: 0, editNeverReviewed: 0 },
+  );
+  // Fresh object every call; defaults never mutated.
+  const a = sanitizeCorrectionEventCounters(null);
+  a.approveAsIs = 99;
+  assert.equal(DEFAULT_CORRECTION_EVENT_COUNTERS.approveAsIs, 0);
+});
+
+test('classifyCorrectionEvent: approve-as-is vs fix vs edit-never-reviewed vs no-op save', () => {
+  assert.equal(classifyCorrectionEvent(true, false), 'approveAsIs');
+  assert.equal(classifyCorrectionEvent(true, true), 'fixFields');
+  assert.equal(classifyCorrectionEvent(false, true), 'editNeverReviewed');
+  assert.equal(classifyCorrectionEvent(false, false), null);
+});
+
+test('applyCorrectionEvent: increments exactly one counter, never mutates input', () => {
+  const start = Object.freeze({ approveAsIs: 1, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'approveAsIs'), { approveAsIs: 2, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'fixFields'), { approveAsIs: 1, fixFields: 3, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(start, 'editNeverReviewed'), { approveAsIs: 1, fixFields: 2, editNeverReviewed: 4 });
+  assert.deepEqual(applyCorrectionEvent(start, null), { approveAsIs: 1, fixFields: 2, editNeverReviewed: 3 });
+  assert.deepEqual(applyCorrectionEvent(null, 'fixFields'), { approveAsIs: 0, fixFields: 1, editNeverReviewed: 0 });
+});
+
 test('isScheduledBackupDue: future lastBackup -> not due (computed, negative elapsed)', () => {
   const now = 1_700_000_000_000;
   assert.equal(isScheduledBackupDue(now + 3_600_000, 1, now), false);
   assert.equal(isScheduledBackupDue(now + 24 * 3_600_000, 24, now), false);
   // Just-backed-up (elapsed well under the interval) is likewise not due.
   assert.equal(isScheduledBackupDue(now - 1_000, 24, now), false);
+});
+
+// --- Bill-reminder opt-in + overdue fired-set (T-D2) --------------------------
+
+test('sanitizeBillRemindersOptIn: only real booleans survive; everything else is null (hydrate keeps prior)', () => {
+  assert.equal(sanitizeBillRemindersOptIn(true), true);
+  assert.equal(sanitizeBillRemindersOptIn(false), false);
+  for (const bad of ['true', 'false', 1, 0, null, undefined, {}, [], Number.NaN]) {
+    assert.equal(sanitizeBillRemindersOptIn(bad), null, `optIn=${String(bad)}`);
+  }
+});
+
+test('billReminderOverdueKey: billKey|dueDateKey for valid parts, null otherwise', () => {
+  assert.equal(billReminderOverdueKey('b1', '2026-02-10'), 'b1|2026-02-10');
+  assert.equal(billReminderOverdueKey('cardacct:hdfc-bank-1234', '2026-02-12'), 'cardacct:hdfc-bank-1234|2026-02-12');
+  assert.equal(billReminderOverdueKey('a|b', '2026-02-10'), 'a|b|2026-02-10', 'pipes inside billKey ride along verbatim');
+  assert.equal(billReminderOverdueKey('', '2026-02-10'), null);
+  assert.equal(billReminderOverdueKey('   ', '2026-02-10'), null);
+  assert.equal(billReminderOverdueKey(null, '2026-02-10'), null);
+  assert.equal(billReminderOverdueKey('b1', '2026-2-10'), null);
+  assert.equal(billReminderOverdueKey('b1', '10/02/2026'), null);
+  assert.equal(billReminderOverdueKey('b1', '2026-13-01'), null);
+  assert.equal(billReminderOverdueKey('b1', '2026-02-32'), null);
+  assert.equal(billReminderOverdueKey('b1', ''), null);
+  assert.equal(billReminderOverdueKey('b1', null), null);
+  assert.equal(billReminderOverdueKey('b1\nx', '2026-02-10'), null, 'control chars never enter a persisted key');
+});
+
+test('sanitizeBillReminderOverdueFiredKeys: valid keys kept verbatim, invalid dropped, deduped, newest kept at cap', () => {
+  assert.deepEqual(sanitizeBillReminderOverdueFiredKeys(null), []);
+  assert.deepEqual(sanitizeBillReminderOverdueFiredKeys('b1|2026-02-10'), []);
+  assert.deepEqual(sanitizeBillReminderOverdueFiredKeys({}), []);
+  const out = sanitizeBillReminderOverdueFiredKeys([
+    'b1|2026-02-10',
+    'b1|2026-02-10', // dup
+    'cardacct:x|2026-03-01',
+    'a|b|2026-02-10', // pipe inside billKey
+    '|2026-02-10', // empty billKey
+    'b2|not-a-date',
+    'b2|2026-13-40',
+    '',
+    42,
+    null,
+    'b3|2026-02-10\n',
+  ]);
+  assert.deepEqual(out, ['b1|2026-02-10', 'cardacct:x|2026-03-01', 'a|b|2026-02-10']);
+  const many = Array.from({ length: BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX + 100 }, (_, i) =>
+    billReminderOverdueKey(`bill-${i}`, '2026-02-10'),
+  );
+  const capped = sanitizeBillReminderOverdueFiredKeys(many);
+  assert.equal(capped.length, BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX);
+  assert.equal(capped[0], 'bill-100|2026-02-10', 'cap keeps the newest keys (tail)');
+  assert.equal(capped[capped.length - 1], `bill-${BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX + 99}|2026-02-10`);
+});
+
+test('withBillReminderOverdueFiredKeys: merges sanitized additions without mutating existing', () => {
+  const existing = Object.freeze(['b1|2026-02-10']);
+  assert.deepEqual(withBillReminderOverdueFiredKeys(existing, ['b2|2026-02-11', 'b1|2026-02-10', 'junk']), [
+    'b1|2026-02-10',
+    'b2|2026-02-11',
+  ]);
+  assert.deepEqual(withBillReminderOverdueFiredKeys(existing, []), ['b1|2026-02-10']);
+  assert.deepEqual(withBillReminderOverdueFiredKeys(null, ['b9|2026-01-01']), ['b9|2026-01-01']);
+  assert.deepEqual(existing, ['b1|2026-02-10'], 'existing array is not mutated');
 });

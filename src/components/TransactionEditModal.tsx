@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Modal,
@@ -16,6 +16,8 @@ import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-g
 import Animated, {
   FadeIn,
   cancelAnimation,
+  Extrapolation,
+  interpolate,
   useAnimatedStyle,
   useReducedMotion,
   useSharedValue,
@@ -23,30 +25,32 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { scheduleOnRN } from 'react-native-worklets';
-import { CheckCircle } from 'phosphor-react-native/src/icons/CheckCircle';
 import { Trash } from 'phosphor-react-native/src/icons/Trash';
 import { X } from 'phosphor-react-native/src/icons/X';
 import { router } from 'expo-router';
 import type { KharchaTransaction } from '../../modules/kharcha-engine';
 import { useKharchaStore } from '../store/useKharchaStore';
-import { SPRING, TIMING } from '../theme/motion';
+import { SPRING, SPRING_DURATION, TIMING } from '../theme/motion';
 import { AlloFont, Palette, Radius, Space, Type } from '../theme/tokens';
 import { buildCategoryModel, suggestFor } from '../utils/categorySuggestion';
+import { formatEditAmountPaise, parseEditAmountPaise } from '../utils/editAmount';
 import { visibleCategories } from '../utils/categoryRegistry';
-import { formatPaise } from '../utils/money';
 import { learnedCategoryFor } from '../utils/merchantCategory';
 import { applyReclassification, RECLASSIFY_OPTIONS } from '../utils/reclassify';
 import { inferCategoryFromMerchant } from './AddExpenseModal';
 import { PressableScale } from './PressableScale';
+import { useRestoreFocusOnClose } from './Dialog';
 
 const SPECIAL_CATEGORY_NAMES = ['Transfer', 'Income', 'Refund', 'Loan'] as const;
 
 interface Props {
   tx: KharchaTransaction | null;
   onClose: () => void;
+  /** C4 return-focus: trigger ref restored on close (see Dialog). */
+  restoreFocusTo?: { current: unknown };
 }
 
-export function TransactionEditModal({ tx, onClose }: Props) {
+export function TransactionEditModal({ tx, onClose, restoreFocusTo }: Props) {
   const themeMode = useKharchaStore((s) => s.themeMode);
   const transactions = useKharchaStore((s) => s.transactions);
   const goals = useKharchaStore((s) => s.goals);
@@ -58,30 +62,21 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   const theme = Palette[themeMode];
   const reduced = useReducedMotion();
   const insets = useSafeAreaInsets();
+  useRestoreFocusOnClose(tx !== null, restoreFocusTo);
 
   // Lazy-init from tx: Pulse mounts this editor with tx already set.
   const [merchant, setMerchant] = useState(() => tx?.merchant ?? '');
+  const [amountText, setAmountText] = useState(() => (tx ? formatEditAmountPaise(tx.amountPaise) : ''));
   const [category, setCategory] = useState(() => tx?.category || 'Other');
   const [isIncome, setIsIncome] = useState(() => tx?.isIncome ?? false);
   const [note, setNote] = useState(() => tx?.note ?? '');
   const [categoryTouched, setCategoryTouched] = useState(false);
   const [preselectAppliedFor, setPreselectAppliedFor] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [savedLabel, setSavedLabel] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const translateY = useSharedValue(0);
   const sheetHeight = useSharedValue(400);
-  const savedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const clearSavedTimer = () => {
-    if (savedTimerRef.current) {
-      clearTimeout(savedTimerRef.current);
-      savedTimerRef.current = null;
-    }
-  };
-
-  useEffect(() => clearSavedTimer, []);
 
   const closeSheet = () => {
     if (reduced) {
@@ -96,7 +91,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   };
 
   const handleClose = () => {
-    if (saving || savedLabel) return;
+    if (saving) return;
     if (confirmDelete) {
       setConfirmDelete(false);
       return;
@@ -104,14 +99,11 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     closeSheet();
   };
 
-  // Mirrors the AddExpenseModal "Logged" pill: confirm in-sheet, then close.
-  const showSavedAndClose = (label: string) => {
-    setSavedLabel(label);
-    clearSavedTimer();
-    savedTimerRef.current = setTimeout(() => {
-      savedTimerRef.current = null;
-      closeSheet();
-    }, 1100);
+  // Instant close after a successful save (no post-save pill lockout;
+  // the undo toast covers mistakes).
+  const closeAfterSave = () => {
+    setSaving(false);
+    closeSheet();
   };
 
   const recentNotes = useMemo(() => {
@@ -134,13 +126,13 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setPrevTx(tx);
     if (tx) {
       setMerchant(tx.merchant);
+      setAmountText(formatEditAmountPaise(tx.amountPaise));
       setCategory(tx.category || 'Other');
       setIsIncome(tx.isIncome);
       setNote(tx.note ?? '');
       setCategoryTouched(false);
       setPreselectAppliedFor(null);
       setSaving(false);
-      setSavedLabel(null);
       setConfirmDelete(false);
       setError(null);
     }
@@ -169,7 +161,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   }, [tx, reduced, translateY, sheetHeight]);
 
   const panGesture = Gesture.Pan()
-    .enabled(!saving && !confirmDelete && !savedLabel)
+    .enabled(!saving && !confirmDelete)
     .onStart(() => {
       cancelAnimation(translateY);
     })
@@ -191,26 +183,42 @@ export function TransactionEditModal({ tx, onClose }: Props) {
       } else if (reduced) {
         translateY.set(0);
       } else {
-        translateY.set(withSpring(0, SPRING.snap));
+        translateY.set(
+          withSpring(0, {
+            ...SPRING_DURATION.sheet,
+            velocity: Math.max(-2000, Math.min(2000, e.velocityY)),
+          }),
+        );
       }
     });
 
   const sheetAnimStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: translateY.get() }],
   }));
+  // Backdrop drag-coupling: fades as the sheet drags down (reduced: static).
+  const backdropAnimStyle = useAnimatedStyle(() => ({
+    opacity: reduced
+      ? 1
+      : interpolate(translateY.get(), [0, sheetHeight.get()], [1, 0.35], Extrapolation.CLAMP),
+  }));
 
   const handleSave = async () => {
-    if (!tx || saving || savedLabel) return;
+    if (!tx || saving) return;
     const trimmedMerchant = merchant.trim() || tx.merchant;
     const trimmedNote = note.trim() || null;
+    const parsedAmountPaise = parseEditAmountPaise(amountText);
+    if (parsedAmountPaise === null) {
+      setError('Enter a valid amount above ₹0');
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
-      await updateTx(tx.id, trimmedMerchant, category, trimmedNote, { isIncome });
+      await updateTx(tx.id, trimmedMerchant, category, trimmedNote, { isIncome, amountPaise: parsedAmountPaise });
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      showSavedAndClose(`Saved · ${category}`);
+      closeAfterSave();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to save changes');
     } finally {
@@ -221,17 +229,18 @@ export function TransactionEditModal({ tx, onClose }: Props) {
   // Distinct from Save: approves the transaction as-is (original fields),
   // discarding in-form edits. updateTx clears the review flag on any edit.
   const handleApprove = async () => {
-    if (!tx || saving || savedLabel) return;
+    if (!tx || saving) return;
     setSaving(true);
     setError(null);
     try {
       await updateTx(tx.id, tx.merchant, tx.category, tx.note ?? null, {
         isIncome: tx.isIncome,
+        amountPaise: tx.amountPaise,
       });
       if (hapticsEnabled && Platform.OS !== 'web') {
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {});
       }
-      showSavedAndClose(`Approved · ${tx.category}`);
+      closeAfterSave();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to approve transaction');
     } finally {
@@ -343,11 +352,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
     setCategory(suggestion.category);
   }
 
-  const amountLabel = tx
-    ? isIncome
-      ? `+${formatPaise(tx.amountPaise)}`
-      : formatPaise(tx.amountPaise)
-    : '';
+  const isAmountInvalid = parseEditAmountPaise(amountText) === null;
 
   return (
     <Modal
@@ -363,12 +368,15 @@ export function TransactionEditModal({ tx, onClose }: Props) {
             behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
             style={styles.backdropWrap}
           >
-            <Pressable
-              style={[styles.backdrop, { backgroundColor: theme.backdrop }]}
+            <Animated.View style={[styles.backdrop, { backgroundColor: theme.backdrop }, backdropAnimStyle]}>
+              <Pressable
+                style={styles.backdrop}
               onPress={handleClose}
               accessibilityRole="button"
               accessibilityLabel="Dismiss"
-            />
+
+              />
+            </Animated.View>
             <Animated.View
               accessibilityViewIsModal={!confirmDelete}
               accessibilityElementsHidden={confirmDelete}
@@ -395,17 +403,34 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                       <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>
                         {tx.needsReview ? 'Review Transaction' : 'Edit Transaction'}
                       </Text>
-                      <Text
+                      <Text style={[styles.amountCaption, { color: theme.ink3 }]}>Amount (₹)</Text>
+                      <TextInput
+                        value={amountText}
+                        onChangeText={(next) => {
+                          setAmountText(next.replace(/[^0-9.,]/g, ''));
+                          if (error) setError(null);
+                        }}
+                        placeholder="0"
+                        placeholderTextColor={theme.ink3}
+                        keyboardType="decimal-pad"
+                        inputMode="decimal"
+                        maxLength={12}
+                        accessibilityLabel="Amount in rupees"
+                        accessibilityHint="Fix a misread amount; must be above zero"
                         style={[
-                          styles.amountText,
-                          { color: isIncome ? theme.income : theme.ink },
+                          styles.amountInput,
+                          {
+                            color: isIncome ? theme.income : theme.ink,
+                            backgroundColor: theme.surface1,
+                            borderColor: isAmountInvalid && amountText.trim() !== '' ? theme.spendOver : theme.hairlineStrong,
+                          },
                         ]}
-                      >
-                        {amountLabel}
-                      </Text>
-                      <Text style={[styles.amountCaption, { color: theme.ink3 }]}>
-                        Amount · can&apos;t be edited here
-                      </Text>
+                      />
+                      {isAmountInvalid && amountText.trim() !== '' ? (
+                        <Text style={[styles.amountCaption, { color: theme.spendOver }]}>
+                          Enter a valid amount above ₹0
+                        </Text>
+                      ) : null}
                     </View>
                     <PressableScale
                       onPress={handleClose}
@@ -681,26 +706,13 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                 ) : null}
               </ScrollView>
 
-              {tx.needsReview && !savedLabel ? (
+              {tx.needsReview ? (
                 <Text style={[styles.approveHint, { color: theme.ink3 }]}>
                   Approve keeps this transaction as-is and clears the review flag. Save applies
                   your edits above (and also clears review).
                 </Text>
               ) : null}
-              {savedLabel ? (
-                <Animated.View
-                  entering={reduced ? undefined : FadeIn.duration(180)}
-                  accessibilityLiveRegion="polite"
-                  style={[
-                    styles.savedPill,
-                    { backgroundColor: theme.accentTint, borderColor: theme.accentBorder },
-                  ]}
-                >
-                  <CheckCircle size={18} color={theme.accent} weight="fill" />
-                  <Text style={[styles.savedPillText, { color: theme.accent }]}>{savedLabel}</Text>
-                </Animated.View>
-              ) : (
-                <View style={styles.actions}>
+              <View style={styles.actions}>
                   <PressableScale
                     disabled={saving}
                     onPress={handleDelete}
@@ -752,8 +764,7 @@ export function TransactionEditModal({ tx, onClose }: Props) {
                       {saving ? 'Saving...' : 'Save Changes'}
                     </Text>
                   </PressableScale>
-                </View>
-              )}
+              </View>
             </Animated.View>
             {confirmDelete ? (
               <Animated.View
@@ -847,11 +858,16 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     marginBottom: 16,
   },
-  amountText: {
-    fontSize: 24,
+  amountInput: {
+    minWidth: 140,
+    minHeight: 48,
+    borderRadius: Radius.sm,
+    borderWidth: 1,
+    paddingHorizontal: 12,
+    fontSize: 20,
     fontFamily: AlloFont.bold,
-    letterSpacing: -0.6,
-    marginTop: 2,
+    letterSpacing: -0.4,
+    marginTop: 4,
     fontVariant: ['tabular-nums'],
   },
   amountCaption: {
@@ -864,21 +880,6 @@ const styles = StyleSheet.create({
     lineHeight: 15,
     fontFamily: AlloFont.medium,
     marginBottom: 8,
-  },
-  savedPill: {
-    width: '100%',
-    height: 48,
-    borderRadius: Radius.pill,
-    borderWidth: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  savedPillText: {
-    fontSize: 14,
-    fontFamily: AlloFont.bold,
-    lineHeight: 18,
   },
   approveBtn: {
     width: '100%',

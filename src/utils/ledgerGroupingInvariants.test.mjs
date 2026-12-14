@@ -23,7 +23,19 @@ test('Ledger grouping: non-newest sorts fall back to plain tx rows in the same s
     ledger.includes("type: 'tx'") && ledger.includes('tx'),
     'plain {type:tx} fallback mapping not found',
   );
-  assert.match(ledger, /map\(\(tx\) => \(\{ type: 'tx', tx \}\)\)/);
+  // M5: fallback rows carry precomputed edges (first/last of the flat list).
+  assert.match(ledger, /map\(\(tx, idx\) => \(\{ type: 'tx', tx, isFirstInGroup: idx === 0, isLastInGroup: idx === sortedFiltered\.length - 1 \}\)\)/);
+});
+
+test('M5 Ledger: renderItem reads precomputed edges, listRows dropped from deps', () => {
+  assert.ok(ledger.includes('item.isFirstInGroup'), 'renderItem must read item.isFirstInGroup');
+  assert.ok(ledger.includes('item.isLastInGroup'), 'renderItem must read item.isLastInGroup');
+  assert.ok(!ledger.includes('listRows[index'), 'renderItem must not index listRows for edges');
+  const depsIdx = ledger.indexOf('handleSplit, listRows]');
+  assert.ok(depsIdx === -1, 'listRows must be dropped from renderItem deps (M5)');
+  // No entering/layout animations on Ledger rows (list policy).
+  assert.ok(!ledger.includes('entering='), 'Ledger rows must not use entering animations');
+  assert.ok(!ledger.includes('itemLayoutAnimation'), 'Ledger must not use itemLayoutAnimation');
 });
 
 test('Ledger grouping: keyExtractor distinguishes header and tx rows', () => {

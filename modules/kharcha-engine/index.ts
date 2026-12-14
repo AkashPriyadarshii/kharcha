@@ -115,6 +115,64 @@ export interface CaptureHealth {
   batteryExempt: boolean;
 }
 
+export type FrameRateMode = 'auto' | 'sticky' | 'off';
+
+export interface HighFrameRateResult {
+  /** Max supported refresh rate at the current resolution (0 when not applied/off). */
+  target: number;
+  /** True when a vote was applied; false for off, <90Hz panels, or no activity. */
+  applied: boolean;
+  /** True on API>=35 (category vote + touch boost arms available). */
+  api35: boolean;
+  /** Display.hasArrSupport() on API>=36; false below API36 or when unknown. */
+  arrSupport: boolean;
+  /** Why not applied, when the native side reports one (e.g. "api_lt_30" on API<30); absent otherwise. */
+  reason?: string;
+}
+
+/** JS mirror of the native ParsedPayment inside a parse outcome. */
+export interface ParsedPaymentLike {
+  amountPaise: number;
+  merchant: string;
+  isIncome: boolean;
+  upiRef?: string | null;
+  balancePaise?: number | null;
+  accountMask?: string | null;
+  bankName?: string | null;
+  needsReview?: boolean;
+  paymentMethod?: string | null;
+  note?: string | null;
+}
+
+/** JS mirror of the native ParseOutcome (kind/payment/reasons). */
+export interface ParseOutcomeLike {
+  kind: string;
+  payment: ParsedPaymentLike | null;
+  confidence: number;
+  reviewReasons: string[];
+  infoReasons: string[];
+}
+
+/**
+ * Flat map returned by the native `parseOutcomeText` bridge (Wave C2
+ * C3-live): the ParseOutcome with its payment fields flattened to the
+ * top level, plus `secretContext` derived natively from infoReasons.
+ * Resolves null when the text parses to no payment (not an error).
+ */
+export interface ParseOutcomeTextLike {
+  kind: string;
+  amountPaise: number;
+  merchant: string;
+  isIncome: boolean;
+  upiRef: string | null;
+  accountMask: string | null;
+  confidence: number;
+  reviewReasons: string[];
+  infoReasons: string[];
+  secretContext: boolean;
+  evidenceSnippet: string | null;
+}
+
 export interface ManualTransactionInput {
   amountPaise: number;
   merchant: string;
@@ -131,6 +189,8 @@ export interface ManualTransactionInput {
 
 interface NativeKharchaEngine {
   isAvailable(): boolean;
+  /** High-refresh vote; optional so stale binaries degrade to applied:false. */
+  setHighFrameRate?(mode: FrameRateMode): Promise<HighFrameRateResult>;
   isNotificationListenerEnabled(): boolean;
   isNotificationListenerBound(): boolean;
   rebindNotificationListener(): void;
@@ -140,6 +200,10 @@ interface NativeKharchaEngine {
   getUnusedAppRestrictionsStatus(): Promise<number>;
   openUnusedAppRestrictionsSettings(): void;
   ingestText(body: string, sender: string, timestampMs: number): Promise<KharchaTransaction | null>;
+  /** Parse-only outcome (no booking). Optional: stale binaries lack it. */
+  parseCaptureOutcome?: (body: string, sender: string, timestampMs: number) => Promise<ParseOutcomeLike | null>;
+  /** Flat parse-only outcome for share-intent text. Optional: stale binaries lack it. */
+  parseOutcomeText?: (text: string) => Promise<ParseOutcomeTextLike | null>;
   /** Stores validated enabled rules JSON in local native SharedPreferences. */
   setNativeRulesJson(json: string): void;
   /**
@@ -221,6 +285,19 @@ export const KharchaEngine = {
   isNativeAvailable(): boolean {
     return Boolean(Native);
   },
+  /**
+   * Asks the window for the panel's max supported refresh rate (>=90Hz
+   * only). 'auto' = API35+ HIGH category vote (idle drops on ARR devices);
+   * 'sticky' = preferred-rate arm only; 'off' = no-op. Idempotent: safe to
+   * re-call after mount and on AppState active. Resolves applied:false when
+   * native is unavailable or a stale binary lacks the function.
+   */
+  async setHighFrameRate(mode: FrameRateMode = 'auto'): Promise<HighFrameRateResult> {
+    if (!Native || typeof Native.setHighFrameRate !== 'function') {
+      return { target: 0, applied: false, api35: false, arrSupport: false };
+    }
+    return Native.setHighFrameRate(mode);
+  },
   isNotificationListenerEnabled(): boolean {
     return Native ? Native.isNotificationListenerEnabled() : false;
   },
@@ -253,6 +330,29 @@ export const KharchaEngine = {
   async ingestText(body: string, sender: string, timestampMs = Date.now()): Promise<KharchaTransaction | null> {
     if (!Native) return null;
     return Native.ingestText(body, sender, timestampMs);
+  },
+  /**
+   * Parse-only outcome for one captured text (share-intent intake):
+   * NEVER books. Resolves null when native is unavailable or a stale
+   * binary lacks the Expo-module function (the uniffi
+   * `parseCaptureOutcome` exists natively; exposing it through the Expo
+   * module is the core wave's Kotlin slice) — callers must treat null as
+   * "manual entry", never as a parsed payment.
+   */
+  async parseCaptureOutcome(body: string, sender: string, timestampMs = Date.now()): Promise<ParseOutcomeLike | null> {
+    if (!Native || typeof Native.parseCaptureOutcome !== 'function') return null;
+    return Native.parseCaptureOutcome(body, sender, timestampMs);
+  },
+  /**
+   * Live flat parse-only outcome for one shared text (share-intent
+   * intake): NEVER books. Resolves null when native is unavailable, a
+   * stale binary lacks the Expo-module function (same guard pattern as
+   * `setHighFrameRate`), or the text parses to no payment — callers
+   * must treat null as "manual entry", never as a parsed payment.
+   */
+  async parseOutcomeText(text: string): Promise<ParseOutcomeTextLike | null> {
+    if (!Native || typeof Native.parseOutcomeText !== 'function') return null;
+    return Native.parseOutcomeText(text);
   },
   setNativeRulesJson(json: string): void {
     Native?.setNativeRulesJson(json);

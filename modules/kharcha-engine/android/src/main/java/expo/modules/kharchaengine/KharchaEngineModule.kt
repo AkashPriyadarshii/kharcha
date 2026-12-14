@@ -6,8 +6,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
+import android.view.View
+import android.view.ViewGroup
 import android.provider.Telephony
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -15,12 +18,18 @@ import androidx.core.content.IntentCompat
 import androidx.core.content.PackageManagerCompat
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import uniffi.kharcha_core.BalanceInput
 import uniffi.kharcha_core.Cadence
 import uniffi.kharcha_core.RecurringInput
 import uniffi.kharcha_core.detectRecurringSubscriptions
+import uniffi.kharcha_core.parseCaptureOutcome
 import uniffi.kharcha_core.simplifyDebts
 import uniffi.kharcha_core.splitBill
+
+/** Mirrors core MAX_INPUT_BYTES (16 * 1024): over-cap share text resolves null, never parsed. */
+private const val MAX_SHARE_TEXT_BYTES = 16 * 1024
 
 private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
 private const val EVENT_TRANSACTION_CHANGED = "onTransactionChanged"
@@ -96,6 +105,85 @@ class KharchaEngineModule : Module() {
         }
 
         Function("isAvailable") { true }
+
+        // Frame-rate vote (v1.0.7 M1, scout-stack120 sect.3): one idempotent
+        // call after mount + on AppState active. Target is the max refresh
+        // rate among supportedModes at the current physical resolution
+        // (never hardcoded); under 90Hz is a legit no-op. "auto" adds the
+        // API35+ HIGH category vote (ARR-native: votes only on redraw, idle
+        // drops toward 60 on ARR devices); "sticky" is the preferred-rate
+        // arm alone; "off" touches nothing. Runs on the UI thread via
+        // activityProvider; AsyncFunction blocks briefly on a latch.
+        AsyncFunction("setHighFrameRate") { mode: String ->
+            val api35 = Build.VERSION.SDK_INT >= 35
+            fun frResult(target: Float, applied: Boolean, arrSupport: Boolean?): Map<String, Any> =
+                mapOf(
+                    "target" to target.toDouble(),
+                    "applied" to applied,
+                    "api35" to api35,
+                    "arrSupport" to (arrSupport ?: false)
+                )
+            if (mode == "off") return@AsyncFunction frResult(0f, false, null)
+            val activity = appContext.activityProvider?.currentActivity
+                ?: return@AsyncFunction frResult(0f, false, null)
+            val latch = CountDownLatch(1)
+            val resultRef = arrayOfNulls<Map<String, Any>>(1)
+            activity.runOnUiThread {
+                try {
+                    // decorView.display and LayoutParams.preferredRefreshRate
+                    // are API30+; on API<30 (minSdk 24) those accesses throw
+                    // Errors the Exception catch below cannot catch. Bail
+                    // before either call site on API<30.
+                    val api30 = Build.VERSION.SDK_INT >= 30
+                    if (!api30) {
+                        resultRef[0] = frResult(0f, false, null) + mapOf("reason" to "api_lt_30")
+                        return@runOnUiThread
+                    }
+                    @Suppress("DEPRECATION")
+                    val display = activity.window.decorView.display ?: activity.windowManager.defaultDisplay
+                    val current = display.mode
+                    val modes = display.supportedModes.filter { supported ->
+                        current == null ||
+                            (supported.physicalWidth == current.physicalWidth &&
+                                supported.physicalHeight == current.physicalHeight)
+                    }
+                    val target = modes.maxByOrNull { it.refreshRate }?.refreshRate
+                        ?: current?.refreshRate ?: 0f
+                    // hasArrSupport is API36+; never call it unguarded.
+                    val arrSupport: Boolean? = if (Build.VERSION.SDK_INT >= 36) {
+                        runCatching { display.hasArrSupport() }.getOrNull()
+                    } else {
+                        null
+                    }
+                    if (target < 90f) {
+                        resultRef[0] = frResult(target, false, arrSupport)
+                        return@runOnUiThread
+                    }
+                    val attrs = activity.window.attributes
+                    attrs.preferredRefreshRate = target
+                    activity.window.setAttributes(attrs)
+                    if (mode == "auto" && Build.VERSION.SDK_INT >= 35) {
+                        activity.window.decorView.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+                        // ViewGroup votes do not auto-propagate (scout risk i):
+                        // also vote on the RN root child when reachable.
+                        runCatching {
+                            val rootChild = activity.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
+                            rootChild?.setRequestedFrameRate(View.REQUESTED_FRAME_RATE_CATEGORY_HIGH)
+                        }
+                    }
+                    if (Build.VERSION.SDK_INT >= 35) {
+                        activity.window.setFrameRateBoostOnTouchEnabled(true)
+                    }
+                    resultRef[0] = frResult(target, true, arrSupport)
+                } catch (_: Exception) {
+                    resultRef[0] = frResult(0f, false, null)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            latch.await(2, TimeUnit.SECONDS)
+            resultRef[0] ?: frResult(0f, false, null)
+        }
 
         Function("cancelSmsScan") {
             smsScanCancelRequested = true
@@ -190,6 +278,35 @@ class KharchaEngineModule : Module() {
         AsyncFunction("ingestText") { body: String, sender: String, timestampMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
             KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs).transaction?.toMap()
+        }
+
+        // Share-intent live parse (Wave C2 C3-live): parse-only via the
+        // uniffi parseCaptureOutcome — NEVER books (no pipeline ingest).
+        // Returns a flat map flattened from outcome.payment; a null
+        // payment (non-debit/credit parse) resolves a null result, not
+        // an error, so JS degrades to manual entry. Input is byte-capped
+        // at the core cap before parsing. The shared text is never logged.
+        AsyncFunction("parseOutcomeText") { text: String ->
+            if (text.toByteArray(Charsets.UTF_8).size > MAX_SHARE_TEXT_BYTES) return@AsyncFunction null
+            val outcome = try {
+                parseCaptureOutcome(text, "SHARE", System.currentTimeMillis())
+            } catch (_: Exception) {
+                return@AsyncFunction null
+            }
+            val payment = outcome.payment?.payment ?: return@AsyncFunction null
+            mapOf(
+                "kind" to outcome.kind,
+                "amountPaise" to payment.amountPaise,
+                "merchant" to payment.merchant,
+                "isIncome" to payment.isIncome,
+                "upiRef" to payment.upiRef,
+                "accountMask" to payment.accountMask,
+                "confidence" to outcome.confidence,
+                "reviewReasons" to outcome.reviewReasons,
+                "infoReasons" to outcome.infoReasons,
+                "secretContext" to outcome.infoReasons.contains("secret_context"),
+                "evidenceSnippet" to outcome.evidenceSnippet
+            )
         }
 
         Function("getRecentUnrecognized") {
@@ -316,22 +433,33 @@ class KharchaEngineModule : Module() {
                     return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
                 }
                 queryCursor.use { c ->
-                    while (c.moveToNext()) {
-                        if (smsScanCancelRequested) {
-                            ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
-                            return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                    // K3: accumulate cursor rows into chunks and drain each via
+                    // the batch parse path; a batch-level failure falls back
+                    // per-item to ingest(), counting failures per row exactly
+                    // as the old per-row loop did.
+                    val chunk = mutableListOf<KharchaCapturePipeline.DrainCaptureInput>()
+                    fun flushChunk() {
+                        if (chunk.isEmpty()) return
+                        val outcomes: List<IngestOutcome?> = try {
+                            KharchaCapturePipeline.ingestBatch(ctx, chunk.toList(), rulesJson)
+                        } catch (e: SecurityException) {
+                            throw e
+                        } catch (_: Exception) {
+                            chunk.map { item ->
+                                try {
+                                    KharchaCapturePipeline.ingest(
+                                        ctx, item.body, item.sender, item.timestampMs, isRealtime = false, rulesJson = rulesJson
+                                    )
+                                } catch (e: SecurityException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    failed += 1
+                                    null
+                                }
+                            }
                         }
-                        examined += 1
-                        try {
-                            val sender = c.getString(0) ?: ""
-                            val body = c.getString(1) ?: ""
-                            // SMS provider DATE is used when sane; the shared
-                            // ingest clamp replaces absent/invalid, zero,
-                            // negative, or too-far-future values with now.
-                            val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
-                            val outcome = KharchaCapturePipeline.ingest(
-                                ctx, body, sender, dateMs, isRealtime = false, rulesJson = rulesJson
-                            )
+                        chunk.forEachIndexed { chunkPos, item ->
+                            val outcome = outcomes.getOrNull(chunkPos) ?: return@forEachIndexed
                             if (outcome.transaction != null) {
                                 inserted += 1
                             }
@@ -339,14 +467,11 @@ class KharchaEngineModule : Module() {
                                 blocked += 1
                             }
                             outcome.matchedRuleId?.let { ruleId ->
-                                val matchKey = smsRuleMatchKey(sender, body, dateMs, ruleId)
+                                val matchKey = smsRuleMatchKey(item.sender, item.body, item.timestampMs, ruleId)
                                 if (countedSmsRuleMatches.add(matchKey)) matchedRuleIds.add(ruleId)
                             }
-                        } catch (e: SecurityException) {
-                            throw e
-                        } catch (_: Exception) {
-                            failed += 1
                         }
+                        chunk.clear()
                         val nowMs = System.nanoTime() / 1_000_000L
                         if (nowMs - lastProgressEmitMs >= 250L) {
                             lastProgressEmitMs = nowMs
@@ -357,6 +482,24 @@ class KharchaEngineModule : Module() {
                             }
                         }
                     }
+                    while (c.moveToNext()) {
+                        if (smsScanCancelRequested) {
+                            ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
+                            return@AsyncFunction drainResult(inserted, blocked, matchedRuleIds.toList(), false)
+                        }
+                        examined += 1
+                        val sender = c.getString(0) ?: ""
+                        val body = c.getString(1) ?: ""
+                        // SMS provider DATE is used when sane; the shared
+                        // ingest clamp replaces absent/invalid, zero,
+                        // negative, or too-far-future values with now.
+                        val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
+                        chunk.add(KharchaCapturePipeline.DrainCaptureInput(body, sender, dateMs))
+                        if (chunk.size >= KharchaCapturePipeline.DRAIN_CHUNK_SIZE) {
+                            flushChunk()
+                        }
+                    }
+                    flushChunk()
                 }
             } catch (_: SecurityException) {
                 ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
