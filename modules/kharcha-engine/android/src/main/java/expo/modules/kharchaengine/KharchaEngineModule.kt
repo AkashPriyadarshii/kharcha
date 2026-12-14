@@ -130,6 +130,15 @@ class KharchaEngineModule : Module() {
             val resultRef = arrayOfNulls<Map<String, Any>>(1)
             activity.runOnUiThread {
                 try {
+                    // decorView.display and LayoutParams.preferredRefreshRate
+                    // are API30+; on API<30 (minSdk 24) those accesses throw
+                    // Errors the Exception catch below cannot catch. Bail
+                    // before either call site on API<30.
+                    val api30 = Build.VERSION.SDK_INT >= 30
+                    if (!api30) {
+                        resultRef[0] = frResult(0f, false, null) + mapOf("reason" to "api_lt_30")
+                        return@runOnUiThread
+                    }
                     @Suppress("DEPRECATION")
                     val display = activity.window.decorView.display ?: activity.windowManager.defaultDisplay
                     val current = display.mode

@@ -126,6 +126,8 @@ export interface HighFrameRateResult {
   api35: boolean;
   /** Display.hasArrSupport() on API>=36; false below API36 or when unknown. */
   arrSupport: boolean;
+  /** Why not applied, when the native side reports one (e.g. "api_lt_30" on API<30); absent otherwise. */
+  reason?: string;
 }
 
 /** JS mirror of the native ParsedPayment inside a parse outcome. */
