@@ -42,6 +42,12 @@ import { detectBillsDueFacts, detectCardUseFacts, detectCategorySpikes, detectLa
 import { detectLateNightSpend, detectSpendingBurst, detectWeeklySpike } from '../../src/utils/conscience';
 import { effectiveBudgets, insightDismissalKey, isInsightDismissed } from '../../src/utils/storeHelpers';
 import { shareCard, type ShareCardPeriod } from '../../src/utils/shareCard';
+import { buildBillReminderIntents } from '../../src/utils/billReminders';
+import {
+  cancelStaleBillReminders,
+  requestBillRemindersPermission,
+  scheduleReminders,
+} from '../../src/utils/billNotifications';
 
 const SHORT_DATE_FMT = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short' });
 const MONTH_YEAR_FMT = new Intl.DateTimeFormat('en-IN', { month: 'long', year: 'numeric' });
@@ -166,6 +172,8 @@ export default function InsightsScreen() {
   const consciencePrefs = useKharchaStore((s) => s.consciencePrefs);
   const insightDismissals = useKharchaStore((s) => s.insightDismissals);
   const dismissInsight = useKharchaStore((s) => s.dismissInsight);
+  const billRemindersOptIn = useKharchaStore((s) => s.billRemindersOptIn);
+  const setBillRemindersOptIn = useKharchaStore((s) => s.setBillRemindersOptIn);
   const setCategoryLimit = useKharchaStore((s) => s.setCategoryLimit);
   const drainSms = useKharchaStore((s) => s.drainSms);
   const theme = Palette[themeMode];
@@ -192,6 +200,8 @@ export default function InsightsScreen() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [detailSelection, setDetailSelection] = useState<{ title: string; categories: string[] } | null>(null);
   const [editingTx, setEditingTx] = useState<KharchaTransaction | null>(null);
+  const [billReminderDenied, setBillReminderDenied] = useState(false);
+  const [billReminderBusy, setBillReminderBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -715,14 +725,68 @@ export default function InsightsScreen() {
     });
   }, [hapticsEnabled]);
 
+  // Reschedule bill/card reminders from CURRENT store slices through the
+  // pure T-D1 util + T-D2 adapter. No-ops until settings + ledger are
+  // hydrated (pre-hydrate slices would cancel live reminders against an
+  // empty desired set). Failures are silent: the in-app bill surfaces
+  // (bills-due facts, payday timeline) remain the honest fallback.
+  const syncBillRemindersNow = useCallback(() => {
+    const s = useKharchaStore.getState();
+    if (!s.billRemindersOptIn || !s.settingsHydrated || !s.hydrated) return;
+    const intents = buildBillReminderIntents({
+      nowMs: Date.now(),
+      trackedBills: s.trackedBills,
+      cardBills: s.cardBills,
+      transactions: s.transactions,
+    });
+    void scheduleReminders(intents, { firedOverdueKeys: s.billReminderOverdueFiredKeys })
+      .then((result) => {
+        if (result.newlyFiredOverdueKeys.length > 0) {
+          useKharchaStore.getState().markBillReminderOverdueFired(result.newlyFiredOverdueKeys);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  // The ONLY permission-prompt call site in the app: an explicit tap on
+  // the Reminders row. Granted -> persist opt-in and schedule. Denied ->
+  // stay off with the row's honest fallback copy (no alert, no re-prompt).
+  // Tapping while on opts out and cancels only our scheduled notifications.
+  const handleToggleBillReminders = useCallback(async () => {
+    if (billReminderBusy) return;
+    if (hapticsEnabled) void Haptics.selectionAsync().catch(() => {});
+    if (billRemindersOptIn) {
+      setBillRemindersOptIn(false);
+      setBillReminderDenied(false);
+      void cancelStaleBillReminders().catch(() => {});
+      return;
+    }
+    setBillReminderBusy(true);
+    try {
+      const granted = await requestBillRemindersPermission();
+      if (granted) {
+        setBillReminderDenied(false);
+        setBillRemindersOptIn(true);
+        syncBillRemindersNow();
+      } else {
+        setBillReminderDenied(true);
+      }
+    } catch {
+      setBillReminderDenied(true);
+    } finally {
+      setBillReminderBusy(false);
+    }
+  }, [billReminderBusy, billRemindersOptIn, hapticsEnabled, setBillRemindersOptIn, syncBillRemindersNow]);
+
   useEffect(() => {
     const sub = AppState.addEventListener('change', (nextState) => {
       if (nextState === 'active') {
         setNowMs(Date.now());
+        syncBillRemindersNow();
       }
     });
     return () => sub.remove();
-  }, []);
+  }, [syncBillRemindersNow]);
 
   // Refresh the Insights clock when the ledger changes while this
   // screen stays open (a just-posted expense must not read as
@@ -740,6 +804,7 @@ export default function InsightsScreen() {
   useFocusEffect(
     useCallback(() => {
       setNowMs(Date.now());
+      syncBillRemindersNow();
       let timer: ReturnType<typeof setTimeout> | undefined;
       const scheduleMidnight = () => {
         const now = Date.now();
@@ -752,7 +817,7 @@ export default function InsightsScreen() {
       };
       scheduleMidnight();
       return () => clearTimeout(timer);
-    }, []),
+    }, [syncBillRemindersNow]),
   );
 
   const { displayCategories, grandTotal } = useMemo(() => {
@@ -1088,6 +1153,31 @@ export default function InsightsScreen() {
           onDismiss={handleDismissInsightFact}
         />
 
+        <View style={[styles.reminderCard, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
+          <View style={styles.reminderRow}>
+            <View style={styles.reminderTextWrap}>
+              <Text accessibilityRole="header" style={[Type.sectionTitle, { color: theme.ink2 }]}>Reminders</Text>
+              <Text style={[Type.rowSub, { color: theme.ink3 }]}>
+                {billRemindersOptIn
+                  ? 'On — bills and card dues'
+                  : billReminderDenied
+                    ? 'Reminders off — due dates still shown in app'
+                    : 'Off — due dates still shown in app'}
+              </Text>
+            </View>
+            <PressableScale
+              disabled={billReminderBusy}
+              onPress={handleToggleBillReminders}
+              accessibilityRole="switch"
+              accessibilityState={{ checked: billRemindersOptIn, disabled: billReminderBusy }}
+              accessibilityLabel="Bill reminders"
+              style={[styles.reminderToggle, { backgroundColor: billRemindersOptIn ? theme.accent : theme.surface3, borderColor: theme.hairline }]}
+            >
+              <View style={[styles.reminderKnob, { alignSelf: billRemindersOptIn ? 'flex-end' : 'flex-start', backgroundColor: billRemindersOptIn ? theme.accentInk : theme.ink3 }]} />
+            </PressableScale>
+          </View>
+        </View>
+
         <PaydayCard derivedTotalPaise={paydayDerivedTotalPaise} commitments={paydayCommitments} nowMs={nowMs} timeline={paydayTimeline} />
 
         <SpendingHeatmap transactions={transactions} theme={theme} stealth={stealth} />
@@ -1116,7 +1206,7 @@ export default function InsightsScreen() {
         </View>
       </>
     );
-  }, [theme, stealth, grandTotal, donutRows, handleSelectDonutCategory, handleDonutPeriodChange, handleDonutSharePress, handleDonutScanPress, selectedCategory, period, transactions, consistency, visibleRecurring.length, budgetRows, unbudgetedCategories, openBudgetModal, handleApplyBudgetTemplate, handleOpenCalendar, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, handleDismissInsightFact, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hydrated, errorMsg, hydrate]);
+  }, [theme, stealth, grandTotal, donutRows, handleSelectDonutCategory, handleDonutPeriodChange, handleDonutSharePress, handleDonutScanPress, selectedCategory, period, transactions, consistency, visibleRecurring.length, budgetRows, unbudgetedCategories, openBudgetModal, handleApplyBudgetTemplate, handleOpenCalendar, monthOutlook, commitments, monthlySeries, whereItWent.rows, whereItWent.totalPaise, handleSelectCategory, handleSelectOthers, insightFactRows, handleDismissInsightFact, billRemindersOptIn, billReminderDenied, billReminderBusy, handleToggleBillReminders, paydayDerivedTotalPaise, paydayCommitments, paydayTimeline, nowMs, calendarMonthLabel, hydrated, errorMsg, hydrate]);
 
   const handleScanSms = useCallback(async () => {
     if (hapticsEnabled) void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light).catch(() => {});
@@ -1362,6 +1452,11 @@ const styles = StyleSheet.create({
   subRow: { minHeight: 44, padding: 14, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
   subInfo: { flex: 1 },
   dismissBtn: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  reminderCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 16, marginBottom: 18, overflow: 'hidden' },
+  reminderRow: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  reminderTextWrap: { flex: 1, gap: 2 },
+  reminderToggle: { width: 52, height: 32, borderRadius: Radius.pill, borderWidth: 1, padding: 3, justifyContent: 'center' },
+  reminderKnob: { width: 24, height: 24, borderRadius: 12 },
   emptyCard: { borderRadius: Radius.lg, borderWidth: 1, padding: 18 },
   emptyTitle: { fontSize: 14, fontFamily: AlloFont.semiBold, marginBottom: 4 },
   emptySub: { fontSize: 12 },

@@ -46,6 +46,9 @@ import {
   applyRulesToPastTwoPass,
   sanitizeCardBills,
   withSanitizedOutcomeFields,
+  sanitizeBillRemindersOptIn,
+  sanitizeBillReminderOverdueFiredKeys,
+  withBillReminderOverdueFiredKeys,
   backfillAccountsFromHints,
   HOME_LOCKED_SECTION_IDS,
   HOME_SECTION_IDS,
@@ -93,6 +96,7 @@ import {
 } from '../utils/ruleEngine';
 
 import { setNumberGroupingConfig, type NumberGrouping } from '../utils/money';
+import { cancelStaleBillReminders } from '../utils/billNotifications';
 import type { DateFormatPref } from '../utils/dateFormat';
 
 export type StoreTransaction = KharchaTransaction & { userEdited?: boolean };
@@ -681,6 +685,11 @@ interface PersistedSettings {
   // Optional on read: settings written before correction event counters
   // existed lack this and hydrate to zeroed counters untouched.
   correctionEventCounters?: CorrectionEventCounters;
+  // Optional on read: settings written before bill reminders (T-D2) existed
+  // lack these and hydrate to off/[] untouched. Device-local only (the OS
+  // permission is per-install): never carried by backup payloads.
+  billRemindersOptIn?: boolean;
+  billReminderOverdueFiredKeys?: string[];
   // Optional on read: settings written before format prefs existed lack
   // these and hydrate to the defaults ('in' / 'DMY') untouched.
   numberFormat?: NumberGrouping;
@@ -894,6 +903,8 @@ function buildSettingsPayload(state: PersistState): PersistedSettings {
     consciencePrefs: state.consciencePrefs,
     insightDismissals: state.insightDismissals,
     correctionEventCounters: state.correctionEventCounters,
+    billRemindersOptIn: state.billRemindersOptIn,
+    billReminderOverdueFiredKeys: state.billReminderOverdueFiredKeys,
     rules: state.rules,
     // Persisted payload always carries both fields (like goals/accounts);
     // the differ-from-defaults trimming applies only to backup payloads.
@@ -1092,6 +1103,10 @@ interface KharchaState {
   insightDismissals: Record<string, number>;
   /** True correction events (approve-as-is / fix / edit-never-flagged), persisted. */
   correctionEventCounters: CorrectionEventCounters;
+  /** Bill/card reminder opt-in (T-D2). Device-local; false until the user taps Reminders and grants POST_NOTIFICATIONS. */
+  billRemindersOptIn: boolean;
+  /** `${billKey}|${dueDateKey}` keys whose overdue reminder was already scheduled (once-ever). */
+  billReminderOverdueFiredKeys: string[];
   rules: StoredRule[];
   /** Edit-home layout: sanitized ordered section ids (hero pinned first). */
   homeSectionOrder: HomeSectionId[];
@@ -1130,6 +1145,8 @@ interface KharchaState {
   setDateFormat: (pref: DateFormatPref) => void;
   setConsciencePref: (key: keyof ConsciencePrefs, value: boolean) => void;
   dismissInsight: (key: string) => void;
+  setBillRemindersOptIn: (value: boolean) => void;
+  markBillReminderOverdueFired: (keys: readonly string[]) => void;
   setHomeSectionOrder: (ids: string[]) => void;
   moveHomeSection: (id: string, dir: -1 | 1) => void;
   toggleHomeSectionHidden: (id: string) => void;
@@ -1271,6 +1288,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
   consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
   insightDismissals: {},
   correctionEventCounters: { ...DEFAULT_CORRECTION_EVENT_COUNTERS },
+  billRemindersOptIn: false,
+  billReminderOverdueFiredKeys: [],
   rules: [],
   // Fresh copies of the canonical defaults, never the shared constants.
   homeSectionOrder: [...HOME_SECTION_IDS],
@@ -1469,6 +1488,27 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
     if (!Object.prototype.hasOwnProperty.call(clean, key)) return;
     markSettingDirty('insightDismissals', get().settingsHydrated);
     set({ insightDismissals: clean });
+    persistSettings(get());
+  },
+  // Bill-reminder opt-in (T-D2): the Insights Reminders row flips this ONLY
+  // after the OS permission request resolves (granted -> true; denied or
+  // toggled off -> false). The flag alone never prompts.
+  setBillRemindersOptIn: (value) => {
+    if (typeof value !== 'boolean') return;
+    if (get().billRemindersOptIn === value) return;
+    markSettingDirty('billRemindersOptIn', get().settingsHydrated);
+    set({ billRemindersOptIn: value });
+    persistSettings(get());
+  },
+  // Persists overdue keys the notification adapter actually scheduled, so
+  // an overdue bill reminds once ever instead of once per sync. No-op when
+  // the merged set is unchanged (nothing marked, nothing persisted).
+  markBillReminderOverdueFired: (keys) => {
+    const prev = get().billReminderOverdueFiredKeys;
+    const clean = withBillReminderOverdueFiredKeys(prev, keys);
+    if (clean.length === prev.length && clean.every((k, i) => k === prev[i])) return;
+    markSettingDirty('billReminderOverdueFiredKeys', get().settingsHydrated);
+    set({ billReminderOverdueFiredKeys: clean });
     persistSettings(get());
   },
   setMonthlyLimit: (paise) => {
@@ -2928,6 +2968,19 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
         ) {
           patch.correctionEventCounters = sanitizeCorrectionEventCounters(parsed.correctionEventCounters);
         }
+        // Optional-tolerant: settings written before bill reminders (T-D2)
+        // existed lack these keys and hydrate to off/[] untouched.
+        // Device-local: backup restores never overwrite them.
+        if (!dirtySettingKeys.has('billRemindersOptIn')) {
+          const cleanOptIn = sanitizeBillRemindersOptIn(parsed.billRemindersOptIn);
+          if (cleanOptIn !== null) patch.billRemindersOptIn = cleanOptIn;
+        }
+        if (
+          !dirtySettingKeys.has('billReminderOverdueFiredKeys') &&
+          Array.isArray(parsed.billReminderOverdueFiredKeys)
+        ) {
+          patch.billReminderOverdueFiredKeys = sanitizeBillReminderOverdueFiredKeys(parsed.billReminderOverdueFiredKeys);
+        }
         // Optional-tolerant: settings written before smart rules existed
         // lack this key and hydrate with only the system templates added.
         // Invalid rows drop silently in sanitizeRules.
@@ -3783,6 +3836,8 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       consciencePrefs: { ...DEFAULT_CONSCIENCE_PREFS },
       insightDismissals: {},
       correctionEventCounters: { ...DEFAULT_CORRECTION_EVENT_COUNTERS },
+  billRemindersOptIn: false,
+  billReminderOverdueFiredKeys: [],
       rules: [],
       homeSectionOrder: [...HOME_SECTION_IDS],
       homeHiddenSections: [],
@@ -3802,6 +3857,10 @@ export const useKharchaStore = create<KharchaState>((set, get) => ({
       // Best-effort: wipe already reset the JS pref to off.
     }
     setNumberGroupingConfig('in');
+    // Scheduled reminders carry merchant/amounts: wipe must not leave them
+    // armed after the ledger is gone. Best-effort — the wipe has already
+    // committed above, and a cancel failure is reconciled by the next sync.
+    await cancelStaleBillReminders().catch(() => {});
   },
 }));
 
