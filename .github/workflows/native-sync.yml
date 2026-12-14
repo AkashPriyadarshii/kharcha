@@ -96,11 +96,16 @@ jobs:
       # .so hash cannot see) fails here. diff exits 1 on any difference.
       # -b: bindgen emits trailing whitespace the committed file strips, so
       # whitespace-amount-only drift must not fail this gate.
+      # working-directory: kharcha-core — uniffi-bindgen shells out to
+      # `cargo metadata` from cwd, which fails from the app checkout root
+      # (no Cargo.toml there; CI run 49256491185). Paths below are relative
+      # to kharcha-core; the sibling app checkout sits at ../kharcha.
       - name: Install uniffi-bindgen 0.33
         run: cargo install uniffi --features cli --bin uniffi-bindgen --version 0.33.0
       - name: Bindgen-diff gate (regen Kotlin from built lib vs committed)
+        working-directory: kharcha-core
         run: |
           mkdir -p "$RUNNER_TEMP/bindgen-kotlin"
-          uniffi-bindgen generate --library kharcha-core/target/jniLibs/arm64-v8a/libkharcha_core.so --language kotlin --out-dir "$RUNNER_TEMP/bindgen-kotlin"
+          uniffi-bindgen generate --library target/jniLibs/arm64-v8a/libkharcha_core.so --language kotlin --out-dir "$RUNNER_TEMP/bindgen-kotlin"
           test -f "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
-          diff -b -u kharcha/modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
+          diff -b -u ../kharcha/modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt "$RUNNER_TEMP/bindgen-kotlin/uniffi/kharcha_core/kharcha_core.kt"
