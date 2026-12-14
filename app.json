@@ -68,6 +68,14 @@
           ]
         }
       ],
+      [
+        "expo-notifications",
+        {
+          "icon": "./assets/images/icon.png",
+          "color": "#22C58B",
+          "enableRemoteNotifications": false
+        }
+      ],
       "./plugins/withReleaseSigning",
       "./plugins/withWorkManagerKeepRules",
       "./plugins/withPerfGradleProps",
