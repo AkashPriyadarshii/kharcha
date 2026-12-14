@@ -194,20 +194,26 @@ export const SettingsRow = forwardRef<React.ElementRef<typeof PressableScale>, P
           </View>
         </View>
         {toggle ? (
-          <Switch
-            value={checked}
-            disabled={switchDisabled}
-            pointerEvents="none"
-            importantForAccessibility="no-hide-descendants"
-            accessibilityLabel={switchAccessibilityLabel ?? title}
-            accessibilityState={
-              switchDisabled || switchBusy
-                ? { disabled: switchDisabled, busy: switchBusy }
-                : undefined
-            }
-            trackColor={{ false: theme.surface3, true: theme.accent }}
-            thumbColor={switchThumbColor}
-          />
+          // Wrapper, not just the Switch: Android's CompoundButton Switch
+          // can still consume the touch itself, starving the row Pressable
+          // (knob taps were dead). Skipping the subtree makes the row the
+          // single touch handler; the Switch stays display-only.
+          <View pointerEvents="none">
+            <Switch
+              value={checked}
+              disabled={switchDisabled}
+              pointerEvents="none"
+              importantForAccessibility="no-hide-descendants"
+              accessibilityLabel={switchAccessibilityLabel ?? title}
+              accessibilityState={
+                switchDisabled || switchBusy
+                  ? { disabled: switchDisabled, busy: switchBusy }
+                  : undefined
+              }
+              trackColor={{ false: theme.surface3, true: theme.accent }}
+              thumbColor={switchThumbColor}
+            />
+          </View>
         ) : (
           <View style={styles.right}>
             {value !== undefined ? (

@@ -595,15 +595,16 @@ export default function RulesScreen() {
                     accessibilityLabel={`${rule.name} rule`}
                     hitSlop={8}
                   >
-                    <Switch
-                      value={rule.enabled}
-                      onValueChange={(value) => handleToggle(rule, value)}
-                      pointerEvents="none"
-                      importantForAccessibility="no-hide-descendants"
-                      accessibilityLabel={`${rule.name} rule`}
-                      trackColor={{ false: theme.surface3, true: theme.accent }}
-                      thumbColor={switchThumbColor}
-                    />
+                    <View pointerEvents="none">
+                      <Switch
+                        value={rule.enabled}
+                        pointerEvents="none"
+                        importantForAccessibility="no-hide-descendants"
+                        accessibilityLabel={`${rule.name} rule`}
+                        trackColor={{ false: theme.surface3, true: theme.accent }}
+                        thumbColor={switchThumbColor}
+                      />
+                    </View>
                   </PressableScale>
                 </View>
 

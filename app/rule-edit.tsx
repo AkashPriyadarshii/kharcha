@@ -553,15 +553,16 @@ export default function RuleEditScreen() {
             accessibilityLabel={isCreate ? 'New rule enabled' : `${name || 'Rule'} enabled`}
             hitSlop={8}
           >
-            <Switch
-              value={switchValue}
-              onValueChange={handleEnabledChange}
-              pointerEvents="none"
-              importantForAccessibility="no-hide-descendants"
-              accessibilityLabel={isCreate ? 'New rule enabled' : `${name || 'Rule'} enabled`}
-              trackColor={{ false: theme.surface3, true: theme.accent }}
-              thumbColor={switchThumbColor}
-            />
+            <View pointerEvents="none">
+              <Switch
+                value={switchValue}
+                pointerEvents="none"
+                importantForAccessibility="no-hide-descendants"
+                accessibilityLabel={isCreate ? 'New rule enabled' : `${name || 'Rule'} enabled`}
+                trackColor={{ false: theme.surface3, true: theme.accent }}
+                thumbColor={switchThumbColor}
+              />
+            </View>
           </PressableScale>
         </View>
 
