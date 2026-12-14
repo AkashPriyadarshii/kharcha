@@ -300,6 +300,18 @@ test('I2: About dialog carries a Dialog title prop', () => {
   );
 });
 
+// C8 (memo12 P2-1 verify): PSS settings list rows live in
+// SettingsSection/SettingsRow (5 sections, 16 rows at audit). Remaining
+// PressableScale sites in PSS are in-sheet actions (export/restore/dialog
+// buttons), not settings rows — converting those is out of scope.
+test('C8: PSS sections/rows adopted (5 sections, >=16 SettingsRows)', () => {
+  assert.equal(count(pss, /<SettingsSection\b/g), 5, 'PSS SettingsSection count drifted from 5');
+  assert.ok(count(pss, /<SettingsRow\b/g) >= 16, 'PSS SettingsRow adoption regressed below 16');
+  for (const title of ['ON-DEVICE CAPTURE', 'PREFERENCES', 'DATA', 'ABOUT', 'Danger zone']) {
+    assert.ok(pss.includes(`title="${title}"`), `PSS section "${title}" missing`);
+  }
+});
+
 // P2-1 (static half, Wave C C4): focus-in ships in Dialog (titleRef
 // effect) and return-focus is implemented via restoreFocusTo +
 // useRestoreFocusOnClose (close edge + unmount cleanup) in Dialog and
