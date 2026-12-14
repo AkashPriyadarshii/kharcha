@@ -4,10 +4,16 @@
 // Run: node --test src/utils/xlsxDependencyInvariants.test.mjs
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 
+const npmrcPath = new URL('../../.npmrc', import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8'));
 const lock = JSON.parse(readFileSync(new URL('../../package-lock.json', import.meta.url), 'utf8'));
+
+test('xlsx: repo .npmrc allows the root remote tarball so plain npm ci works on npm 12', () => {
+  assert.ok(existsSync(npmrcPath), 'repo .npmrc missing: plain npm ci fails EALLOWREMOTE on npm 12 deny-default');
+  assert.match(readFileSync(npmrcPath, 'utf8'), /^allow-remote=root\s*$/m);
+});
 
 test('xlsx: package.json pins the fixed SheetJS CDN tarball', () => {
   assert.equal(pkg.dependencies.xlsx, 'https://cdn.sheetjs.com/xlsx-0.20.2/xlsx-0.20.2.tgz');
