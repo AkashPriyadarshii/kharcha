@@ -67,7 +67,9 @@ export function useRestoreFocusOnClose(
   const wasActiveRef = useRef(false);
   const capturedRef = useRef<unknown>(null);
   const latestRef = useRef(restoreFocusTo);
-  latestRef.current = restoreFocusTo;
+  useEffect(() => {
+    latestRef.current = restoreFocusTo;
+  }, [restoreFocusTo]);
 
   useEffect(() => {
     if (active) {

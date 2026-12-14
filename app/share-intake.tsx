@@ -48,10 +48,7 @@ export default function ShareIntakeScreen() {
   const sharedText = (shareIntent.text ?? shareIntent.webUrl ?? '').trim();
 
   useEffect(() => {
-    if (!hasShareIntent) {
-      setState({ stage: 'reject', reason: 'empty' });
-      return;
-    }
+    if (!hasShareIntent) return;
     const hash = contentHashText(sharedText);
     if (processedHashRef.current === hash) return;
     processedHashRef.current = hash;
@@ -91,7 +88,10 @@ export default function ShareIntakeScreen() {
     else router.replace('/(tabs)');
   };
 
-  const ready = state.stage === 'ready' ? state.result : null;
+  // No share delivered (direct navigation): derived reject, no effect state.
+  const stage: IntakeState =
+    !hasShareIntent && state.stage === 'loading' ? { stage: 'reject', reason: 'empty' } : state;
+  const ready = stage.stage === 'ready' ? stage.result : null;
   const initial =
     ready?.action === 'prefill'
       ? {
@@ -108,19 +108,19 @@ export default function ShareIntakeScreen() {
         <Text accessibilityRole="header" style={[styles.title, { color: theme.ink }]}>
           Add from shared text
         </Text>
-        {state.stage === 'loading' ? (
+        {stage.stage === 'loading' ? (
           <Text style={[Type.body, { color: theme.ink2 }]}>Reading shared text…</Text>
-        ) : state.stage === 'veto' ? (
+        ) : stage.stage === 'veto' ? (
           <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
             This shared text looks like a code or secret, so Kharcha won’t prefill it into an expense. Nothing was added.
           </Text>
-        ) : state.stage === 'reject' ? (
+        ) : stage.stage === 'reject' ? (
           <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
-            {state.reason === 'too_long'
+            {stage.reason === 'too_long'
               ? 'This shared text is too long to add as an expense. Nothing was added.'
               : 'No shared text was received. Share text to Kharcha from another app and it will appear here.'}
           </Text>
-        ) : state.stage === 'duplicate' ? (
+        ) : stage.stage === 'duplicate' ? (
           <Text accessibilityLiveRegion="polite" style={[Type.body, { color: theme.ink2 }]}>
             You’ve already opened this shared text. Nothing was added twice.
           </Text>
@@ -132,7 +132,7 @@ export default function ShareIntakeScreen() {
                 : 'We couldn’t read an amount from this text automatically, so add it manually. Nothing is booked until you save.'}
             </Text>
             <View style={[styles.preview, { backgroundColor: theme.surface1, borderColor: theme.hairline }]}>
-              <Text style={[Type.body, { color: theme.ink }]}>{state.text.slice(0, SHARE_TEXT_CAP)}</Text>
+              <Text style={[Type.body, { color: theme.ink }]}>{stage.text.slice(0, SHARE_TEXT_CAP)}</Text>
             </View>
             <PressableScale
               onPress={() => setShowModal(true)}
