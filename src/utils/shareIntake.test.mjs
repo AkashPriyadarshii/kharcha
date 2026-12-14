@@ -55,7 +55,9 @@ test('shareIntake: empty and over-cap text rejected; no outcome -> manual', () =
     text: 'bill due',
     outcome: { kind: 'card_bill', payment: null, infoReasons: [] },
   });
-  assert.equal(nonPayment.action, 'manual');
+  assert.equal(nonPayment.action, 'not_payment');
+  assert.equal(nonPayment.kind, 'card_bill');
+  assert.ok(nonPayment.key);
 });
 
 test('shareIntake: zero/invalid payment amounts never prefill', () => {
@@ -80,6 +82,86 @@ test('shareIntake: idempotency key prefers payload id, falls back to content has
   assert.equal(guard.claim(key), false);
   assert.equal(guard.has(key), true);
   assert.equal(guard.claim(intakeKey({ payloadId: 'p2', text: 'Rs 250 debited' })), true);
+});
+
+// Wave C2 C3-live: the flat bridge shape returned by the native
+// parseOutcomeText fn (Kotlin map flattened from ParseOutcome.payment).
+// These fixtures are what a mocked bridge returns; resolveShareIntake is
+// the pure decision layer over them.
+const flatPaymentOutcome = {
+  kind: 'debit',
+  amountPaise: 25000,
+  merchant: 'Swiggy',
+  isIncome: false,
+  upiRef: 'UPIREF123',
+  accountMask: '4321',
+  confidence: 0.9,
+  reviewReasons: [],
+  infoReasons: [],
+  secretContext: false,
+  evidenceSnippet: 'Rs 250 debited to Swiggy',
+};
+
+test('shareIntake C3-live: flat bridge outcome prefills amount/merchant/direction', () => {
+  const r = resolveShareIntake({ text: 'Rs 250 debited to Swiggy', outcome: flatPaymentOutcome });
+  assert.equal(r.action, 'prefill');
+  assert.deepEqual(r.prefill, {
+    amountPaise: 25000,
+    merchant: 'Swiggy',
+    category: undefined,
+    isIncome: false,
+  });
+});
+
+test('shareIntake C3-live: flat credit outcome prefills as income', () => {
+  const r = resolveShareIntake({
+    text: 'Rs 250 credited',
+    outcome: { ...flatPaymentOutcome, kind: 'credit', isIncome: true },
+  });
+  assert.equal(r.action, 'prefill');
+  assert.equal(r.prefill.isIncome, true);
+});
+
+test('shareIntake C3-live: secretContext true vetoes even with a payment present', () => {
+  const r = resolveShareIntake({
+    text: 'OTP 482913 Rs 250 debited',
+    outcome: { ...flatPaymentOutcome, secretContext: true },
+  });
+  assert.deepEqual(r, { action: 'veto', reason: 'secret_context' });
+});
+
+test('shareIntake C3-live: non-debit/credit kind is an honest not_payment path (no prefill)', () => {
+  for (const kind of ['card_bill', 'upcoming', 'financial_unparsed', 'non_financial']) {
+    const r = resolveShareIntake({
+      text: 'total due Rs 5,000',
+      outcome: { ...flatPaymentOutcome, kind, amountPaise: null, merchant: null },
+    });
+    assert.equal(r.action, 'not_payment', `kind ${kind} must not prefill`);
+    assert.equal(r.kind, kind);
+    assert.ok(r.key);
+  }
+  // Contradictory fixture (payment fields but non-payment kind) never prefills.
+  const contra = resolveShareIntake({
+    text: 'bill due',
+    outcome: { ...flatPaymentOutcome, kind: 'card_bill' },
+  });
+  assert.equal(contra.action, 'not_payment');
+});
+
+test('shareIntake C3-live: null parse (stale/missing bridge) degrades to manual entry', () => {
+  const r = resolveShareIntake({ text: 'Rs 250 debited to Swiggy', outcome: null });
+  assert.equal(r.action, 'manual');
+  assert.ok(r.key);
+});
+
+test('shareIntake C3-live: flat zero/invalid amounts never prefill', () => {
+  for (const amountPaise of [0, -5, NaN, Infinity, null]) {
+    const r = resolveShareIntake({
+      text: 'x',
+      outcome: { ...flatPaymentOutcome, amountPaise },
+    });
+    assert.equal(r.action, 'manual', `amount ${amountPaise} must not prefill`);
+  }
 });
 
 test('contentHashText: stable, trimmed-insensitive, hex32', () => {

@@ -24,8 +24,12 @@ import uniffi.kharcha_core.BalanceInput
 import uniffi.kharcha_core.Cadence
 import uniffi.kharcha_core.RecurringInput
 import uniffi.kharcha_core.detectRecurringSubscriptions
+import uniffi.kharcha_core.parseCaptureOutcome
 import uniffi.kharcha_core.simplifyDebts
 import uniffi.kharcha_core.splitBill
+
+/** Mirrors core MAX_INPUT_BYTES (16 * 1024): over-cap share text resolves null, never parsed. */
+private const val MAX_SHARE_TEXT_BYTES = 16 * 1024
 
 private const val EVENT_CARD_BILL_CHANGED = "onCardBillChanged"
 private const val EVENT_TRANSACTION_CHANGED = "onTransactionChanged"
@@ -265,6 +269,35 @@ class KharchaEngineModule : Module() {
         AsyncFunction("ingestText") { body: String, sender: String, timestampMs: Long ->
             val ctx = appContext.reactContext ?: return@AsyncFunction null
             KharchaCapturePipeline.ingest(ctx, body, sender, timestampMs).transaction?.toMap()
+        }
+
+        // Share-intent live parse (Wave C2 C3-live): parse-only via the
+        // uniffi parseCaptureOutcome — NEVER books (no pipeline ingest).
+        // Returns a flat map flattened from outcome.payment; a null
+        // payment (non-debit/credit parse) resolves a null result, not
+        // an error, so JS degrades to manual entry. Input is byte-capped
+        // at the core cap before parsing. The shared text is never logged.
+        AsyncFunction("parseOutcomeText") { text: String ->
+            if (text.toByteArray(Charsets.UTF_8).size > MAX_SHARE_TEXT_BYTES) return@AsyncFunction null
+            val outcome = try {
+                parseCaptureOutcome(text, "SHARE", System.currentTimeMillis())
+            } catch (_: Exception) {
+                return@AsyncFunction null
+            }
+            val payment = outcome.payment?.payment ?: return@AsyncFunction null
+            mapOf(
+                "kind" to outcome.kind,
+                "amountPaise" to payment.amountPaise,
+                "merchant" to payment.merchant,
+                "isIncome" to payment.isIncome,
+                "upiRef" to payment.upiRef,
+                "accountMask" to payment.accountMask,
+                "confidence" to outcome.confidence,
+                "reviewReasons" to outcome.reviewReasons,
+                "infoReasons" to outcome.infoReasons,
+                "secretContext" to outcome.infoReasons.contains("secret_context"),
+                "evidenceSnippet" to outcome.evidenceSnippet
+            )
         }
 
         Function("getRecentUnrecognized") {

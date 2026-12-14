@@ -1,9 +1,12 @@
 // Wave C C3 pure intake decisions for shared text (expo-share-intent).
 // Booking never happens here: a 'prefill'/'manual' result only prefills
 // AddExpenseModal, whose own confirm-save is the single booking tap.
-// The outcome shape mirrors the native ParseOutcome (kind/payment/
-// confidence/reviewReasons/infoReasons) that the guarded TS bridge in
-// modules/kharcha-engine/index.ts may return when a binary exposes it.
+// Wave C2 C3-live: the outcome may arrive in the flat shape flattened by
+// the native parseOutcomeText bridge (kind/amountPaise/merchant/isIncome/
+// upiRef/accountMask/confidence/reviewReasons/infoReasons/secretContext/
+// evidenceSnippet) or in the nested ParseOutcome shape (kind/payment{...}/
+// confidence/reviewReasons/infoReasons). Both are accepted; the flat
+// shape is what the live bridge returns.
 
 /** Hard cap on shared text processed by intake (dataintel item 3: 4KB). */
 export const SHARE_TEXT_CAP = 4096;
@@ -17,6 +20,12 @@ export interface SharePaymentLike {
 export interface ShareOutcomeLike {
   kind?: string | null;
   payment?: SharePaymentLike | null;
+  // Flat live-bridge fields (parseOutcomeText), mirroring the nested
+  // payment fields when present at the top level instead.
+  amountPaise?: unknown;
+  merchant?: unknown;
+  isIncome?: unknown;
+  secretContext?: unknown;
   infoReasons?: readonly string[] | null;
   reviewReasons?: readonly string[] | null;
 }
@@ -32,6 +41,7 @@ export type ShareIntakeResult =
   | { action: 'veto'; reason: 'secret_context' }
   | { action: 'reject'; reason: 'empty' | 'too_long' }
   | { action: 'manual'; key: string }
+  | { action: 'not_payment'; key: string; kind: string }
   | { action: 'prefill'; key: string; prefill: SharePrefill };
 
 /** FNV-1a 32-bit over the trimmed text, 8-char hex. Stable across runs. */
@@ -76,6 +86,9 @@ export function createShareIntakeGuard() {
 
 function hasSecretContext(outcome: ShareOutcomeLike | null | undefined): boolean {
   if (!outcome) return false;
+  // Live bridge derives this boolean natively from infoReasons; treat it
+  // as authoritative when present, and still honor the reason codes.
+  if (outcome.secretContext === true) return true;
   const codes = [...(outcome.infoReasons ?? []), ...(outcome.reviewReasons ?? [])];
   return codes.some((c) => typeof c === 'string' && c.trim() === 'secret_context');
 }
@@ -83,9 +96,13 @@ function hasSecretContext(outcome: ShareOutcomeLike | null | undefined): boolean
 /**
  * Decides what intake may do with one shared text + optional parsed
  * outcome. Secret-context outcomes are vetoed outright (OTP/secrets must
- * never prefill a booking form). Only a payment with a positive safe
- * integer amount and a non-empty merchant may prefill; everything else
- * falls through to manual entry — never an auto-book.
+ * never prefill a booking form). A parsed outcome whose kind is not
+ * debit/credit is an honest not-payment result (never a prefill, even if
+ * contradictory payment fields ride along). Only a debit/credit payment
+ * with a positive safe integer amount and a non-empty merchant may
+ * prefill; everything else falls through to manual entry — never an
+ * auto-book. A null/absent outcome (no bridge, stale binary) degrades
+ * to manual entry.
  */
 export function resolveShareIntake(input: {
   text: string;
@@ -100,7 +117,18 @@ export function resolveShareIntake(input: {
   if (text.length > SHARE_TEXT_CAP) return { action: 'reject', reason: 'too_long' };
 
   const key = intakeKey({ payloadId: input.payloadId, text });
-  const payment = input.outcome?.payment;
+  const outcome = input.outcome;
+  const kind = typeof outcome?.kind === 'string' ? outcome.kind.trim() : '';
+  if (kind && kind !== 'debit' && kind !== 'credit') {
+    return { action: 'not_payment', key, kind };
+  }
+  // Nested ParseOutcome payment wins; otherwise read the flat live-bridge
+  // fields off the outcome itself.
+  const payment =
+    outcome?.payment ??
+    (outcome && outcome.amountPaise !== undefined
+      ? { amountPaise: outcome.amountPaise, merchant: outcome.merchant, isIncome: outcome.isIncome }
+      : null);
   if (payment) {
     const amountPaise = payment.amountPaise;
     const merchant = typeof payment.merchant === 'string' ? payment.merchant.trim() : '';
