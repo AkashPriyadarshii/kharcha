@@ -22,7 +22,25 @@ test('xlsx: lockfile resolves the CDN tarball with integrity and a fixed version
   assert.ok(major > 0 || minor >= 20, `xlsx ${entry.version} must be >= 0.20.2 (CVE-fixed)`);
 });
 
-test('xlsx: lockfile still carries @react-native metro/babel peer entries (npm-prune guard)', () => {
-  assert.ok(lock.packages['node_modules/@react-native/metro-config'], 'lock missing @react-native/metro-config');
-  assert.ok(lock.packages['node_modules/@react-native/babel-preset'], 'lock missing @react-native/babel-preset');
+// Wave A pinned the two @react-native peer entries after a manual npm
+// prune dropped them. Wave C's mandated `npx expo install
+// expo-share-intent` re-resolved the tree: the current lock carries NO
+// dependents on the scoped @react-native/metro-config /
+// @react-native/babel-preset packages (verified: zero dependents, npm ls
+// empty, `npx expo config` exit 0), so the placeholders legitimately
+// vanished instead of being pruned from a dependent. The guard now
+// asserts the underlying invariant — no dangling RN metro/babel deps —
+// which fails if a future prune drops a package something depends on.
+test('xlsx: lockfile has no dangling @react-native metro/babel deps (npm-prune guard)', () => {
+  for (const name of ['@react-native/metro-config', '@react-native/babel-preset']) {
+    const dependents = Object.entries(lock.packages)
+      .filter(([, v]) => v.dependencies && Object.hasOwn(v.dependencies, name))
+      .map(([k]) => k);
+    for (const dep of dependents) {
+      assert.ok(
+        lock.packages[`node_modules/${name}`],
+        `${dep} depends on ${name} but the lock lacks it (pruned)`,
+      );
+    }
+  }
 });

@@ -176,6 +176,8 @@ const ALLOWED_OPACITY_SITES = [
   ['app/rules.tsx', 'ruleCardInactive: { opacity: 0.55 }'],
   ['app/(tabs)/insights.tsx', 'opacity: limitError ? 1 : 0'],
   ['app/(tabs)/ledger.tsx', 'opacity: 0.9'],
+  // Wave C C5: visually-hidden settled live-region text (not a disabled fade).
+  ['app/(tabs)/index.tsx', 'srOnly: { position:'],
   ['src/components/TransactionRow.tsx', 'opacity: translateX.get() > 0 ? 1 : 0'],
   ['src/components/TransactionRow.tsx', 'opacity: translateX.get() < 0 ? 1 : 0'],
   ['src/components/ExpressiveEmptyState.tsx', 'opacity: opacity.get()'],
@@ -197,8 +199,8 @@ const ALLOWED_OPACITY_SITES = [
   ['src/components/UnsortedWalk.tsx', 'opacity: reduced'],
 ];
 
-test('opacity census: app+src tsx opacity: total equals the 25 allowed sites (6 app + 19 src)', () => {
-  assert.equal(ALLOWED_OPACITY_SITES.length, 25, 'allowed list drift — recount the census before editing this test');
+test('opacity census: app+src tsx opacity: total equals the 26 allowed sites (7 app + 19 src)', () => {
+  assert.equal(ALLOWED_OPACITY_SITES.length, 26, 'allowed list drift — recount the census before editing this test');
   const root = fileURLToPath(new URL('../../', import.meta.url));
   const files = [];
   const walk = (dir) => {
