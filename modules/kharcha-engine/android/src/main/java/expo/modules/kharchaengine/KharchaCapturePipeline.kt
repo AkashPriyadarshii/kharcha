@@ -837,8 +837,8 @@ object KharchaCapturePipeline {
      * Batch drain (K3): one parseCaptureOutcomes call per chunk of
      * DRAIN_CHUNK_SIZE trust-passing items, then per-outcome routing exactly
      * as ingest() — payment -> checkCapture decision via processPayment,
-     * card_bill -> insertCardBill, financial_unparsed -> queueUnrecognized,
-     * non_financial/upcoming -> drop (no queue in the batch drain). A chunk
+     * card_bill -> insertCardBill, upcoming/financial_unparsed ->
+     * queueUnrecognized, non_financial -> drop. A chunk
      * failure (throw or size mismatch) falls back per-item to ingest(), the
      * existing single-parse path, which queues its own parse errors.
      */
@@ -929,7 +929,7 @@ object KharchaCapturePipeline {
                     "card_bill" -> {
                         insertCardBillGuarded(context, item.body, item.sender, safeTs, outcome, isRealtime)
                     }
-                    "financial_unparsed" -> {
+                    "upcoming", "financial_unparsed" -> {
                         val primary = outcome.reviewReasons.firstOrNull()?.takeIf { it.isNotBlank() }
                             ?: outcome.infoReasons.firstOrNull()?.takeIf { it.isNotBlank() }
                             ?: "unknown"
@@ -940,8 +940,8 @@ object KharchaCapturePipeline {
                         )
                         none
                     }
-                    "upcoming", "non_financial" -> {
-                        if (isRealtime && outcome.kind == "non_financial") {
+                    "non_financial" -> {
+                        if (isRealtime) {
                             recordCapturedSms(item.body)
                         }
                         none

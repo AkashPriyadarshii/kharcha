@@ -83,6 +83,43 @@ test('K3: batch drain uses parseCaptureOutcomes chunked, kind-routed, with per-i
   assert.match(moduleKt, /ingestBatch\(/);
 });
 
+test('K3: batch routing table parity with ingest() -- upcoming queues, non_financial drops', () => {
+  const batchStart = pipeline.indexOf('fun ingestBatch(');
+  assert.ok(batchStart > 0, 'ingestBatch found');
+  const batchBody = pipeline.slice(batchStart);
+  const ingestStart = pipeline.indexOf('fun ingest(');
+  const ingestBody = pipeline.slice(ingestStart, pipeline.indexOf('private data class PaymentProcessingResult', ingestStart));
+  // Routing table covers every closed outcome kind in the batch when.
+  for (const kind of ['"debit"', '"credit"', '"card_bill"', '"upcoming"', '"financial_unparsed"', '"non_financial"']) {
+    assert.ok(batchBody.includes(kind), `batch must route ${kind}`);
+  }
+  // upcoming shares the financial_unparsed queue branch in batch, exactly
+  // as ingest() queues both; non_financial is the only drop in batch.
+  const upcomingIdx = batchBody.indexOf('"upcoming"');
+  const nonFinIdx = batchBody.indexOf('"non_financial"', upcomingIdx);
+  assert.ok(upcomingIdx > -1 && nonFinIdx > upcomingIdx, 'batch upcoming/non_financial branches found in order');
+  const upcomingBranch = batchBody.slice(upcomingIdx, nonFinIdx);
+  assert.ok(upcomingBranch.includes('"financial_unparsed"'), 'batch upcoming must share the financial_unparsed branch');
+  assert.ok(upcomingBranch.includes('queueUnrecognized('), 'batch upcoming must queueUnrecognized (parity with ingest)');
+  const nonFinBranch = batchBody.slice(nonFinIdx, batchBody.indexOf('"debit"', nonFinIdx));
+  assert.ok(nonFinBranch.includes('recordCapturedSms('), 'batch non_financial must keep the realtime record');
+  assert.ok(!nonFinBranch.includes('queueUnrecognized('), 'batch non_financial must drop, not queue');
+  // card_bill and debit/credit keep their existing batch arms.
+  const cardBranch = batchBody.slice(batchBody.indexOf('"card_bill"'), upcomingIdx);
+  assert.ok(cardBranch.includes('insertCardBillGuarded('), 'batch card_bill must insertCardBillGuarded');
+  const debitBranch = batchBody.slice(batchBody.indexOf('"debit"'), batchBody.indexOf('else ->', batchBody.indexOf('"debit"')));
+  assert.ok(debitBranch.includes('processPayment('), 'batch debit/credit must go through processPayment');
+  // Reason shape parity: ingest() and the batch upcoming branch derive the
+  // same primary reason and queue with the same template/kind.
+  for (const [label, body] of [['ingest', ingestBody], ['batch upcoming', upcomingBranch]]) {
+    assert.ok(body.includes('outcome.reviewReasons.firstOrNull()'), `${label}: primary must prefer reviewReasons`);
+    assert.ok(body.includes('outcome.infoReasons.firstOrNull()'), `${label}: primary must fall back to infoReasons`);
+    assert.ok(body.includes('?: "unknown"'), `${label}: primary must fall back to "unknown"`);
+    assert.ok(body.includes('"parse_outcome:${outcome.kind}:$primary"'), `${label}: queue reason template must match`);
+    assert.ok(body.includes('kind = outcome.kind'), `${label}: queue kind must be outcome.kind`);
+  }
+});
+
 test('K4: chunked writes + dedupe prefetch once per chunk, recency-ordered', () => {
   assert.match(pipeline, /queryRowsForDedupeWindow\(/);
   assert.match(pipeline, /insertTransactionsBatch\(/);
@@ -127,5 +164,14 @@ test('K7: native-sync pins CORE_PIN SHA, keeps hash gate, adds bindgen-diff gate
   assert.match(workflow, /cargo install uniffi --features cli --bin uniffi-bindgen --version 0\.33\.0/);
   assert.match(workflow, /uniffi-bindgen generate --library/);
   assert.match(workflow, /--language kotlin/);
-  assert.match(workflow, /diff -u .*kharcha_core\.kt/);
+  assert.match(workflow, /diff [^\n]*kharcha_core\.kt/, 'bindgen-diff gate must diff regenerated bindings against committed kharcha_core.kt');
+  // Bindgen emits trailing whitespace; the gate must ignore whitespace-amount
+  // changes (-b) so a regen that differs only in trailing space still passes,
+  // while the committed file itself stays clean for `git diff --check`.
+  assert.match(workflow, /diff [^\n]*(?:-b\b|--ignore-space-change)[^\n]*kharcha_core\.kt/, 'bindgen-diff gate must be whitespace-insensitive');
+});
+
+test('K7: committed generated bindings carry no trailing whitespace (git diff --check)', () => {
+  const bindings = R('modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt');
+  assert.ok(!/[ \t]+(\r\n|\n|$)/.test(bindings), 'kharcha_core.kt must not contain trailing whitespace');
 });

@@ -48,6 +48,19 @@ test('M1 Kotlin: API>=35 category vote for auto + touch boost, both SDK-guarded'
   assert.ok(kotlin.includes('Build.VERSION.SDK_INT >= 35'), 'API35 guard missing');
 });
 
+test('M1 Kotlin: API30+ display + preferredRefreshRate behind SDK_INT>=30 guard; API<30 returns applied:false with reason', () => {
+  const guardIdx = kotlin.indexOf('SDK_INT >= 30');
+  assert.ok(guardIdx > -1, 'SDK_INT >= 30 guard missing (minSdk 24; decorView.display and preferredRefreshRate are API30+)');
+  const displayIdx = kotlin.indexOf('decorView.display ?:');
+  assert.ok(displayIdx > guardIdx, 'decorView.display (API30) must sit behind the API30 guard');
+  const prefIdx = kotlin.indexOf('preferredRefreshRate =');
+  assert.ok(prefIdx > guardIdx, 'preferredRefreshRate assignment (API30 field) must sit behind the API30 guard');
+  const guardSlice = kotlin.slice(guardIdx, guardIdx + 600);
+  assert.ok(guardSlice.includes('frResult(0f, false'), 'API<30 path must return applied:false');
+  assert.ok(guardSlice.includes('"reason" to'), 'API<30 path must return a reason key');
+  assert.ok(guardSlice.includes('api_lt_30'), 'API<30 reason must name api_lt_30');
+});
+
 test('M1 Kotlin: hasArrSupport (API36) never called unguarded', () => {
   if (!kotlin.includes('.hasArrSupport()')) return; // not calling it at all is safe
   const guardIdx = kotlin.indexOf('SDK_INT >= 36');
