@@ -164,5 +164,14 @@ test('K7: native-sync pins CORE_PIN SHA, keeps hash gate, adds bindgen-diff gate
   assert.match(workflow, /cargo install uniffi --features cli --bin uniffi-bindgen --version 0\.33\.0/);
   assert.match(workflow, /uniffi-bindgen generate --library/);
   assert.match(workflow, /--language kotlin/);
-  assert.match(workflow, /diff -u .*kharcha_core\.kt/);
+  assert.match(workflow, /diff [^\n]*kharcha_core\.kt/, 'bindgen-diff gate must diff regenerated bindings against committed kharcha_core.kt');
+  // Bindgen emits trailing whitespace; the gate must ignore whitespace-amount
+  // changes (-b) so a regen that differs only in trailing space still passes,
+  // while the committed file itself stays clean for `git diff --check`.
+  assert.match(workflow, /diff [^\n]*(?:-b\b|--ignore-space-change)[^\n]*kharcha_core\.kt/, 'bindgen-diff gate must be whitespace-insensitive');
+});
+
+test('K7: committed generated bindings carry no trailing whitespace (git diff --check)', () => {
+  const bindings = R('modules/kharcha-engine/android/src/main/java/uniffi/kharcha_core/kharcha_core.kt');
+  assert.ok(!/[ \t]+(\r\n|\n|$)/.test(bindings), 'kharcha_core.kt must not contain trailing whitespace');
 });
