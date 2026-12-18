@@ -22,11 +22,7 @@ fun liveOnly(rows: List<StoredTransaction>): List<StoredTransaction> =
 fun needsReviewCountOf(rows: List<StoredTransaction>): Int =
     rows.count { !it.isDeleted && it.needsReview }
 
-/**
- * Notification-listener bound check over the raw
- * `Settings.Secure` "enabled_notification_listeners" string
- * (colon-separated flattened component names). Pure substring check on the
- * package name, matching the JS/engine parity expectation.
- */
-fun isNotificationListenerBoundIn(setting: String?, packageName: String): Boolean =
-    !setting.isNullOrEmpty() && packageName.isNotEmpty() && setting.contains(packageName)
+// NOTE (doubt review 2026-12-19): listener-bound is NOT a pure function of
+// the Settings.Secure string — engine semantics is the live
+// KharchaNotificationListenerService.isBound() volatile flag (connected),
+// so there is deliberately no pure helper here. See KharchaRepositoryImpl.

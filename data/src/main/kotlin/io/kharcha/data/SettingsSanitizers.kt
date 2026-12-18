@@ -65,8 +65,11 @@ private fun sanitizeCounterValue(raw: Any?): Long = when (raw) {
 
 private fun Double.sanitizedCounter(): Long {
     if (!isFinite() || this < 0.0 || this % 1.0 != 0.0) return 0L
-    // Number.isSafeInteger bound in JS: |n| <= 2^53 - 1.
-    if (this > MAX_JS_SAFE_INTEGER.toDouble()) return 0L
+    // Number.isSafeInteger bound in JS: |n| <= 2^53 - 1. As Double, 2^53-1
+    // rounds UP to 2^53, so compare against 2^53 itself and reject >= it:
+    // a Double at/above 2^53 cannot be a JS safe integer (9007199254740992.0
+    // must fall to 0 — MAX.toDouble() would wrongly admit it).
+    if (this >= 9007199254740992.0) return 0L
     return toLong()
 }
 

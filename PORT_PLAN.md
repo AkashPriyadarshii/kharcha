@@ -95,6 +95,15 @@ Toolchain reality check (2026-12-19): Android SDK present (`~/Android/Sdk`, plat
 
 `./gradlew testDebugUnitTest assembleDebug` green · golden-fixture suite green (M3+) · `~/kharcha` `npm test` still green (oracle untouched) · APK installs; zero `INTERNET` in merged manifest (`aapt dump permissions`) · device smoke checklist per milestone in this repo's `docs/verification.md` (Verified vs Not verified labels; maker ≠ grader on M4/M6).
 
+## 9b. Status addendum (2026-12-19, wave 1)
+
+- M0 done: JDK 21 + Gradle 8.13 via mise (user-local), SDK `~/Android/Sdk` (platforms android-37, build-tools 36.0.0; arm64 aapt2 patched into the Gradle cache — x86_64 aapt2 cannot run on this aarch64 host).
+- M1 done: engine lifted verbatim (package rename only), `KharchaRepository` seam; Expo bridge module (718 lines) **not** lifted — its extra surface (ingestText, updateTransaction, splitBill detectRecurring, scan/backup functions) has no seam method yet and is tracked as seam-gap work, reachable only via direct `KharchaDb` calls today.
+- M2 done: `KharchaRepositoryImpl` over `KharchaDb` v7 + DataStore `SettingsStore` + ported sanitizers; v7 schema fixture test (JDBC, does not exercise `KharchaDb` itself).
+- M3 partial: money/merchantCategory/txDedupe/csvImport+csvBuild/colorLerp/periodSeries/splitLogic ported with golden tests (49 logic + 23 data tests green at integration). Remaining ~60 utils are wave 2+.
+- M4 partial: theme tokens + tab shell + Ledger/Pulse screens compile (`assembleDebug` green); fake preview repo is DEBUG-gated and badged on-screen; release path wires the real repository. Insights/Split are placeholders.
+- Doubt review (2026-12-19 wave 1): PASS logic/engine (qualified), FAIL data listener-bound semantics + UI fake-data gating — both fixed in the wave-1 fix commit (service `isBound()` delegation; BuildConfig gate + PREVIEW badge; date-parse widening; dropped-surface ports; sanitizer 2^53 boundary; efficient COUNT queries).
+
 ## 10. Non-goals
 
 No iOS, no sync/network edition, no SLM, no PDF import, no Room, no KMP (single-platform Android app; KMP revisit only if iOS ever becomes real). `~/kharcha` Expo app stays the shipping product throughout — this port is a local fork until M6 proof says otherwise.

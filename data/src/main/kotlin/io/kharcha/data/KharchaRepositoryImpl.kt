@@ -1,8 +1,8 @@
 package io.kharcha.data
 
 import android.content.Context
-import android.provider.Settings
 import io.kharcha.engine.KharchaDb
+import io.kharcha.engine.KharchaNotificationListenerService
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
@@ -20,9 +20,9 @@ class KharchaRepositoryImpl(context: Context) : KharchaRepository {
     /** `getAllLive()` already filters `is_deleted = 0`; [liveOnly] is a cheap guard. */
     override fun liveTransactions(): List<StoredTransaction> = liveOnly(db.getAllLive())
 
-    override fun transactionCount(): Int = liveTransactions().size
+    override fun transactionCount(): Int = db.countLive()
 
-    override fun needsReviewCount(): Int = needsReviewCountOf(db.getAllLive())
+    override fun needsReviewCount(): Int = db.countNeedsReview()
 
     override fun cardBills(limit: Int): List<StoredCardBill> = db.getCardBills(limit)
 
@@ -41,10 +41,12 @@ class KharchaRepositoryImpl(context: Context) : KharchaRepository {
 
     override fun wipeAll() = db.wipeAllTransactions()
 
-    override fun isNotificationListenerBound(): Boolean {
-        val setting = Settings.Secure.getString(
-            appContext.contentResolver, "enabled_notification_listeners"
-        )
-        return isNotificationListenerBoundIn(setting, appContext.packageName)
-    }
+    /**
+     * Engine semantics (KharchaEngineModule parity): true only when the
+     * service is actually CONNECTED — enabled-but-disconnected reports
+     * false (the JS "Reconnecting…" state), unlike a Settings.Secure
+     * substring check.
+     */
+    override fun isNotificationListenerBound(): Boolean =
+        KharchaNotificationListenerService.isBound()
 }

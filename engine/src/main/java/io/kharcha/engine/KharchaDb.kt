@@ -721,6 +721,16 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return out
     }
 
+    /** COUNT(*) over live rows (kharcha-native seam; avoids materializing all rows). */
+    fun countLive(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM transactions WHERE is_deleted = 0", null
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
+    /** COUNT(*) over live needs-review rows (kharcha-native seam). */
+    fun countNeedsReview(): Int = readableDatabase.rawQuery(
+        "SELECT COUNT(*) FROM transactions WHERE is_deleted = 0 AND needs_review != 0", null
+    ).use { c -> if (c.moveToFirst()) c.getInt(0) else 0 }
+
     fun updateTransaction(
         id: Long,
         merchant: String,

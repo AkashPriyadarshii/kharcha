@@ -24,20 +24,12 @@ import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
-import java.text.DecimalFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** ₹ from integer paise (no Float/Double money paths); Indian digit grouping. */
-fun formatPaise(paise: Long): String {
-    val sign = if (paise < 0) "-" else ""
-    val abs = kotlin.math.abs(paise)
-    val rupees = DecimalFormat("#,##0", java.text.DecimalFormatSymbols(Locale.forLanguageTag("en-IN")))
-        .format(abs / 100)
-    val paisePart = (abs % 100).toString().padStart(2, '0')
-    return "$sign₹$rupees.$paisePart"
-}
+// Amounts render through the ported logic Money formatter (single source
+// of truth for grouping/paise rules — no local reimplementation).
 
 private fun formatDate(timestampMs: Long): String =
     SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
@@ -83,7 +75,7 @@ fun LedgerScreen(repository: KharchaRepository, modifier: Modifier = Modifier) {
 @Composable
 private fun TransactionRow(tx: StoredTransaction) {
     val extra = LocalKharchaExtraColors.current
-    val amount = formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
+    val amount = io.kharcha.logic.Money.formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
     val kind = if (tx.isIncome) "income" else "expense"
     val date = formatDate(tx.timestampMs)
     val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date).filter { it.isNotBlank() }.joinToString(", ")

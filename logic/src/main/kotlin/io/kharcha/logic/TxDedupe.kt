@@ -72,7 +72,11 @@ object TxDedupe {
 
     private fun isDroppedDecimalAmount(artifactPaise: Long, cleanPaise: Long): Boolean {
         if (cleanPaise <= 0 || artifactPaise <= 0) return false
-        if (artifactPaise == cleanPaise * 100 || artifactPaise == cleanPaise * 10) return true
+        // Overflow guard (doubt review): JS floats never wrap; Long would.
+        // Amounts near Long.MAX are unreachable (parser caps at JS safe int),
+        // but never multiply unchecked.
+        if (cleanPaise <= Long.MAX_VALUE / 100 && artifactPaise == cleanPaise * 100) return true
+        if (cleanPaise <= Long.MAX_VALUE / 10 && artifactPaise == cleanPaise * 10) return true
         return artifactPaise % 100 == 0L && cleanPaise % 100 != 0L &&
             (cleanPaise / 100) * 100 == artifactPaise
     }

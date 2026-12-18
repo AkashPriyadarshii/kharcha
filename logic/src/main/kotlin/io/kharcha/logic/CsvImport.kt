@@ -150,6 +150,21 @@ object CsvImport {
         }
         val ymd = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").matchEntire(trimmed)
         if (ymd != null) return makeValidatedLocalTime(ymd.groupValues[1].toInt(), ymd.groupValues[2].toInt(), ymd.groupValues[3].toInt())
+        // JS Date.parse accepts common bank-statement formats beyond ISO;
+        // cover them strictly (uuuu = proleptic year for STRICT resolution).
+        // Doubt review 2026-12-19: "2026-12-25 10:00:00", "Dec 25, 2026", "2026/12/25".
+        val bankPatterns = listOf(
+            "uuuu-MM-dd HH:mm:ss", "uuuu-MM-dd HH:mm",
+            "uuuu/MM/dd HH:mm:ss", "uuuu/MM/dd HH:mm", "uuuu/MM/dd",
+            "MMM d, uuuu", "MMM d, uuuu HH:mm", "MMM d, uuuu HH:mm:ss",
+            "d MMM uuuu", "d MMM uuuu HH:mm",
+        )
+        for (p in bankPatterns) {
+            val fmt = java.time.format.DateTimeFormatter.ofPattern(p, java.util.Locale.ENGLISH)
+                .withResolverStyle(java.time.format.ResolverStyle.STRICT)
+            try { return java.time.LocalDateTime.parse(trimmed, fmt).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() } catch (_: Exception) { }
+            try { return java.time.LocalDate.parse(trimmed, fmt).atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli() } catch (_: Exception) { }
+        }
         // JS fallback Date.parse: cover ISO instant/offset/local forms (see QUIRKS in commit).
         try { return Instant.parse(trimmed).toEpochMilli() } catch (_: Exception) { }
         try { return OffsetDateTime.parse(trimmed).toInstant().toEpochMilli() } catch (_: Exception) { }

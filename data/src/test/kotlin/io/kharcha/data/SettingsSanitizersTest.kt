@@ -124,6 +124,18 @@ class SettingsSanitizersTest {
     }
 
     @Test
+    fun sanitizeCounter_doubleAt2Pow53Rejected() {
+        // Doubt-review boundary: MAX.toDouble() rounds 2^53-1 up to 2^53, so
+        // 9007199254740992.0 must NOT pass as a safe integer.
+        val out = sanitizeCorrectionEventCounters(
+            mapOf("approveAsIs" to 9007199254740992.0, "fixFields" to 5.0, "editNeverReviewed" to 3L)
+        )
+        assertEquals(0L, out.approveAsIs)
+        assertEquals(5L, out.fixFields)
+        assertEquals(3L, out.editNeverReviewed)
+    }
+
+    @Test
     fun correctionFixRate_sanitizesCorruptCounters_neverNaN() {
         val result = correctionFixRate(CorrectionEventCounters(approveAsIs = -3, fixFields = 2, editNeverReviewed = -1))
         assertEquals(2L, result.reviewedEvents)

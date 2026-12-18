@@ -40,7 +40,11 @@ private val Tabs = listOf(
 )
 
 @Composable
-fun KharchaAppShell(repository: KharchaRepository, modifier: Modifier = Modifier) {
+fun KharchaAppShell(
+    repository: KharchaRepository,
+    modifier: Modifier = Modifier,
+    isPreviewData: Boolean = false,
+) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
@@ -80,6 +84,20 @@ fun KharchaAppShell(repository: KharchaRepository, modifier: Modifier = Modifier
         // into delays. This also yields zero motion under reduced-motion /
         // battery-saver animator settings. State updates immediately on tap;
         // no input lock while any transition would run.
+        Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+            if (isPreviewData) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = "PREVIEW DATA — not your transactions",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                    )
+                }
+            }
         NavHost(
             navController = navController,
             startDestination = "pulse",
@@ -88,8 +106,8 @@ fun KharchaAppShell(repository: KharchaRepository, modifier: Modifier = Modifier
             popEnterTransition = { EnterTransition.None },
             popExitTransition = { ExitTransition.None },
             modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues),
+                .fillMaxWidth()
+                .weight(1f),
         ) {
             composable("pulse") { PulseScreen(repository) }
             composable("ledger") { LedgerScreen(repository) }
@@ -105,6 +123,7 @@ fun KharchaAppShell(repository: KharchaRepository, modifier: Modifier = Modifier
                     message = "Not ported yet.",
                 )
             }
+        }
         }
     }
 }

@@ -2,8 +2,6 @@ package io.kharcha.data
 
 import io.kharcha.engine.StoredTransaction
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class RepositoryPureLogicTest {
@@ -72,19 +70,6 @@ class RepositoryPureLogicTest {
         assertEquals(0, needsReviewCountOf(emptyList()))
     }
 
-    // ---- isNotificationListenerBoundIn (Settings.Secure string parsing) ----
-
-    @Test
-    fun listenerBound_settingContainsPackage() {
-        val setting = "com.android.systemui/com.android.systemui/.NotificationListener" +
-            ":io.kharcha/io.kharcha.engine.KharchaNotificationListenerService"
-        assertTrue(isNotificationListenerBoundIn(setting, "io.kharcha"))
-    }
-
-    @Test
-    fun listenerBound_absentOrNullSettingIsFalse() {
-        assertFalse(isNotificationListenerBoundIn(null, "io.kharcha"))
-        assertFalse(isNotificationListenerBoundIn("", "io.kharcha"))
-        assertFalse(isNotificationListenerBoundIn("com.other/.Listener", "io.kharcha"))
-    }
+    // Listener-bound has no pure helper by design (doubt review): it is the
+    // engine's live isBound() flag, covered by compile + device loop (M6).
 }
