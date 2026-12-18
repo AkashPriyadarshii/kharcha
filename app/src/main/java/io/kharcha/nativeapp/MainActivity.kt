@@ -3,23 +3,19 @@ package io.kharcha.nativeapp
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.Composable
+import io.kharcha.nativeapp.theme.KharchaTheme
+import io.kharcha.nativeapp.ui.FakeKharchaRepository
+import io.kharcha.nativeapp.ui.KharchaAppShell
 
-// Scaffold placeholder (M1 seam spike): replaced by the Compose shell in M4 (PORT_PLAN.md).
+// M4 UI shell slice: theme + tab shell fed by the fake preview repository.
+// Integration replaces FakeKharchaRepository with the data-module impl.
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            MaterialTheme {
-                KharchaNativeRoot()
+            KharchaTheme {
+                KharchaAppShell(FakeKharchaRepository())
             }
         }
     }
-}
-
-@Composable
-fun KharchaNativeRoot() {
-    Text(text = "kharcha-native scaffold")
 }
