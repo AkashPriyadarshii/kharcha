@@ -1,0 +1,138 @@
+package io.kharcha.nativeapp.ui
+
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.dp
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import io.kharcha.engine.api.KharchaRepository
+
+// Icons: verified platform drawables (android.R.drawable.ic_menu_*), tinted by
+// Material3. No material-icons-extended dependency added. Phosphor/Material
+// Symbols decision is the M4 spike (PORT_PLAN §6) — swap painterResource here.
+private data class Tab(val route: String, val label: String, val iconRes: Int)
+
+private val Tabs = listOf(
+    Tab("pulse", "Pulse", android.R.drawable.ic_menu_today),
+    Tab("ledger", "Ledger", android.R.drawable.ic_menu_agenda),
+    Tab("insights", "Insights", android.R.drawable.ic_menu_recent_history),
+    Tab("split", "Split", android.R.drawable.ic_menu_share),
+)
+
+@Composable
+fun KharchaAppShell(repository: KharchaRepository, modifier: Modifier = Modifier) {
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    Scaffold(
+        modifier = modifier,
+        containerColor = MaterialTheme.colorScheme.background,
+        bottomBar = {
+            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
+                Tabs.forEach { tab ->
+                    val selected = currentRoute == tab.route ||
+                        backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
+                    NavigationBarItem(
+                        selected = selected,
+                        onClick = {
+                            navController.navigate(tab.route) {
+                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                                launchSingleTop = true
+                                restoreState = true
+                            }
+                        },
+                        icon = {
+                            Icon(
+                                painter = painterResource(tab.iconRes),
+                                contentDescription = tab.label,
+                            )
+                        },
+                        label = { Text(text = tab.label, style = MaterialTheme.typography.labelSmall) },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    )
+                }
+            }
+        },
+    ) { paddingValues ->
+        // Emil frequency gate: tab switches are 100+/day chores in steady use,
+        // so they get 0ms (Enter/ExitTransition.None) — never animate chores
+        // into delays. This also yields zero motion under reduced-motion /
+        // battery-saver animator settings. State updates immediately on tap;
+        // no input lock while any transition would run.
+        NavHost(
+            navController = navController,
+            startDestination = "pulse",
+            enterTransition = { EnterTransition.None },
+            exitTransition = { ExitTransition.None },
+            popEnterTransition = { EnterTransition.None },
+            popExitTransition = { ExitTransition.None },
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues),
+        ) {
+            composable("pulse") { PulseScreen(repository) }
+            composable("ledger") { LedgerScreen(repository) }
+            composable("insights") {
+                PlaceholderScreen(
+                    title = "Insights",
+                    message = "Not ported yet.",
+                )
+            }
+            composable("split") {
+                PlaceholderScreen(
+                    title = "Split",
+                    message = "Not ported yet.",
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun PlaceholderScreen(title: String, message: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
+        Text(text = title, style = MaterialTheme.typography.headlineMedium)
+        ExpressiveEmptyState(title = title, message = message, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
+    }
+}
+
+/** Honest empty state: wraps at 200% font scale, no fixed heights, no maxLines. */
+@Composable
+fun ExpressiveEmptyState(title: String, message: String, modifier: Modifier = Modifier) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = MaterialTheme.shapes.small,
+        modifier = modifier.sizeIn(minHeight = 48.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+    }
+}

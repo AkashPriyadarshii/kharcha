@@ -1,0 +1,173 @@
+package io.kharcha.nativeapp.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.dp
+import io.kharcha.engine.StoredCardBill
+import io.kharcha.engine.StoredTransaction
+import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import java.text.DecimalFormat
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/** ₹ from integer paise (no Float/Double money paths); Indian digit grouping. */
+fun formatPaise(paise: Long): String {
+    val sign = if (paise < 0) "-" else ""
+    val abs = kotlin.math.abs(paise)
+    val rupees = DecimalFormat("#,##0", java.text.DecimalFormatSymbols(Locale.forLanguageTag("en-IN")))
+        .format(abs / 100)
+    val paisePart = (abs % 100).toString().padStart(2, '0')
+    return "$sign₹$rupees.$paisePart"
+}
+
+private fun formatDate(timestampMs: Long): String =
+    SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
+
+@Composable
+fun LedgerScreen(repository: KharchaRepository, modifier: Modifier = Modifier) {
+    // Synchronous read for this shell slice; integration moves this to a
+    // ViewModel StateFlow from the data module (TODO, see commit body).
+    val transactions = repository.liveTransactions()
+    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+        Text(
+            text = "Ledger",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+        )
+        Text(
+            text = if (transactions.isEmpty()) "No transactions yet"
+            else "${transactions.size} transactions",
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        if (transactions.isEmpty()) {
+            ExpressiveEmptyState(
+                title = "No transactions yet",
+                message = "Transactions will appear here.",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else {
+            LazyColumn(
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(bottom = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                items(transactions, key = { it.id }) { tx ->
+                    TransactionRow(tx)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionRow(tx: StoredTransaction) {
+    val extra = LocalKharchaExtraColors.current
+    val amount = formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
+    val kind = if (tx.isIncome) "income" else "expense"
+    val date = formatDate(tx.timestampMs)
+    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date).filter { it.isNotBlank() }.joinToString(", ")
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
+            .semantics { contentDescription = rowDescription },
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    // No maxLines: labels wrap at 200% font scale (Doubt pass).
+                    Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        // Missing category must not render a stray separator (break-ui).
+                        text = listOf(tx.category, date).filter { it.isNotBlank() }.joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Text(
+                    text = amount,
+                    // tnum: tabular figures on all money (Emil rule 6).
+                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    color = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+/**
+ * PREVIEW DATA ONLY — clearly fake rows so the shell renders before the real
+ * data-module repository lands. Do NOT wire KharchaDb directly in UI.
+ */
+class FakeKharchaRepository : KharchaRepository {
+    private fun row(id: Long, amountPaise: Long, merchant: String, category: String, isIncome: Boolean, daysAgoMs: Long): StoredTransaction =
+        StoredTransaction(
+            id = id,
+            amountPaise = amountPaise,
+            merchant = merchant,
+            category = category,
+            isIncome = isIncome,
+            upiRef = null,
+            balancePaise = null,
+            accountMask = null,
+            bankName = null,
+            needsReview = false,
+            paymentMethod = "UPI",
+            note = null,
+            sender = "PREVIEW",
+            timestampMs = PREVIEW_NOW_MS - daysAgoMs,
+            contentHash = "preview-$id",
+            isDeleted = false,
+        )
+
+    private val rows = listOf(
+        row(1L, 45_000L, "Swiggy", "Food", isIncome = false, daysAgoMs = 0L),
+        row(2L, 1_200_000L, "Salary — Acme", "Income", isIncome = true, daysAgoMs = 86_400_000L),
+        row(3L, 12_550L, "Uber", "Travel", isIncome = false, daysAgoMs = 2 * 86_400_000L),
+        // Worst-case preview rows (aiforui /break-ui): 48-char unbroken merchant,
+        // ₹0 amount, missing category, and 999,999,999 paise must not clip/overlap.
+        row(4L, 999_999_999L, "AMAZONMARKETPLACEPRIVATELIMITEDPURCHASE", "Shopping", isIncome = false, daysAgoMs = 3 * 86_400_000L),
+        row(5L, 0L, "Zero-value reversal", "", isIncome = true, daysAgoMs = 4 * 86_400_000L),
+    )
+
+    override fun liveTransactions(): List<StoredTransaction> = rows
+    override fun transactionCount(): Int = rows.size
+    override fun needsReviewCount(): Int = 0
+    override fun cardBills(limit: Int): List<StoredCardBill> = emptyList()
+    override fun insertTransactions(rows: List<StoredTransaction>): List<Long> = emptyList()
+    override fun softDelete(id: Long) = Unit
+    override fun wipeAll() = Unit
+    override fun isNotificationListenerBound(): Boolean = false
+
+    private companion object {
+        // 19 Dec 2026, deterministic for previews.
+        const val PREVIEW_NOW_MS = 179_772_480_000L
+    }
+}
