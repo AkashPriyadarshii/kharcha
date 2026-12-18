@@ -283,7 +283,7 @@ export function MergeAccountsSheet({ visible, accounts, onClose, onMerged }: Pro
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               Merge accounts
             </Text>
@@ -476,7 +476,6 @@ const styles = StyleSheet.create({
   summaryText: {
     fontSize: 14,
     fontFamily: AlloFont.medium,
-    lineHeight: 20,
     marginTop: Space[4],
   },
   errorText: {

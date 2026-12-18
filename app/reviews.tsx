@@ -290,5 +290,5 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   tileText: { fontSize: 14, fontFamily: AlloFont.bold, color: '#FFFFFF' },
-  disclaimer: { fontSize: 12, lineHeight: 17, textAlign: 'center', paddingHorizontal: 12 },
+  disclaimer: { fontSize: 12, textAlign: 'center', paddingHorizontal: 12 },
 });

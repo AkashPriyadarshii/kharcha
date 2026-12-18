@@ -611,7 +611,6 @@ const styles = StyleSheet.create({
   previewText: {
     fontSize: 14,
     fontFamily: AlloFont.medium,
-    lineHeight: 20,
   },
   removeBtn: {
     flexDirection: 'row',

@@ -417,7 +417,6 @@ const styles = StyleSheet.create({
   headerTitle: {
     flex: 1,
     fontSize: 16,
-    lineHeight: 22,
     marginRight: Space[3],
   },
   closeBtn: {

@@ -108,7 +108,7 @@ const styles = StyleSheet.create({
   },
   stat: { flex: 1, gap: Space[1] },
   statValue: { ...Type.rowTitle, fontSize: 15 },
-  statLabel: { ...Type.meta, lineHeight: 16 },
+  statLabel: { ...Type.meta },
   statDivider: { width: 1, height: 30, marginHorizontal: Space[3] },
   categories: { gap: Space[2] },
   sectionTitle: { ...Type.sectionTitle, textTransform: 'uppercase' },
@@ -127,5 +127,5 @@ const styles = StyleSheet.create({
     paddingTop: Space[3],
     gap: Space[2],
   },
-  note: { ...Type.meta, lineHeight: 16 },
+  note: { ...Type.meta },
 });

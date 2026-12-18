@@ -113,7 +113,6 @@ const styles = StyleSheet.create({
   subtitle: {
     marginTop: Space[2],
     fontSize: 14,
-    lineHeight: 20,
     textAlign: 'center',
   },
   ctaWrap: {

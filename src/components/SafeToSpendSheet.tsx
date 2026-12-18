@@ -76,7 +76,7 @@ export function SafeToSpendSheet({ visible, breakdown, onClose, onViewBills }: P
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               Safe to spend
             </Text>

@@ -238,7 +238,7 @@ export function BudgetEditSheet({ visible, row, transactions, onClose }: Props) 
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               {row ? 'Edit budget' : 'New budget'}
             </Text>

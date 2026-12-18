@@ -223,7 +223,7 @@ export function CategoryEditSheet({ visible, onClose, mode, entry }: Props) {
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               {isEdit ? 'Edit category' : 'New category'}
             </Text>

@@ -313,6 +313,33 @@ export function classifyCorrectionEvent(
   return wasNeedsReview ? 'approveAsIs' : null;
 }
 
+export interface CorrectionFixRate {
+  /** fixFields / (approveAsIs + fixFields), or null when no reviewed event yet. */
+  rate: number | null;
+  /** approveAsIs + fixFields — the denominator (reviewed saves only). */
+  reviewedEvents: number;
+}
+
+/**
+ * Correction-rate readout over the persisted EVENT counters (v1.1.0 plan
+ * item 13): the share of flagged-row saves that needed a field fix.
+ * Low (<5%) means the confidence bar flags too much; high (>30%) means it
+ * flags too little. editNeverReviewed stays out of both sides — those
+ * rows were never flagged, so they say nothing about the bar. Counter
+ * values pass the same sanitizer as the boundary, so a corrupt in-memory
+ * shape can never yield NaN/Infinity.
+ */
+export function correctionFixRate(
+  counters: CorrectionEventCounters,
+): CorrectionFixRate {
+  const clean = sanitizeCorrectionEventCounters(counters);
+  const reviewedEvents = clean.approveAsIs + clean.fixFields;
+  return {
+    rate: reviewedEvents > 0 ? clean.fixFields / reviewedEvents : null,
+    reviewedEvents,
+  };
+}
+
 /**
  * Bill-reminder opt-in flag (T-D2). Device-local by construction: the OS
  * notification permission is per-device/install, so this flag is persisted

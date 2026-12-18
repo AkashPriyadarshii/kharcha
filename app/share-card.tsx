@@ -258,8 +258,8 @@ const styles = StyleSheet.create({
     paddingVertical: Space[3],
   },
   primaryBtnText: { ...Type.rowTitle, color: '#032217' },
-  footnote: { ...Type.meta, lineHeight: 18 },
-  error: { ...Type.meta, lineHeight: 18 },
+  footnote: { ...Type.meta },
+  error: { ...Type.meta },
   empty: {
     borderWidth: 1,
     borderRadius: Radius.xl,
@@ -267,5 +267,5 @@ const styles = StyleSheet.create({
     gap: Space[2],
   },
   emptyTitle: { ...Type.rowTitle, fontSize: 17 },
-  emptySubtitle: { ...Type.body, lineHeight: 21 },
+  emptySubtitle: { ...Type.body },
 });

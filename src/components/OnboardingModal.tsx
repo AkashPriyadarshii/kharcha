@@ -927,7 +927,6 @@ const styles = StyleSheet.create({
   },
   desc: {
     fontSize: 14,
-    lineHeight: 20,
   },
   disclosureBox: {
     flexDirection: 'row',

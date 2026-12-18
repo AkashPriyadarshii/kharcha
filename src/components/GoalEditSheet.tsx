@@ -196,7 +196,7 @@ export function GoalEditSheet({ visible, goal, onClose }: Props) {
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               {goal ? 'Edit goal' : 'New goal'}
             </Text>
