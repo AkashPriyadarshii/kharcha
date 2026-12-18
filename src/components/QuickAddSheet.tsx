@@ -223,7 +223,7 @@ export function QuickAddSheet({ visible, onClose, onOpenFullForm }: Props) {
                 <View style={styles.header}>
                   <Text
                     accessibilityRole="header"
-                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+                    style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
                   >
                     Quick add
                   </Text>

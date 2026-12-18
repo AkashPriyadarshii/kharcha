@@ -800,7 +800,7 @@ const styles = StyleSheet.create({
     gap: Space[3],
   },
   confirmTitle: { fontSize: 17, fontFamily: AlloFont.bold },
-  confirmBody: { fontSize: 14, lineHeight: 20 },
+  confirmBody: { fontSize: 14 },
   confirmActions: { flexDirection: 'row', gap: Space[3] },
   confirmBtn: {
     flex: 1,

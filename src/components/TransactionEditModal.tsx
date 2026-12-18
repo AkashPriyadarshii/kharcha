@@ -589,7 +589,7 @@ export function TransactionEditModal({ tx, onClose, restoreFocusTo }: Props) {
                 goals.some((g) => g.linkedTxIds.includes(String(tx.id))) &&
                 category === 'Transfer' &&
                 tx.category !== 'Transfer' ? (
-                  <Text style={{ color: theme.warn, fontSize: 12, lineHeight: 16, marginTop: 6 }}>
+                  <Text style={{ color: theme.warn, fontSize: 12, marginTop: 6 }}>
                     Goal-linked transaction: switching to Transfer removes it from goal progress.
                   </Text>
                 ) : null}
@@ -877,7 +877,6 @@ const styles = StyleSheet.create({
   },
   approveHint: {
     fontSize: 11,
-    lineHeight: 15,
     fontFamily: AlloFont.medium,
     marginBottom: 8,
   },
@@ -983,7 +982,6 @@ const styles = StyleSheet.create({
   },
   confirmBody: {
     fontSize: 14,
-    lineHeight: 20,
   },
   confirmActions: {
     flexDirection: 'row',

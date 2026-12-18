@@ -13,7 +13,7 @@ import { AlloFont, Palette, Radius, Space, Type } from '../src/theme/tokens';
 import { formatPaise } from '../src/utils/money';
 import { derivedBalancesByAccount } from '../src/utils/accountBalance';
 import { balanceGapDismissalKey, findBalanceGaps } from '../src/utils/balanceGaps';
-import { isInsightDismissed } from '../src/utils/storeHelpers';
+import { correctionFixRate, isInsightDismissed } from '../src/utils/storeHelpers';
 import {
   mergeReviewInbox,
   type ReviewInboxItem,
@@ -129,6 +129,7 @@ export default function ReviewInboxScreen() {
   // Honest EVENT counts (persisted at each editor save), not the old
   // conflated snapshot share that merged approve-as-is with fixes.
   // Shown only once any event has been recorded.
+  const correctionFix = correctionFixRate(correctionEventCounters);
   const correctionParts = [
     correctionEventCounters.approveAsIs > 0
       ? `${correctionEventCounters.approveAsIs} approved as-is`
@@ -136,6 +137,11 @@ export default function ReviewInboxScreen() {
     correctionEventCounters.fixFields > 0 ? `${correctionEventCounters.fixFields} fixed` : null,
     correctionEventCounters.editNeverReviewed > 0
       ? `${correctionEventCounters.editNeverReviewed} edited (wasn’t flagged)`
+      : null,
+    // Bar calibration readout (v1.1.0 plan item 13): only once enough
+    // reviewed saves exist for a share to mean anything.
+    correctionFix.rate !== null && correctionFix.reviewedEvents >= 5
+      ? `${Math.round(correctionFix.rate * 100)}% needed a fix`
       : null,
   ].filter((part): part is string => part !== null);
 
@@ -427,7 +433,7 @@ const styles = StyleSheet.create({
   },
   retryText: { fontSize: 14, fontFamily: AlloFont.bold },
   content: { paddingHorizontal: Space[5], paddingBottom: Space[8] },
-  evidenceNote: { fontSize: 12, lineHeight: 17, marginBottom: Space[4] },
+  evidenceNote: { fontSize: 12, marginBottom: Space[4] },
   section: { marginBottom: Space[5] },
   sectionHeader: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: Space[3] },
   badge: {

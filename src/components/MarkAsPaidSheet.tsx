@@ -156,7 +156,7 @@ export function MarkAsPaidSheet({ visible, bill, txs, nowMs, onClose, onConfirmP
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               Mark paid
             </Text>

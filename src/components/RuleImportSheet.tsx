@@ -195,7 +195,7 @@ export function RuleImportSheet({ visible, onClose, onImported }: Props) {
           <View style={styles.header}>
             <Text
               accessibilityRole="header"
-              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16, lineHeight: 22 }]}
+              style={[Type.sectionTitle, { color: theme.ink, fontSize: 16 }]}
             >
               Import rules
             </Text>
@@ -333,7 +333,6 @@ const styles = StyleSheet.create({
   summaryText: {
     fontSize: 14,
     fontFamily: AlloFont.medium,
-    lineHeight: 20,
     marginTop: Space[2],
   },
   errorText: {

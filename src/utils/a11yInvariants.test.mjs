@@ -40,9 +40,13 @@ test('B: no allowFontScaling/maxFontSizeMultiplier opt-out in scoped files', () 
 
 // Spec C (gating after fix): no explicit lineHeight literals in PSS styles —
 // RN scales fontSize but not lineHeight, so a pinned lineHeight clips glyphs
-// at 200% font scale (memo P1-2, 5 sites at audit HEAD).
+// at 200% font scale (memo P1-2, 5 sites at audit HEAD). EBS (same sheet
+// family) joined the gate in the v1.0.8 pass (any placement, not just
+// line-anchored); the de-pinned wrapping-text styles elsewhere are guarded
+// by fontScaleLineHeightInvariants (allowlist scope, not repo-wide).
 test('C: ProfileSettingsSections declares no explicit lineHeight', () => {
-  assert.equal(count(pss, /^\s+lineHeight:/gm), 0, 'PSS still pins lineHeight (memo P1-2)');
+  assert.equal(count(pss, /lineHeight\s*:/g), 0, 'PSS still pins lineHeight (memo P1-2)');
+  assert.equal(count(ebs, /lineHeight\s*:/g), 0, 'EBS still pins lineHeight (font-scale gate)');
 });
 
 // Spec D (gating): every TextInput chunk carries an accessibilityLabel.

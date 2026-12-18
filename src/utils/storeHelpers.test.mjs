@@ -37,6 +37,7 @@ import {
   sanitizeBackupIntervalHours,
   sanitizeCorrectionEventCounters,
   classifyCorrectionEvent,
+  correctionFixRate,
   applyCorrectionEvent,
   DEFAULT_CORRECTION_EVENT_COUNTERS,
   isScheduledBackupDue,
@@ -2202,6 +2203,27 @@ test('classifyCorrectionEvent: approve-as-is vs fix vs edit-never-reviewed vs no
   assert.equal(classifyCorrectionEvent(true, true), 'fixFields');
   assert.equal(classifyCorrectionEvent(false, true), 'editNeverReviewed');
   assert.equal(classifyCorrectionEvent(false, false), null);
+});
+
+test('correctionFixRate: fix share of reviewed saves; editNeverReviewed excluded; null at zero', () => {
+  assert.deepEqual(correctionFixRate({ approveAsIs: 0, fixFields: 0, editNeverReviewed: 0 }), {
+    rate: null,
+    reviewedEvents: 0,
+  });
+  assert.deepEqual(correctionFixRate({ approveAsIs: 7, fixFields: 3, editNeverReviewed: 99 }), {
+    rate: 0.3,
+    reviewedEvents: 10,
+  });
+  assert.deepEqual(correctionFixRate({ approveAsIs: 0, fixFields: 4, editNeverReviewed: 0 }), {
+    rate: 1,
+    reviewedEvents: 4,
+  });
+  // Corrupt shapes sanitize instead of yielding NaN/Infinity.
+  assert.deepEqual(correctionFixRate(null), { rate: null, reviewedEvents: 0 });
+  assert.deepEqual(correctionFixRate({ approveAsIs: -1, fixFields: Number.NaN, editNeverReviewed: 2 ** 53 }), {
+    rate: null,
+    reviewedEvents: 0,
+  });
 });
 
 test('applyCorrectionEvent: increments exactly one counter, never mutates input', () => {
