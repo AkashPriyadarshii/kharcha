@@ -24,7 +24,9 @@ import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.navigation.compose.rememberNavController
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 
 // Icons: verified platform drawables (android.R.drawable.ic_menu_*), tinted by
@@ -42,6 +44,7 @@ private val Tabs = listOf(
 @Composable
 fun KharchaAppShell(
     repository: KharchaRepository,
+    settingsStore: SettingsStore? = null,
     modifier: Modifier = Modifier,
     isPreviewData: Boolean = false,
 ) {
@@ -109,30 +112,34 @@ fun KharchaAppShell(
                 .fillMaxWidth()
                 .weight(1f),
         ) {
-            composable("pulse") { PulseScreen(repository) }
-            composable("ledger") { LedgerScreen(repository) }
-            composable("insights") {
-                PlaceholderScreen(
-                    title = "Insights",
-                    message = "Not ported yet.",
+            composable("pulse") {
+                PulseRoute(
+                    repository = repository,
+                    onOpenProfile = { navController.navigate("profile") },
+                    onOpenReview = { navController.navigate("review") },
                 )
             }
-            composable("split") {
-                PlaceholderScreen(
-                    title = "Split",
-                    message = "Not ported yet.",
+            composable("ledger") { LedgerRoute(repository) }
+            composable("insights") { InsightsRoute(repository) }
+            composable("split") { SplitRoute() }
+            composable("profile") {
+                ProfileRoute(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    systemDark = isSystemInDarkTheme(),
+                    onOpenReview = { navController.navigate("review") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("review") {
+                ReviewRoute(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    onBack = { navController.popBackStack() },
                 )
             }
         }
         }
-    }
-}
-
-@Composable
-fun PlaceholderScreen(title: String, message: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
-        Text(text = title, style = MaterialTheme.typography.headlineMedium)
-        ExpressiveEmptyState(title = title, message = message, modifier = Modifier.fillMaxWidth().padding(top = 16.dp))
     }
 }
 

@@ -15,6 +15,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
@@ -35,10 +38,15 @@ private fun formatDate(timestampMs: Long): String =
     SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
 
 @Composable
-fun LedgerScreen(repository: KharchaRepository, modifier: Modifier = Modifier) {
-    // Synchronous read for this shell slice; integration moves this to a
-    // ViewModel StateFlow from the data module (TODO, see commit body).
-    val transactions = repository.liveTransactions()
+fun LedgerRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
+    val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    LedgerScreen(uiState = uiState, modifier = modifier)
+}
+
+@Composable
+fun LedgerScreen(uiState: LedgerUiState, modifier: Modifier = Modifier) {
+    val transactions = uiState.transactions
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(
             text = "Ledger",
@@ -52,7 +60,20 @@ fun LedgerScreen(repository: KharchaRepository, modifier: Modifier = Modifier) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(bottom = 12.dp),
         )
-        if (transactions.isEmpty()) {
+        if (uiState.error != null) {
+            ExpressiveEmptyState(
+                title = "Couldn't load transactions",
+                message = uiState.error,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (uiState.isLoading && transactions.isEmpty()) {
+            // Loading reserves the empty-state footprint: no jump when rows land.
+            ExpressiveEmptyState(
+                title = "Loading transactions…",
+                message = "Transactions will appear here.",
+                modifier = Modifier.fillMaxWidth(),
+            )
+        } else if (transactions.isEmpty()) {
             ExpressiveEmptyState(
                 title = "No transactions yet",
                 message = "Transactions will appear here.",
@@ -73,7 +94,7 @@ fun LedgerScreen(repository: KharchaRepository, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun TransactionRow(tx: StoredTransaction) {
+internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
     val extra = LocalKharchaExtraColors.current
     val amount = io.kharcha.logic.Money.formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
     val kind = if (tx.isIncome) "income" else "expense"
@@ -109,6 +130,14 @@ private fun TransactionRow(tx: StoredTransaction) {
                     color = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface,
                 )
             }
+            if (footerText != null) {
+                Text(
+                    text = footerText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = extra.warn,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
             HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(top = 8.dp))
         }
     }
@@ -119,7 +148,7 @@ private fun TransactionRow(tx: StoredTransaction) {
  * data-module repository lands. Do NOT wire KharchaDb directly in UI.
  */
 class FakeKharchaRepository : KharchaRepository {
-    private fun row(id: Long, amountPaise: Long, merchant: String, category: String, isIncome: Boolean, daysAgoMs: Long): StoredTransaction =
+    private fun row(id: Long, amountPaise: Long, merchant: String, category: String, isIncome: Boolean, daysAgoMs: Long, needsReview: Boolean = false, reviewReason: String? = null): StoredTransaction =
         StoredTransaction(
             id = id,
             amountPaise = amountPaise,
@@ -130,7 +159,8 @@ class FakeKharchaRepository : KharchaRepository {
             balancePaise = null,
             accountMask = null,
             bankName = null,
-            needsReview = false,
+            needsReview = needsReview,
+            reviewReason = reviewReason,
             paymentMethod = "UPI",
             note = null,
             sender = "PREVIEW",
@@ -142,7 +172,7 @@ class FakeKharchaRepository : KharchaRepository {
     private val rows = listOf(
         row(1L, 45_000L, "Swiggy", "Food", isIncome = false, daysAgoMs = 0L),
         row(2L, 1_200_000L, "Salary — Acme", "Income", isIncome = true, daysAgoMs = 86_400_000L),
-        row(3L, 12_550L, "Uber", "Travel", isIncome = false, daysAgoMs = 2 * 86_400_000L),
+        row(3L, 12_550L, "Uber", "Travel", isIncome = false, daysAgoMs = 2 * 86_400_000L, needsReview = true, reviewReason = "uncorroborated"),
         // Worst-case preview rows (aiforui /break-ui): 48-char unbroken merchant,
         // ₹0 amount, missing category, and 999,999,999 paise must not clip/overlap.
         row(4L, 999_999_999L, "AMAZONMARKETPLACEPRIVATELIMITEDPURCHASE", "Shopping", isIncome = false, daysAgoMs = 3 * 86_400_000L),
@@ -151,7 +181,7 @@ class FakeKharchaRepository : KharchaRepository {
 
     override fun liveTransactions(): List<StoredTransaction> = rows
     override fun transactionCount(): Int = rows.size
-    override fun needsReviewCount(): Int = 0
+    override fun needsReviewCount(): Int = rows.count { it.needsReview }
     override fun cardBills(limit: Int): List<StoredCardBill> = emptyList()
     override fun insertTransactions(rows: List<StoredTransaction>): List<Long> = emptyList()
     override fun softDelete(id: Long) = Unit
