@@ -103,6 +103,27 @@ fun classifyCorrectionEvent(wasNeedsReview: Boolean, fieldChanged: Boolean): Cor
         else -> null
     }
 
+/**
+ * JS applyCorrectionEvent (storeHelpers.ts:432): the base is sanitized
+ * first, a null kind returns that sanitized base unchanged, otherwise
+ * exactly its one counter increments by 1. Never mutates the input.
+ */
+fun applyCorrectionEvent(
+    counters: CorrectionEventCounters,
+    kind: CorrectionEventKind?,
+): CorrectionEventCounters {
+    val base = sanitizeCorrectionEventCounters(
+        counters.approveAsIs, counters.fixFields, counters.editNeverReviewed
+    )
+    if (kind == null) return base
+    return when (kind) {
+        CorrectionEventKind.APPROVE_AS_IS -> base.copy(approveAsIs = base.approveAsIs + 1)
+        CorrectionEventKind.FIX_FIELDS -> base.copy(fixFields = base.fixFields + 1)
+        CorrectionEventKind.EDIT_NEVER_REVIEWED ->
+            base.copy(editNeverReviewed = base.editNeverReviewed + 1)
+    }
+}
+
 data class CorrectionFixRate(
     /** fixFields / (approveAsIs + fixFields), or null when no reviewed event yet. */
     val rate: Double?,
