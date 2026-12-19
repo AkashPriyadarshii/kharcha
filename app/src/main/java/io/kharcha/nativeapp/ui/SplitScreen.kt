@@ -14,6 +14,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -28,6 +29,8 @@ import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.engine.StoredTransaction
+import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,9 +57,16 @@ data class SplitUiState(
     val prepared: SplitLogic.PreparedBalances? = null,
     val settlements: List<SettlementLine> = emptyList(),
     val sumBlocked: Boolean = false,
+    /** True only while a save is in flight (button disabled, size reserved). */
+    val isSaving: Boolean = false,
+    val saveError: String? = null,
+    /** The exact settlement lines already persisted; re-saving them stays disabled. */
+    val savedLines: List<SettlementLine>? = null,
 )
 
-class SplitViewModel : ViewModel() {
+class SplitViewModel(
+    private val repository: KharchaRepository?,
+) : ViewModel() {
     private val stateFlow = MutableStateFlow(recompute(SplitUiState().participants))
     val uiState: StateFlow<SplitUiState> = stateFlow.asStateFlow()
 
@@ -81,6 +91,69 @@ class SplitViewModel : ViewModel() {
         scheduleRecompute(current.filterNot { it.id == id })
     }
 
+    /**
+     * Persist each settlement line through the existing insertTransactions
+     * seam (no seam-v2 method needed, so no adapter gate). Payload mirrors
+     * JS addManual: sender "MANUAL", paymentMethod "CASH", contentHash "0"
+     * (exempt from the unique hash index), category/note from
+     * SplitLogic.buildSettlementTxPayload. Honestly blocked when sums are
+     * invalid/non-zero, already saving, or these exact lines were saved.
+     */
+    fun onSaveSettlements() {
+        val repo = repository ?: run {
+            stateFlow.value = stateFlow.value.copy(saveError = "Saving isn't available in this build yet.")
+            return
+        }
+        val current = stateFlow.value
+        if (current.isSaving || current.settlements.isEmpty() || current.sumBlocked) return
+        if (current.prepared?.hasInvalid == true) return
+        if (current.savedLines == current.settlements) return
+        val lines = current.settlements
+        stateFlow.value = current.copy(isSaving = true, saveError = null)
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val ok = try {
+                val nowMs = System.currentTimeMillis()
+                val rows = lines.mapIndexed { index, line ->
+                    val payload = SplitLogic.buildSettlementTxPayload(
+                        debtor = line.debtorName,
+                        creditor = line.creditorName,
+                        amountPaise = line.amountPaise,
+                    )
+                    StoredTransaction(
+                        id = 0L,
+                        amountPaise = payload.amountPaise,
+                        merchant = payload.merchant,
+                        category = payload.category,
+                        isIncome = false,
+                        upiRef = null,
+                        balancePaise = null,
+                        accountMask = null,
+                        bankName = null,
+                        needsReview = false,
+                        paymentMethod = "CASH",
+                        note = payload.note,
+                        sender = "MANUAL",
+                        timestampMs = nowMs + index,
+                        contentHash = "0",
+                        isDeleted = false,
+                    )
+                }
+                val ids = repo.insertTransactions(rows)
+                ids.size == rows.size && ids.all { it > 0L }
+            } catch (_: Exception) {
+                false
+            }
+            stateFlow.value = if (ok) {
+                stateFlow.value.copy(isSaving = false, savedLines = lines, saveError = null)
+            } else {
+                stateFlow.value.copy(
+                    isSaving = false,
+                    saveError = "Couldn't save settlements. Nothing was saved — try again.",
+                )
+            }
+        }
+    }
+
     private var recomputeJob: kotlinx.coroutines.Job? = null
 
     private fun scheduleRecompute(participants: List<SplitParticipant>) {
@@ -95,7 +168,7 @@ class SplitViewModel : ViewModel() {
         scheduleRecompute(participants)
     }
 
-    // TODO(port): logic has no simplifyDebts port yet (Rust-only) and settlements aren't persisted.
+    // TODO(port): logic has no simplifyDebts port yet (Rust-only); greedy lines below are the wave-2 local solver.
     private fun recompute(participants: List<SplitParticipant>): SplitUiState {
         val drafts = participants.map {
             SplitLogic.BalanceDraft(id = it.id, name = it.name, netRupees = it.netRupees)
@@ -112,6 +185,9 @@ class SplitViewModel : ViewModel() {
             prepared = prepared,
             settlements = settlements,
             sumBlocked = blocked,
+            isSaving = stateFlow.value.isSaving,
+            saveError = stateFlow.value.saveError,
+            savedLines = stateFlow.value.savedLines,
         )
     }
 
@@ -133,9 +209,15 @@ class SplitViewModel : ViewModel() {
     }
 }
 
+fun splitViewModelFactory(repository: KharchaRepository?): androidx.lifecycle.ViewModelProvider.Factory =
+    kharchaViewModelFactory { SplitViewModel(repository) }
+
 @Composable
-fun SplitRoute(modifier: Modifier = Modifier) {
-    val viewModel: SplitViewModel = viewModel()
+fun SplitRoute(
+    repository: KharchaRepository?,
+    modifier: Modifier = Modifier,
+) {
+    val viewModel: SplitViewModel = viewModel(factory = splitViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     SplitScreen(
         uiState = uiState,
@@ -143,6 +225,7 @@ fun SplitRoute(modifier: Modifier = Modifier) {
         onBalanceChange = viewModel::onBalanceChange,
         onAddParticipant = viewModel::onAddParticipant,
         onRemoveParticipant = viewModel::onRemoveParticipant,
+        onSaveSettlements = viewModel::onSaveSettlements,
         modifier = modifier,
     )
 }
@@ -155,6 +238,7 @@ fun SplitScreen(
     onAddParticipant: () -> Unit,
     onRemoveParticipant: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onSaveSettlements: () -> Unit = {},
 ) {
     val prepared = uiState.prepared
     Column(
@@ -252,11 +336,36 @@ fun SplitScreen(
                     modifier = Modifier.sizeIn(minHeight = 48.dp),
                 )
             }
-            Text(
-                text = "Settlements here aren't saved yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            val alreadySaved = uiState.savedLines != null && uiState.savedLines == uiState.settlements
+            Button(
+                onClick = onSaveSettlements,
+                enabled = !uiState.isSaving && !alreadySaved,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            ) {
+                Text(
+                    text = when {
+                        uiState.isSaving -> "Saving…"
+                        alreadySaved -> "Saved ✓"
+                        uiState.settlements.size == 1 -> "Save settlement"
+                        else -> "Save ${uiState.settlements.size} settlements"
+                    },
+                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+            if (uiState.saveError != null) {
+                Text(
+                    text = uiState.saveError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                )
+            } else if (alreadySaved) {
+                Text(
+                    text = "Saved to your ledger as Transfer settlements.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         } else if (prepared != null && !prepared.hasNonZero) {
             Text(
                 text = "Enter at least one non-zero balance to see who pays whom.",

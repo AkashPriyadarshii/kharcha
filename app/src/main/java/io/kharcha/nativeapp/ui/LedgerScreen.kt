@@ -151,7 +151,7 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
  * PREVIEW DATA ONLY — clearly fake rows so the shell renders before the real
  * data-module repository lands. Do NOT wire KharchaDb directly in UI.
  */
-class FakeKharchaRepository : KharchaRepository {
+class FakeKharchaRepository : KharchaRepository, RepositoryActions {
     private fun row(id: Long, amountPaise: Long, merchant: String, category: String, isIncome: Boolean, daysAgoMs: Long, needsReview: Boolean = false, reviewReason: String? = null): StoredTransaction =
         StoredTransaction(
             id = id,
@@ -173,7 +173,10 @@ class FakeKharchaRepository : KharchaRepository {
             isDeleted = false,
         )
 
-    private val rows = listOf(
+    // Mutable preview state so wave-3 actions (approve/fix/delete/save) are
+    // exercisable in DEBUG; semantics mirror engine KharchaDb (update clears
+    // needs_review, preserving variant leaves it, hash "0" rows never dedupe).
+    private val rows = mutableListOf(
         row(1L, 45_000L, "Swiggy", "Food", isIncome = false, daysAgoMs = 0L),
         row(2L, 1_200_000L, "Salary — Acme", "Income", isIncome = true, daysAgoMs = 86_400_000L),
         row(3L, 12_550L, "Uber", "Travel", isIncome = false, daysAgoMs = 2 * 86_400_000L, needsReview = true, reviewReason = "uncorroborated"),
@@ -183,14 +186,65 @@ class FakeKharchaRepository : KharchaRepository {
         row(5L, 0L, "Zero-value reversal", "", isIncome = true, daysAgoMs = 4 * 86_400_000L),
     )
 
-    override fun liveTransactions(): List<StoredTransaction> = rows
-    override fun transactionCount(): Int = rows.size
-    override fun needsReviewCount(): Int = rows.count { it.needsReview }
+    private val inbox = mutableListOf(
+        io.kharcha.engine.InboxItem(
+            id = 11L,
+            sender = "VMHDFCBK",
+            body = "Preview: could not read this prepaid card message.",
+            receivedMs = PREVIEW_NOW_MS - 86_400_000L,
+            status = "pending",
+        ),
+    )
+
+    private var nextId = 100L
+
+    override fun liveTransactions(): List<StoredTransaction> = rows.filter { !it.isDeleted }
+    override fun transactionCount(): Int = rows.count { !it.isDeleted }
+    override fun needsReviewCount(): Int = rows.count { !it.isDeleted && it.needsReview }
     override fun cardBills(limit: Int): List<StoredCardBill> = emptyList()
-    override fun insertTransactions(rows: List<StoredTransaction>): List<Long> = emptyList()
-    override fun softDelete(id: Long) = Unit
-    override fun wipeAll() = Unit
+    override fun insertTransactions(rows: List<StoredTransaction>): List<Long> =
+        rows.map { incoming ->
+            val stored = incoming.copy(id = nextId++, isDeleted = false)
+            this.rows.add(0, stored)
+            stored.id
+        }
+    override fun softDelete(id: Long) {
+        val index = rows.indexOfFirst { it.id == id }
+        if (index >= 0) rows[index] = rows[index].copy(isDeleted = true)
+    }
+    override fun wipeAll() {
+        rows.clear()
+        inbox.clear()
+    }
     override fun isNotificationListenerBound(): Boolean = false
+
+    override fun updateTransaction(id: Long, merchant: String, category: String, note: String?, isIncome: Boolean?): Boolean =
+        applyUpdate(id, merchant, category, note, isIncome, clearReview = true)
+
+    override fun updateTransactionPreservingReview(id: Long, merchant: String, category: String, note: String?, isIncome: Boolean?): Boolean =
+        applyUpdate(id, merchant, category, note, isIncome, clearReview = false)
+
+    private fun applyUpdate(id: Long, merchant: String, category: String, note: String?, isIncome: Boolean?, clearReview: Boolean): Boolean {
+        val index = rows.indexOfFirst { it.id == id && !it.isDeleted }
+        if (index < 0) return false
+        val current = rows[index]
+        rows[index] = current.copy(
+            merchant = merchant,
+            category = category,
+            note = note,
+            isIncome = isIncome ?: current.isIncome,
+            needsReview = if (clearReview) false else current.needsReview,
+        )
+        return true
+    }
+
+    override fun unrecognizedInbox(limit: Int): List<io.kharcha.engine.InboxItem> =
+        inbox.filter { it.status == "pending" }.take(limit.coerceAtLeast(1))
+
+    override fun setInboxOutcome(id: Long, kind: String?, reason: String?) {
+        val index = inbox.indexOfFirst { it.id == id }
+        if (index >= 0) inbox[index] = inbox[index].copy(status = kind ?: inbox[index].status)
+    }
 
     private companion object {
         // 19 Dec 2026, deterministic for previews.

@@ -115,13 +115,14 @@ fun KharchaAppShell(
             composable("pulse") {
                 PulseRoute(
                     repository = repository,
+                    settingsStore = settingsStore,
                     onOpenProfile = { navController.navigate("profile") },
                     onOpenReview = { navController.navigate("review") },
                 )
             }
             composable("ledger") { LedgerRoute(repository) }
             composable("insights") { InsightsRoute(repository) }
-            composable("split") { SplitRoute() }
+            composable("split") { SplitRoute(repository) }
             composable("profile") {
                 ProfileRoute(
                     repository = repository,

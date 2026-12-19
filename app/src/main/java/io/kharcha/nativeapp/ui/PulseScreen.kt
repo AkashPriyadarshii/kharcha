@@ -10,6 +10,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,17 +21,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 
 @Composable
 fun PulseRoute(
     repository: KharchaRepository,
+    settingsStore: SettingsStore?,
     onOpenProfile: () -> Unit,
     onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository))
+    val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     PulseScreen(
         uiState = uiState,
@@ -50,10 +54,25 @@ fun PulseScreen(
     onRefresh: () -> Unit = {},
 ) {
     val extra = LocalKharchaExtraColors.current
-    // Safe-to-spend stays an honest placeholder until the balance engine is
-    // ported: hero size is reserved so the real amount causes no layout shift.
     val count = uiState.transactionCount
     val needsReview = uiState.needsReviewCount
+    val overLimit = uiState.hasLimit && uiState.remainingPaise < 0L
+    val heroLabel = when {
+        !uiState.hasLimit -> "Safe to spend"
+        overLimit -> "Above monthly target"
+        else -> "Safe to spend"
+    }
+    val heroText = when {
+        uiState.isLoading && !uiState.hasLimit -> "₹—"
+        !uiState.hasLimit -> "₹—"
+        else -> Money.formatPaise(if (overLimit) -uiState.remainingPaise else uiState.remainingPaise)
+    }
+    val paceText = when {
+        !uiState.hasLimit -> "Set a monthly limit to see your pace."
+        uiState.daysOver > 0 -> "${uiState.daysOver} day${if (uiState.daysOver == 1) "" else "s"} over even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
+        uiState.daysOver < 0 -> "${-uiState.daysOver} day${if (uiState.daysOver == -1) "" else "s"} under even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
+        else -> "On even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
+    }
 
     Column(
         modifier = modifier
@@ -68,26 +87,67 @@ fun PulseScreen(
         Card(
             modifier = Modifier
                 .fillMaxWidth()
-                .semantics { contentDescription = "Safe to spend, amount not calculated yet" },
+                .semantics {
+                    contentDescription = if (uiState.hasLimit) {
+                        "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise)} " +
+                            "of ${Money.formatPaise(uiState.monthlyLimitPaise)} limit this month"
+                    } else {
+                        "Safe to spend, monthly limit not set"
+                    }
+                },
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 Text(
-                    text = "Safe to spend",
+                    text = heroLabel,
                     style = MaterialTheme.typography.titleSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                // Hero size is reserved in every state (loading/unset/real):
+                // displayLarge always renders, so landing values never shift layout.
                 Text(
-                    text = "Not calculated yet.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
-                )
-                Text(
-                    text = "₹—",
+                    text = heroText,
                     style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.primary,
+                    color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp),
                 )
+                if (uiState.hasLimit) {
+                    LinearProgressIndicator(
+                        progress = { uiState.spentPct / 100f },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 16.dp)
+                            .semantics { contentDescription = "${uiState.spentPct} percent of monthly limit spent" },
+                        color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                    )
+                    Text(
+                        text = "Spent ${Money.formatPaise(uiState.monthSpendPaise)} of " +
+                            "${Money.formatPaise(uiState.monthlyLimitPaise)} limit",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                    if (!overLimit) {
+                        Text(
+                            text = "${Money.formatPaise(uiState.dailySafePaise)} a day to stay on pace",
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
+                    Text(
+                        text = paceText,
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                } else {
+                    Text(
+                        text = paceText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 Text(
                     text = when {
                         uiState.isLoading -> "Loading transactions…"
@@ -127,7 +187,5 @@ fun PulseScreen(
         ) {
             Text(text = "Profile")
         }
-        // Balance-gap card lands with the balance engine; no balance state
-        // is claimed here until then (doubt review M1).
     }
 }
