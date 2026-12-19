@@ -16,6 +16,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
@@ -58,8 +59,11 @@ class InsightsViewModel(
 
     init { refresh() }
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     fun refresh() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 // API fit: map StoredTransaction -> PeriodSeriesTx (logic counting rules reused as-is).
@@ -102,11 +106,11 @@ fun insightsViewModelFactory(repository: KharchaRepository): ViewModelProvider.F
 fun InsightsRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
     val viewModel: InsightsViewModel = viewModel(factory = insightsViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    InsightsScreen(uiState = uiState, modifier = modifier)
+    InsightsScreen(uiState = uiState, onRefresh = viewModel::refresh, modifier = modifier)
 }
 
 @Composable
-fun InsightsScreen(uiState: InsightsUiState, modifier: Modifier = Modifier) {
+fun InsightsScreen(uiState: InsightsUiState, onRefresh: () -> Unit = {}, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -114,6 +118,9 @@ fun InsightsScreen(uiState: InsightsUiState, modifier: Modifier = Modifier) {
             .padding(horizontal = 16.dp, vertical = 16.dp),
     ) {
         Text(text = "Insights", style = MaterialTheme.typography.headlineMedium)
+        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+            Text(text = "Refresh")
+        }
         Text(
             text = "Monthly spending",
             style = MaterialTheme.typography.bodySmall,
@@ -136,12 +143,14 @@ fun InsightsScreen(uiState: InsightsUiState, modifier: Modifier = Modifier) {
                 MonthBars(series = uiState.series, modifier = Modifier.fillMaxWidth())
                 uiState.spendDeltaPct?.let { delta ->
                     Text(
-                        text = if (delta == 0L) {
-                            "Latest month spending is about the same as the month before."
-                        } else if (delta > 0) {
-                            "Latest month spending is up $delta% from the month before."
-                        } else {
-                            "Latest month spending is down ${-delta}% from the month before."
+                        text = buildString {
+                            val latest = uiState.series.last()
+                            val qualifier = if (!latest.complete) " (this month is still in progress)" else ""
+                            when {
+                                delta == 0L -> append("Latest month spending is about the same as the month before$qualifier.")
+                                delta > 0 -> append("Latest month spending is up $delta% from the month before$qualifier.")
+                                else -> append("Latest month spending is down ${-delta}% from the month before$qualifier.")
+                            }
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -201,7 +210,7 @@ private fun MonthBars(series: List<PeriodSeriesEntry>, modifier: Modifier = Modi
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height((chartHeight * fraction).coerceAtLeast(4.dp))
+                            .height(if (entry.spendPaise == 0L) 0.dp else (chartHeight * fraction).coerceAtLeast(4.dp))
                             .background(MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.extraSmall),
                     )
                 }

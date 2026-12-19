@@ -86,18 +86,26 @@ object BillReminders {
         return "br-${stableHash8("v1|${kind.wire}|$billKey|$dueDateKey|$slot")}"
     }
 
-    private fun localDateTime(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
+    // Extreme ms (JS Invalid Date class): sentinel Long.MIN_VALUE, excluded by window checks.
+    private fun localDateTimeSafe(ms: Long): LocalDateTime? {
+        if (ms < -8_640_000_000_000_000L || ms > 8_640_000_000_000_000L) return null // JS Date range
+        return try {
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
+        } catch (e: RuntimeException) { null }
+    }
+
+    private fun localDateTime(ms: Long): LocalDateTime = localDateTimeSafe(ms) ?: LocalDateTime.MIN
 
     private fun startOfDayMs(ms: Long): Long =
-        localDateTime(ms).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+        localDateTimeSafe(ms)?.toLocalDate()?.atStartOfDay(zone)?.toInstant()?.toEpochMilli() ?: Long.MIN_VALUE
 
     private fun nineAmBeforeMs(dueMs: Long, leadDays: Int): Long =
-        localDateTime(dueMs).toLocalDate().minusDays(leadDays.toLong())
-            .atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        localDateTimeSafe(dueMs)?.toLocalDate()?.minusDays(leadDays.toLong())
+            ?.atTime(9, 0)?.atZone(zone)?.toInstant()?.toEpochMilli() ?: Long.MIN_VALUE
 
     private fun nextNineAmAfterMs(nowMs: Long): Long {
-        val today9 = localDateTime(nowMs).toLocalDate().atTime(9, 0)
-            .atZone(zone).toInstant().toEpochMilli()
+        val today9 = localDateTimeSafe(nowMs)?.toLocalDate()?.atTime(9, 0)?.atZone(zone)?.toInstant()?.toEpochMilli()
+            ?: return Long.MIN_VALUE
         return if (today9 > nowMs) today9
         else localDateTime(nowMs).toLocalDate().plusDays(1).atTime(9, 0)
             .atZone(zone).toInstant().toEpochMilli()
@@ -119,8 +127,8 @@ object BillReminders {
 
     private fun isUsableTrackedBill(bill: TrackedBill?): Boolean {
         if (bill == null) return false
-        if (bill.id.trim().isEmpty()) return false
-        if (bill.merchant.trim().isEmpty()) return false
+        if (JsCompat.trimJs(bill.id).isEmpty()) return false
+        if (JsCompat.trimJs(bill.merchant).isEmpty()) return false
         if (bill.amountPaise <= 0L || bill.amountPaise > JsCompat.MAX_SAFE_LONG) return false
         if (bill.nextDueMs <= 0L) return false
         if (!bill.active) return false
@@ -221,6 +229,7 @@ object BillReminders {
     fun buildBillReminderIntents(input: BillReminderInput?): List<BillReminderIntent> {
         if (input == null) return emptyList()
         val nowMs = input.nowMs ?: return emptyList()
+        if (localDateTimeSafe(nowMs) == null) return emptyList() // JS Invalid Date -> no intents
         val todayStart = startOfDayMs(nowMs)
         val horizonEnd = todayStart + sanitizeHorizonDays(input.horizonDays) * DAY_MS
         val txs = (input.transactions ?: emptyList()).filterNotNull()
@@ -242,7 +251,7 @@ object BillReminders {
         val claims = if (bills.isNotEmpty())
             BillClaims.claimChargesForBills(bills, toClaimTxs(txs), nowMs) else emptyMap()
         for (bill in bills) {
-            val merchant = bill.merchant.trim()
+            val merchant = JsCompat.trimJs(bill.merchant)
             val claimDueMs = claims[bill.id]?.dueMs
             if (bill.nextDueMs < todayStart && claimDueMs != bill.nextDueMs) {
                 push(
@@ -295,8 +304,8 @@ object BillReminders {
             val rowId = if (card.id != null && card.id in -JsCompat.MAX_SAFE_LONG..JsCompat.MAX_SAFE_LONG) card.id else -1L
             if (accountKey == null && rowId < 0L) continue
             val billKey = if (accountKey != null) "cardacct:$accountKey" else "card:$rowId"
-            val bankLabel = card.bankName?.trim()?.takeIf { it.isNotEmpty() } ?: ""
-            val senderLabel = card.sender?.trim() ?: ""
+            val bankLabel = card.bankName?.let { JsCompat.trimJs(it) }?.takeIf { it.isNotEmpty() } ?: ""
+            val senderLabel = card.sender?.let { JsCompat.trimJs(it) } ?: ""
             val maskDigits = card.accountMask?.filter { it in '0'..'9' } ?: ""
             val candidate = CardCandidate(
                 billKey = billKey,

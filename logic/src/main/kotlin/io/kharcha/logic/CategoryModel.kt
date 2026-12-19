@@ -81,7 +81,7 @@ object CategoryModels {
 
     private fun isValidExample(ex: CategoryExample): Boolean {
         if (normalizeMerchant(ex.merchant).isEmpty()) return false
-        if (ex.category.trim().isEmpty()) return false
+        if (JsCompat.trimJs(ex.category).isEmpty()) return false
         if (!isValidAmount(ex.amountPaise)) return false
         return true
     }
@@ -98,7 +98,7 @@ object CategoryModels {
         var totalExamples = model.totalExamples
         for (ex in examples) {
             if (!isValidExample(ex)) continue
-            val category = ex.category.trim()
+            val category = JsCompat.trimJs(ex.category)
             val feats = featuresFor(CategorySuggestInput(ex.merchant, ex.amountPaise))
             if (feats.isEmpty()) continue
             if (!categoryCounts.containsKey(category)) {
@@ -108,10 +108,7 @@ object CategoryModels {
                 if (category !in categories) categories.add(category)
             }
             categoryCounts[category] = (categoryCounts[category] ?: 0L) + 1L
-            amountSums[category] = minOf(
-                JsCompat.MAX_SAFE_LONG,
-                (amountSums[category] ?: 0L) + ex.amountPaise,
-            )
+            amountSums[category] = saturatingAdd((amountSums[category] ?: 0L), ex.amountPaise)
             totalExamples += 1
             val bag = tokenCounts.getOrPut(category) { LinkedHashMap() }
             for (f in feats) bag[f] = (bag[f] ?: 0L) + 1L
@@ -120,6 +117,16 @@ object CategoryModels {
         val outTokenCounts = LinkedHashMap<String, Map<String, Long>>()
         for ((cat, bag) in tokenCounts) outTokenCounts[cat] = LinkedHashMap(bag)
         return CategoryModel(categories, outTokenCounts, categoryCounts, amountSums, totalExamples)
+    }
+
+    /** Saturating add clamped to ±MAX_SAFE (doubt review F5: plain + wraps). */
+    private fun saturatingAdd(a: Long, b: Long): Long {
+        val max = JsCompat.MAX_SAFE_LONG
+        return when {
+            b > 0 && a > max - b -> max
+            b < 0 && a < -max - b -> -max
+            else -> (a + b).coerceIn(-max, max)
+        }
     }
 
     private fun vocab(model: CategoryModel): Set<String> {
@@ -173,8 +180,11 @@ object CategoryModels {
             }
             Scored(category, score, model.categoryCounts[category] ?: 0L)
         }.sortedWith { a, b ->
+            // NaN scores (corrupt models) tie at 0 like JS — never break TimSort.
+            val sa = if (a.score.isNaN()) 0.0 else a.score
+            val sb = if (b.score.isNaN()) 0.0 else b.score
             when {
-                a.score != b.score -> if (a.score < b.score) -1 else 1
+                sa != sb -> if (sa < sb) -1 else 1
                 a.examplesForCategory != b.examplesForCategory ->
                     if (b.examplesForCategory > a.examplesForCategory) 1 else -1
                 else -> JsCompat.localeCompare(a.category, b.category)

@@ -19,6 +19,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -201,19 +203,19 @@ fun ProfileScreen(
             )
         }
 
-        uiState.counters?.let { counters ->
+        uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }?.let { counters ->
             Text(
                 text = "Correction counters",
                 style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(top = 8.dp),
             )
-            ProfileLine(label = "Approved as-is", value = "${counters.approveAsIs}", tnum = true)
-            ProfileLine(label = "Fixed fields", value = "${counters.fixFields}", tnum = true)
-            ProfileLine(label = "Edited, never reviewed", value = "${counters.editNeverReviewed}", tnum = true)
+            if (counters.approveAsIs > 0) ProfileLine(label = "Approved as-is", value = "${counters.approveAsIs}", tnum = true)
+            if (counters.fixFields > 0) ProfileLine(label = "Fixed fields", value = "${counters.fixFields}", tnum = true)
+            if (counters.editNeverReviewed > 0) ProfileLine(label = "Edited, never reviewed", value = "${counters.editNeverReviewed}", tnum = true)
             val fixRate = correctionFixRate(counters)
             val rate = fixRate.rate
-            Text(
-                text = if (fixRate.reviewedEvents > 0 && rate != null) {
+            if (fixRate.reviewedEvents >= 5 && rate != null) Text(
+                text = if (true) {
                     // JS Math.round is half-up; Kotlin roundToInt is ties-to-even.
                     "${kotlin.math.floor(rate * 100 + 0.5).toInt()}% of reviewed transactions were fixed."
                 } else {
@@ -248,7 +250,8 @@ fun ProfileScreen(
             Switch(
                 checked = uiState.darkResolved,
                 onCheckedChange = onDarkThemeChange,
-                modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp),
+                modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                    .semantics { contentDescription = "Dark theme" },
             )
         }
         if (uiState.error != null) {

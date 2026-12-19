@@ -14,6 +14,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -41,11 +42,11 @@ private fun formatDate(timestampMs: Long): String =
 fun LedgerRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LedgerScreen(uiState = uiState, modifier = modifier)
+    LedgerScreen(uiState = uiState, onRefresh = viewModel::refresh, modifier = modifier)
 }
 
 @Composable
-fun LedgerScreen(uiState: LedgerUiState, modifier: Modifier = Modifier) {
+fun LedgerScreen(uiState: LedgerUiState, onRefresh: () -> Unit = {}, modifier: Modifier = Modifier) {
     val transactions = uiState.transactions
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Text(
@@ -53,6 +54,9 @@ fun LedgerScreen(uiState: LedgerUiState, modifier: Modifier = Modifier) {
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
         )
+        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+            Text(text = "Refresh")
+        }
         Text(
             text = if (transactions.isEmpty()) "No transactions yet"
             else "${transactions.size} transactions",
@@ -99,7 +103,7 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
     val amount = io.kharcha.logic.Money.formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
     val kind = if (tx.isIncome) "income" else "expense"
     val date = formatDate(tx.timestampMs)
-    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date).filter { it.isNotBlank() }.joinToString(", ")
+    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date, footerText.orEmpty()).filter { it.isNotBlank() }.joinToString(", ")
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
@@ -130,7 +134,7 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
                     color = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface,
                 )
             }
-            if (footerText != null) {
+            if (!footerText.isNullOrBlank()) {
                 Text(
                     text = footerText,
                     style = MaterialTheme.typography.bodySmall,

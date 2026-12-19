@@ -55,10 +55,20 @@ object BillSchedule {
     private fun occurrenceAtStep(bill: TrackedBill, steps: Long): Long {
         val anchorMs = recurrenceAnchorMs(bill)
         if (bill.cadence == BillCadence.WEEKLY) {
-            return anchorMs + steps * 7 * DAY_MS
+            // Overflow/out-of-range -> sentinel the window checks exclude (JS: Invalid Date is skipped).
+            return try {
+                Math.addExact(anchorMs, Math.multiplyExact(steps, 7 * DAY_MS))
+            } catch (e: RuntimeException) {
+                Long.MIN_VALUE
+            }
         }
-        val anchor = LocalDateTime.ofInstant(Instant.ofEpochMilli(anchorMs), zone)
-        return if (bill.cadence == BillCadence.YEARLY) {
+        val anchor = try {
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(anchorMs), zone)
+        } catch (e: RuntimeException) {
+            return Long.MIN_VALUE
+        }
+        return try {
+        if (bill.cadence == BillCadence.YEARLY) {
             val year = anchor.year + steps.toInt()
             val ym = YearMonth.of(year, anchor.monthValue)
             val day = minOf(anchor.dayOfMonth, ym.lengthOfMonth())
@@ -69,9 +79,19 @@ object BillSchedule {
             anchor.withDayOfMonth(day).withYear(ym.year).withMonth(ym.monthValue)
                 .atZone(zone).toInstant().toEpochMilli()
         }
+        } catch (e: RuntimeException) { Long.MIN_VALUE }
     }
 
     private fun hasValidAnchor(bill: TrackedBill): Boolean = recurrenceAnchorMs(bill) > 0L
+
+    /** Extreme-ms guard (JS Invalid Date class): anchor must convert to a real date. */
+    private fun hasConvertibleAnchor(bill: TrackedBill): Boolean {
+        val ms = recurrenceAnchorMs(bill)
+        if (ms < -8_640_000_000_000_000L || ms > 8_640_000_000_000_000L) return false // JS Date range
+        return try {
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone); true
+        } catch (e: RuntimeException) { false }
+    }
 
     fun isBillEnded(bill: TrackedBill): Boolean =
         bill.totalPayments != null && bill.paymentsMade >= bill.totalPayments
@@ -88,8 +108,10 @@ object BillSchedule {
                 ((target.year - anchor.year) * 12 + (target.monthValue - anchor.monthValue) - 1).toLong()
         }
         step = maxOf(0L, step)
-        while (step > 0 && occurrenceAtStep(bill, step - 1) >= fromMs) step -= 1
-        while (occurrenceAtStep(bill, step) < fromMs) step += 1
+        var guard = 0
+        while (step > 0 && occurrenceAtStep(bill, step - 1) >= fromMs) { step -= 1; if (++guard > 1_000_000) break }
+        guard = 0
+        while (occurrenceAtStep(bill, step) < fromMs) { step += 1; if (++guard > 1_000_000) break }
         return step
     }
 
@@ -104,7 +126,8 @@ object BillSchedule {
     }
 
     fun nextDueAfter(bill: TrackedBill, fromMs: Long): Long? {
-        if (!hasValidAnchor(bill) || isBillEnded(bill)) return null
+        if (!hasValidAnchor(bill) || !hasConvertibleAnchor(bill) || isBillEnded(bill)) return null
+        try { LocalDateTime.ofInstant(Instant.ofEpochMilli(fromMs), zone) } catch (e: RuntimeException) { return null }
         val from = unpaidFromMs(bill, fromMs)
         val first = startingStep(bill, from)
         val finalStep = finalStepExclusive(bill)
@@ -118,7 +141,11 @@ object BillSchedule {
     }
 
     fun occurrencesBetween(bill: TrackedBill, startMs: Long, endMs: Long): List<Long> {
-        if (!hasValidAnchor(bill) || isBillEnded(bill) || endMs < startMs) return emptyList()
+        if (!hasValidAnchor(bill) || !hasConvertibleAnchor(bill) || isBillEnded(bill) || endMs < startMs) return emptyList()
+        try {
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(startMs), zone)
+            LocalDateTime.ofInstant(Instant.ofEpochMilli(endMs), zone)
+        } catch (e: RuntimeException) { return emptyList() }
         val from = unpaidFromMs(bill, startMs)
         val first = startingStep(bill, from)
         val finalStep = finalStepExclusive(bill)

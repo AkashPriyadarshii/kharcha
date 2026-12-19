@@ -73,8 +73,17 @@ object PeriodReviews {
         period: PeriodKind,
         anchorMs: Long,
     ): PeriodReviewResult {
-        val (startMs, endMs) = windowFor(period, anchorMs)
-        val (prevStartMs, prevEndMs) = previousWindow(period, startMs)
+        // Extreme anchor (JS Invalid Date range ±8.64e15 ms — narrower than
+        // java.time.Instant): empty window, zero totals (F6).
+        if (anchorMs < -8_640_000_000_000_000L || anchorMs > 8_640_000_000_000_000L) {
+            return PeriodReviewResult(0L, 0L, 0L, 0L, 0L, 0L, 0, emptyList(), null)
+        }
+        val (startMs, endMs) = try { windowFor(period, anchorMs) } catch (e: RuntimeException) {
+            return PeriodReviewResult(0L, 0L, 0L, 0L, 0L, 0L, 0, emptyList(), null)
+        }
+        val (prevStartMs, prevEndMs) = try { previousWindow(period, startMs) } catch (e: RuntimeException) {
+            return PeriodReviewResult(0L, 0L, 0L, 0L, 0L, 0L, 0, emptyList(), null)
+        }
 
         var spentPaise = 0L
         var prevSpentPaise = 0L

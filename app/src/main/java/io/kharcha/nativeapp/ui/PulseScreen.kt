@@ -11,6 +11,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ fun PulseRoute(
         uiState = uiState,
         onOpenProfile = onOpenProfile,
         onOpenReview = onOpenReview,
+        onRefresh = viewModel::refresh,
         modifier = modifier,
     )
 }
@@ -45,6 +47,7 @@ fun PulseScreen(
     onOpenProfile: () -> Unit,
     onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
+    onRefresh: () -> Unit = {},
 ) {
     val extra = LocalKharchaExtraColors.current
     // Safe-to-spend stays an honest placeholder until the balance engine is
@@ -58,6 +61,9 @@ fun PulseScreen(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+            Text(text = "Refresh")
+        }
         Text(text = "Pulse", style = MaterialTheme.typography.headlineMedium)
         Card(
             modifier = Modifier
@@ -121,11 +127,7 @@ fun PulseScreen(
         ) {
             Text(text = "Profile")
         }
-        // Balance-gap style empty state: no balance is inferred from preview rows.
-        ExpressiveEmptyState(
-            title = "No balance recorded yet",
-            message = "Balance gaps will be flagged here.",
-            modifier = Modifier.fillMaxWidth(),
-        )
+        // Balance-gap card lands with the balance engine; no balance state
+        // is claimed here until then (doubt review M1).
     }
 }

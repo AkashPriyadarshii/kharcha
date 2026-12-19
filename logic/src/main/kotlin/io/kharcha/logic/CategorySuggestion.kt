@@ -38,7 +38,7 @@ object CategorySuggestionGate {
         if (tx == null) return false
         if (excludeId != null && tx.id != null && tx.id == excludeId) return false
         if (tx.isIncome == true || tx.needsReview == true || tx.isDeleted == true) return false
-        if (tx.category.trim() in excludedCorpusCategories) return false
+        if (JsCompat.trimJs(tx.category) in excludedCorpusCategories) return false
         if (MerchantCategory.isPlaceholderMerchant(tx.merchant)) return false
         if (!CategoryModels.isValidAmount(tx.amountPaise)) return false
         return true
@@ -51,7 +51,7 @@ object CategorySuggestionGate {
         val examples = mutableListOf<CategoryExample>()
         for (tx in txs) {
             if (!isEligibleExample(tx, excludeId)) continue
-            examples.add(CategoryExample(tx!!.merchant, tx.amountPaise, tx.category.trim()))
+            examples.add(CategoryExample(tx!!.merchant, tx.amountPaise, JsCompat.trimJs(tx.category)))
         }
         return CategoryModels.trainCategoryModel(examples)
     }

@@ -27,8 +27,8 @@ object CardBill {
     val REFUND_WORDS = listOf("refund", "cashback", "reversal", "chargeback")
 
     private fun isRefundWorded(tx: CardBillTxLike): Boolean {
-        val merchant = tx.merchant?.lowercase() ?: ""
-        val note = tx.note?.lowercase() ?: ""
+        val merchant = tx.merchant?.lowercase(java.util.Locale.ROOT) ?: ""
+        val note = tx.note?.lowercase(java.util.Locale.ROOT) ?: ""
         return REFUND_WORDS.any { merchant.contains(it) || note.contains(it) }
     }
 
@@ -39,7 +39,7 @@ object CardBill {
         nowMs: Long,
         cardAccountKey: String?,
     ): CardPaidSinceResult? {
-        if (cardAccountKey == null || cardAccountKey.trim().isEmpty()) return null
+        if (cardAccountKey == null || JsCompat.trimJs(cardAccountKey).isEmpty()) return null
         if (statementStartMs > nowMs) return null
 
         var paidPaise = 0L

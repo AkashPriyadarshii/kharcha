@@ -23,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.CorrectionEventCounters
 import io.kharcha.data.SettingsStore
+import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import kotlinx.coroutines.CancellationException
@@ -54,7 +55,8 @@ internal fun plainReviewReason(tx: StoredTransaction): String {
         "uncorroborated" -> "Couldn’t confirm the amount"
         "fallback_merchant" -> "Merchant name was unclear"
         "contextual_amount" -> "Amount needed a second look"
-        else -> if (confidence != null && confidence < 0.85) "Not sure" else "Needs a look"
+        // Unknown codes get NO label (JS review-inbox omits them) — never invent copy.
+        else -> ""
     }
 }
 
@@ -77,8 +79,11 @@ class ReviewViewModel(
         }
     }
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     fun refresh() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val items = withContext(ioDispatcher) {
@@ -116,14 +121,17 @@ fun ReviewRoute(
         factory = reviewViewModelFactory(repository, settingsStore),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    ReviewScreen(uiState = uiState, onBack = onBack, modifier = modifier)
+    ReviewScreen(uiState = uiState, onBack = onBack, onRefresh = viewModel::refresh, modifier = modifier)
 }
 
 @Composable
-fun ReviewScreen(uiState: ReviewUiState, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ReviewScreen(uiState: ReviewUiState, onBack: () -> Unit, modifier: Modifier = Modifier, onRefresh: () -> Unit = {}) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
             Text(text = "Back")
+        }
+        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+            Text(text = "Refresh")
         }
         Text(text = "Review inbox", style = MaterialTheme.typography.headlineMedium)
         Text(
@@ -133,12 +141,24 @@ fun ReviewScreen(uiState: ReviewUiState, onBack: () -> Unit, modifier: Modifier 
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
         )
         uiState.counters?.let { counters ->
-            Text(
-                text = "Reviewed so far: approved as-is ${counters.approveAsIs} · fixed fields ${counters.fixFields} · edited, never reviewed ${counters.editNeverReviewed}.",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
+            // JS parity: zero parts hidden; fix-rate shown only at >=5 reviewed events.
+            val parts = listOf(
+                "approved as-is ${counters.approveAsIs}".takeIf { counters.approveAsIs > 0 },
+                "fixed fields ${counters.fixFields}".takeIf { counters.fixFields > 0 },
+                "edited, never reviewed ${counters.editNeverReviewed}".takeIf { counters.editNeverReviewed > 0 },
+            ).filterNotNull()
+            if (parts.isNotEmpty()) {
+                val fixRate = correctionFixRate(counters)
+                val rateText = if (fixRate.rate != null && fixRate.reviewedEvents >= 5) {
+                    " · ${kotlin.math.floor(fixRate.rate!! * 100 + 0.5).toInt()}% needed a fix"
+                } else ""
+                Text(
+                    text = "Reviewed so far: ${parts.joinToString(" · ")}$rateText.",
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 12.dp),
+                )
+            }
         }
         when {
             uiState.error != null -> ExpressiveEmptyState(

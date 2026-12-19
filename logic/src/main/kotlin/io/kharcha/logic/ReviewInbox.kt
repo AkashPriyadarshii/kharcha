@@ -74,7 +74,7 @@ object ReviewInbox {
     private fun numericTxIdOf(raw: Any?): Long? = when (raw) {
         is Long -> raw
         is Int -> raw.toLong()
-        is Double -> if (raw.isFinite() && raw % 1.0 == 0.0) raw.toLong() else null
+        is Double -> if (raw.isFinite() && raw % 1.0 == 0.0 && kotlin.math.abs(raw) <= 9007199254740991.0) raw.toLong() else null
         else -> null
     }
 
@@ -179,7 +179,12 @@ object ReviewInbox {
         a == null && b == null -> 0
         a == null -> 1
         b == null -> -1
-        else -> a.compareTo(b)
+        else -> {
+            // JS a-b ties -0.0/0.0; Double.compareTo distinguishes them.
+            val x = if (a == 0.0) 0.0 else a
+            val y = if (b == 0.0) 0.0 else b
+            x.compareTo(y)
+        }
     }
 
     private fun compareNullableDescNullLast(a: Long?, b: Long?): Int = when {

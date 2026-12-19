@@ -37,9 +37,12 @@ class LedgerViewModel(
 
     init { refresh() }
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     // TODO(port): KharchaRepository has no Flow seam yet; load off-main per refresh.
     fun refresh() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val rows = withContext(ioDispatcher) { repository.liveTransactions() }
@@ -77,8 +80,11 @@ class PulseViewModel(
 
     init { refresh() }
 
+    private var loadJob: kotlinx.coroutines.Job? = null
+
     fun refresh() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val snapshot = withContext(ioDispatcher) {

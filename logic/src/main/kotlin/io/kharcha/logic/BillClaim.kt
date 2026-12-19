@@ -56,9 +56,9 @@ object BillClaims {
         if (occurrences.isEmpty()) return null
         if (chargeMs == null) return occurrences.last()
         var best = occurrences[0]
-        var bestDistance = kotlin.math.abs(best - chargeMs)
+        var bestDistance = absDiff(best, chargeMs)
         for (dueMs in occurrences) {
-            val distance = kotlin.math.abs(dueMs - chargeMs)
+            val distance = absDiff(dueMs, chargeMs)
             if (distance < bestDistance) {
                 best = dueMs
                 bestDistance = distance
@@ -74,8 +74,8 @@ object BillClaims {
     private data class ClaimPair(val dueMs: Long, val entry: IndexedTx)
 
     private fun comparePairs(a: ClaimPair, b: ClaimPair): Int {
-        val byDistance = kotlin.math.abs(a.entry.tx.timestampMs - a.dueMs)
-            .compareTo(kotlin.math.abs(b.entry.tx.timestampMs - b.dueMs))
+        val byDistance = absDiff(a.entry.tx.timestampMs, a.dueMs)
+            .compareTo(absDiff(b.entry.tx.timestampMs, b.dueMs))
         if (byDistance != 0) return byDistance
         if (a.dueMs != b.dueMs) return a.dueMs.compareTo(b.dueMs)
         if (a.entry.tx.timestampMs != b.entry.tx.timestampMs) {
@@ -84,17 +84,25 @@ object BillClaims {
         return a.entry.index.compareTo(b.entry.index)
     }
 
+    private fun absDiff(a: Long, b: Long): java.math.BigInteger =
+        java.math.BigInteger.valueOf(a).subtract(java.math.BigInteger.valueOf(b)).abs()
+
     private fun isSameAmount(expectedPaise: Long, actualPaise: Long): Boolean {
         val hi = maxOf(expectedPaise, actualPaise)
         val lo = minOf(expectedPaise, actualPaise)
         if (hi <= 0L) return true
-        return (hi - lo) * 100 <= hi * 5
+        // BigInteger: (hi-lo)*100 / hi*5 wrap in Long for paise > ~9e16 (JS floats don't).
+        val diff100 = java.math.BigInteger.valueOf(hi - lo).multiply(java.math.BigInteger.valueOf(100))
+        val hi5 = java.math.BigInteger.valueOf(hi).multiply(java.math.BigInteger.valueOf(5))
+        return diff100 <= hi5
     }
 
     private fun isPriceChangeBand(expectedPaise: Long, actualPaise: Long): Boolean {
         if (expectedPaise <= 0L) return false
         if (isSameAmount(expectedPaise, actualPaise)) return false
-        return actualPaise * 2 >= expectedPaise && expectedPaise * 2 >= actualPaise
+        val two = java.math.BigInteger.valueOf(2)
+        return java.math.BigInteger.valueOf(actualPaise).multiply(two) >= java.math.BigInteger.valueOf(expectedPaise) &&
+            java.math.BigInteger.valueOf(expectedPaise).multiply(two) >= java.math.BigInteger.valueOf(actualPaise)
     }
 
     private fun claimPairs(
@@ -112,7 +120,7 @@ object BillClaims {
             if (normalizeMerchant(entry.tx.merchant) != wanted) continue
             if (!matches(entry.tx)) continue
             val dueMs = candidateDueMs(bill, nowMs, entry.tx.timestampMs) ?: continue
-            if (kotlin.math.abs(entry.tx.timestampMs - dueMs) > BAND_MS) continue
+            if (absDiff(entry.tx.timestampMs, dueMs) > java.math.BigInteger.valueOf(BAND_MS)) continue
             pairs.add(ClaimPair(dueMs, entry))
         }
         pairs.sortWith { a, b -> comparePairs(a, b) }

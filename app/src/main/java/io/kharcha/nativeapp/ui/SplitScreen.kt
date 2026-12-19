@@ -24,6 +24,8 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.logic.Money
@@ -70,18 +72,27 @@ class SplitViewModel : ViewModel() {
 
     fun onAddParticipant() {
         val participants = stateFlow.value.participants + SplitParticipant(id = "p-${nextId++}")
-        stateFlow.value = recompute(participants)
+        scheduleRecompute(participants)
     }
 
     fun onRemoveParticipant(id: String) {
         val current = stateFlow.value.participants
         if (current.size <= 2) return
-        stateFlow.value = recompute(current.filterNot { it.id == id })
+        scheduleRecompute(current.filterNot { it.id == id })
+    }
+
+    private var recomputeJob: kotlinx.coroutines.Job? = null
+
+    private fun scheduleRecompute(participants: List<SplitParticipant>) {
+        recomputeJob?.cancel()
+        recomputeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            stateFlow.value = recompute(participants)
+        }
     }
 
     private fun updateParticipant(id: String, transform: (SplitParticipant) -> SplitParticipant) {
         val participants = stateFlow.value.participants.map { if (it.id == id) transform(it) else it }
-        stateFlow.value = recompute(participants)
+        scheduleRecompute(participants)
     }
 
     // TODO(port): logic has no simplifyDebts port yet (Rust-only) and settlements aren't persisted.

@@ -1,6 +1,5 @@
 package io.kharcha.logic
 
-import java.text.Collator
 import java.util.Locale
 
 data class AccountIdentityInput(val bank: String? = null, val mask: String? = null)
@@ -50,20 +49,40 @@ internal object JsCompat {
     fun normalizeSpaced(s: String): String =
         collapseWhitespace(trimJs(s).lowercase(Locale.ROOT))
 
-    private val collatorLocal = ThreadLocal.withInitial { Collator.getInstance(Locale.US) }
+    /**
+     * JS `localeCompare` approximation (doubt review F1): Java Collator(US)
+     * flips realistic hyphenated names vs JS ("Food-Delivery" < "FoodDelivery"
+     * in JS, opposite in Collator). Lowercase codepoint order matches JS for
+     * ASCII merchant/category names; accented collation remains a documented
+     * divergence class. Tie-break on raw codepoints for determinism.
+     */
+    fun localeCompare(a: String, b: String): Int {
+        val c = a.lowercase(Locale.ROOT).compareTo(b.lowercase(Locale.ROOT))
+        return if (c != 0) c else a.compareTo(b)
+    }
 
-    fun localeCompare(a: String, b: String): Int =
-        collatorLocal.get().compare(a, b)
+    /** JS `String(number)` formatting (exponential outside [1e-6, 1e21)). */
+    fun jsNumberToString(v: Double): String {
+        if (v.isNaN()) return "NaN"
+        if (v == Double.POSITIVE_INFINITY) return "Infinity"
+        if (v == Double.NEGATIVE_INFINITY) return "-Infinity"
+        if (v == 0.0) return "0"
+        val a = kotlin.math.abs(v)
+        if (a >= 1e21 || a < 1e-6) {
+            val parts = v.toString().split("E")
+            var mant = parts[0]
+            if (mant.endsWith(".0")) mant = mant.dropLast(2)
+            val exp = parts[1].toInt()
+            return mant + "e" + (if (exp >= 0) "+" else "") + exp
+        }
+        return java.math.BigDecimal.valueOf(v).stripTrailingZeros().toPlainString()
+    }
 
     fun jsStringValue(v: Any?): String = when (v) {
         null -> "null"
         is String -> v
         is Boolean -> v.toString()
-        is Double -> if (v.isFinite() && v % 1.0 == 0.0 && kotlin.math.abs(v) <= 9007199254740991.0) {
-            v.toLong().toString()
-        } else {
-            v.toString()
-        }
+        is Double -> jsNumberToString(v)
         is Float -> jsStringValue(v.toDouble())
         is Number -> v.toString()
         else -> v.toString()

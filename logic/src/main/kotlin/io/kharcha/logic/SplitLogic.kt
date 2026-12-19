@@ -33,8 +33,8 @@ object SplitLogic {
         var hasNonZero = false
         val invalidLabels = mutableListOf<String>()
         val parsed = balances.mapIndexed { idx, b ->
-            val name = b.name.trim().ifEmpty { "Person ${idx + 1}" }
-            val raw = b.netRupees.trim()
+            val name = JsCompat.trimJs(b.name).ifEmpty { "Person ${idx + 1}" }
+            val raw = JsCompat.trimJs(b.netRupees)
             val parsedValue = parseSignedRupees(raw)
             if (raw.isNotEmpty() && parsedValue == null) invalidLabels.add(name)
             val netBalancePaise = parsedValue ?: 0L
@@ -61,7 +61,7 @@ object SplitLogic {
     )
 
     private fun parseRupeesToPaise(input: String): Long? {
-        val s = input.trim().replace(",", "")
+        val s = JsCompat.trimJs(input).replace(",", "")
         if (s.isEmpty() || s.startsWith("-") || !Regex("^\\d+(?:\\.\\d{1,2})?$").matches(s)) return null
         val parts = s.split(".")
         val intVal = parts[0].toLongOrNull() ?: return null
@@ -74,13 +74,13 @@ object SplitLogic {
     }
 
     fun parseSplitPrefillParams(amount: String?, merchant: String?): SplitPrefillParams? {
-        val rawAmount = amount?.trim()
+        val rawAmount = amount?.let { JsCompat.trimJs(it) }
         if (rawAmount.isNullOrEmpty()) return null
         val paise = parseRupeesToPaise(rawAmount) ?: return null
         if (paise <= 0L) return null
         return SplitPrefillParams(
             billRupees = rawAmount.replace(",", ""),
-            merchant = merchant?.trim()?.ifEmpty { null },
+            merchant = merchant?.let { JsCompat.trimJs(it) }?.ifEmpty { null },
             mode = "split",
         )
     }

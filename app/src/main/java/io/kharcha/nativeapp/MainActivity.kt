@@ -34,7 +34,7 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
             KharchaTheme(darkTheme = darkTheme) {
-                KharchaAppShell(repository, settingsStore = settingsStore, isPreviewData = useFakePreview)
+                KharchaAppShell(repository, settingsStore = settingsStore, isPreviewData = repository is FakeKharchaRepository)
             }
         }
     }
