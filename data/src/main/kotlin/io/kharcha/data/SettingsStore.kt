@@ -98,6 +98,27 @@ class SettingsStore(context: Context) {
         )
     }
 
+    /**
+     * Atomically increments one persisted correction counter: the
+     * read-modify-write happens inside the single DataStore edit (edits
+     * serialize), so concurrent increments cannot lose updates the way a
+     * read-Flow-then-set round trip could. The base is sanitized first,
+     * mirroring JS `applyCorrectionEvent` at the persistence boundary.
+     */
+    suspend fun incrementCorrectionEvent(kind: CorrectionEventKind) {
+        dataStore.edit { prefs ->
+            val current = sanitizeCorrectionEventCounters(
+                approveAsIs = prefs[Keys.CORRECTION_APPROVE_AS_IS],
+                fixFields = prefs[Keys.CORRECTION_FIX_FIELDS],
+                editNeverReviewed = prefs[Keys.CORRECTION_EDIT_NEVER_REVIEWED],
+            )
+            val next = applyCorrectionEvent(current, kind)
+            prefs[Keys.CORRECTION_APPROVE_AS_IS] = next.approveAsIs
+            prefs[Keys.CORRECTION_FIX_FIELDS] = next.fixFields
+            prefs[Keys.CORRECTION_EDIT_NEVER_REVIEWED] = next.editNeverReviewed
+        }
+    }
+
     suspend fun setCorrectionEventCounters(counters: CorrectionEventCounters) {
         val clean = sanitizeCorrectionEventCounters(
             counters.approveAsIs, counters.fixFields, counters.editNeverReviewed
