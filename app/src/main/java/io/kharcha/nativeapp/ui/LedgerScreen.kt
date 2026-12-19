@@ -151,7 +151,7 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
  * PREVIEW DATA ONLY — clearly fake rows so the shell renders before the real
  * data-module repository lands. Do NOT wire KharchaDb directly in UI.
  */
-class FakeKharchaRepository : KharchaRepository, RepositoryActions {
+class FakeKharchaRepository : KharchaRepository {
     private fun row(id: Long, amountPaise: Long, merchant: String, category: String, isIncome: Boolean, daysAgoMs: Long, needsReview: Boolean = false, reviewReason: String? = null): StoredTransaction =
         StoredTransaction(
             id = id,

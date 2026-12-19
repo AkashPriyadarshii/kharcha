@@ -82,7 +82,8 @@ class ReviewViewModel(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
     // Seam-v2 bridge (RepositoryActions.kt): null on pre-merge release builds.
-    private val actions: RepositoryActions? = repository.asRepositoryActions()
+    // Seam v2 merged: repository now carries these methods directly (bridge deleted).
+    private val actions: KharchaRepository = repository
 
     private val _uiState = MutableStateFlow(ReviewUiState(actionsAvailable = actions != null))
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
