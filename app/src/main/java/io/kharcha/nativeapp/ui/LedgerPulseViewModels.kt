@@ -3,8 +3,15 @@ package io.kharcha.nativeapp.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.PeriodSeries
+import io.kharcha.logic.PeriodSeriesTx
+import java.time.Instant
+import java.time.LocalDateTime
+import java.time.ZoneId
+import kotlin.math.floor
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -63,22 +70,100 @@ class LedgerViewModel(
 fun ledgerViewModelFactory(repository: KharchaRepository): ViewModelProvider.Factory =
     kharchaViewModelFactory { LedgerViewModel(repository) }
 
+/** SettingsStore long key for the monthly budget limit, in paise. */
+const val MONTHLY_LIMIT_KEY = "budget.monthlyLimitPaise"
+
+/** JS store default (`useKharchaStore` initial state): ₹30,000 until a persisted value overrides it. */
+const val DEFAULT_MONTHLY_LIMIT_PAISE: Long = 3_000_000L
+
 data class PulseUiState(
     val isLoading: Boolean = true,
     val transactionCount: Int = 0,
     val needsReviewCount: Int = 0,
     val listenerBound: Boolean = false,
+    /** 0 = not set on this device (no store wired); screen shows an honest unset state. */
+    val monthlyLimitPaise: Long = 0L,
+    val monthSpendPaise: Long = 0L,
+    val remainingPaise: Long = 0L,
+    /** Percent of the limit spent this month, 0..100 (JS pulseMetrics pct). */
+    val spentPct: Int = 0,
+    val daysLeft: Int = 0,
+    /** Even-pace position in whole days (JS daysOver: negative = under pace). */
+    val daysOver: Int = 0,
+    /** Limit remainder spread over the days left, floored, never negative. */
+    val dailySafePaise: Long = 0L,
     val error: String? = null,
-)
+) {
+    val hasLimit: Boolean get() = monthlyLimitPaise > 0L
+}
+
+/**
+ * JS `computePulseBudgetMetrics` subset Pulse renders (pulseMetrics.ts):
+ * remaining, spent pct (half-up like JS Math.round on positives), days left
+ * inclusive of today, truncated even-pace days-over, floored daily-safe.
+ */
+internal fun pulseBudgetMetrics(spendPaise: Long, monthlyLimitPaise: Long, nowMs: Long): PulseUiState {
+    val remaining = monthlyLimitPaise - spendPaise
+    val pct = if (monthlyLimitPaise > 0L) {
+        floor((spendPaise.toDouble() / monthlyLimitPaise.toDouble()) * 100.0 + 0.5).toInt().coerceIn(0, 100)
+    } else {
+        if (spendPaise > 0L) 100 else 0
+    }
+    val date = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), ZoneId.systemDefault())
+    val daysInMonth = date.toLocalDate().lengthOfMonth()
+    val daysLeft = (daysInMonth - date.dayOfMonth + 1).coerceAtLeast(1)
+    val daysOver = if (monthlyLimitPaise > 0L) {
+        // Double.toInt() truncates toward zero, matching JS Math.trunc here.
+        ((spendPaise.toDouble() * daysInMonth.toDouble()) / monthlyLimitPaise.toDouble() - date.dayOfMonth).toInt()
+    } else {
+        0
+    }
+    val dailySafe = if (remaining > 0L) remaining / daysLeft else 0L
+    return PulseUiState(
+        monthlyLimitPaise = monthlyLimitPaise,
+        monthSpendPaise = spendPaise,
+        remainingPaise = remaining,
+        spentPct = pct,
+        daysLeft = daysLeft,
+        daysOver = daysOver,
+        dailySafePaise = dailySafe,
+    )
+}
 
 class PulseViewModel(
     private val repository: KharchaRepository,
+    private val settingsStore: SettingsStore?,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(PulseUiState())
     val uiState: StateFlow<PulseUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    // Latest persisted limit; refresh() derives from it, the collector below
+    // re-derives immediately when the user changes it elsewhere (Profile).
+    @Volatile private var limitPaise: Long = 0L
+
+    init {
+        refresh()
+        if (settingsStore != null) {
+            viewModelScope.launch {
+                settingsStore.longFlow(MONTHLY_LIMIT_KEY, DEFAULT_MONTHLY_LIMIT_PAISE).collect { limit ->
+                    limitPaise = limit.coerceAtLeast(0L)
+                    _uiState.update { current ->
+                        val derived = pulseBudgetMetrics(current.monthSpendPaise, limitPaise, nowMsProvider())
+                        current.copy(
+                            monthlyLimitPaise = derived.monthlyLimitPaise,
+                            remainingPaise = derived.remainingPaise,
+                            spentPct = derived.spentPct,
+                            daysLeft = derived.daysLeft,
+                            daysOver = derived.daysOver,
+                            dailySafePaise = derived.dailySafePaise,
+                        )
+                    }
+                }
+            }
+        }
+    }
 
     private var loadJob: kotlinx.coroutines.Job? = null
 
@@ -88,18 +173,47 @@ class PulseViewModel(
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
                 val snapshot = withContext(ioDispatcher) {
-                    Triple(
+                    val txs = repository.liveTransactions()
+                    val nowMs = nowMsProvider()
+                    // Current-month spend via ported PeriodSeries (its counted
+                    // guards exclude Transfer / TRANSFER / deleted / future).
+                    val monthSpend = PeriodSeries.buildMonthlySeries(
+                        txs.map {
+                            PeriodSeriesTx(
+                                amountPaise = it.amountPaise,
+                                isIncome = it.isIncome,
+                                category = it.category,
+                                paymentMethod = it.paymentMethod,
+                                isDeleted = it.isDeleted,
+                                timestampMs = it.timestampMs,
+                            )
+                        },
+                        nowMs,
+                        monthCount = 1,
+                    ).lastOrNull()?.spendPaise ?: 0L
+                    Quad(
                         repository.transactionCount(),
                         repository.needsReviewCount(),
                         repository.isNotificationListenerBound(),
+                        monthSpend,
                     )
                 }
-                _uiState.value = PulseUiState(
-                    isLoading = false,
-                    transactionCount = snapshot.first,
-                    needsReviewCount = snapshot.second,
-                    listenerBound = snapshot.third,
-                )
+                _uiState.update { current ->
+                    val derived = pulseBudgetMetrics(snapshot.fourth, limitPaise, nowMsProvider())
+                    current.copy(
+                        isLoading = false,
+                        transactionCount = snapshot.first,
+                        needsReviewCount = snapshot.second,
+                        listenerBound = snapshot.third,
+                        monthlyLimitPaise = derived.monthlyLimitPaise,
+                        monthSpendPaise = derived.monthSpendPaise,
+                        remainingPaise = derived.remainingPaise,
+                        spentPct = derived.spentPct,
+                        daysLeft = derived.daysLeft,
+                        daysOver = derived.daysOver,
+                        dailySafePaise = derived.dailySafePaise,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -110,7 +224,12 @@ class PulseViewModel(
             }
         }
     }
+
+    private data class Quad(val first: Int, val second: Int, val third: Boolean, val fourth: Long)
 }
 
-fun pulseViewModelFactory(repository: KharchaRepository): ViewModelProvider.Factory =
-    kharchaViewModelFactory { PulseViewModel(repository) }
+fun pulseViewModelFactory(
+    repository: KharchaRepository,
+    settingsStore: SettingsStore?,
+): ViewModelProvider.Factory =
+    kharchaViewModelFactory { PulseViewModel(repository, settingsStore) }
