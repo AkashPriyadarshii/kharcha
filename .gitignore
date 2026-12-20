@@ -2,3 +2,6 @@
 build/
 */build/
 local.properties
+
+# Kotlin compiler session/error logs
+.kotlin/
