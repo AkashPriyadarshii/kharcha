@@ -167,6 +167,7 @@ fun ProfileRoute(
     settingsStore: SettingsStore?,
     systemDark: Boolean,
     onOpenReview: () -> Unit,
+    onOpenUnrecognized: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
@@ -184,6 +185,7 @@ fun ProfileRoute(
         uiState = uiState,
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onOpenReview = onOpenReview,
+        onOpenUnrecognized = onOpenUnrecognized,
         onOpenRules = onOpenRules,
         onOpenCategories = onOpenCategories,
         onOpenLearnedCategories = onOpenLearnedCategories,
@@ -200,6 +202,7 @@ fun ProfileScreen(
     uiState: ProfileUiState,
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
+    onOpenUnrecognized: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
@@ -249,6 +252,12 @@ fun ProfileScreen(
                 text = "Review inbox (${uiState.needsReviewCount})",
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             )
+        }
+        OutlinedButton(
+            onClick = onOpenUnrecognized,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Unrecognized messages", style = MaterialTheme.typography.labelLarge)
         }
         OutlinedButton(
             onClick = onOpenRules,

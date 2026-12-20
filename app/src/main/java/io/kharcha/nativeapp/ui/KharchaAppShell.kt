@@ -132,6 +132,7 @@ fun KharchaAppShell(
                     settingsStore = settingsStore,
                     systemDark = isSystemInDarkTheme(),
                     onOpenReview = { navController.navigate("review") },
+                    onOpenUnrecognized = { navController.navigate("unrecognized") },
                     onOpenRules = { navController.navigate("rules") },
                     onOpenCategories = { navController.navigate("categories") },
                     onOpenLearnedCategories = { navController.navigate("learned-categories") },
@@ -213,6 +214,12 @@ fun KharchaAppShell(
                 ReviewRoute(
                     repository = repository,
                     settingsStore = settingsStore,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("unrecognized") {
+                UnrecognizedRoute(
+                    repository = repository,
                     onBack = { navController.popBackStack() },
                 )
             }
