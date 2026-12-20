@@ -1,10 +1,9 @@
 package io.kharcha.logic
 
 import java.math.BigInteger
+import java.time.DateTimeException
 import java.time.Instant
 import java.time.ZoneId
-import kotlin.math.abs
-import kotlin.math.floor
 
 data class InsightTxLike(
     val id: String? = null,
@@ -91,9 +90,16 @@ data class CardUseFact(
 
 object InsightFacts {
     private const val MAX_SAFE_INTEGER = 9_007_199_254_740_991L
+    private const val MIN_JS_DATE_MS = -8_640_000_000_000_000L
+    private const val MAX_JS_DATE_MS = 8_640_000_000_000_000L
     private const val BILLS_DUE_WINDOW_MS = 3L * 86_400_000L
     private val MERCHANT_OUTLIER_EXCLUDED_CATEGORIES = setOf("Rent", "Loan", "Transfer")
-    private val WHITESPACE_RE = Regex("\\s+")
+    private val BIG_TWO = BigInteger.valueOf(2L)
+    private val BIG_THREE = BigInteger.valueOf(3L)
+    private val BIG_TWENTY = BigInteger.valueOf(20L)
+    private val BIG_EIGHTY = BigInteger.valueOf(80L)
+    private val BIG_HUNDRED = BigInteger.valueOf(100L)
+    private val BIG_FIFTY_THOUSAND = BigInteger.valueOf(50_000L)
 
     private fun isCounted(tx: InsightTxLike, nowMs: Long): Boolean =
         !tx.isIncome &&
@@ -103,86 +109,104 @@ object InsightFacts {
             tx.timestampMs <= nowMs &&
             tx.amountPaise > 0L
 
-    private fun monthKeyOf(ms: Long): Int {
-        val dt = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
-        return dt.year * 12 + (dt.monthValue - 1)
+    private fun monthKeyOf(ms: Long): Long? {
+        if (ms !in MIN_JS_DATE_MS..MAX_JS_DATE_MS) return null
+        return try {
+            val dt = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+            dt.year.toLong() * 12L + (dt.monthValue - 1)
+        } catch (_: DateTimeException) {
+            null
+        }
     }
 
-    private fun normalizeMerchant(merchant: String): String =
-        merchant.trim().lowercase().replace(WHITESPACE_RE, " ")
+    private fun normalizeMerchant(merchant: String): String = JsCompat.normalizeSpaced(merchant)
 
-    private fun roundHalfUpDiv(numerator: Long, denominator: Long): Long {
-        if (denominator == 0L) return 0L
-        return Math.round(numerator.toDouble() / denominator.toDouble())
+    private fun floorDiv(a: BigInteger, b: BigInteger): BigInteger {
+        val (q, r) = a.divideAndRemainder(b)
+        return if (r.signum() != 0 && (r.signum() xor b.signum()) < 0) q.subtract(BigInteger.ONE) else q
     }
 
-    private fun meanOrNull(values: List<Long>): Long? {
+    private fun roundHalfUpDiv(numerator: BigInteger, denominator: BigInteger): BigInteger {
+        if (denominator.signum() == 0) return BigInteger.ZERO
+        return floorDiv(numerator.multiply(BIG_TWO).add(denominator), denominator.multiply(BIG_TWO))
+    }
+
+    private fun meanOrNull(values: List<BigInteger>): BigInteger? {
         if (values.isEmpty()) return null
-        val sum = values.sum()
-        return roundHalfUpDiv(sum, values.size.toLong())
+        var sum = BigInteger.ZERO
+        for (v in values) sum = sum.add(v)
+        return floorDiv(sum, BigInteger.valueOf(values.size.toLong()))
     }
 
-    private fun median(values: List<Long>): Long? {
+    private fun medianBig(values: List<BigInteger>): BigInteger? {
         if (values.isEmpty()) return null
         val sorted = values.sorted()
         val mid = sorted.size / 2
         return if (sorted.size % 2 == 1) {
             sorted[mid]
         } else {
-            roundHalfUpDiv(sorted[mid - 1] + sorted[mid], 2L)
+            floorDiv(sorted[mid - 1].add(sorted[mid]).add(BigInteger.ONE), BIG_TWO)
         }
     }
 
+    private fun median(values: List<Long>): Long? =
+        medianBig(values.map { BigInteger.valueOf(it) })?.toLong()
+
     fun detectCategorySpikes(txs: List<InsightTxLike>, nowMs: Long): List<CategorySpike> {
-        val currentKey = monthKeyOf(nowMs)
-        val currentByCategory = linkedMapOf<String, Long>()
-        val priorByCategory = listOf(linkedMapOf<String, Long>(), linkedMapOf(), linkedMapOf())
-        val priorTotals = LongArray(3)
+        val currentKey = monthKeyOf(nowMs) ?: return emptyList()
+        val currentByCategory = linkedMapOf<String, BigInteger>()
+        val priorByCategory = listOf(
+            linkedMapOf<String, BigInteger>(),
+            linkedMapOf(),
+            linkedMapOf(),
+        )
+        val priorTotals = Array(3) { BigInteger.ZERO }
 
         for (tx in txs) {
             if (!isCounted(tx, nowMs)) continue
-            val key = monthKeyOf(tx.timestampMs)
+            val key = monthKeyOf(tx.timestampMs) ?: continue
+            val amount = BigInteger.valueOf(tx.amountPaise)
             if (key == currentKey) {
-                currentByCategory[tx.category] = (currentByCategory[tx.category] ?: 0L) + tx.amountPaise
+                currentByCategory[tx.category] = (currentByCategory[tx.category] ?: BigInteger.ZERO).add(amount)
             } else {
                 val back = currentKey - key
-                if (back in 1..3) {
-                    val idx = back - 1
+                if (back in 1L..3L) {
+                    val idx = (back - 1L).toInt()
                     val map = priorByCategory[idx]
-                    map[tx.category] = (map[tx.category] ?: 0L) + tx.amountPaise
-                    priorTotals[idx] += tx.amountPaise
+                    map[tx.category] = (map[tx.category] ?: BigInteger.ZERO).add(amount)
+                    priorTotals[idx] = priorTotals[idx].add(amount)
                 }
             }
         }
 
         val spikes = mutableListOf<CategorySpike>()
-        for ((category, currentPaise) in currentByCategory) {
+        for ((category, currentBig) in currentByCategory) {
             if (category == "Other" || category.isEmpty()) continue
             val baselineIdx = mutableListOf<Int>()
-            val baselineSpends = mutableListOf<Long>()
+            val baselineSpends = mutableListOf<BigInteger>()
             for (i in 0 until 3) {
                 val spend = priorByCategory[i][category]
-                if (spend != null && spend > 0L) {
+                if (spend != null && spend.signum() > 0) {
                     baselineIdx.add(i)
                     baselineSpends.add(spend)
                 }
             }
             if (baselineSpends.size < 2) continue
-            val usualPaise = meanOrNull(baselineSpends) ?: continue
-            if (usualPaise <= 0L) continue
-            if (2L * currentPaise < 3L * usualPaise) continue
-            val excessPaise = currentPaise - usualPaise
-            if (excessPaise <= 0L) continue
-            val meanTotalPaise = meanOrNull(baselineIdx.map { priorTotals[it] }) ?: continue
-            if (meanTotalPaise <= 0L) continue
-            if (20L * excessPaise < meanTotalPaise) continue
+            val usualBig = meanOrNull(baselineSpends) ?: continue
+            if (usualBig.signum() <= 0) continue
+            if (BIG_TWO.multiply(currentBig) < BIG_THREE.multiply(usualBig)) continue
+            val excessBig = currentBig.subtract(usualBig)
+            if (excessBig.signum() <= 0) continue
+            val meanTotalBig = meanOrNull(baselineIdx.map { priorTotals[it] }) ?: continue
+            if (meanTotalBig.signum() <= 0) continue
+            if (BIG_TWENTY.multiply(excessBig) < meanTotalBig) continue
             spikes.add(
                 CategorySpike(
                     category = category,
-                    currentPaise = currentPaise,
-                    usualPaise = usualPaise,
-                    excessPaise = excessPaise,
-                    pctOver = roundHalfUpDiv(excessPaise * 100L, usualPaise),
+                    currentPaise = currentBig.toLong(),
+                    usualPaise = usualBig.toLong(),
+                    excessPaise = excessBig.toLong(),
+                    pctOver = roundHalfUpDiv(excessBig.multiply(BIG_HUNDRED), usualBig).toLong(),
                 ),
             )
         }
@@ -212,7 +236,7 @@ object InsightFacts {
         options: LargeTransactionOptions,
     ): List<LargeTransactionFlag> {
         val excluded = options.excludeMerchants?.mapTo(mutableSetOf()) { normalizeMerchant(it) } ?: emptySet()
-        val currentKey = monthKeyOf(nowMs)
+        val currentKey = if (options.currentMonthOnly) monthKeyOf(nowMs) ?: return emptyList() else null
 
         val groups = linkedMapOf<String, MutableList<InsightTxLike>>()
         for (tx in txs) {
@@ -227,8 +251,11 @@ object InsightFacts {
             if (group.size < 5) continue
             val medianPaise = median(group.map { it.amountPaise }) ?: continue
             if (medianPaise <= 0L) continue
+            val medianBig = BigInteger.valueOf(medianPaise)
+            val threeMedian = BIG_THREE.multiply(medianBig)
             for (tx in group) {
-                if (tx.amountPaise > 3L * medianPaise) {
+                val amountBig = BigInteger.valueOf(tx.amountPaise)
+                if (amountBig > threeMedian) {
                     flags.add(
                         LargeTransactionFlag(
                             txId = tx.id,
@@ -236,7 +263,7 @@ object InsightFacts {
                             category = category,
                             amountPaise = tx.amountPaise,
                             medianPaise = medianPaise,
-                            multiple = floor(tx.amountPaise.toDouble() / medianPaise.toDouble()).toLong(),
+                            multiple = amountBig.divide(medianBig).toLong(),
                         ),
                     )
                 }
@@ -261,7 +288,7 @@ object InsightFacts {
         for (tx in txs) {
             if (!isCounted(tx, nowMs)) continue
             if (tx.category in MERCHANT_OUTLIER_EXCLUDED_CATEGORIES) continue
-            val merchant = tx.merchant?.trim() ?: ""
+            val merchant = tx.merchant?.let { JsCompat.trimJs(it) } ?: ""
             if (merchant.isEmpty()) continue
             val key = normalizeMerchant(merchant)
             if (key in excluded) continue
@@ -277,25 +304,27 @@ object InsightFacts {
                 val amounts = baseline.map { it.amountPaise }
                 val medianPaise = median(amounts) ?: continue
                 if (medianPaise <= 0L) continue
-                if (candidate.amountPaise <= 3L * medianPaise) continue
-                val excessPaise = candidate.amountPaise - medianPaise
-                if (excessPaise < 50_000L) continue
-                val deviations = amounts.map { abs(it - medianPaise) }
-                val mad = median(deviations) ?: 0L
+                val candidateBig = BigInteger.valueOf(candidate.amountPaise)
+                val medianBig = BigInteger.valueOf(medianPaise)
+                if (candidateBig <= BIG_THREE.multiply(medianBig)) continue
+                val excessBig = candidateBig.subtract(medianBig)
+                if (excessBig < BIG_FIFTY_THOUSAND) continue
+                val deviations = amounts.map { BigInteger.valueOf(it).subtract(medianBig).abs() }
+                val mad = medianBig(deviations) ?: BigInteger.ZERO
                 var modifiedZ: Double? = null
-                if (mad > 0L) {
-                    modifiedZ = (0.6745 * (candidate.amountPaise - medianPaise).toDouble()) / mad.toDouble()
+                if (mad.signum() > 0) {
+                    modifiedZ = (0.6745 * excessBig.toDouble()) / mad.toDouble()
                     if (modifiedZ <= 3.5) continue
                 }
                 flags.add(
                     MerchantOutlierFlag(
                         txId = candidate.id,
-                        merchant = candidate.merchant?.trim() ?: "",
+                        merchant = candidate.merchant?.let { JsCompat.trimJs(it) } ?: "",
                         category = candidate.category,
                         amountPaise = candidate.amountPaise,
                         medianPaise = medianPaise,
-                        multiple = floor(candidate.amountPaise.toDouble() / medianPaise.toDouble()).toLong(),
-                        excessPaise = excessPaise,
+                        multiple = candidateBig.divide(medianBig).toLong(),
+                        excessPaise = excessBig.toLong(),
                         modifiedZ = modifiedZ,
                     ),
                 )
@@ -311,10 +340,10 @@ object InsightFacts {
     }
 
     private fun isUsableBill(bill: TrackedBillLike): Boolean {
-        if (bill.id.trim().isEmpty()) return false
-        if (bill.merchant.trim().isEmpty()) return false
+        if (JsCompat.trimJs(bill.id).isEmpty()) return false
+        if (JsCompat.trimJs(bill.merchant).isEmpty()) return false
         if (bill.amountPaise !in 1L..MAX_SAFE_INTEGER) return false
-        if (bill.nextDueMs <= 0L) return false
+        if (bill.nextDueMs !in 1L..MAX_JS_DATE_MS) return false
         if (!bill.active) return false
         if (bill.paymentsMade < 0) return false
         if (bill.totalPayments != null && bill.totalPayments < 0) return false
@@ -322,7 +351,12 @@ object InsightFacts {
     }
 
     fun detectBillsDueFacts(bills: List<TrackedBillLike>, nowMs: Long): List<BillDueFact> {
-        val endMs = nowMs + BILLS_DUE_WINDOW_MS
+        if (nowMs !in MIN_JS_DATE_MS..MAX_JS_DATE_MS) return emptyList()
+        val endMs = if (nowMs > MAX_JS_DATE_MS - BILLS_DUE_WINDOW_MS) {
+            MAX_JS_DATE_MS
+        } else {
+            nowMs + BILLS_DUE_WINDOW_MS
+        }
         val facts = mutableListOf<BillDueFact>()
         for (bill in bills) {
             if (!isUsableBill(bill)) continue
@@ -345,7 +379,7 @@ object InsightFacts {
             facts.add(
                 BillDueFact(
                     billId = bill.id,
-                    merchant = bill.merchant.trim(),
+                    merchant = JsCompat.trimJs(bill.merchant),
                     amountPaise = bill.amountPaise,
                     dueMs = dueMs,
                 ),
@@ -360,8 +394,8 @@ object InsightFacts {
     }
 
     private fun cardLabel(bankName: String, mask: String): String {
-        val bank = bankName.trim()
-        val cleanMask = mask.trim()
+        val bank = JsCompat.trimJs(bankName)
+        val cleanMask = JsCompat.trimJs(mask)
         return when {
             bank.isNotEmpty() && cleanMask.isNotEmpty() -> "$bank ••$cleanMask"
             bank.isNotEmpty() -> bank
@@ -371,11 +405,9 @@ object InsightFacts {
     }
 
     fun detectCardUseFacts(inputs: List<CardUseInput>): List<CardUseFact> {
-        val hundred = BigInteger.valueOf(100L)
-        val eighty = BigInteger.valueOf(80L)
         val facts = mutableListOf<CardUseFact>()
         for (input in inputs) {
-            if (input.key.trim().isEmpty()) continue
+            if (JsCompat.trimJs(input.key).isEmpty()) continue
             val limit = input.creditLimitPaise ?: continue
             if (limit !in 1L..MAX_SAFE_INTEGER) continue
             val balance = input.derivedBalancePaise ?: continue
@@ -384,12 +416,12 @@ object InsightFacts {
             if (owed <= 0L) continue
             val owedBig = BigInteger.valueOf(owed)
             val limitBig = BigInteger.valueOf(limit)
-            if (owedBig.multiply(hundred) < eighty.multiply(limitBig)) continue
+            if (owedBig.multiply(BIG_HUNDRED) < BIG_EIGHTY.multiply(limitBig)) continue
             facts.add(
                 CardUseFact(
                     key = input.key,
                     label = cardLabel(input.bankName, input.mask),
-                    utilizationPctFloored = owedBig.multiply(hundred).divide(limitBig).toLong(),
+                    utilizationPctFloored = owedBig.multiply(BIG_HUNDRED).divide(limitBig).toLong(),
                     owedPaise = owed,
                     creditLimitPaise = limit,
                 ),

@@ -118,7 +118,7 @@ object RuleEngine {
     private val ACTION_KEYS = setOf("type", "value")
 
     fun normalizeRuleText(value: String): String =
-        value.trim().lowercase(Locale.ROOT)
+        JsCompat.trimJs(value).lowercase(Locale.ROOT)
 
     private fun toSafeLong(v: Any?): Long? = when (v) {
         is Long -> if (v in MIN_SAFE_INTEGER..MAX_SAFE_INTEGER) v else null
@@ -133,12 +133,45 @@ object RuleEngine {
         return n >= 0L
     }
 
+    private fun jsonStringifyString(s: String): String {
+        val sb = StringBuilder()
+        sb.append('"')
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when {
+                c == '"' -> sb.append("\\\"")
+                c == '\\' -> sb.append("\\\\")
+                c == '\b' -> sb.append("\\b")
+                c == '\u000C' -> sb.append("\\f")
+                c == '\n' -> sb.append("\\n")
+                c == '\r' -> sb.append("\\r")
+                c == '\t' -> sb.append("\\t")
+                c < ' ' -> sb.append("\\u%04x".format(Locale.ROOT, c.code))
+                c.isHighSurrogate() -> {
+                    val next = if (i + 1 < s.length) s[i + 1] else null
+                    if (next != null && next.isLowSurrogate()) {
+                        sb.append(c).append(next)
+                        i += 1
+                    } else {
+                        sb.append("\\u%04x".format(Locale.ROOT, c.code))
+                    }
+                }
+                c.isLowSurrogate() -> sb.append("\\u%04x".format(Locale.ROOT, c.code))
+                else -> sb.append(c)
+            }
+            i += 1
+        }
+        sb.append('"')
+        return sb.toString()
+    }
+
     private fun jsonStringify(v: Any?): String = when (v) {
         null -> "null"
-        is String -> "\"${v.replace("\\", "\\\\").replace("\"", "\\\"")}\""
+        is String -> jsonStringifyString(v)
         is Boolean, is Number -> v.toString()
         is List<*> -> v.joinToString(",", "[", "]") { jsonStringify(it) }
-        else -> "\"$v\""
+        else -> jsonStringifyString(v.toString())
     }
 
     fun validateRule(rule: SmartRule): ValidateRuleResult {
@@ -188,20 +221,20 @@ object RuleEngine {
 
         var id = ""
         val rawId = input["id"]
-        if (rawId !is String || rawId.trim().isEmpty()) {
+        if (rawId !is String || JsCompat.trimJs(rawId).isEmpty()) {
             fail("id must be a non-empty string")
         } else {
-            id = rawId.trim()
+            id = JsCompat.trimJs(rawId)
         }
 
         var name = ""
         val rawName = input["name"]
-        if (rawName !is String || rawName.trim().isEmpty()) {
+        if (rawName !is String || JsCompat.trimJs(rawName).isEmpty()) {
             fail("name must be a non-empty string")
-        } else if (rawName.trim().length > MAX_NAME) {
+        } else if (JsCompat.trimJs(rawName).length > MAX_NAME) {
             fail("name must be at most $MAX_NAME characters")
         } else {
-            name = rawName.trim()
+            name = JsCompat.trimJs(rawName)
         }
 
         var enabled = false
@@ -221,7 +254,7 @@ object RuleEngine {
         }
 
         var system: Boolean? = null
-        if (input.containsKey("system") && input["system"] != null) {
+        if (input.containsKey("system")) {
             val rawSystem = input["system"]
             if (rawSystem !is Boolean) {
                 fail("system must be a boolean when present")
@@ -259,11 +292,7 @@ object RuleEngine {
                     }
                 }
                 val rawField = raw["field"]
-                val field = when (rawField) {
-                    is RuleField -> rawField
-                    is String -> RuleField.fromWire(rawField)
-                    else -> null
-                }
+                val field = if (rawField is String) RuleField.fromWire(rawField) else null
                 if (field == null) {
                     fail("$at.field is not a known rule field")
                     return@forEachIndexed
@@ -275,13 +304,9 @@ object RuleEngine {
                     return@forEachIndexed
                 }
                 var connector: RuleConnector? = null
-                if (raw.containsKey("connector") && raw["connector"] != null) {
+                if (raw.containsKey("connector")) {
                     val rawConn = raw["connector"]
-                    val parsedConn = when (rawConn) {
-                        is RuleConnector -> rawConn
-                        is String -> RuleConnector.fromWire(rawConn)
-                        else -> null
-                    }
+                    val parsedConn = if (rawConn is String) RuleConnector.fromWire(rawConn) else null
                     if (parsedConn == null) {
                         fail("$at.connector must be 'AND' or 'OR'")
                         return@forEachIndexed
@@ -325,7 +350,7 @@ object RuleEngine {
                             fail("$at.value must be a string")
                             return@forEachIndexed
                         }
-                        val trimmed = value.trim()
+                        val trimmed = JsCompat.trimJs(value)
                         if (!allowEmpty && trimmed.isEmpty()) {
                             fail("$at.value must be a non-empty string")
                             return@forEachIndexed
@@ -367,17 +392,13 @@ object RuleEngine {
                     }
                 }
                 val rawType = raw["type"]
-                val type = when (rawType) {
-                    is RuleActionType -> rawType
-                    is String -> RuleActionType.fromWire(rawType)
-                    else -> null
-                }
+                val type = if (rawType is String) RuleActionType.fromWire(rawType) else null
                 if (type == null) {
                     fail("$at.type is not a known rule action")
                     return@forEachIndexed
                 }
                 if (type == RuleActionType.BLOCK_SAVE) {
-                    if (raw.containsKey("value") && raw["value"] != null) {
+                    if (raw.containsKey("value")) {
                         fail("$at.value must be absent for blockSave")
                         return@forEachIndexed
                     }
@@ -385,15 +406,15 @@ object RuleEngine {
                     return@forEachIndexed
                 }
                 val rawValue = raw["value"]
-                if (rawValue !is String || rawValue.trim().isEmpty()) {
+                if (rawValue !is String || JsCompat.trimJs(rawValue).isEmpty()) {
                     fail("$at.value must be a non-empty string")
                     return@forEachIndexed
                 }
-                if (rawValue.trim().length > MAX_ACTION_VALUE) {
+                if (JsCompat.trimJs(rawValue).length > MAX_ACTION_VALUE) {
                     fail("$at.value must be at most $MAX_ACTION_VALUE characters")
                     return@forEachIndexed
                 }
-                actions.add(RuleAction(type, rawValue.trim()))
+                actions.add(RuleAction(type, JsCompat.trimJs(rawValue)))
             }
         }
 
