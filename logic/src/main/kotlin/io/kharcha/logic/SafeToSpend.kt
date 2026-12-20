@@ -1,7 +1,8 @@
 package io.kharcha.logic
 
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 private const val SAFE_PAISE_MAX = 9_007_199_254_740_991L // JS Number.MAX_SAFE_INTEGER
@@ -62,13 +63,22 @@ data class SafeToSpendBreakdown(
 private fun isSafePaise(value: Long?): Boolean =
     value != null && value in SAFE_PAISE_MIN..SAFE_PAISE_MAX
 
-private fun lineLabel(value: String?, fallback: String): String =
-    if (!value.isNullOrBlank()) value else fallback
+// JS `value.trim()` semantics: Kotlin isBlank() disagrees for NBSP/BOM,
+// which JS trims but Java's Char.isWhitespace does not.
+private fun hasJsContent(value: String?): Boolean =
+    value != null && JsCompat.trimJs(value).isNotEmpty()
 
-private fun formatShortDateIn(dueMs: Long): String {
-    val fmt = SimpleDateFormat("d MMM", Locale.forLanguageTag("en-IN"))
-    return fmt.format(Date(dueMs))
-}
+private fun lineLabel(value: String?, fallback: String): String =
+    if (hasJsContent(value)) value!! else fallback
+
+// java.time formats in the proleptic Gregorian calendar, like JS Date.
+// SimpleDateFormat's GregorianCalendar switches to Julian before 1582, so a
+// valid extreme dueMs (down to -8.64e15) would render a different day/month.
+private val SHORT_DATE_FORMAT: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("en-IN"))
+
+private fun formatShortDateIn(dueMs: Long): String =
+    SHORT_DATE_FORMAT.format(Instant.ofEpochMilli(dueMs).atZone(ZoneId.systemDefault()).toLocalDate())
 
 fun computeSafeToSpendLite(input: SafeToSpendLiteInput?): SafeToSpendLite? {
     if (input == null) return null
@@ -134,7 +144,7 @@ fun computeSafeToSpendBreakdown(input: SafeToSpendBreakdownInput?): SafeToSpendB
         if (entry.included) {
             lines.add(SafeToSpendBreakdownLine(kind = SafeToSpendLineKind.ACCOUNT, label = label, amountPaise = derived))
         } else {
-            val reason = if (!entry.excludeReason.isNullOrBlank()) entry.excludeReason else "Not counted"
+            val reason = if (hasJsContent(entry.excludeReason)) entry.excludeReason!! else "Not counted"
             lines.add(
                 SafeToSpendBreakdownLine(
                     kind = SafeToSpendLineKind.ACCOUNT,

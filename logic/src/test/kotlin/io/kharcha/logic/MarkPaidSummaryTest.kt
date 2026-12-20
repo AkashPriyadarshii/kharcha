@@ -139,4 +139,12 @@ class MarkPaidSummaryTest {
 
     // JS test 'non-safe-integer amounts guard the claim to null' is not representable:
     // it passes amountPaise: 64900.5, but money is Long paise in this port (never Double).
+    // Replacement for the same guard: MAX_SAFE_LONG + 1 is still a Long but not a JS safe integer.
+    @Test fun nonSafeIntegerAmountGuardsClaimToNull() {
+        val unsafe = JsCompat.MAX_SAFE_LONG + 1L
+        val s = MarkPaidSummaries.buildMarkPaidSummary(
+            bill(amountPaise = unsafe), listOf(tx(amountPaise = unsafe)), due,
+        )
+        assertNull(s.claim)
+    }
 }

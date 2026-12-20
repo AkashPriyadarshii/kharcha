@@ -1,13 +1,21 @@
 package io.kharcha.logic
 
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneId
+import java.util.TimeZone
 
 /**
  * Port of kharcha `src/utils/paydayTimeline.test.mjs` (13 JS tests).
+ *
+ * Timezone: the JS goldens build dates with local-time `new Date(...)`
+ * constructors while the window end is fixed-ms arithmetic. In a DST zone
+ * the JS oracle itself fails 2 of its 13 tests (interleave feed, cap), so
+ * the suite is pinned to UTC (local == UTC) for determinism.
  *
  * Excluded JS cases (unrepresentable in the typed Kotlin API):
  *  - bill amountPaise 1.5, paymentsMade 1.5, totalPayments 2.5: Long/Int are
@@ -19,9 +27,26 @@ import java.time.ZoneId
  *    class or null, not arbitrary string.
  *  - nowMs NaN/Infinity: Long is always finite.
  *  - horizonDays NaN/1.5/'45'/Infinity fallback loop: Long cannot hold them
- *    (omitted/default 45 is still covered).
+ *    (omitted/default 45 is still covered; unsafe Longs are covered).
+ *
+ * Documented collapses: JS `totalPayments` null and undefined both map to
+ * Kotlin null. `paymentsMade`/`totalPayments` are Int (JS accepts safe
+ * integers up to 2^53-1; values above Int range are unrepresentable).
+ * Frozen-input assertions are tautological in Kotlin: data classes are
+ * immutable, so they are kept only to mirror the JS assertions.
  */
 class PaydayTimelineTest {
+    private var previousZone: TimeZone? = null
+
+    @Before fun pinUtc() {
+        previousZone = TimeZone.getDefault()
+        TimeZone.setDefault(TimeZone.getTimeZone("UTC"))
+    }
+
+    @After fun restoreZone() {
+        previousZone?.let { TimeZone.setDefault(it) }
+    }
+
     private val dayMs = 86_400_000L
 
     // JS at(y, m0, day) uses 0-based months; m is 0-based here to match verbatim.
@@ -37,7 +62,8 @@ class PaydayTimelineTest {
         .atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
     // Feb 10 2026, noon local. February 2026 has 28 days.
-    private val now = d(2026, 1, 10)
+    // Getter, not a field: @Before pins UTC before the body runs.
+    private val now: Long get() = d(2026, 1, 10)
 
     private fun bill(
         id: Any? = "rent-1",
@@ -258,6 +284,19 @@ class PaydayTimelineTest {
             horizonDays = 0,
         )
         assertEquals(listOf("Day1"), clampedLow.map { it.label })
+
+        // Unsafe integers (|v| > 2^53-1) are NOT clamped: JS Number.isSafeInteger
+        // fails, so the horizon falls back to 45. Oracle golden: day 44 in, day 46 out.
+        for (horizonDays in listOf(10_000_000_000_000_000L, -10_000_000_000_000_000L, 1L shl 53, -(1L shl 53))) {
+            val unsafe = build(
+                bills = listOf(
+                    bill(id = "d44", merchant = "Day44", nextDueMs = atMs(44)),
+                    bill(id = "d46", merchant = "Day46", nextDueMs = atMs(46)),
+                ),
+                horizonDays = horizonDays,
+            )
+            assertEquals(listOf("Day44"), unsafe.map { it.label })
+        }
 
         // JS fallback loop for [NaN, 1.5, '45', Infinity] is unrepresentable
         // with Long horizonDays (see class header); default (omitted) is 45.

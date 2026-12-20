@@ -17,7 +17,8 @@ import java.time.ZoneId
  *    invalid cadence.
  *  - commitment `nextDueMs: NaN` is not a Long; null stands in for an invalid
  *    anchor (any non-positive anchor is equally rejected).
- *  - income event `amountPaise: 1.5` is not a Long; `atMs: NaN` is null (kept).
+ *  - income event `amountPaise: 1.5` is not a Long; -1L covers the same
+ *    invalid-amount branch and `atMs: NaN` is null (kept).
  *  - `totalPayments: undefined` conflates with Kotlin null (JS treats null as
  *    open-ended and undefined as invalid).
  * Every assertion from the JS tests is preserved; only these value spellings
@@ -253,7 +254,8 @@ class PaydayProjectionTest {
 
     @Test
     fun `invalid income events are skipped and flag partial - valid ones still count`() {
-        // JS also had amountPaise 1.5 (not a Long); atMs NaN is null (see ledger).
+        // JS also had amountPaise 1.5 (not a Long); -1L covers the same
+        // invalid-amount branch, and atMs NaN is null (see ledger).
         val result = projectMonthEndBalance(
             derivedTotalPaise = derived,
             commitments = emptyList(),
@@ -262,6 +264,7 @@ class PaydayProjectionTest {
                 PaydayIncomeEvent(5_000, at(2026, 1, 20)),
                 PaydayIncomeEvent(0, at(2026, 1, 20)),
                 PaydayIncomeEvent(2_500, null),
+                PaydayIncomeEvent(-1L, at(2026, 1, 21)),
             ),
         )!!
         assertEquals(5_000L, result.incomePaise)
@@ -286,7 +289,9 @@ class PaydayProjectionTest {
     @Test
     fun `invalid nowMs returns null`() {
         // JS also looped NaN, Infinity, -Infinity and 1.5 (not Longs); undefined is null here.
-        for (nowMs in listOf<Long?>(null)) {
+        // MAX_SAFE is a safe integer but outside the JS Date range (+/-8.64e15 ms):
+        // the JS oracle returns null (Invalid Date) and jsNextMonthStartMs's guard matches.
+        for (nowMs in listOf<Long?>(null, JsCompat.MAX_SAFE_LONG)) {
             assertNull(
                 projectMonthEndBalance(
                     derivedTotalPaise = derived,

@@ -75,12 +75,16 @@ object PaydayTimeline {
 
     /**
      * Horizon resolution (builder choice: clamp, not null/fallback for
-     * out-of-range integers): null -> 45; below 1 clamps to 1; above 92
-     * clamps to 92. JS non-integer/NaN/Infinity fallback cases are
-     * unrepresentable with a Long API (listed in the test file).
+     * out-of-range integers): null or a non-safe integer -> 45; below 1
+     * clamps to 1; above 92 clamps to 92. JS non-integer/NaN/Infinity
+     * fallback cases are unrepresentable with a Long API (listed in the
+     * test file), but out-of-safe-range Longs ARE representable and must
+     * fall back, not clamp (Number.isSafeInteger bound).
      */
     private fun resolveHorizonDays(value: Long?): Long {
-        if (value == null) return DEFAULT_HORIZON_DAYS
+        if (value == null || value > JsCompat.MAX_SAFE_LONG || value < -JsCompat.MAX_SAFE_LONG) {
+            return DEFAULT_HORIZON_DAYS
+        }
         if (value < 1L) return 1L
         if (value > MAX_HORIZON_DAYS) return MAX_HORIZON_DAYS
         return value

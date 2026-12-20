@@ -315,5 +315,48 @@ class SafeToSpendTest {
         assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Account", 100L, "Not counted"), malformed.lines[1])
     }
 
+    @Test
+    fun `JS-trim whitespace labels fall back and blank exclude reasons become Not counted`() {
+        val bd = computeSafeToSpendBreakdown(
+            SafeToSpendBreakdownInput(
+                derivedTotalPaise = 5000L,
+                billsDuePaise = 1000L,
+                monthlyLimitRemainingPaise = null,
+                accountLines = listOf(
+                    SafeToSpendAccountLineInput("\u00A0", 100L, false, "\u00A0"),
+                    SafeToSpendAccountLineInput("\uFEFF", 200L, true),
+                ),
+                billLines = listOf(
+                    SafeToSpendBillLineInput("\u00A0", 500L, localMs(2026, 0, 5, 12)),
+                ),
+            ),
+        )
+        assertNotNull(bd)
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Account", 100L, "Not counted"),
+            bd!!.lines[0],
+        )
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Account", 200L), bd.lines[1])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.BILL, "Bill", 500L, "5 Jan"), bd.lines[2])
+    }
+
+    @Test
+    fun `short date note uses CLDR month names and proleptic Gregorian for extreme valid dueMs`() {
+        fun billNote(dueMs: Long): String? =
+            computeSafeToSpendBreakdown(
+                SafeToSpendBreakdownInput(
+                    derivedTotalPaise = 10000L,
+                    billsDuePaise = 0L,
+                    monthlyLimitRemainingPaise = null,
+                    billLines = listOf(SafeToSpendBillLineInput("B", 100L, dueMs)),
+                ),
+            )?.lines?.firstOrNull { it.kind == SafeToSpendLineKind.BILL }?.note
+
+        assertEquals("5 Sept", billNote(localMs(2026, 8, 5, 12)))
+        assertEquals("20 Apr", billNote(-8_640_000_000_000_000L))
+        assertEquals("13 Sept", billNote(8_640_000_000_000_000L))
+        assertNull(billNote(8_640_000_000_000_001L))
+    }
+
     // Excluded JS cases: NaN/Infinity/fractional paise (100.5, 10.5, 99.5) are unrepresentable as Kotlin Long.
 }

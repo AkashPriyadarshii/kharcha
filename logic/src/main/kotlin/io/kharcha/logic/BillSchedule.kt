@@ -72,11 +72,12 @@ object BillSchedule {
             val year = anchor.year + steps.toInt()
             val ym = YearMonth.of(year, anchor.monthValue)
             val day = minOf(anchor.dayOfMonth, ym.lengthOfMonth())
-            anchor.withDayOfMonth(day).withYear(year).atZone(zone).toInstant().toEpochMilli()
+            LocalDateTime.of(year, ym.monthValue, day, anchor.hour, anchor.minute, anchor.second, anchor.nano)
+                .atZone(zone).toInstant().toEpochMilli()
         } else {
             val ym = YearMonth.from(anchor).plusMonths(steps)
             val day = minOf(anchor.dayOfMonth, ym.lengthOfMonth())
-            anchor.withDayOfMonth(day).withYear(ym.year).withMonth(ym.monthValue)
+            LocalDateTime.of(ym.year, ym.monthValue, day, anchor.hour, anchor.minute, anchor.second, anchor.nano)
                 .atZone(zone).toInstant().toEpochMilli()
         }
         } catch (e: RuntimeException) { Long.MIN_VALUE }

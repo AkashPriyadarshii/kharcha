@@ -38,6 +38,14 @@ class BillScheduleTest {
         assertEquals(d(2026, 2, 30), BillSchedule.nextDueAfter(b, d(2026, 2, 1)))
     }
 
+    @Test fun monthlyFeb29AnchorKeepsDayInLongerMonths() {
+        // Regression: withYear before withMonth clamped Feb 29 -> Feb 28 first, so
+        // Jan 2025 projected Jan 28 instead of Jan 29 (JS new Date(y, m, min(day, lastDay))).
+        val b = bill(nextDueMs = d(2024, 1, 29))
+        assertEquals(d(2025, 0, 29), BillSchedule.nextDueAfter(b, d(2025, 0, 1)))
+        assertEquals(d(2025, 1, 28), BillSchedule.nextDueAfter(b, d(2025, 1, 1)))
+    }
+
     @Test fun nextDueAfterBeforeAnchorReturnsAnchor() {
         val b = bill(cadence = BillCadence.WEEKLY, nextDueMs = d(2026, 0, 5))
         assertEquals(d(2026, 0, 5), BillSchedule.nextDueAfter(b, d(2025, 11, 1)))

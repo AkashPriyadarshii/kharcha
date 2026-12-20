@@ -29,6 +29,11 @@ import java.time.ZoneId
  * Unrepresentable JS inputs (fractional/NaN/Infinity numbers, string numbers,
  * non-enum cadence strings) are listed in PaydayProjectionTest's ledger.
  */
+/**
+ * JS-shaped commitment input at the data-mapping boundary.
+ * `totalPayments == null` means open-ended (JS null); JS `undefined` is
+ * conflated with null here (see PaydayProjectionTest's ledger).
+ */
 data class PaydayCommitmentLike(
     val amountPaise: Long?,
     val cadence: BillCadence?,
