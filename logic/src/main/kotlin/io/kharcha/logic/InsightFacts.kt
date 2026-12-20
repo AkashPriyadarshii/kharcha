@@ -131,6 +131,18 @@ object InsightFacts {
         return floorDiv(numerator.multiply(BIG_TWO).add(denominator), denominator.multiply(BIG_TWO))
     }
 
+    /**
+     * Kotlin-only representational guard: a JS number can exceed Long's range,
+     * so an exact BigInteger that does not fit saturates instead of wrapping to
+     * a sign-flipped value. Whenever the oracle's number fits in Long (always
+     * up to 2^53), the result is exact and identical.
+     */
+    private fun toLongClamped(v: BigInteger): Long = when {
+        v > BigInteger.valueOf(Long.MAX_VALUE) -> Long.MAX_VALUE
+        v < BigInteger.valueOf(Long.MIN_VALUE) -> Long.MIN_VALUE
+        else -> v.toLong()
+    }
+
     private fun meanOrNull(values: List<BigInteger>): BigInteger? {
         if (values.isEmpty()) return null
         var sum = BigInteger.ZERO
@@ -203,10 +215,10 @@ object InsightFacts {
             spikes.add(
                 CategorySpike(
                     category = category,
-                    currentPaise = currentBig.toLong(),
-                    usualPaise = usualBig.toLong(),
-                    excessPaise = excessBig.toLong(),
-                    pctOver = roundHalfUpDiv(excessBig.multiply(BIG_HUNDRED), usualBig).toLong(),
+                    currentPaise = toLongClamped(currentBig),
+                    usualPaise = toLongClamped(usualBig),
+                    excessPaise = toLongClamped(excessBig),
+                    pctOver = toLongClamped(roundHalfUpDiv(excessBig.multiply(BIG_HUNDRED), usualBig)),
                 ),
             )
         }

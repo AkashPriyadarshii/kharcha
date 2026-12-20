@@ -224,6 +224,38 @@ class InsightFactsTest {
         assertEquals(listOf(300L, 200L, 150L), out.map { it.pctOver })
     }
 
+    @Test
+    fun `spike current sum beyond Long saturates instead of wrapping negative`() {
+        val out = InsightFacts.detectCategorySpikes(
+            listOf(
+                t(mar, 1_000_000_000_000_000_000L),
+                t(feb, 1_000_000_000_000_000_000L),
+                t(apr, 5_000_000_000_000_000_000L),
+                t(apr, 5_000_000_000_000_000_000L),
+            ),
+            now,
+        )
+        assertEquals(1, out.size)
+        // Oracle's current is 1e19, past Long.MAX: saturate, never a negative wrap.
+        assertEquals(Long.MAX_VALUE, out[0].currentPaise)
+        assertEquals(1_000_000_000_000_000_000L, out[0].usualPaise)
+        // 9e18 still fits Long, so it stays exact.
+        assertEquals(9_000_000_000_000_000_000L, out[0].excessPaise)
+        assertEquals(900L, out[0].pctOver)
+    }
+
+    @Test
+    fun `spike pctOver beyond Long saturates`() {
+        val out = InsightFacts.detectCategorySpikes(
+            listOf(t(mar, 1L), t(feb, 1L), t(apr, 1_000_000_000_000_000_000L)),
+            now,
+        )
+        assertEquals(1, out.size)
+        assertEquals(1L, out[0].usualPaise)
+        assertEquals(999_999_999_999_999_999L, out[0].excessPaise)
+        assertEquals(Long.MAX_VALUE, out[0].pctOver)
+    }
+
     // --- detectLargeTransactions ---
 
     @Test

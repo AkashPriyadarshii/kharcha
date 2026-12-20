@@ -102,6 +102,12 @@ object RuleEngine {
     private const val MAX_ACTIONS = 5
     private const val MAX_ERRORS = 20
 
+    /**
+     * 2^53 as a Double. The largest safe integer (2^53 - 1) is odd and rounds
+     * UP to this value as a Double, so the safe check must be a strict `<`.
+     */
+    private const val TWO_POW_53 = 9_007_199_254_740_992.0
+
     val FIELD_SPECS: Map<RuleField, RuleFieldSpec> = mapOf(
         RuleField.AMOUNT_PAISE to RuleFieldSpec(listOf("eq", "gt", "gte", "lt", "lte", "between"), RuleValueKind.PAISE),
         RuleField.IS_INCOME to RuleFieldSpec(listOf("eq"), RuleValueKind.BOOLEAN),
@@ -125,6 +131,10 @@ object RuleEngine {
         is Int -> v.toLong()
         is Short -> v.toLong()
         is Byte -> v.toLong()
+        // JS has a single number type, so Number.isSafeInteger(1.0) is true.
+        // RuleJson already folds integral JSON numbers to Long, so this only
+        // widens the untyped API for callers holding a Double directly.
+        is Double -> if (v.isFinite() && v == Math.floor(v) && Math.abs(v) < TWO_POW_53) v.toLong() else null
         else -> null
     }
 
@@ -300,7 +310,10 @@ object RuleEngine {
                 val spec = FIELD_SPECS.getValue(field)
                 val op = raw["op"]
                 if (op !is String || op !in spec.ops) {
-                    fail("$at.op '$op' is not valid for field '${field.wire}'")
+                    // JS interpolates String(op): an absent key is 'undefined',
+                    // an explicit null is 'null'. Kotlin collapses both to null.
+                    val shown = if (raw.containsKey("op")) JsCompat.jsStringValue(op) else "undefined"
+                    fail("$at.op '$shown' is not valid for field '${field.wire}'")
                     return@forEachIndexed
                 }
                 var connector: RuleConnector? = null

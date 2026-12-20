@@ -748,6 +748,66 @@ class RuleEngineTest {
     }
 
     @Test
+    fun `validateRule accepts integral safe Doubles like JS numbers`() {
+        val ok = RuleEngine.validateRule(
+            ruleMap(
+                mapOf(
+                    "priority" to 1.0,
+                    "createdAtMs" to 5.0,
+                    "conditions" to listOf(mapOf("field" to "amountPaise", "op" to "eq", "value" to 100.0)),
+                ),
+            ),
+        )
+        assertTrue(ok is ValidateRuleResult.Ok)
+        val rule = (ok as ValidateRuleResult.Ok).rule
+        assertEquals(1L, rule.priority)
+        assertEquals(5L, rule.createdAtMs)
+        assertEquals(100L, rule.conditions[0].value)
+
+        val between = RuleEngine.validateRule(
+            ruleMap(
+                mapOf(
+                    "conditions" to listOf(
+                        mapOf("field" to "amountPaise", "op" to "between", "value" to listOf(100.0, 200.0)),
+                    ),
+                ),
+            ),
+        )
+        assertTrue(between is ValidateRuleResult.Ok)
+        assertEquals(listOf(100L, 200L), (between as ValidateRuleResult.Ok).rule.conditions[0].value)
+
+        // Non-integral, non-finite and unsafe Doubles stay rejected.
+        for (bad in listOf<Any?>(
+            1.5,
+            Double.NaN,
+            Double.POSITIVE_INFINITY,
+            Double.NEGATIVE_INFINITY,
+            9_007_199_254_740_992.0,
+            -9_007_199_254_740_992.0,
+        )) {
+            assertTrue("priority $bad", RuleEngine.validateRule(ruleMap(mapOf("priority" to bad))) is ValidateRuleResult.Err)
+        }
+
+        // Matching reads Double values through the same coercion.
+        assertEquals("a", RuleEngine.applyRules(listOf(amtRule("eq", 500.0)), baseTx(amountPaise = 500L)).matchedRuleId)
+    }
+
+    @Test
+    fun `validateRule names an absent op as undefined and an explicit null as null`() {
+        val absent = RuleEngine.validateRule(
+            ruleMap(mapOf("conditions" to listOf(mapOf("field" to "merchant", "value" to "zom")))),
+        )
+        assertTrue(absent is ValidateRuleResult.Err)
+        assertTrue((absent as ValidateRuleResult.Err).errors.any { it.contains("op 'undefined'") })
+
+        val explicitNull = RuleEngine.validateRule(
+            ruleMap(mapOf("conditions" to listOf(mapOf("field" to "merchant", "op" to null, "value" to "zom")))),
+        )
+        assertTrue(explicitNull is ValidateRuleResult.Err)
+        assertTrue((explicitNull as ValidateRuleResult.Err).errors.any { it.contains("op 'null'") })
+    }
+
+    @Test
     fun `validateRule caps accumulated errors at 20 when more than 20 occur`() {
         val bad = linkedMapOf<String, Any?>(
             "id" to "",
