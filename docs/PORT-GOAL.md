@@ -1,0 +1,74 @@
+# PORT-GOAL: definition of done for kharcha-native
+
+Goal: a complete, fully native Android port of kharcha (Kotlin + Compose + Rust core),
+proven by tests, with every JS feature either ported or documented as a justified skip.
+
+Status: `logic` porting complete (975 `:logic` tests green, `a3d8130`); UI, interop and
+device proof open. Branch `port`, local-only, no remote.
+
+## Done criteria
+- [x] Every portable TS logic module ported with the JS oracle test suite (78/78 portable; 10 RN-only justified skips).
+- [x] Every MISSING module ported and reviewed (`PORT_PLAN.md` §9b ledgers).
+- [x] M0 toolchain, M1 engine/seam, M2 data layer.
+- [ ] Every one of the 29 JS routes has a Compose screen (see below).
+- [ ] M5 interop proven against real v1.0.7 backup fixtures (both directions).
+- [ ] M6 device proof on a real phone (install, SMS scan, notification capture, TalkBack, cold start/jank).
+- [ ] `:app:assembleRelease` green.
+
+## Open gaps
+
+### A. UI screens (M4) - 29-route checklist
+Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories.
+- [ ] `achievements`
+- [ ] `calendar` (spending calendar)
+- [ ] `import-statement`
+- [ ] `plan`
+- [ ] `unrecognized`
+- [ ] `settings`
+- [ ] `settings-sms-checkup`
+- [ ] `settings-tracking`
+- [ ] `share-card`
+- [ ] `share-intake`
+- [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
+- [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
+
+### B. Repository seam gaps (engine/)
+- [ ] Account rows: list/insert/rename/merge/remove, typed metadata (`type`, `currency`, `active`).
+- [ ] Rule CRUD (currently SettingsStore + capture-engine prefs).
+- [ ] Category store (currently SettingsStore keys; not in backup blob).
+- [ ] `stealth`/privacy setting exposure.
+- [ ] Category rename propagation to transactions/budgets/aliases.
+- [ ] Widen `TrackedBill.paymentsMade/totalPayments` to `Long`.
+
+### C. M5 interop
+- [x] Backup settings subset + 1 transaction round-trip (`f65297f`).
+- [ ] Budgets, goals, rules, accounts, custom categories, card bills, tracked bills from a real backup.
+- [ ] `envelopeLegacy1000` decrypt path in the interop test.
+- [ ] Export -> import round-trip both directions with identical counts/checksums.
+- [ ] CSV import incl. row-fix queue.
+
+### D. M6 device proof (needs a user-provided ADB device)
+- [ ] APK installs and launches.
+- [ ] Fresh-install SMS scan and notification capture.
+- [ ] Bill reminders fire locally.
+- [ ] TalkBack walk; cold-start and jank vs v1.0.7 baselines.
+- [ ] Merged-manifest permission audit on device (`aapt dump permissions`).
+
+### E. Module-level quirks (documented, not yet closed)
+- [ ] `statementXlsx`: exotic number/date formats, General >11 significant digits, serial 60, time-only serials, 1904 date system.
+- [ ] `billNotifications`: 4 PORT-LATER (async adapter) + 4 RN source-scan skips.
+- [ ] `rhythm`/`ledgerDays`: `Long` sum wraps past ~9.2e18 paise (JS doubles do not).
+- [ ] `safeToSpend`: nullable `nowMs` variant.
+
+### F. Roadmap features (approved; `docs/ui-ux-roadmap.md`)
+- [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
+- [ ] Privacy mode (hide amounts), biometric lock.
+- [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
+- [ ] Interactive charts, analytics breakdown.
+- [ ] Widgets, voice quick-add, share studio, achievements + celebration, PDF report, spending calendar screen.
+- [ ] Theme variants (accents, AMOLED, font choice).
+
+## Proof bar per item
+`:logic:test :data:testDebugUnitTest :app:assembleDebug` green - targeted slice tests - red-then-revert mutation check -
+fresh-context review PASS with file:line - `git diff --check` - `PORT_PLAN.md` §9b ledger update.
+Device items additionally need `adb` output/logcat evidence.
