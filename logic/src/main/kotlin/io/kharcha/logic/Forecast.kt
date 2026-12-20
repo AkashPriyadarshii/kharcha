@@ -44,7 +44,10 @@ data class MonthForecast(
  *    daily division use exact BigInteger math. The oracle is IEEE-754 double
  *    math, so it can diverge once intermediates (`spent * daysInMonth`,
  *    `2n + d`) exceed 2^53 (documented divergence, unreachable for real paise
- *    data). Outputs convert with `toLong()`.
+ *    data). Outputs convert with [toLongSaturated]: a result outside the Long
+ *    range (e.g. summing many large-but-positive rows) clamps instead of
+ *    wrapping to a negative paise value. JS keeps the full double there; the
+ *    typed API cannot represent it.
  *  - Rounding: `roundHalfUpDiv` = floor((2n + d) / 2d) (NOT banker's rounding);
  *    `dailyToStayAtUsual` uses floor, not round.
  *  - No string normalization: category/paymentMethod are compared raw.
@@ -54,6 +57,15 @@ object Forecast {
 
     private val TWO = BigInteger.valueOf(2L)
     private val THREE = BigInteger.valueOf(3L)
+    private val LONG_MAX = BigInteger.valueOf(Long.MAX_VALUE)
+    private val LONG_MIN = BigInteger.valueOf(Long.MIN_VALUE)
+
+    /** Long projection that clamps instead of keeping only the low 64 bits. */
+    private fun BigInteger.toLongSaturated(): Long = when {
+        this > LONG_MAX -> Long.MAX_VALUE
+        this < LONG_MIN -> Long.MIN_VALUE
+        else -> toLong()
+    }
 
     private val zone: ZoneId get() = ZoneId.systemDefault()
 
@@ -175,11 +187,11 @@ object Forecast {
             }
 
         return MonthForecast(
-            spentPaise = spentPaise.toLong(),
-            projectedPaise = projectedPaise?.toLong(),
-            usualPaise = usualPaise?.toLong(),
-            overUsualPaise = overUsualPaise?.toLong(),
-            dailyToStayAtUsualPaise = dailyToStayAtUsualPaise?.toLong(),
+            spentPaise = spentPaise.toLongSaturated(),
+            projectedPaise = projectedPaise?.toLongSaturated(),
+            usualPaise = usualPaise?.toLongSaturated(),
+            overUsualPaise = overUsualPaise?.toLongSaturated(),
+            dailyToStayAtUsualPaise = dailyToStayAtUsualPaise?.toLongSaturated(),
             elapsedDays = elapsedDays,
             daysInMonth = daysInMonth,
             daysLeftInclToday = daysLeftInclToday,

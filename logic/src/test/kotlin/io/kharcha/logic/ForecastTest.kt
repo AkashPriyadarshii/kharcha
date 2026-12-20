@@ -172,6 +172,18 @@ class ForecastTest {
     }
 
     @Test
+    fun `held-out sum beyond Long range saturates instead of wrapping negative`() {
+        // JS (double) returns the full positive sum; Long cannot hold it, so
+        // the projection clamps at Long.MAX_VALUE rather than wrapping.
+        val now = d(2026, 3, 15)
+        val txs = listOf(exp(d(2026, 3, 2), Long.MAX_VALUE), exp(d(2026, 3, 3), Long.MAX_VALUE))
+        val f = Forecast.computeMonthForecast(txs, now)
+        assertEquals(Long.MAX_VALUE, f.spentPaise)
+        assertEquals(Long.MAX_VALUE, f.projectedPaise)
+        assertNull(f.usualPaise)
+    }
+
+    @Test
     fun `held-out timestamp equal to now is counted`() {
         val now = d(2026, 3, 15)
         val f = Forecast.computeMonthForecast(listOf(exp(now, 5000)), now)
