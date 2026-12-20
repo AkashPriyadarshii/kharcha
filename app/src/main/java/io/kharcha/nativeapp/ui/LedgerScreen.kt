@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,12 +12,16 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
@@ -46,57 +51,90 @@ private fun formatDate(timestampMs: Long): String =
 fun LedgerRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    LedgerScreen(uiState = uiState, onRefresh = viewModel::refresh, modifier = modifier)
+    var showQuickAdd by rememberSaveable { mutableStateOf(false) }
+    LedgerScreen(
+        uiState = uiState,
+        onRefresh = viewModel::refresh,
+        onAddClick = { showQuickAdd = true },
+        modifier = modifier,
+    )
+    if (showQuickAdd) {
+        QuickAddRoute(
+            repository = repository,
+            onDismiss = { showQuickAdd = false },
+            onSaved = {
+                showQuickAdd = false
+                viewModel.refresh()
+            },
+        )
+    }
 }
 
 @Composable
-fun LedgerScreen(uiState: LedgerUiState, onRefresh: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun LedgerScreen(
+    uiState: LedgerUiState,
+    onRefresh: () -> Unit = {},
+    onAddClick: () -> Unit = {},
+    modifier: Modifier = Modifier,
+) {
     val transactions = uiState.transactions
-    Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Text(
-            text = "Ledger",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-        )
-        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Refresh")
-        }
-        Text(
-            text = if (transactions.isEmpty()) "No transactions yet"
-            else "${transactions.size} transactions",
-            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(bottom = 12.dp),
-        )
-        if (uiState.error != null) {
-            ExpressiveEmptyState(
-                title = "Couldn't load transactions",
-                message = uiState.error,
-                modifier = Modifier.fillMaxWidth(),
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            Text(
+                text = "Ledger",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
-        } else if (uiState.isLoading && transactions.isEmpty()) {
-            // Loading reserves the empty-state footprint: no jump when rows land.
-            ExpressiveEmptyState(
-                title = "Loading transactions…",
-                message = "Transactions will appear here.",
-                modifier = Modifier.fillMaxWidth(),
+            TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                Text(text = "Refresh")
+            }
+            Text(
+                text = if (transactions.isEmpty()) "No transactions yet"
+                else "${transactions.size} transactions",
+                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(bottom = 12.dp),
             )
-        } else if (transactions.isEmpty()) {
-            ExpressiveEmptyState(
-                title = "No transactions yet",
-                message = "Transactions will appear here.",
-                modifier = Modifier.fillMaxWidth(),
-            )
-        } else {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
-            ) {
-                items(transactions, key = { it.id }) { tx ->
-                    TransactionRow(tx)
+            if (uiState.error != null) {
+                ExpressiveEmptyState(
+                    title = "Couldn't load transactions",
+                    message = uiState.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (uiState.isLoading && transactions.isEmpty()) {
+                // Loading reserves the empty-state footprint: no jump when rows land.
+                ExpressiveEmptyState(
+                    title = "Loading transactions…",
+                    message = "Transactions will appear here.",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else if (transactions.isEmpty()) {
+                ExpressiveEmptyState(
+                    title = "No transactions yet",
+                    message = "Transactions will appear here.",
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    // Bottom inset clears the FAB so the last row stays tappable.
+                    contentPadding = PaddingValues(bottom = 88.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(transactions, key = { it.id }) { tx ->
+                        TransactionRow(tx)
+                    }
                 }
             }
+        }
+        FloatingActionButton(
+            onClick = onAddClick,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(16.dp)
+                .semantics { contentDescription = "Add transaction" },
+        ) {
+            Text(text = "+", style = MaterialTheme.typography.headlineMedium)
         }
     }
 }
