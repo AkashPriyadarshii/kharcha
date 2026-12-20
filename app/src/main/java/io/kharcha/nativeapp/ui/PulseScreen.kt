@@ -56,19 +56,20 @@ fun PulseScreen(
     val extra = LocalKharchaExtraColors.current
     val count = uiState.transactionCount
     val needsReview = uiState.needsReviewCount
-    val overLimit = uiState.hasLimit && uiState.remainingPaise < 0L
+    val overLimit = uiState.hasSnapshot && uiState.remainingPaise < 0L
     val heroLabel = when {
-        !uiState.hasLimit -> "Safe to spend"
+        !uiState.hasSnapshot -> "Remaining this month"
         overLimit -> "Above monthly target"
-        else -> "Safe to spend"
+        else -> "Remaining this month"
     }
     val heroText = when {
-        uiState.isLoading && !uiState.hasLimit -> "₹—"
-        !uiState.hasLimit -> "₹—"
+        !uiState.hasSnapshot -> "₹—"
         else -> Money.formatPaise(if (overLimit) -uiState.remainingPaise else uiState.remainingPaise)
     }
     val paceText = when {
+        uiState.isLoading && !uiState.hasSnapshot -> "Loading your monthly pace…"
         !uiState.hasLimit -> "Set a monthly limit to see your pace."
+        !uiState.hasSnapshot -> "Pace unavailable until transactions load."
         uiState.daysOver > 0 -> "${uiState.daysOver} day${if (uiState.daysOver == 1) "" else "s"} over even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
         uiState.daysOver < 0 -> "${-uiState.daysOver} day${if (uiState.daysOver == -1) "" else "s"} under even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
         else -> "On even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
@@ -88,11 +89,11 @@ fun PulseScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics {
-                    contentDescription = if (uiState.hasLimit) {
-                        "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise)} " +
+                    contentDescription = if (uiState.hasSnapshot) {
+                        "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} " +
                             "of ${Money.formatPaise(uiState.monthlyLimitPaise)} limit this month"
                     } else {
-                        "Safe to spend, monthly limit not set"
+                        "Remaining this month, unavailable"
                     }
                 },
         ) {
@@ -110,7 +111,7 @@ fun PulseScreen(
                     color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     modifier = Modifier.padding(top = 8.dp),
                 )
-                if (uiState.hasLimit) {
+                if (uiState.hasSnapshot) {
                     LinearProgressIndicator(
                         progress = { uiState.spentPct / 100f },
                         modifier = Modifier
@@ -120,7 +121,7 @@ fun PulseScreen(
                         color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Spent ${Money.formatPaise(uiState.monthSpendPaise)} of " +
+                        text = "Spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} of " +
                             "${Money.formatPaise(uiState.monthlyLimitPaise)} limit",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -152,7 +153,7 @@ fun PulseScreen(
                     text = when {
                         uiState.isLoading -> "Loading transactions…"
                         uiState.error != null -> uiState.error
-                        else -> "$count transactions"
+                        else -> "$count transaction${if (count == 1) "" else "s"}"
                     },
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = if (uiState.error != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -160,7 +161,7 @@ fun PulseScreen(
                 )
                 if (needsReview > 0) {
                     Text(
-                        text = "$needsReview transactions need review",
+                        text = "$needsReview transaction${if (needsReview == 1) "" else "s"} need${if (needsReview == 1) "s" else ""} review",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = extra.warn,
                         modifier = Modifier
@@ -176,7 +177,7 @@ fun PulseScreen(
                 modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
             ) {
                 Text(
-                    text = "Review $needsReview transactions",
+                    text = "Review $needsReview transaction${if (needsReview == 1) "" else "s"}",
                     style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
                 )
             }

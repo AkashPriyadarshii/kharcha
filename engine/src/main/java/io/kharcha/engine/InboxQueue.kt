@@ -95,7 +95,7 @@ object InboxQueue {
         val clamped = limit.coerceIn(1, MAX_LIST_LIMIT)
         val out = mutableListOf<InboxItem>()
         db.rawQuery(
-            "SELECT id, sender, body, received_ms, status FROM unrecognized_inbox ORDER BY received_ms DESC, id DESC LIMIT ?",
+            "SELECT id, sender, body, received_ms, status FROM unrecognized_inbox WHERE status = 'pending' ORDER BY received_ms DESC, id DESC LIMIT ?",
             arrayOf(clamped.toString())
         ).use { c ->
             while (c.moveToNext()) {

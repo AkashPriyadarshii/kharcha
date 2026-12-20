@@ -33,9 +33,11 @@ import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 data class SplitParticipant(
     val id: String,
@@ -101,7 +103,7 @@ class SplitViewModel(
      */
     fun onSaveSettlements() {
         val repo = repository ?: run {
-            stateFlow.value = stateFlow.value.copy(saveError = "Saving isn't available in this build yet.")
+            stateFlow.update { it.copy(saveError = "Saving isn't available in this build yet.") }
             return
         }
         val current = stateFlow.value
@@ -109,7 +111,7 @@ class SplitViewModel(
         if (current.prepared?.hasInvalid == true) return
         if (current.savedLines == current.settlements) return
         val lines = current.settlements
-        stateFlow.value = current.copy(isSaving = true, saveError = null)
+        stateFlow.update { it.copy(isSaving = true, saveError = null) }
         viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
             val ok = try {
                 val nowMs = System.currentTimeMillis()
@@ -140,16 +142,20 @@ class SplitViewModel(
                 }
                 val ids = repo.insertTransactions(rows)
                 ids.size == rows.size && ids.all { it > 0L }
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
                 false
             }
-            stateFlow.value = if (ok) {
-                stateFlow.value.copy(isSaving = false, savedLines = lines, saveError = null)
-            } else {
-                stateFlow.value.copy(
-                    isSaving = false,
-                    saveError = "Couldn't save settlements. Nothing was saved — try again.",
-                )
+            stateFlow.update {
+                if (ok) {
+                    it.copy(isSaving = false, savedLines = lines, saveError = null)
+                } else {
+                    it.copy(
+                        isSaving = false,
+                        saveError = "Couldn't save settlements. Nothing was saved — try again.",
+                    )
+                }
             }
         }
     }
@@ -159,7 +165,15 @@ class SplitViewModel(
     private fun scheduleRecompute(participants: List<SplitParticipant>) {
         recomputeJob?.cancel()
         recomputeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            stateFlow.value = recompute(participants)
+            val next = recompute(participants)
+            stateFlow.update {
+                it.copy(
+                    participants = next.participants,
+                    prepared = next.prepared,
+                    settlements = next.settlements,
+                    sumBlocked = next.sumBlocked,
+                )
+            }
         }
     }
 

@@ -56,7 +56,7 @@ object Challenges {
         LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone).toLocalDate()
 
     private fun dateKeyOf(date: LocalDate): String =
-        "%04d-%02d-%02d".format(date.year, date.monthValue, date.dayOfMonth)
+        "%04d-%02d-%02d".format(java.util.Locale.ROOT, date.year, date.monthValue, date.dayOfMonth)
 
     fun classifyChallengeDays(input: ClassifyChallengeDaysInput?): ClassifiedChallengeDays? {
         if (input == null) return null

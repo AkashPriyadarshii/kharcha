@@ -59,6 +59,11 @@ interface KharchaRepository {
      */
     fun setInboxOutcome(id: Long, kind: String?, reason: String?)
 
+    /**
+     * Transitions an inbox row's `status` (`pending` / `taught` / `dismissed`).
+     */
+    fun setInboxStatus(id: Long, status: String)
+
     fun softDelete(id: Long)
 
     fun wipeAll()

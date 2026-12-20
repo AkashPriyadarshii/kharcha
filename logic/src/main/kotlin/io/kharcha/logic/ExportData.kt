@@ -128,12 +128,12 @@ object ExportData {
                 d.toLocalDate().withDayOfMonth(1).minusMonths(2).atStartOfDay(zone).toInstant().toEpochMilli()
             ExportRange.ALL -> Long.MIN_VALUE
         }
-        val toMs: Long = if (range == ExportRange.ALL) Long.MAX_VALUE else nextMonthStart
+        val toMs: Long = nextMonthStart
 
         return txs
             .filter { tx ->
                 tx.isDeleted != true &&
-                    tx.timestampMs >= fromMs && tx.timestampMs < toMs
+                    (range == ExportRange.ALL || (tx.timestampMs >= fromMs && tx.timestampMs < toMs))
             }
             .sortedWith(compareBy<ExportTxLike> { it.timestampMs }.thenBy { it.id })
     }

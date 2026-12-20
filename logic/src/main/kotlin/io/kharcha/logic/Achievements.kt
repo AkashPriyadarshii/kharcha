@@ -53,7 +53,7 @@ object Achievements {
         for (tx in sortedCounted) {
             val d = localDateTimeOrNull(tx.timestampMs) ?: continue
             val date = d.toLocalDate()
-            val key = "%04d-%02d-%02d".format(date.year, date.monthValue, date.dayOfMonth)
+            val key = "%04d-%02d-%02d".format(java.util.Locale.ROOT, date.year, date.monthValue, date.dayOfMonth)
             if (!byKey.containsKey(key)) {
                 byKey[key] = DistinctDay(
                     startOfDayMs(date),

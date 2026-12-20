@@ -242,8 +242,12 @@ class FakeKharchaRepository : KharchaRepository {
         inbox.filter { it.status == "pending" }.take(limit.coerceAtLeast(1))
 
     override fun setInboxOutcome(id: Long, kind: String?, reason: String?) {
+        // Real KharchaDb.setInboxOutcome updates kind/reason only, not status.
+    }
+
+    override fun setInboxStatus(id: Long, status: String) {
         val index = inbox.indexOfFirst { it.id == id }
-        if (index >= 0) inbox[index] = inbox[index].copy(status = kind ?: inbox[index].status)
+        if (index >= 0) inbox[index] = inbox[index].copy(status = status)
     }
 
     private companion object {

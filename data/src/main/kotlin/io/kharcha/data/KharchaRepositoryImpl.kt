@@ -72,7 +72,9 @@ class KharchaRepositoryImpl(
         val kind = correctionKindForUpdate(current, merchant, category, note, isIncome)
         val updated = db.updateTransaction(id, merchant, category, note, isIncome) > 0
         if (updated && kind != null) {
-            counterScope.launch { settingsStore.incrementCorrectionEvent(kind) }
+            counterScope.launch {
+                runCatching { settingsStore.incrementCorrectionEvent(kind) }
+            }
         }
         return updated
     }
@@ -96,6 +98,10 @@ class KharchaRepositoryImpl(
      */
     override fun setInboxOutcome(id: Long, kind: String?, reason: String?) {
         db.setInboxOutcome(id, kind, reason)
+    }
+
+    override fun setInboxStatus(id: Long, status: String) {
+        InboxQueue.setInboxStatus(db.writableDatabase, id, status)
     }
 
     override fun softDelete(id: Long) {

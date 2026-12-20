@@ -83,7 +83,8 @@ data class PulseUiState(
     val listenerBound: Boolean = false,
     /** 0 = not set on this device (no store wired); screen shows an honest unset state. */
     val monthlyLimitPaise: Long = 0L,
-    val monthSpendPaise: Long = 0L,
+    /** null until the first repository snapshot succeeds (never flash ₹0 while loading/errored). */
+    val monthSpendPaise: Long? = null,
     val remainingPaise: Long = 0L,
     /** Percent of the limit spent this month, 0..100 (JS pulseMetrics pct). */
     val spentPct: Int = 0,
@@ -95,6 +96,7 @@ data class PulseUiState(
     val error: String? = null,
 ) {
     val hasLimit: Boolean get() = monthlyLimitPaise > 0L
+    val hasSnapshot: Boolean get() = hasLimit && monthSpendPaise != null
 }
 
 /**
@@ -148,9 +150,10 @@ class PulseViewModel(
         if (settingsStore != null) {
             viewModelScope.launch {
                 settingsStore.longFlow(MONTHLY_LIMIT_KEY, DEFAULT_MONTHLY_LIMIT_PAISE).collect { limit ->
-                    limitPaise = limit.coerceAtLeast(0L)
+                    limitPaise = if (limit > 0L) limit.coerceAtLeast(10_000L) else 0L
                     _uiState.update { current ->
-                        val derived = pulseBudgetMetrics(current.monthSpendPaise, limitPaise, nowMsProvider())
+                        val spend = current.monthSpendPaise ?: return@update current.copy(monthlyLimitPaise = limitPaise)
+                        val derived = pulseBudgetMetrics(spend, limitPaise, nowMsProvider())
                         current.copy(
                             monthlyLimitPaise = derived.monthlyLimitPaise,
                             remainingPaise = derived.remainingPaise,
@@ -191,20 +194,21 @@ class PulseViewModel(
                         nowMs,
                         monthCount = 1,
                     ).lastOrNull()?.spendPaise ?: 0L
-                    Quad(
+                    Snapshot(
                         repository.transactionCount(),
                         repository.needsReviewCount(),
                         repository.isNotificationListenerBound(),
                         monthSpend,
+                        nowMs,
                     )
                 }
                 _uiState.update { current ->
-                    val derived = pulseBudgetMetrics(snapshot.fourth, limitPaise, nowMsProvider())
+                    val derived = pulseBudgetMetrics(snapshot.monthSpend, limitPaise, snapshot.nowMs)
                     current.copy(
                         isLoading = false,
-                        transactionCount = snapshot.first,
-                        needsReviewCount = snapshot.second,
-                        listenerBound = snapshot.third,
+                        transactionCount = snapshot.txCount,
+                        needsReviewCount = snapshot.needsReviewCount,
+                        listenerBound = snapshot.listenerBound,
                         monthlyLimitPaise = derived.monthlyLimitPaise,
                         monthSpendPaise = derived.monthSpendPaise,
                         remainingPaise = derived.remainingPaise,
@@ -217,15 +221,23 @@ class PulseViewModel(
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Couldn't load your summary.",
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        error = "Couldn't load your summary.",
+                    )
+                }
             }
         }
     }
 
-    private data class Quad(val first: Int, val second: Int, val third: Boolean, val fourth: Long)
+    private data class Snapshot(
+        val txCount: Int,
+        val needsReviewCount: Int,
+        val listenerBound: Boolean,
+        val monthSpend: Long,
+        val nowMs: Long,
+    )
 }
 
 fun pulseViewModelFactory(

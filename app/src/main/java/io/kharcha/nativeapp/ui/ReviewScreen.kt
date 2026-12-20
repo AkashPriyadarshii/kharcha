@@ -168,7 +168,7 @@ class ReviewViewModel(
     fun dismissUnrecognized(item: InboxItem) {
         val seam = actions ?: return unavailable()
         runAction(item.id) {
-            seam.setInboxOutcome(item.id, "dismissed", null)
+            seam.setInboxStatus(item.id, "dismissed")
             true
         }
     }
