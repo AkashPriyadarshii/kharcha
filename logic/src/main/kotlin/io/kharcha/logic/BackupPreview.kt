@@ -69,10 +69,11 @@ object BackupPreview {
         }
 
         private fun parseObject(): Map<String, Any?> {
+            if (++depth > MAX_DEPTH) throw ParseFail()
             i++ // {
             val out = LinkedHashMap<String, Any?>()
             skipWs()
-            if (peek() == '}') { i++; return out }
+            if (peek() == '}') { i++; depth--; return out }
             while (true) {
                 skipWs()
                 if (peek() != '"') throw ParseFail()
@@ -84,26 +85,33 @@ object BackupPreview {
                 skipWs()
                 when (peek()) {
                     ',' -> i++
-                    '}' -> { i++; return out }
+                    '}' -> { i++; depth--; return out }
                     else -> throw ParseFail()
                 }
             }
         }
 
         private fun parseArray(): List<Any?> {
+            if (++depth > MAX_DEPTH) throw ParseFail()
             i++ // [
             val out = mutableListOf<Any?>()
             skipWs()
-            if (peek() == ']') { i++; return out }
+            if (peek() == ']') { i++; depth--; return out }
             while (true) {
                 out.add(parseValue())
                 skipWs()
                 when (peek()) {
                     ',' -> i++
-                    ']' -> { i++; return out }
+                    ']' -> { i++; depth--; return out }
                     else -> throw ParseFail()
                 }
             }
+        }
+
+        private var depth = 0
+
+        private companion object {
+            const val MAX_DEPTH = 512
         }
 
         private fun parseString(): String {

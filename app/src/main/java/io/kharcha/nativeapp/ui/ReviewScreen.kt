@@ -81,11 +81,7 @@ class ReviewViewModel(
     private val settingsStore: SettingsStore?,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-    // Seam-v2 bridge (RepositoryActions.kt): null on pre-merge release builds.
-    // Seam v2 merged: repository now carries these methods directly (bridge deleted).
-    private val actions: KharchaRepository = repository
-
-    private val _uiState = MutableStateFlow(ReviewUiState(actionsAvailable = actions != null))
+    private val _uiState = MutableStateFlow(ReviewUiState(actionsAvailable = true))
     val uiState: StateFlow<ReviewUiState> = _uiState.asStateFlow()
 
     init {
@@ -110,7 +106,7 @@ class ReviewViewModel(
                     val reviewItems = repository.liveTransactions()
                         .filter { !it.isDeleted && it.needsReview }
                         .map { ReviewItem(tx = it, reasonLabel = plainReviewReason(it)) }
-                    val inbox = actions?.unrecognizedInbox(UnrecognizedLimit) ?: emptyList()
+                    val inbox = repository.unrecognizedInbox(UnrecognizedLimit)
                     reviewItems to inbox
                 }
                 _uiState.value = _uiState.value.copy(
@@ -132,22 +128,20 @@ class ReviewViewModel(
 
     /** Approve as-is: unchanged fields through seam-v2 updateTransaction (clears needs-review in engine). */
     fun approve(tx: StoredTransaction) {
-        val seam = actions ?: return unavailable()
         runAction(tx.id) {
-            seam.updateTransaction(tx.id, tx.merchant, tx.category, tx.note, tx.isIncome)
+            repository.updateTransaction(tx.id, tx.merchant, tx.category, tx.note, tx.isIncome)
         }
     }
 
     /** Fix fields: inline editor values through seam-v2 updateTransaction. */
     fun fix(tx: StoredTransaction, merchant: String, category: String, note: String?) {
-        val seam = actions ?: return unavailable()
         val cleanMerchant = merchant.trim()
         if (cleanMerchant.isEmpty()) {
             _uiState.update { it.copy(actionError = "Merchant can't be empty.") }
             return
         }
         runAction(tx.id) {
-            seam.updateTransaction(
+            repository.updateTransaction(
                 tx.id,
                 cleanMerchant,
                 category.trim(),
@@ -157,7 +151,7 @@ class ReviewViewModel(
         }
     }
 
-    /** Not a transaction: existing softDelete seam — works even before seam-v2. */
+    /** Not a transaction: existing softDelete seam. */
     fun notATransaction(tx: StoredTransaction) {
         runAction(tx.id) {
             repository.softDelete(tx.id)
@@ -166,9 +160,8 @@ class ReviewViewModel(
     }
 
     fun dismissUnrecognized(item: InboxItem) {
-        val seam = actions ?: return unavailable()
         runAction(item.id) {
-            seam.setInboxStatus(item.id, "dismissed")
+            repository.setInboxStatus(item.id, "dismissed")
             true
         }
     }
