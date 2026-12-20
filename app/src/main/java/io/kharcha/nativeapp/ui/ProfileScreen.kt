@@ -168,6 +168,8 @@ fun ProfileRoute(
     systemDark: Boolean,
     onOpenReview: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onOpenNetWorth: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -180,6 +182,8 @@ fun ProfileRoute(
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onOpenReview = onOpenReview,
         onOpenRules = onOpenRules,
+        onOpenAccounts = onOpenAccounts,
+        onOpenNetWorth = onOpenNetWorth,
         onBack = onBack,
         modifier = modifier,
     )
@@ -191,6 +195,8 @@ fun ProfileScreen(
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenAccounts: () -> Unit,
+    onOpenNetWorth: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -240,6 +246,18 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Smart rules", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenAccounts,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Accounts", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenNetWorth,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Net worth", style = MaterialTheme.typography.labelLarge)
         }
 
         uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }?.let { counters ->

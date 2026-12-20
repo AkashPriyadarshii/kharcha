@@ -28,6 +28,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.navigation.compose.rememberNavController
+import android.net.Uri
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 
@@ -132,6 +133,32 @@ fun KharchaAppShell(
                     systemDark = isSystemInDarkTheme(),
                     onOpenReview = { navController.navigate("review") },
                     onOpenRules = { navController.navigate("rules") },
+                    onOpenAccounts = { navController.navigate("accounts") },
+                    onOpenNetWorth = { navController.navigate("net-worth") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("net-worth") {
+                NetWorthRoute(
+                    repository = repository,
+                    onOpenAccounts = { navController.navigate("accounts") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("accounts") {
+                AccountsRoute(
+                    repository = repository,
+                    onOpenAccount = { key -> navController.navigate("account/${Uri.encode(key)}") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = "account/{key}",
+                arguments = listOf(navArgument("key") { type = NavType.StringType }),
+            ) { entry ->
+                AccountDetailRoute(
+                    repository = repository,
+                    rawKey = entry.arguments?.getString("key"),
                     onBack = { navController.popBackStack() },
                 )
             }

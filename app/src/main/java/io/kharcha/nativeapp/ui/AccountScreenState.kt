@@ -1,0 +1,297 @@
+package io.kharcha.nativeapp.ui
+
+import io.kharcha.engine.StoredCardBill
+import io.kharcha.engine.StoredTransaction
+import io.kharcha.logic.AccountBalance
+import io.kharcha.logic.AccountHintTx
+import io.kharcha.logic.AccountIdentityInput
+import io.kharcha.logic.AccountKey
+import io.kharcha.logic.BalanceTxLike
+import io.kharcha.logic.Money
+import java.io.ByteArrayOutputStream
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/**
+ * Pure helpers for the accounts screens: key resolution/preview, input
+ * validation, balance formatting and history grouping. All identity work
+ * goes through [AccountKey]; all money through [Money]. No Compose imports
+ * so every rule here is JVM-unit-testable.
+ */
+
+data class AccountListRow(
+    val key: String,
+    val label: String,
+    val mask: String,
+    val balancePaise: Long?,
+    val txCount: Int,
+    val lastSeenMs: Long,
+    val isCard: Boolean,
+) {
+    val currency: String get() = "INR"
+}
+
+data class AccountHistoryRow(
+    val id: Long,
+    val merchant: String,
+    val category: String,
+    val amountPaise: Long,
+    val isIncome: Boolean,
+    val isTransfer: Boolean,
+    val timestampMs: Long,
+)
+
+data class AccountHistoryGroup(val dayLabel: String, val rows: List<AccountHistoryRow>)
+
+/** Canonical display label for a key: parsed bank prettified, else 'Account'. Never raw. */
+fun resolveAccountLabel(key: String?): String {
+    val parsed = AccountKey.parseAccountKey(key) ?: return "Account"
+    return prettifyBankName(parsed.bank).ifEmpty { "Account" }
+}
+
+fun resolveAccountMask(key: String?): String = AccountKey.parseAccountKey(key)?.mask.orEmpty()
+
+/** Title-case each word's first letter, leaving the rest untouched (JS prettifyBankName). */
+fun prettifyBankName(name: String): String =
+    name.trim()
+        .split(Regex("\\s+"))
+        .filter { it.isNotEmpty() }
+        .joinToString(" ") { word -> word[0].uppercaseChar() + word.substring(1) }
+
+private fun percentDecode(input: String): String? {
+    val bytes = ByteArrayOutputStream()
+    var i = 0
+    while (i < input.length) {
+        val c = input[i]
+        if (c == '%') {
+            if (i + 2 >= input.length) return null
+            val code = input.substring(i + 1, i + 3).toIntOrNull(16) ?: return null
+            bytes.write(code)
+            i += 3
+        } else {
+            bytes.write(c.toString().toByteArray(Charsets.UTF_8))
+            i++
+        }
+    }
+    return bytes.toString(Charsets.UTF_8.name())
+}
+
+/**
+ * Canonical key from a route param. Mirrors the JS screen: candidates are
+ * the raw value, one decode, then a second decode; the first candidate that
+ * parses and re-canonicalizes wins, so an already-canonical key containing
+ * literal `%25`/`%7C` is never blindly decoded again. Null when nothing
+ * parses at any level.
+ */
+fun resolveCanonicalAccountKey(raw: String?): String? {
+    val first = raw ?: return null
+    if (first.isBlank()) return null
+    val candidates = LinkedHashSet<String>()
+    candidates.add(first)
+    var current = first
+    repeat(2) {
+        val decoded = percentDecode(current) ?: return@repeat
+        if (decoded == current) return@repeat
+        candidates.add(decoded)
+        current = decoded
+    }
+    for (candidate in candidates) {
+        val parsed = AccountKey.parseAccountKey(candidate) ?: continue
+        val canonical = AccountKey.accountKeyFor(AccountIdentityInput(parsed.bank, parsed.mask))
+        if (canonical != null) return canonical
+    }
+    return null
+}
+
+fun balanceTxLike(tx: StoredTransaction): BalanceTxLike = BalanceTxLike(
+    id = tx.id,
+    amountPaise = tx.amountPaise,
+    isIncome = tx.isIncome,
+    category = tx.category,
+    timestampMs = tx.timestampMs,
+    isDeleted = tx.isDeleted,
+    bankName = tx.bankName,
+    accountMask = tx.accountMask,
+    balancePaise = tx.balancePaise,
+    paymentMethod = tx.paymentMethod,
+)
+
+/**
+ * Account list derived from the only account-shaped sources the repository
+ * exposes: live transactions (identity + derived balance) and card bills
+ * (identity only). Sorted by display label, then key.
+ */
+fun accountListRows(
+    txs: List<StoredTransaction>,
+    cardBills: List<StoredCardBill> = emptyList(),
+    nowMs: Long,
+): List<AccountListRow> {
+    val balances = AccountBalance.derivedBalancesByAccount(txs.map(::balanceTxLike), nowMs)
+    val hints = AccountKey.accountHintsFromTxs(
+        txs.map {
+            AccountHintTx(
+                bank = it.bankName,
+                mask = it.accountMask,
+                timestampMs = it.timestampMs,
+                isDeleted = it.isDeleted,
+            )
+        },
+    )
+    val rows = LinkedHashMap<String, AccountListRow>()
+    for (hint in hints) {
+        rows[hint.key] = AccountListRow(
+            key = hint.key,
+            label = prettifyBankName(hint.bank).ifEmpty { "Account" },
+            mask = hint.mask,
+            balancePaise = balances[hint.key],
+            txCount = hint.txCount,
+            lastSeenMs = hint.lastSeenMs,
+            isCard = false,
+        )
+    }
+    for (bill in cardBills) {
+        val key = AccountKey.accountKeyFor(AccountIdentityInput(bill.bankName, bill.accountMask)) ?: continue
+        if (rows.containsKey(key)) continue
+        rows[key] = AccountListRow(
+            key = key,
+            label = prettifyBankName(bill.bankName.orEmpty()).ifEmpty { "Card" },
+            mask = AccountKey.normalizeMask(bill.accountMask),
+            balancePaise = balances[key],
+            txCount = 0,
+            lastSeenMs = bill.receivedMs,
+            isCard = true,
+        )
+    }
+    return rows.values.sortedWith(
+        compareBy({ it.label.lowercase(Locale.ROOT) }, { it.key }),
+    )
+}
+
+fun totalBalancePaise(rows: List<AccountListRow>): Long = rows.mapNotNull { it.balancePaise }.sum()
+
+fun formatAccountBalance(paise: Long?, stealth: Boolean = false): String = when {
+    stealth -> "•••••"
+    paise == null -> "No balance"
+    else -> Money.formatPaise(paise)
+}
+
+/** Newest first, matching the JS history sort (timestamp, then id). */
+fun accountHistory(txs: List<StoredTransaction>, key: String): List<AccountHistoryRow> {
+    val canonical = resolveCanonicalAccountKey(key) ?: return emptyList()
+    return txs.asSequence()
+        .filter { !it.isDeleted && AccountBalance.accountKeyOf(balanceTxLike(it)) == canonical }
+        .sortedWith(compareByDescending<StoredTransaction> { it.timestampMs }.thenByDescending { it.id })
+        .map { tx ->
+            AccountHistoryRow(
+                id = tx.id,
+                merchant = tx.merchant,
+                category = tx.category,
+                amountPaise = tx.amountPaise,
+                isIncome = tx.isIncome,
+                isTransfer = isTransfer(tx),
+                timestampMs = tx.timestampMs,
+            )
+        }
+        .toList()
+}
+
+fun isTransfer(tx: StoredTransaction): Boolean = tx.category == "Transfer" || tx.paymentMethod == "TRANSFER"
+
+fun groupHistoryByDay(
+    rows: List<AccountHistoryRow>,
+    nowMs: Long,
+    zone: ZoneId = ZoneId.systemDefault(),
+): List<AccountHistoryGroup> {
+    val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    val byDay = LinkedHashMap<LocalDate, MutableList<AccountHistoryRow>>()
+    for (row in rows) {
+        val day = Instant.ofEpochMilli(row.timestampMs).atZone(zone).toLocalDate()
+        byDay.getOrPut(day) { mutableListOf() }.add(row)
+    }
+    return byDay.entries
+        .sortedByDescending { it.key }
+        .map { (day, list) -> AccountHistoryGroup(dayLabel(day, today), list.toList()) }
+}
+
+internal fun dayLabel(day: LocalDate, today: LocalDate): String = when (day) {
+    today -> "Today"
+    today.minusDays(1) -> "Yesterday"
+    else -> day.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.forLanguageTag("en-IN")))
+}
+
+fun historyAmountText(row: AccountHistoryRow, stealth: Boolean = false): String = when {
+    stealth -> "•••••"
+    row.isTransfer -> Money.formatPaise(row.amountPaise)
+    row.isIncome -> Money.formatPaise(row.amountPaise, showPlus = true)
+    else -> Money.formatPaise(-row.amountPaise)
+}
+
+enum class AccountInputError(val message: String) {
+    EMPTY("Add a bank name or last digits"),
+    DUPLICATE("This account already exists"),
+}
+
+/** Canonical key preview for the add sheet (null until bank or mask is usable). */
+fun accountKeyPreview(bank: String, mask: String): String? =
+    AccountKey.accountKeyFor(AccountIdentityInput(bank, mask))
+
+fun validateAccountInput(bank: String, mask: String, existingKeys: Set<String>): AccountInputError? {
+    val key = accountKeyPreview(bank, mask) ?: return AccountInputError.EMPTY
+    if (key in existingKeys) return AccountInputError.DUPLICATE
+    return null
+}
+
+/** Digits only, keeping the last four (mirrors normalizeMask on every keystroke). */
+fun maskInput(raw: String): String = AccountKey.normalizeMask(raw)
+
+sealed interface StatementDayParse {
+    data class Ok(val value: Int?) : StatementDayParse
+    data object Invalid : StatementDayParse
+}
+
+/** Empty = unset; otherwise a whole day in 1..28. */
+fun parseStatementDayInput(text: String): StatementDayParse {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return StatementDayParse.Ok(null)
+    if (!trimmed.all { it in '0'..'9' }) return StatementDayParse.Invalid
+    val day = trimmed.toIntOrNull() ?: return StatementDayParse.Invalid
+    if (day !in 1..28) return StatementDayParse.Invalid
+    return StatementDayParse.Ok(day)
+}
+
+private val BANK_MATCH_SUFFIX_TOKENS = setOf("bank", "limited", "ltd", "co", "company")
+
+/**
+ * Compare-only fold for the card-bill bank guard: drops trailing legal/role
+ * tokens so 'hdfc' matches 'hdfc bank'. Identity semantics stay strict in
+ * [AccountKey]; this is display matching only (same rule as the JS screen).
+ */
+fun foldBankNameForMatch(normalized: String): String {
+    val tokens = normalized.split(' ').filter { it.isNotEmpty() }.toMutableList()
+    while (tokens.isNotEmpty() && tokens.last() in BANK_MATCH_SUFFIX_TOKENS) {
+        tokens.removeAt(tokens.size - 1)
+    }
+    return tokens.joinToString(" ")
+}
+
+/**
+ * Card bills attributable to this account: normalized mask must match and,
+ * when both sides name a bank, the folded banks must agree. Bills without a
+ * mask (or a mask-only account) cannot be attributed.
+ */
+fun matchingCardBills(bills: List<StoredCardBill>, accountKey: String): List<StoredCardBill> {
+    val parsed = AccountKey.parseAccountKey(accountKey) ?: return emptyList()
+    val mask = AccountKey.normalizeMask(parsed.mask)
+    if (mask.isEmpty()) return emptyList()
+    val bank = foldBankNameForMatch(AccountKey.normalizeBankName(parsed.bank))
+    return bills
+        .filter { bill ->
+            val billBank = foldBankNameForMatch(AccountKey.normalizeBankName(bill.bankName))
+            AccountKey.normalizeMask(bill.accountMask) == mask &&
+                (bank.isEmpty() || billBank.isEmpty() || billBank == bank)
+        }
+        .sortedWith(compareByDescending<StoredCardBill> { it.receivedMs }.thenByDescending { it.id })
+}
