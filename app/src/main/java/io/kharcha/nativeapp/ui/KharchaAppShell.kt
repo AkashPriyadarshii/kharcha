@@ -21,6 +21,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -129,6 +131,32 @@ fun KharchaAppShell(
                     settingsStore = settingsStore,
                     systemDark = isSystemInDarkTheme(),
                     onOpenReview = { navController.navigate("review") },
+                    onOpenRules = { navController.navigate("rules") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("rules") {
+                RulesRoute(
+                    settingsStore = settingsStore,
+                    onOpenRule = { ruleId, template ->
+                        navController.navigate(
+                            "rule-edit?ruleId=${ruleId.orEmpty()}&template=${template.orEmpty()}",
+                        )
+                    },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable(
+                route = "rule-edit?ruleId={ruleId}&template={template}",
+                arguments = listOf(
+                    navArgument("ruleId") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("template") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                RuleEditRoute(
+                    ruleId = entry.arguments?.getString("ruleId")?.takeIf { it.isNotBlank() },
+                    template = entry.arguments?.getString("template")?.takeIf { it.isNotBlank() },
+                    settingsStore = settingsStore,
                     onBack = { navController.popBackStack() },
                 )
             }

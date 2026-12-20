@@ -167,6 +167,7 @@ fun ProfileRoute(
     settingsStore: SettingsStore?,
     systemDark: Boolean,
     onOpenReview: () -> Unit,
+    onOpenRules: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -178,6 +179,7 @@ fun ProfileRoute(
         uiState = uiState,
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onOpenReview = onOpenReview,
+        onOpenRules = onOpenRules,
         onBack = onBack,
         modifier = modifier,
     )
@@ -188,6 +190,7 @@ fun ProfileScreen(
     uiState: ProfileUiState,
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
+    onOpenRules: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -231,6 +234,12 @@ fun ProfileScreen(
                 text = "Review inbox (${uiState.needsReviewCount})",
                 style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
             )
+        }
+        OutlinedButton(
+            onClick = onOpenRules,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Smart rules", style = MaterialTheme.typography.labelLarge)
         }
 
         uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }?.let { counters ->
