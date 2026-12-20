@@ -3,6 +3,8 @@ package io.kharcha.data
 import io.kharcha.logic.AccountIdentityInput
 import io.kharcha.logic.AccountKey
 import io.kharcha.logic.BillCadence
+import io.kharcha.logic.CategoryEntry
+import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.MerchantCategory
 import io.kharcha.logic.NumberGrouping
 import io.kharcha.logic.RuleAction
@@ -109,6 +111,11 @@ private fun hasTxControlChar(s: String): Boolean =
 private fun hasBillControlChar(s: String): Boolean =
     s.any { it.code <= 0x1f || it.code == 0x7f }
 
+// JS insight-dismissal keys reject only C0 + DEL ([\u0000-\u001f\u007f]),
+// narrower than the tx outcome-field set which also rejects C1 (\u007f-\u009f).
+private fun hasInsightKeyControlChar(s: String): Boolean =
+    s.any { it.code <= 0x1f || it.code == 0x7f }
+
 private fun String.lowerRoot(): String = lowercase(Locale.ROOT)
 
 // ---- Basic sanitizers ----
@@ -179,11 +186,16 @@ fun isScheduledBackupDue(lastBackupAtMs: Any?, intervalHours: Any?, nowMs: Any? 
     return now - last >= clean * 3_600_000.0
 }
 
+/**
+ * Returns a Long millisecond timestamp. The JS oracle returns a number, so a
+ * fractional `lastSmsSyncMs` keeps its fraction through the max() and is only
+ * truncated by the Long return (integral inputs are exact).
+ */
 fun computeSmsDrainSinceMs(lastSmsSyncMs: Any?, nowMs: Long = System.currentTimeMillis()): Long {
     val floorMs = nowMs - 30 * DAY_MS
     val last = jsFinite(lastSmsSyncMs)
     if (last == null || last <= 0.0 || last > nowMs.toDouble()) return floorMs
-    return maxOf(last.toLong() - 60_000L, floorMs)
+    return maxOf(last - 60_000.0, floorMs.toDouble()).toLong()
 }
 
 fun sanitizeHomeBannerDismissedForPeriod(raw: Any?): String? {
@@ -281,7 +293,7 @@ fun sanitizeInsightDismissals(raw: Any?): Map<String, Long> {
     for ((k, v) in raw as Map<*, *>) {
         val key = k as? String ?: continue
         if (key.length < 1 || key.length > INSIGHT_DISMISSAL_KEY_MAX_LENGTH) continue
-        if (hasTxControlChar(key)) continue
+        if (hasInsightKeyControlChar(key)) continue
         val n = jsSafeInteger(v) ?: continue
         if (n < 0L) continue
         valid.add(key to n)
@@ -294,6 +306,12 @@ fun sanitizeInsightDismissals(raw: Any?): Map<String, Long> {
     return out
 }
 
+/**
+ * Severity is a bucket, not a raw float: negative/NaN/Infinity clamp to 0 and
+ * fractions truncate toward zero. The suffix is a Long, so severities beyond
+ * the safe-integer range saturate at [Long.MAX_VALUE] (JS would print the
+ * full double); intended buckets are far below that limit.
+ */
 fun insightDismissalKey(kind: String, id: String, severity: Double): String {
     val cleanSeverity = if (severity.isFinite()) maxOf(0.0, jsTrunc(severity)) else 0.0
     return "$kind:$id:${jsRound(cleanSeverity)}"
@@ -529,6 +547,11 @@ fun sanitizeBudgets(raw: Any?): List<BudgetRow> {
     return byCategory.values.take(60)
 }
 
+/**
+ * Synthesises legacy LIMIT rows when no budgets exist. Map ordering is JS
+ * own-property order, so callers must pass an insertion-ordered map
+ * ([LinkedHashMap]); the output keeps that order.
+ */
 fun effectiveBudgets(budgets: List<BudgetRow>, categoryLimitsPaise: Map<String, Any?>): List<BudgetRow> {
     if (budgets.isNotEmpty()) return budgets.toList()
     val out = mutableListOf<BudgetRow>()
@@ -711,14 +734,22 @@ data class TwoPassResult<T : RulePastTx<T>>(
  * the same engine semantics; a row blocked by either pass is restored to its
  * original reference.
  *
- * `isTransferRow`'s `paymentMethod === 'TRANSFER'` branch of the JS helper is
- * not representable here because [RulePastTx] carries no paymentMethod; the
- * category branch is ported exactly.
+ * `isTransferRow` matches the JS helper
+ * `category === 'Transfer' || paymentMethod?.trim().toUpperCase() === 'TRANSFER'`.
+ * [RulePastTx] has no paymentMethod, so callers supply it through
+ * [paymentMethodOf] (default: none); the trim is JS whitespace and the
+ * uppercase is `Locale.ROOT`.
  */
-fun <T : RulePastTx<T>> applyRulesToPastTwoPass(rules: List<SmartRule>, txs: List<T>): TwoPassResult<T> {
+fun <T : RulePastTx<T>> applyRulesToPastTwoPass(
+    rules: List<SmartRule>,
+    txs: List<T>,
+    paymentMethodOf: (T) -> String? = { null },
+): TwoPassResult<T> {
     val systemRules = rules.filter { it.system == true }
     val userRules = rules.filter { it.system != true }
-    fun isTransferRow(tx: T): Boolean = tx.category == "Transfer"
+    fun isTransferRow(tx: T): Boolean =
+        tx.category == "Transfer" ||
+            trimJs(paymentMethodOf(tx) ?: "").uppercase(Locale.ROOT) == "TRANSFER"
 
     val out = mutableListOf<T>()
     var changedCount = 0
@@ -801,6 +832,7 @@ fun sanitizeTxGroupId(raw: Any?): String? = sanitizeTxCode(raw)
 data class TxOutcome(
     val merchant: String,
     val id: Long? = null,
+    val amountPaise: Long? = null,
     val evidenceSnippet: String? = null,
     val outcomeKind: String? = null,
     val confidence: Double? = null,
@@ -891,9 +923,15 @@ fun sanitizeTrackedBills(raw: Any?): List<TrackedBill> {
         if (nextDueRaw <= 0.0) continue
         seenIds.add(id)
 
+        // Documented deviation: the shared TrackedBill model stores these as
+        // Int. JS accepts any safe integer; values above Int.MAX_VALUE cannot
+        // be represented here, so the row is rejected instead of wrapping
+        // (coordinator follow-up: widen TrackedBill to Long).
         val paymentsMadeRaw = jsSafeInteger(b["paymentsMade"])
-        val paymentsMade = if (paymentsMadeRaw != null && paymentsMadeRaw >= 0L) paymentsMadeRaw else 0L
         val totalRaw = jsSafeInteger(b["totalPayments"])
+        if (paymentsMadeRaw != null && paymentsMadeRaw > Int.MAX_VALUE.toLong()) continue
+        if (totalRaw != null && totalRaw > Int.MAX_VALUE.toLong()) continue
+        val paymentsMade = if (paymentsMadeRaw != null && paymentsMadeRaw >= 0L) paymentsMadeRaw else 0L
         val totalPayments = if (totalRaw != null && totalRaw > 0L) totalRaw else null
         val ended = totalPayments != null && paymentsMade >= totalPayments
         val fundingRaw = trimJs(jsString(b["fundingAccountKey"]) ?: "")
@@ -929,11 +967,13 @@ fun sanitizeTrackedBills(raw: Any?): List<TrackedBill> {
 
 // ---- Bill reminder overdue keys ----
 
-private val BILL_REMINDER_DUE_DATE_KEY_RE = Regex("^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
+// Anchored with matchEntire, not `$`: Java `$` also matches before a trailing
+// line terminator while JS `$` (no m flag) is end of input.
+private val BILL_REMINDER_DUE_DATE_KEY_RE = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})")
 
 private fun isValidBillReminderDueDateKey(raw: Any?): Boolean {
     val s = jsString(raw) ?: return false
-    val m = BILL_REMINDER_DUE_DATE_KEY_RE.find(s) ?: return false
+    val m = BILL_REMINDER_DUE_DATE_KEY_RE.matchEntire(s) ?: return false
     val month = m.groupValues[2].toIntOrNull() ?: return false
     val day = m.groupValues[3].toIntOrNull() ?: return false
     return month in 1..12 && day in 1..31
@@ -986,31 +1026,6 @@ fun isDefaultConsciencePrefs(prefs: ConsciencePrefs): Boolean =
         prefs.weeklySpike == DEFAULT_CONSCIENCE_PREFS.weeklySpike
 
 // ---- Backup snapshot ----
-
-data class CategoryEntry(
-    val id: String,
-    val name: String,
-    val parentId: String?,
-    val system: Boolean,
-    val hidden: Boolean,
-    val sortOrder: Long,
-)
-
-private val BUILTIN_CATEGORY_NAMES = listOf(
-    "Food", "Groceries", "Transport", "Travel", "Subscriptions",
-    "Bills", "Health", "Shopping", "Other",
-)
-
-fun slugifyCategoryId(name: String): String {
-    val slug = trimJs(name).lowerRoot()
-        .replace(Regex("[^a-z0-9]+"), "-")
-        .replace(Regex("^-+|-+$"), "")
-    return if (slug.isEmpty()) "category" else slug
-}
-
-val BUILTIN_CATEGORIES: List<CategoryEntry> = BUILTIN_CATEGORY_NAMES.mapIndexed { i, name ->
-    CategoryEntry(slugifyCategoryId(name), name, null, true, false, i.toLong())
-}
 
 /**
  * Boundary input mirroring the JS `BackupSettingsSnapshot`: optional settings
@@ -1081,8 +1096,25 @@ private val ISO_FORMAT: DateTimeFormatter =
 
 fun buildBackupPayload(
     snapshot: BackupSettingsInput,
-    transactions: List<TxOutcome> = emptyList(),
     nowMs: Long = System.currentTimeMillis(),
+): Map<String, Any?> = buildBackupPayload(snapshot, emptyList<Any?>(), nowMs) { it }
+
+/**
+ * Mirrors the JS payload builder. Map ordering is JS own-property order:
+ * callers must pass insertion-ordered maps ([LinkedHashMap]) for
+ * [BackupSettingsInput.categoryLimitsPaise] and every nested record, and the
+ * returned map is a [LinkedHashMap] in the exact JS key order (byte-identity
+ * matters for backup fixtures).
+ *
+ * Transactions are generic: the payload keeps every field of `T` and only
+ * [sanitizeTransaction] rewrites the outcome fields (JS
+ * `transactions.map(withSanitizedOutcomeFields)` spreads the whole row).
+ */
+fun <T> buildBackupPayload(
+    snapshot: BackupSettingsInput,
+    transactions: List<T>,
+    nowMs: Long = System.currentTimeMillis(),
+    sanitizeTransaction: (T) -> T = { it },
 ): Map<String, Any?> {
     val profileName = sanitizeProfileName(snapshot.profileName)
     val lockTimeoutMs = sanitizeLockTimeoutMs(snapshot.lockTimeoutMs)
@@ -1131,14 +1163,14 @@ fun buildBackupPayload(
     if (cleanDateFormat != null && cleanDateFormat != DEFAULT_DATE_FORMAT) {
         out["dateFormat"] = cleanDateFormat.wire
     }
-    out["transactions"] = transactions.map { withSanitizedOutcomeFields(it) }
+    out["transactions"] = transactions.map(sanitizeTransaction)
     return out
 }
 
 private fun sanitizeBackupCustomCategories(raw: Any?): List<CategoryEntry> {
     val arr = asArr(raw) ?: return emptyList()
-    val takenIds = BUILTIN_CATEGORIES.map { it.id }.toMutableSet()
-    val takenNames = BUILTIN_CATEGORIES.map { trimJs(it.name).lowerRoot() }.toMutableSet()
+    val takenIds = CategoryRegistry.BUILTIN_CATEGORIES.map { it.id }.toMutableSet()
+    val takenNames = CategoryRegistry.BUILTIN_CATEGORIES.map { trimJs(it.name).lowerRoot() }.toMutableSet()
     val out = mutableListOf<CategoryEntry>()
     for (item in arr) {
         if (out.size >= 200) break
@@ -1148,7 +1180,7 @@ private fun sanitizeBackupCustomCategories(raw: Any?): List<CategoryEntry> {
         if (name.isEmpty() || name.length > 80) continue
         if (name.lowerRoot() in takenNames) continue
         val rawId = trimJs(jsString(e["id"]) ?: "")
-        val id = if (rawId.isNotEmpty()) rawId else slugifyCategoryId(name)
+        val id = if (rawId.isNotEmpty()) rawId else CategoryRegistry.slugifyCategoryId(name)
         if (id in takenIds) continue
         takenIds.add(id)
         takenNames.add(name.lowerRoot())
@@ -1161,12 +1193,12 @@ private fun sanitizeBackupCustomCategories(raw: Any?): List<CategoryEntry> {
                 parentId = rawParentId.ifEmpty { null },
                 system = false,
                 hidden = false,
-                sortOrder = sortOrder?.let { jsRound(it) } ?: (BUILTIN_CATEGORIES.size + out.size).toLong(),
+                sortOrder = sortOrder?.let { jsRound(it) } ?: (CategoryRegistry.BUILTIN_CATEGORIES.size + out.size).toLong(),
             ),
         )
     }
 
-    val knownIds = (BUILTIN_CATEGORIES.map { it.id } + out.map { it.id }).toMutableSet()
+    val knownIds = (CategoryRegistry.BUILTIN_CATEGORIES.map { it.id } + out.map { it.id }).toMutableSet()
     val parentById = out.associate { it.id to it.parentId }.toMutableMap()
     for (i in out.indices) {
         val entry = out[i]

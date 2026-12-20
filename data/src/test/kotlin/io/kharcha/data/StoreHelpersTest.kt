@@ -18,8 +18,8 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 1:1 port of `kharcha/src/utils/storeHelpers.test.mjs` (107 JS tests; 103
- * ported, 4 excluded — see the exclusions note at the bottom of this file).
+ * 1:1 port of `kharcha/src/utils/storeHelpers.test.mjs` (107 JS tests, all
+ * 107 ported).
  * Lives in `data` because it covers both the data-layer sanitizers and the
  * logic-layer helpers they call.
  */
@@ -213,6 +213,7 @@ class StoreHelpersTest {
 
     private fun tx(
         id: Long? = 7L,
+        amountPaise: Long? = null,
         evidenceSnippet: String? = null,
         outcomeKind: String? = null,
         confidence: Double? = null,
@@ -221,6 +222,7 @@ class StoreHelpersTest {
     ): TxOutcome = TxOutcome(
         merchant = "Zomato",
         id = id,
+        amountPaise = amountPaise,
         evidenceSnippet = evidenceSnippet,
         outcomeKind = outcomeKind,
         confidence = confidence,
@@ -982,6 +984,10 @@ class StoreHelpersTest {
                 "bills-due:bill-1:0" to 0L,
                 "a b:1" to 5L,
                 atMaxKey to 7L,
+                // JS rejects only C0 + DEL for dismissal keys; C1 (U+0085,
+                // U+009F) survives, unlike tx outcome fields.
+                "c1\u0085key:1" to 6L,
+                "c1\u009fkey:1" to 8L,
             ),
             sanitizeInsightDismissals(
                 linkedMapOf<String, Any?>(
@@ -989,6 +995,8 @@ class StoreHelpersTest {
                     "bills-due:bill-1:0" to 0L,
                     "a b:1" to 5L,
                     atMaxKey to 7L,
+                    "c1\u0085key:1" to 6L,
+                    "c1\u009fkey:1" to 8L,
                     "" to 100L,
                     "k".repeat(121) to 100L,
                     "bad\nkey:1" to 100L,
@@ -1318,6 +1326,7 @@ class StoreHelpersTest {
         override val accountMask: String? = "1234",
         override val isDeleted: Boolean? = false,
         override val userEdited: Boolean? = null,
+        val paymentMethod: String? = null,
     ) : RulePastTx<TestPastTx> {
         override fun withRuleFields(category: String, merchant: String): TestPastTx =
             copy(category = category, merchant = merchant)
@@ -1400,6 +1409,13 @@ class StoreHelpersTest {
         val unchanged = applyRulesToPastTwoPass(listOf(system), listOf(original))
         assertSame(original, unchanged.txs[0])
         assertEquals(0, unchanged.changedCount)
+
+        // paymentMethod branch (JS: paymentMethod?.trim().toUpperCase() === 'TRANSFER');
+        // RulePastTx has no paymentMethod, so the caller supplies it.
+        val byPaymentMethod = TestPastTx(category = "Other", paymentMethod = " transfer ")
+        val preserved = applyRulesToPastTwoPass(listOf(system), listOf(byPaymentMethod)) { it.paymentMethod }
+        assertEquals("Transfer", preserved.txs[0].category)
+        assertEquals(1, preserved.changedCount)
     }
 
     @Test
@@ -1692,6 +1708,9 @@ class StoreHelpersTest {
 
     @Test
     fun trackedBills_presentButInvalidAnchorOmitted() {
+        // TrackedBill.anchorMs is a nullable field, so JS `'anchorMs' in row`
+        // (key absence) cannot be distinguished from null here; null is the
+        // closest representable assertion for an omitted anchor.
         for (bad in listOf<Any?>(null, 0L, -5L, Double.NaN, Double.POSITIVE_INFINITY, "1700000000000", true)) {
             val out = sanitizeTrackedBills(listOf(bill(mapOf("anchorMs" to bad))))
             assertEquals(1, out.size)
@@ -1808,13 +1827,18 @@ class StoreHelpersTest {
 
     @Test
     fun backupRoundTrip_outcomeFieldsGarbageDegradesRowKept() {
+        // JS also round-trips through JSON.parse(JSON.stringify(...)) and passes
+        // confidence: 'high' (a string); the typed Double? can only carry null,
+        // and there is no JSON dependency in these modules, so the field
+        // assertions are checked directly on the built list.
         val payload = buildBackupPayload(
             base,
             transactions = listOf(
-                tx(evidenceSnippet = "Rs 125 debited", outcomeKind = "debit", confidence = 0.75),
+                tx(id = 7, amountPaise = 12_500L, evidenceSnippet = "Rs 125 debited", outcomeKind = "debit", confidence = 0.75),
                 tx(id = 8, evidenceSnippet = "evil\n".repeat(50), outcomeKind = "nope", confidence = null),
                 tx(id = 9),
             ),
+            sanitizeTransaction = { withSanitizedOutcomeFields(it)!! },
         )
         @Suppress("UNCHECKED_CAST")
         val rows = payload["transactions"] as List<TxOutcome>
@@ -1822,6 +1846,9 @@ class StoreHelpersTest {
         assertEquals("Rs 125 debited", rows[0].evidenceSnippet)
         assertEquals("debit", rows[0].outcomeKind)
         assertEquals(0.75, rows[0].confidence!!, 0.0)
+        // Non-outcome fields survive the payload builder (JS spreads the row).
+        assertEquals(12_500L, rows[0].amountPaise)
+        assertEquals(7L, rows[0].id)
         assertNull(rows[1].evidenceSnippet)
         assertNull(rows[1].outcomeKind)
         assertNull(rows[1].confidence)
@@ -1858,6 +1885,9 @@ class StoreHelpersTest {
         assertNull(out[2].totalDuePaise)
         assertNull(out[2].minDuePaise)
         assertNull(out[2].dueMs)
+        // CardBillRow has no alias fields (issuer/totalPaise/mask/createdMs) by
+        // construction, so the JS `'issuer' in out[0] === false` check is
+        // structural in Kotlin rather than an assertion.
         assertEquals(emptyList<CardBillRow>(), sanitizeCardBills(null))
         assertEquals(emptyList<CardBillRow>(), sanitizeCardBills("nope"))
     }
@@ -2010,12 +2040,16 @@ class StoreHelpersTest {
         assertNull(billReminderOverdueKey("   ", "2026-02-10"))
         assertNull(billReminderOverdueKey(null, "2026-02-10"))
         assertNull(billReminderOverdueKey("b1", "2026-2-10"))
+        assertNull(billReminderOverdueKey("b1", "2026-02-10\n")) // Java `$` would wrongly accept
         assertNull(billReminderOverdueKey("b1", "10/02/2026"))
         assertNull(billReminderOverdueKey("b1", "2026-13-01"))
         assertNull(billReminderOverdueKey("b1", "2026-02-32"))
         assertNull(billReminderOverdueKey("b1", ""))
         assertNull(billReminderOverdueKey("b1", null))
         assertNull(billReminderOverdueKey("b1\nx", "2026-02-10"))
+        // Java `$` matches before a trailing line terminator; JS `$` does not.
+        assertNull(billReminderOverdueKey("b1", "2026-02-10\n"))
+        assertNull(billReminderOverdueKey("b1", "2026-02-10\r"))
     }
 
     @Test
