@@ -1,6 +1,7 @@
 package io.kharcha.logic
 
-import java.util.Calendar
+import java.time.LocalDateTime
+import java.time.ZoneId
 import org.junit.Test
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -11,10 +12,10 @@ class SafeToSpendTest {
     private val minSafe = -9_007_199_254_740_991L
 
     private fun localMs(y: Int, m0: Int, d: Int, h: Int = 12): Long =
-        Calendar.getInstance().apply {
-            clear()
-            set(y, m0, d, h, 0, 0)
-        }.timeInMillis
+        LocalDateTime.of(y, m0 + 1, d, h, 0, 0)
+            .atZone(ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli()
 
     @Test
     fun `plain case derived minus bills`() {
@@ -94,6 +95,26 @@ class SafeToSpendTest {
     }
 
     @Test
+    fun `null limit is uncapped and not partial`() {
+        assertEquals(
+            SafeToSpendLite(123456L, SafeToSpendCap.BALANCE, false),
+            computeSafeToSpendLite(SafeToSpendLiteInput(123456L, 0L, null)),
+        )
+    }
+
+    @Test
+    fun `zero derived with zero bills is a real 0 capped by balance`() {
+        assertEquals(
+            SafeToSpendLite(0L, SafeToSpendCap.BALANCE, false),
+            computeSafeToSpendLite(SafeToSpendLiteInput(0L, 0L, null)),
+        )
+        assertEquals(
+            SafeToSpendLite(0L, SafeToSpendCap.BALANCE, true),
+            computeSafeToSpendLite(SafeToSpendLiteInput(0L, null, null)),
+        )
+    }
+
+    @Test
     fun `MAX and MIN safe integer boundaries and overflow`() {
         assertEquals(SafeToSpendLite(maxSafe - 1L, SafeToSpendCap.BILLS, false), computeSafeToSpendLite(SafeToSpendLiteInput(maxSafe, 1L, null)))
         assertEquals(SafeToSpendLite(0L, SafeToSpendCap.BILLS, false), computeSafeToSpendLite(SafeToSpendLiteInput(maxSafe, maxSafe, null)))
@@ -116,6 +137,50 @@ class SafeToSpendTest {
         assertEquals(SafeToSpendLite(0L, SafeToSpendCap.BALANCE, false), computeSafeToSpendLite(SafeToSpendLiteInput(-500L, 0L, -100L)))
         assertEquals(SafeToSpendLite(0L, SafeToSpendCap.LIMIT, false), computeSafeToSpendLite(SafeToSpendLiteInput(1000L, 1500L, -100L)))
         assertEquals(SafeToSpendLite(0L, SafeToSpendCap.BALANCE, true), computeSafeToSpendLite(SafeToSpendLiteInput(-500L, null, null)))
+    }
+
+    @Test
+    fun `breakdown oracle fields equal lite oracle across fixtures, and null stays null`() {
+        val fixtures = listOf(
+            SafeToSpendBreakdownInput(10000L, 3000L, null),
+            SafeToSpendBreakdownInput(10000L, 3000L, 5000L),
+            SafeToSpendBreakdownInput(10000L, 3000L, 7000L),
+            SafeToSpendBreakdownInput(1000L, 1500L, null),
+            SafeToSpendBreakdownInput(-500L, 100L, -100L),
+            SafeToSpendBreakdownInput(10000L, 3000L, -1L),
+            SafeToSpendBreakdownInput(0L, 0L, 0L),
+            SafeToSpendBreakdownInput(5000L, null, 2000L),
+            SafeToSpendBreakdownInput(5000L, -100L, null),
+            SafeToSpendBreakdownInput(maxSafe, 1L, null),
+        )
+        for (input in fixtures) {
+            val lite = computeSafeToSpendLite(
+                SafeToSpendLiteInput(
+                    input.derivedTotalPaise,
+                    input.billsDuePaise,
+                    input.monthlyLimitRemainingPaise,
+                ),
+            )
+            val breakdown = computeSafeToSpendBreakdown(input)
+            assertNotNull(lite)
+            assertNotNull(breakdown)
+            assertEquals(lite!!.amountPaise, breakdown!!.amountPaise)
+            assertEquals(lite.cappedBy, breakdown.cappedBy)
+            assertEquals(lite.partial, breakdown.partial)
+            val total = breakdown.lines.last()
+            assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.TOTAL, "Safe to spend", lite.amountPaise), total)
+        }
+        for (input in listOf(
+            SafeToSpendBreakdownInput(null, 0L, null),
+            SafeToSpendBreakdownInput(minSafe, 1L, null),
+            null,
+        )) {
+            val liteInput = input?.let {
+                SafeToSpendLiteInput(it.derivedTotalPaise, it.billsDuePaise, it.monthlyLimitRemainingPaise)
+            }
+            assertNull(computeSafeToSpendLite(liteInput))
+            assertNull(computeSafeToSpendBreakdown(input))
+        }
     }
 
     @Test
@@ -154,6 +219,10 @@ class SafeToSpendTest {
             ),
             nonNullBd.lines.map { it.kind },
         )
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Bank A ••1234", 8000L), nonNullBd.lines[0])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Card B ••9999", -3000L, "Card account — not spendable balance"), nonNullBd.lines[1])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Wallet C", 6000L), nonNullBd.lines[2])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Bank D", null, "No balance reported"), nonNullBd.lines[3])
         assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.BILL, "Power", 2000L, "5 Jan"), nonNullBd.lines[4])
         assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.BILL, "Rent", 4000L, "10 Jan"), nonNullBd.lines[5])
         assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", 4000L, "Limiting"), nonNullBd.lines[6])
@@ -161,27 +230,79 @@ class SafeToSpendTest {
     }
 
     @Test
+    fun `breakdown cap line amount is actual remaining unclamped not binding equal negative absent`() {
+        fun capOf(input: SafeToSpendBreakdownInput) =
+            computeSafeToSpendBreakdown(input)?.lines?.find { it.kind == SafeToSpendLineKind.CAP }
+
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", 9000L, "Not limiting"),
+            capOf(SafeToSpendBreakdownInput(10000L, 3000L, 9000L)),
+        )
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", 7000L, "Not limiting"),
+            capOf(SafeToSpendBreakdownInput(10000L, 3000L, 7000L)),
+        )
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", -250L, "Limiting"),
+            capOf(SafeToSpendBreakdownInput(10000L, 0L, -250L)),
+        )
+        assertNull(capOf(SafeToSpendBreakdownInput(10000L, 0L, null)))
+    }
+
+    @Test
+    fun `breakdown is backward compatible lite-only input yields just the total line`() {
+        val breakdown = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(10000L, 3000L, null))
+        assertNotNull(breakdown)
+        assertEquals(listOf(SafeToSpendBreakdownLine(SafeToSpendLineKind.TOTAL, "Safe to spend", 7000L)), breakdown!!.lines)
+        assertEquals(7000L, breakdown.amountPaise)
+        assertEquals(SafeToSpendCap.BILLS, breakdown.cappedBy)
+        assertEquals(false, breakdown.partial)
+    }
+
+    @Test
     fun `breakdown cap line unclamped notes and malformed entries`() {
         val overdrawn = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(-500L, 100L, 8000L))
         assertNotNull(overdrawn)
+        assertEquals(SafeToSpendCap.BALANCE, overdrawn!!.cappedBy)
+        assertEquals(0L, overdrawn.amountPaise)
         assertEquals(
             SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", 8000L, "Overdrawn before limit"),
-            overdrawn!!.lines.find { it.kind == SafeToSpendLineKind.CAP },
+            overdrawn.lines.find { it.kind == SafeToSpendLineKind.CAP },
+        )
+
+        val overdrawnNegLimit = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(-500L, 0L, -100L))
+        assertNotNull(overdrawnNegLimit)
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", -100L, "Overdrawn before limit"),
+            overdrawnNegLimit!!.lines.find { it.kind == SafeToSpendLineKind.CAP },
         )
 
         val billsOver = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(1000L, 1500L, 8000L))
         assertNotNull(billsOver)
+        assertEquals(SafeToSpendCap.BILLS, billsOver!!.cappedBy)
+        assertEquals(0L, billsOver.amountPaise)
         assertEquals(
             SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", 8000L, "Overdrawn before limit"),
-            billsOver!!.lines.find { it.kind == SafeToSpendLineKind.CAP },
+            billsOver.lines.find { it.kind == SafeToSpendLineKind.CAP },
+        )
+
+        val billsOverNegLimit = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(1000L, 1500L, -100L))
+        assertNotNull(billsOverNegLimit)
+        assertEquals(
+            SafeToSpendBreakdownLine(SafeToSpendLineKind.CAP, "Monthly limit remaining", -100L, "Limiting"),
+            billsOverNegLimit!!.lines.find { it.kind == SafeToSpendLineKind.CAP },
         )
 
         val malformed = computeSafeToSpendBreakdown(
             SafeToSpendBreakdownInput(
-                derivedTotalPaise = 10000L,
+                derivedTotalPaise = 5000L,
                 billsDuePaise = 1000L,
                 monthlyLimitRemainingPaise = null,
-                accountLines = listOf(null, SafeToSpendAccountLineInput(null, 100L, false)),
+                accountLines = listOf(
+                    null,
+                    SafeToSpendAccountLineInput("Bank A", 5000L, true),
+                    SafeToSpendAccountLineInput(null, 100L, false),
+                ),
                 billLines = listOf(
                     SafeToSpendBillLineInput("OutOfRange", 500L, 8_640_000_000_000_001L),
                     SafeToSpendBillLineInput("Rent", 1000L, localMs(2026, 0, 5, 12)),
@@ -190,7 +311,8 @@ class SafeToSpendTest {
         )
         assertNotNull(malformed)
         assertEquals(listOf("Rent"), malformed!!.lines.filter { it.kind == SafeToSpendLineKind.BILL }.map { it.label })
-        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Account", 100L, "Not counted"), malformed.lines[0])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Bank A", 5000L), malformed.lines[0])
+        assertEquals(SafeToSpendBreakdownLine(SafeToSpendLineKind.ACCOUNT, "Account", 100L, "Not counted"), malformed.lines[1])
     }
 
     // Excluded JS cases: NaN/Infinity/fractional paise (100.5, 10.5, 99.5) are unrepresentable as Kotlin Long.
