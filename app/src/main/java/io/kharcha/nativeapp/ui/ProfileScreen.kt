@@ -168,6 +168,8 @@ fun ProfileRoute(
     systemDark: Boolean,
     onOpenReview: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenCategories: () -> Unit,
+    onOpenLearnedCategories: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onBack: () -> Unit,
@@ -182,6 +184,8 @@ fun ProfileRoute(
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onOpenReview = onOpenReview,
         onOpenRules = onOpenRules,
+        onOpenCategories = onOpenCategories,
+        onOpenLearnedCategories = onOpenLearnedCategories,
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
         onBack = onBack,
@@ -195,6 +199,8 @@ fun ProfileScreen(
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
     onOpenRules: () -> Unit,
+    onOpenCategories: () -> Unit,
+    onOpenLearnedCategories: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onBack: () -> Unit,
@@ -246,6 +252,18 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Smart rules", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenCategories,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Categories", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenLearnedCategories,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Learned categories", style = MaterialTheme.typography.labelLarge)
         }
         OutlinedButton(
             onClick = onOpenAccounts,

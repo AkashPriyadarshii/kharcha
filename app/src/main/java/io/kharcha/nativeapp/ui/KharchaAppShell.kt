@@ -133,6 +133,8 @@ fun KharchaAppShell(
                     systemDark = isSystemInDarkTheme(),
                     onOpenReview = { navController.navigate("review") },
                     onOpenRules = { navController.navigate("rules") },
+                    onOpenCategories = { navController.navigate("categories") },
+                    onOpenLearnedCategories = { navController.navigate("learned-categories") },
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
                     onBack = { navController.popBackStack() },
@@ -170,6 +172,19 @@ fun KharchaAppShell(
                             "rule-edit?ruleId=${ruleId.orEmpty()}&template=${template.orEmpty()}",
                         )
                     },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("categories") {
+                CategoriesRoute(
+                    settingsStore = settingsStore,
+                    repository = repository,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("learned-categories") {
+                LearnedCategoriesRoute(
+                    settingsStore = settingsStore,
                     onBack = { navController.popBackStack() },
                 )
             }
