@@ -32,6 +32,9 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.icons.AccountBadge
+import io.kharcha.nativeapp.ui.icons.AccountChip
+import io.kharcha.nativeapp.ui.icons.AccountKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -60,7 +63,15 @@ data class ProfileUiState(
     val counters: CorrectionEventCounters? = null,
     val themePersisted: Boolean = false,
     val darkResolved: Boolean = false,
+    val accounts: List<AccountChip> = emptyList(),
     val error: String? = null,
+)
+
+private data class ProfileSnapshot(
+    val transactionCount: Int,
+    val needsReviewCount: Int,
+    val listenerBound: Boolean,
+    val accounts: List<AccountChip>,
 )
 
 class ProfileViewModel(
@@ -97,17 +108,26 @@ class ProfileViewModel(
         viewModelScope.launch {
             try {
                 val snapshot = withContext(ioDispatcher) {
-                    Triple(
-                        repository.transactionCount(),
-                        repository.needsReviewCount(),
-                        repository.isNotificationListenerBound(),
+                    ProfileSnapshot(
+                        transactionCount = repository.transactionCount(),
+                        needsReviewCount = repository.needsReviewCount(),
+                        listenerBound = repository.isNotificationListenerBound(),
+                        // Card bills are the only account-shaped rows the repository exposes today.
+                        accounts = repository.cardBills(limit = 8).map { bill ->
+                            AccountChip(
+                                kind = AccountKind.CARD,
+                                label = bill.bankName ?: bill.sender,
+                                mask = bill.accountMask,
+                            )
+                        },
                     )
                 }
                 _uiState.update {
                     it.copy(
-                        transactionCount = snapshot.first,
-                        needsReviewCount = snapshot.second,
-                        listenerBound = snapshot.third,
+                        transactionCount = snapshot.transactionCount,
+                        needsReviewCount = snapshot.needsReviewCount,
+                        listenerBound = snapshot.listenerBound,
+                        accounts = snapshot.accounts,
                         error = null,
                     )
                 }
@@ -183,6 +203,16 @@ fun ProfileScreen(
             Text(text = "Back")
         }
         Text(text = "Profile", style = MaterialTheme.typography.headlineMedium)
+
+        if (uiState.accounts.isNotEmpty()) {
+            Text(
+                text = "Accounts",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            uiState.accounts.forEach { account -> AccountRow(account = account) }
+            HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(vertical = 8.dp))
+        }
 
         ProfileLine(
             label = "Notification listener",
@@ -260,6 +290,30 @@ fun ProfileScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
             )
+        }
+    }
+}
+
+@Composable
+private fun AccountRow(account: AccountChip, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        AccountBadge(kind = account.kind, label = account.label)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = account.label.ifBlank { "Account" },
+                style = MaterialTheme.typography.titleMedium,
+            )
+            account.mask?.takeIf { it.isNotBlank() }?.let { mask ->
+                Text(
+                    text = mask,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }

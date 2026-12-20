@@ -27,7 +27,11 @@ import androidx.compose.ui.unit.dp
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.CornerBadgeInput
+import io.kharcha.logic.CornerBadgeKind
+import io.kharcha.logic.MerchantDisplay
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -103,7 +107,16 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
     val amount = io.kharcha.logic.Money.formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
     val kind = if (tx.isIncome) "income" else "expense"
     val date = formatDate(tx.timestampMs)
-    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date, footerText.orEmpty()).filter { it.isNotBlank() }.joinToString(", ")
+    val cornerBadge = MerchantDisplay.resolveCornerBadgeKind(
+        CornerBadgeInput(needsReview = tx.needsReview, paymentMethod = tx.paymentMethod),
+    )
+    val badgeLabel = when (cornerBadge) {
+        CornerBadgeKind.REVIEW -> "needs review"
+        CornerBadgeKind.UPI -> "paid by UPI"
+        CornerBadgeKind.CARD -> "paid by card"
+        null -> ""
+    }
+    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date, badgeLabel, footerText.orEmpty()).filter { it.isNotBlank() }.joinToString(", ")
     Surface(
         color = MaterialTheme.colorScheme.surface,
         modifier = Modifier
@@ -117,6 +130,7 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
                 Column(modifier = Modifier.weight(1f)) {
                     // No maxLines: labels wrap at 200% font scale (Doubt pass).
                     Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
