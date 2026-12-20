@@ -94,7 +94,7 @@ fun parseAmountExpression(input: String?): Long? {
     val source = input
         .replace("₹", "")
         .replace(",", "")
-        .replace(Regex("\\s+"), "")
+        .filterNot { JsCompat.isJsWhitespace(it) }
         .replace(Regex("rs", RegexOption.IGNORE_CASE), "")
         .replace("×", "*")
         .replace("÷", "/")
@@ -179,8 +179,8 @@ fun parseAmountExpression(input: String?): Long? {
     return try {
         val result = parseExpression(0)
         if (pos != tokens.size || !result.isFinite()) return null
-        val rounded = floor(result + 0.5)
-        if (!rounded.isFinite() || rounded <= 0.0 || rounded > MAX_SAFE_INT_DOUBLE) null else rounded.toLong()
+        val rounded = java.lang.Math.round(result)
+        if (rounded <= 0L || rounded > 9_007_199_254_740_991L) null else rounded
     } catch (_: InvalidExpression) {
         null
     }

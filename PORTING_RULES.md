@@ -44,7 +44,7 @@ behavioral quirks are preserved and listed, never silently fixed. Fixes to legac
 | `number` (safe int) | `Long` | JS safe-int cap 2^53−1 enforced at boundaries |
 | `number` (fractional) | `Double` | money NEVER Double storage; formatter overloads only |
 | `string \| undefined` | `String?` | coalesce at call sites, not deep in logic |
-| `Math.round` (half-up) | `floor(x + 0.5)` | Kotlin `round()` ties-to-even DIFFERS (Bun-class semantic trap) |
+| `Math.round` (half-up) | `java.lang.Math.round(x)` | Kotlin `round()` ties-to-even DIFFERS; `floor(x + 0.5)` has IEEE-754 odd-int `[2^52, 2^53-1]` & `0.49999999999999994` bugs |
 | `parseInt(x, 10)` | `toIntOrNull()` | radix/whitespace semantics differ; validate first |
 | `Number.isSafeInteger` | range check vs 9_007_199_254_740_991 | Double path: reject `>= 2^53` (rounds up) |
 | `Date.parse` | explicit format list, STRICT | leniency differs per format; widen deliberately + test |

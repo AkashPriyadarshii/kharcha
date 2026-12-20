@@ -66,7 +66,7 @@ private fun lineLabel(value: String?, fallback: String): String =
     if (!value.isNullOrBlank()) value else fallback
 
 private fun formatShortDateIn(dueMs: Long): String {
-    val fmt = SimpleDateFormat("d MMM", Locale("en", "IN"))
+    val fmt = SimpleDateFormat("d MMM", Locale.forLanguageTag("en-IN"))
     return fmt.format(Date(dueMs))
 }
 

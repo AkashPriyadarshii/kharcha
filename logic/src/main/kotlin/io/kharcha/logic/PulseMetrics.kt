@@ -1,7 +1,7 @@
 package io.kharcha.logic
 
-import java.util.Calendar
-import kotlin.math.floor
+import java.time.Instant
+import java.time.ZoneId
 
 data class PulseBudgetMetrics(
     val remaining: Long,
@@ -24,16 +24,16 @@ fun computePulseBudgetMetrics(
 ): PulseBudgetMetrics {
     val remaining = monthlyLimitPaise - spendPaise
     val pct = if (monthlyLimitPaise > 0L) {
-        minOf(100, maxOf(0, floor((spendPaise.toDouble() / monthlyLimitPaise.toDouble()) * 100.0 + 0.5).toInt()))
+        minOf(100L, maxOf(0L, java.lang.Math.round((spendPaise.toDouble() / monthlyLimitPaise.toDouble()) * 100.0))).toInt()
     } else if (spendPaise > 0L) {
         100
     } else {
         0
     }
 
-    val cal = Calendar.getInstance().apply { timeInMillis = nowMs }
-    val dayOfMonth = cal.get(Calendar.DAY_OF_MONTH)
-    val daysInMonth = cal.getActualMaximum(Calendar.DAY_OF_MONTH)
+    val date = Instant.ofEpochMilli(nowMs).atZone(ZoneId.systemDefault()).toLocalDate()
+    val dayOfMonth = date.dayOfMonth
+    val daysInMonth = date.lengthOfMonth()
     val daysLeft = maxOf(1, daysInMonth - dayOfMonth + 1)
     val pacePct = minOf(100.0, maxOf(0.0, (dayOfMonth.toDouble() / daysInMonth.toDouble()) * 100.0))
     // Even-pace position: spend as "days of budget" minus days elapsed so far.
