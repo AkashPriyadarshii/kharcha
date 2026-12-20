@@ -137,6 +137,13 @@ fun KharchaAppShell(
                     onOpenLearnedCategories = { navController.navigate("learned-categories") },
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
+                    onOpenImportStatement = { navController.navigate("import-statement") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("import-statement") {
+                ImportStatementRoute(
+                    repository = repository,
                     onBack = { navController.popBackStack() },
                 )
             }

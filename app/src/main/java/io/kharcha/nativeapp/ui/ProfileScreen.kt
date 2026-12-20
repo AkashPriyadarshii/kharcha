@@ -172,6 +172,7 @@ fun ProfileRoute(
     onOpenLearnedCategories: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
+    onOpenImportStatement: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -188,6 +189,7 @@ fun ProfileRoute(
         onOpenLearnedCategories = onOpenLearnedCategories,
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
+        onOpenImportStatement = onOpenImportStatement,
         onBack = onBack,
         modifier = modifier,
     )
@@ -203,6 +205,7 @@ fun ProfileScreen(
     onOpenLearnedCategories: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
+    onOpenImportStatement: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -276,6 +279,12 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Net worth", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenImportStatement,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Import statement", style = MaterialTheme.typography.labelLarge)
         }
 
         uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }?.let { counters ->
