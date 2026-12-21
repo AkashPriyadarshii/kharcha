@@ -70,7 +70,8 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 Visual bar goal: every screen should look and feel **better than the upstream reference app** - richer hierarchy, calmer surfaces, purposeful motion, consistent components - while staying clean-room (behavior and information architecture only, never copied code/assets).
 - [ ] Shared design system: section headers, stat cards, money text, pills, progress bars, grouped list rows, empty states, skeletons.
   - Primitives landed in `6af9da6` (`KharchaComponents.kt` + `docs/visual-direction.md`).
-  - Migrated so far: review, unrecognized, categories, learned categories (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`). Remaining screens follow in batches 4-5.
+  - All screens migrated: review, unrecognized, categories, learned (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`); settings capture, SMS check-up, import, share intake (`5d0d9fa`); share card, reviews, achievements, calendar (`e8161be`).
+  - Remaining visual work: rendered screenshot/200%-font proof on a device (blocked with M6), and the motion/haptics taxonomy.
 - [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
 - [ ] Privacy mode: store + Profile toggle + stealth wired to insights, plan, calendar, reviews, share card, net worth, review (`225dc5f`). Remaining: ledger/home/split/accounts/account detail/import/share intake masking, and biometric lock.
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
