@@ -33,7 +33,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
   - Review parity: unified native `ReviewScreen` (`32cae22`) matches JS `review-inbox.tsx` (three merged sources, count line, correction stats, gap cards, section caps). Remaining: no native stealth UI, and the ledger deep-link lacks the JS `filter=review` parameter. Period reviews are ported (`712e9d5`).
   - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` has no filter parameter yet.
   - Split: full JS parity ported (`4c7bc05`) including per-creditor UPI pay links, settlement logging and split-bill modes.
-  - Insights: donut, where-it-went and category detail ported (`fcfe23d`). Remaining JS cards: category budgets, month outlook, worth noting, consistency, payday, spending heatmap, reminders, recurring subscriptions, budget/limit dialogs, donut share action.
+  - Insights: analytics (`fcfe23d`), month outlook/consistency/worth-noting/category budgets (`ca866de`), payday/heatmap/recurring/reminders (`2103467`) all ported. Remaining: donut share + scan actions, budget-edit dialog, recurring-row navigation, native notification scheduler for reminders.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
 
 ### B. Repository seam gaps (engine/)
