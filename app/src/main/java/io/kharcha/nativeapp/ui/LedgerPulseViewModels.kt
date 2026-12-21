@@ -46,7 +46,8 @@ class LedgerViewModel(
 
     private var loadJob: kotlinx.coroutines.Job? = null
 
-    // TODO(port): KharchaRepository has no Flow seam yet; load off-main per refresh.
+    // No Flow seam in KharchaRepository yet: each refresh re-reads the table
+    // off the main thread (withContext below), so callers can refresh freely.
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {

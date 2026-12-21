@@ -45,6 +45,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredCardBill
@@ -100,9 +102,17 @@ fun LedgerRoute(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     initialFilter: String? = null,
+    onOpenUnsortedWalk: () -> Unit = {},
 ) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // Coming back from the unsorted walk (or any stack screen) re-reads the
+    // table; the ViewModel already refreshes once in init, so skip the first
+    // resume instead of loading twice on entry.
+    var resumedOnce by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (resumedOnce) viewModel.refresh() else resumedOnce = true
+    }
     var showQuickAdd by rememberSaveable { mutableStateOf(false) }
     // Null when the editor is closed; the sheet is mounted only while a row is
     // selected for editing (same conditional-mount rule as quick add).
@@ -160,6 +170,7 @@ fun LedgerRoute(
         initialFilter = parseInitialLedgerFilter(initialFilter),
         onDeleteSelected = onDeleteSelected,
         onRestoreDeleted = onRestoreDeleted,
+        onOpenUnsortedWalk = onOpenUnsortedWalk,
     )
     editTx?.let { tx ->
         LedgerEditSheet(
@@ -200,6 +211,7 @@ fun LedgerScreen(
     onRestoreDeleted: suspend (List<Long>) -> BatchRestoreResult = { ids ->
         BatchRestoreResult(failedIds = ids)
     },
+    onOpenUnsortedWalk: () -> Unit = {},
 ) {
     val transactions = uiState.transactions
     var query by rememberSaveable { mutableStateOf("") }
@@ -372,6 +384,16 @@ fun LedgerScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
+            }
+            // The walk only makes sense over the review/unsorted slices, the
+            // same condition as the JS ledger (activeFilter is the walk queue).
+            if (activeFilter == LedgerFilterId.REVIEW || activeFilter == LedgerFilterId.UNSORTED) {
+                TextButton(
+                    onClick = onOpenUnsortedWalk,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Categorize walk ›")
+                }
             }
             batchResult?.let { outcome ->
                 Row(

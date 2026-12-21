@@ -78,8 +78,8 @@ fun KharchaAppShell(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            // Intake is a stack screen, not a tab: no bottom bar there.
-            if (currentRoute == "share-intake") return@Scaffold
+            // Intake and the categorize walk are stack screens, not tabs: no bottom bar there.
+            if (currentRoute == "share-intake" || currentRoute == "unsorted-walk") return@Scaffold
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Tabs.forEach { tab ->
                     // Compare the base route: destinations with optional query
@@ -157,6 +157,15 @@ fun KharchaAppShell(
                     repository = repository,
                     stealth = stealth,
                     initialFilter = entry.arguments?.getString("filter")?.takeIf { it.isNotBlank() },
+                    onOpenUnsortedWalk = { navController.navigate("unsorted-walk") },
+                )
+            }
+            composable("unsorted-walk") {
+                UnsortedWalkRoute(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    stealth = stealth,
+                    onBack = { navController.popBackStack() },
                 )
             }
             composable("insights") { InsightsRoute(repository, stealth = stealth) }

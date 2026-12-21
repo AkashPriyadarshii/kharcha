@@ -25,7 +25,8 @@ data class FilterableTransaction(
 
 private val LEDGER_DATE_KEY_RE = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
 
-private fun isUnsortedTx(tx: FilterableTransaction): Boolean {
+/** JS `isUnsortedTx` (`src/utils/unsorted.ts`): an expense that still needs a category. */
+fun isUnsortedTx(tx: FilterableTransaction): Boolean {
     if (tx.isIncome || tx.isDeleted) return false
     if (tx.category == "Transfer" || tx.paymentMethod == "TRANSFER") return false
     return tx.category == "Other" || tx.needsReview
