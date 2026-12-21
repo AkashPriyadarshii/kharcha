@@ -30,7 +30,8 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [x] `share-card` (`563c930`)
 - [x] `share-intake` (`360b558`)
 - [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
-  - Review parity: JS `review-inbox.tsx` merges three sources (balance mismatch, needs-review, unparsed) with a count line, correction-event stats and dismissible balance-gap cards; native `ReviewScreen` today lists needs-review + unrecognized only (no balance section, no gap cards, no section caps/footers). JS `reviews.tsx` (period review with Week/Month/Year tabs and deltas, `PeriodReview.kt` logic already ported) has no native screen yet.
+  - Review parity: JS `review-inbox.tsx` is now matched by the unified native `ReviewScreen` (`32cae22`: three merged sources, count line, correction stats, dismissible balance-gap cards, section caps). Remaining: no native stealth UI, and the ledger deep-link lacks the JS `filter=review` parameter. JS `reviews.tsx` (period review) is ported (`712e9d5`).
+  - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` has no filter parameter yet, so the review inbox opens the unfiltered ledger.
   - Split: UPI QR generation/scan not ported.
   - Insights: analytics breakdown not ported.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
