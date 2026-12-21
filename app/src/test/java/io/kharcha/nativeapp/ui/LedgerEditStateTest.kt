@@ -167,6 +167,17 @@ class LedgerEditStateTest {
     }
 
     @Test
+    fun `receipt decode sample keeps the long edge under the target`() {
+        assertEquals(1, receiptDecodeSampleSize(100, 80, 320))
+        assertEquals(2, receiptDecodeSampleSize(640, 480, 320))
+        assertEquals(4, receiptDecodeSampleSize(1280, 720, 320))
+        assertEquals(16, receiptDecodeSampleSize(4000, 3000, 320))
+        // Invalid bounds or target: no subsampling.
+        assertEquals(1, receiptDecodeSampleSize(0, 100, 320))
+        assertEquals(1, receiptDecodeSampleSize(100, 100, 0))
+    }
+
+    @Test
     fun `restore message reports restored and failed honestly`() {
         assertEquals(
             "Restored 2 transactions.",

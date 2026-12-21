@@ -97,6 +97,23 @@ fun ledgerEditIncomeForCategory(category: String, current: Boolean): Boolean =
         else -> false
     }
 
+// ---- Receipt thumbnail decoding -----------------------------------------
+
+/**
+ * Power-of-two `BitmapFactory.Options.inSampleSize` so a decoded receipt never
+ * exceeds [targetMaxPx] on its longer edge. Bounds-sampling keeps a multi-MB
+ * photo from being decoded full-size just to draw a thumbnail. Invalid bounds
+ * or a non-positive target fall back to 1 (no subsampling).
+ */
+fun receiptDecodeSampleSize(width: Int, height: Int, targetMaxPx: Int): Int {
+    if (width <= 0 || height <= 0 || targetMaxPx <= 0) return 1
+    val longest = maxOf(width, height).toLong()
+    val target = targetMaxPx.toLong()
+    var sample = 1
+    while (longest / sample > target && sample < (1 shl 30)) sample *= 2
+    return sample
+}
+
 // ---- Batch delete / undo outcomes ----------------------------------------
 
 /** Batch delete counts plus the ids that actually went through, so Undo is exact. */
