@@ -2,16 +2,15 @@ package io.kharcha.nativeapp.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -20,6 +19,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
@@ -30,6 +30,12 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.ShareIntake
 import io.kharcha.logic.ShareRejectReason
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import uniffi.kharcha_core.parseCaptureOutcome
@@ -145,50 +151,34 @@ fun ShareIntakeScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("Add from shared text", style = MaterialTheme.typography.headlineMedium)
-        when (stage) {
-            ShareIntakeStage.Loading -> IntakeMessage("Reading shared text…")
-            ShareIntakeStage.Veto -> IntakeMessage(
-                "This shared text looks like a code or secret, so Kharcha won’t prefill it into an expense. Nothing was added.",
-            )
-            is ShareIntakeStage.NotPayment -> IntakeMessage(
-                "This shared text doesn’t look like a payment, so Kharcha won’t prefill it into an expense. Nothing was added.",
-            )
-            is ShareIntakeStage.Reject -> IntakeMessage(
-                if (stage.reason == ShareRejectReason.TOO_LONG) {
-                    "This shared text is too long to add as an expense. Nothing was added."
-                } else {
-                    "No shared text was received. Share text to Kharcha from another app and it will appear here."
-                },
-            )
-            ShareIntakeStage.Duplicate -> IntakeMessage(
-                "You’ve already opened this shared text. Nothing was added twice.",
-            )
-            is ShareIntakeStage.Ready -> {
-                IntakeMessage(
-                    if (stage.prefill != null) {
-                        "We read an amount and merchant from the shared text. Review the prefilled expense — nothing is booked until you save it."
-                    } else {
-                        "We couldn’t read an amount from this text automatically, so add it manually. Nothing is booked until you save."
+        ShareHero(stage)
+        if (stage is ShareIntakeStage.Ready) {
+            stage.prefill?.let { prefill ->
+                KharchaStatTile(
+                    label = "Amount",
+                    value = "",
+                    footnote = prefill.merchant.takeIf { it.isNotBlank() },
+                    valueContent = {
+                        MoneyText(
+                            paise = prefill.amountPaise,
+                            isIncome = prefill.isIncome,
+                            style = MaterialTheme.typography.headlineMedium,
+                        )
                     },
                 )
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = MaterialTheme.shapes.medium,
-                ) {
-                    Text(
-                        text = stage.text.take(ShareIntake.SHARE_TEXT_CAP),
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.padding(16.dp),
-                    )
-                }
-                Button(
-                    onClick = onReview,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text("Review and add")
-                }
             }
+            KharchaCard {
+                Text(
+                    text = stage.text.take(ShareIntake.SHARE_TEXT_CAP),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            KharchaPill(
+                text = "Review and add",
+                selected = true,
+                onClick = onReview,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
         OutlinedButton(
             onClick = onDone,
@@ -197,6 +187,69 @@ fun ShareIntakeScreen(
             Text("Done")
         }
     }
+}
+
+/**
+ * Stage hero: tone-tinted initial + the screen title + the stage's honest
+ * message (which keeps the polite live-region semantics of the JS route).
+ */
+@Composable
+private fun ShareHero(stage: ShareIntakeStage) {
+    val extra = LocalKharchaExtraColors.current
+    val tone = when (stage) {
+        ShareIntakeStage.Loading -> MaterialTheme.colorScheme.onSurfaceVariant
+        ShareIntakeStage.Veto -> extra.warn
+        is ShareIntakeStage.NotPayment -> MaterialTheme.colorScheme.onSurfaceVariant
+        is ShareIntakeStage.Reject -> MaterialTheme.colorScheme.onSurfaceVariant
+        ShareIntakeStage.Duplicate -> MaterialTheme.colorScheme.onSurfaceVariant
+        is ShareIntakeStage.Ready -> MaterialTheme.colorScheme.primary
+    }
+    val initial = when (stage) {
+        ShareIntakeStage.Loading -> "…"
+        ShareIntakeStage.Veto -> "!"
+        is ShareIntakeStage.NotPayment -> "?"
+        is ShareIntakeStage.Reject -> "!"
+        ShareIntakeStage.Duplicate -> "↻"
+        is ShareIntakeStage.Ready -> "₹"
+    }
+    KharchaCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = initial, tint = tone)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                Text("Add from shared text", style = MaterialTheme.typography.titleLarge)
+                IntakeMessage(stageMessage(stage))
+            }
+        }
+    }
+}
+
+/** Exact copy of each stage's existing message. */
+private fun stageMessage(stage: ShareIntakeStage): String = when (stage) {
+    ShareIntakeStage.Loading -> "Reading shared text…"
+    ShareIntakeStage.Veto ->
+        "This shared text looks like a code or secret, so Kharcha won’t prefill it into an expense. Nothing was added."
+    is ShareIntakeStage.NotPayment ->
+        "This shared text doesn’t look like a payment, so Kharcha won’t prefill it into an expense. Nothing was added."
+    is ShareIntakeStage.Reject ->
+        if (stage.reason == ShareRejectReason.TOO_LONG) {
+            "This shared text is too long to add as an expense. Nothing was added."
+        } else {
+            "No shared text was received. Share text to Kharcha from another app and it will appear here."
+        }
+    ShareIntakeStage.Duplicate ->
+        "You’ve already opened this shared text. Nothing was added twice."
+    is ShareIntakeStage.Ready ->
+        if (stage.prefill != null) {
+            "We read an amount and merchant from the shared text. Review the prefilled expense — nothing is booked until you save it."
+        } else {
+            "We couldn’t read an amount from this text automatically, so add it manually. Nothing is booked until you save."
+        }
 }
 
 @Composable

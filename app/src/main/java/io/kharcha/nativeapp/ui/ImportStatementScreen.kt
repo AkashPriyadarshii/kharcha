@@ -9,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,9 +22,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -45,6 +43,11 @@ import io.kharcha.logic.ColumnRole
 import io.kharcha.logic.StatementSheetPick
 import io.kharcha.logic.StatementTable
 import io.kharcha.logic.StatementVerdict
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
 
 /** MIME types offered to the system file picker (same set as the JS route). */
 private val STATEMENT_MIME_TYPES = arrayOf(
@@ -132,9 +135,20 @@ fun ImportStatementScreen(
     val ticked = tickedNewCount(preview, state.unticked)
     val done = state.done
 
+    // Numbered stepper: only the steps that are actually on screen take a number.
+    val hasSheetStep = shouldShowSheetPicker(state.sheetCandidates) && state.sheetCandidates != null
+    val hasReviewSteps = preview != null && parsed != null
+    var stepCursor = 0
+    val fileStep = ++stepCursor
+    val sheetStep = if (hasSheetStep) ++stepCursor else 0
+    val columnStep = if (showColumnPicker) ++stepCursor else 0
+    val accountStep = if (hasReviewSteps) ++stepCursor else 0
+    val reviewStep = if (hasReviewSteps) ++stepCursor else 0
+    val importStep = if (hasReviewSteps) ++stepCursor else 0
+
     LazyColumn(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
             Row(
@@ -145,57 +159,75 @@ fun ImportStatementScreen(
                 TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                     Text("Back")
                 }
-                Text(text = "Import statement", style = MaterialTheme.typography.headlineSmall)
+                Text(text = "Import statement", style = MaterialTheme.typography.headlineMedium)
             }
         }
 
         if (done != null) {
             item(key = "done") {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = buildString {
-                                append("Imported ${done.inserted}")
-                                append(" · skipped ${done.skippedDuplicates} duplicates")
-                                if (done.rowErrors > 0) append(" · ${done.rowErrors} failed")
-                            },
-                            style = MaterialTheme.typography.titleMedium,
+                KharchaCard {
+                    KharchaSectionHeader(title = "Import complete")
+                    Text(
+                        text = buildString {
+                            append("Imported ${done.inserted}")
+                            append(" · skipped ${done.skippedDuplicates} duplicates")
+                            if (done.rowErrors > 0) append(" · ${done.rowErrors} failed")
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    Spacer(Modifier.sizeIn(minHeight = 8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        KharchaStatTile(
+                            label = "Imported",
+                            value = done.inserted.toString(),
+                            modifier = Modifier.weight(1f),
                         )
-                        Button(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                            Text("Done")
-                        }
+                        KharchaStatTile(
+                            label = "Skipped",
+                            value = done.skippedDuplicates.toString(),
+                            modifier = Modifier.weight(1f),
+                        )
+                        KharchaStatTile(
+                            label = "Failed",
+                            value = done.rowErrors.toString(),
+                            accent = if (done.rowErrors > 0) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                    Spacer(Modifier.sizeIn(minHeight = 8.dp))
+                    Button(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                        Text("Done")
                     }
                 }
             }
         } else {
             item(key = "pick") {
-                Button(
-                    onClick = onPick,
-                    enabled = !state.picking,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(
-                        when {
-                            state.picking -> "Reading file…"
-                            parsed != null -> "Choose a different file"
-                            else -> "Choose statement file"
-                        },
-                    )
-                }
-            }
-            if (state.fileName.isNotEmpty()) {
-                item(key = "file-name") {
-                    Text(
-                        text = state.fileName,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                KharchaCard {
+                    KharchaSectionHeader(title = "$fileStep. Statement file")
+                    Button(
+                        onClick = onPick,
+                        enabled = !state.picking,
+                        modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            when {
+                                state.picking -> "Reading file…"
+                                parsed != null -> "Choose a different file"
+                                else -> "Choose statement file"
+                            },
+                        )
+                    }
+                    if (state.fileName.isNotEmpty()) {
+                        Text(
+                            text = state.fileName,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                 }
             }
             state.pickError?.let { message ->
@@ -213,46 +245,41 @@ fun ImportStatementScreen(
                 }
             }
 
-            if (shouldShowSheetPicker(state.sheetCandidates) && state.sheetCandidates != null) {
+            if (hasSheetStep) {
                 item(key = "sheets") {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text("SHEET", style = MaterialTheme.typography.labelMedium)
-                            state.sheetCandidates.forEach { candidate ->
-                                val selected = candidate.name == state.selectedSheetName
-                                val manuallyMappable = StatementSheetPick.isSheetManuallyMappable(candidate)
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable(enabled = manuallyMappable) { onSelectSheet(candidate) }
-                                        .sizeIn(minHeight = 48.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                ) {
-                                    Text(if (selected) "✓" else "○", modifier = Modifier.width(20.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = candidate.name,
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = if (manuallyMappable) {
-                                                MaterialTheme.colorScheme.onSurface
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            },
-                                        )
-                                        Text(
-                                            text = when {
-                                                candidate.mappable -> "${candidate.dataRows} rows"
-                                                manuallyMappable -> "Columns not recognised — map them below"
-                                                else -> "Not enough columns"
-                                            },
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
+                    KharchaCard {
+                        KharchaSectionHeader(title = "$sheetStep. Sheet")
+                        state.sheetCandidates.forEach { candidate ->
+                            val selected = candidate.name == state.selectedSheetName
+                            val manuallyMappable = StatementSheetPick.isSheetManuallyMappable(candidate)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(enabled = manuallyMappable) { onSelectSheet(candidate) }
+                                    .sizeIn(minHeight = 48.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                Text(if (selected) "✓" else "○", modifier = Modifier.width(20.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = candidate.name,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = if (manuallyMappable) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                    )
+                                    Text(
+                                        text = when {
+                                            candidate.mappable -> "${candidate.dataRows} rows"
+                                            manuallyMappable -> "Columns not recognised — map them below"
+                                            else -> "Not enough columns"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
                                 }
                             }
                         }
@@ -260,76 +287,64 @@ fun ImportStatementScreen(
                 }
             }
 
-            if (showColumnPicker && selectedCandidate != null && columnDraft != null) {
+            if (showColumnPicker) {
                 item(key = "columns") {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                    KharchaCard {
+                        KharchaSectionHeader(
+                            title = "$columnStep. Map columns — ${selectedCandidate.name.uppercase()}",
+                        )
+                        Text(
+                            text = "This sheet's headers weren't recognised. Tap a field, then tap its column.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = "MAP COLUMNS — ${selectedCandidate.name.uppercase()}",
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                            Text(
-                                text = "This sheet's headers weren't recognised. Tap a field, then tap its column.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                ColumnRole.ALL.forEach { role ->
-                                    val col = columnDraft[role]
-                                    val assignedHeader = col?.let {
-                                        selectedCandidate.headerRow.getOrNull(it)?.trim().orEmpty()
-                                            .ifEmpty { "Column ${it + 1}" }
-                                    }
-                                    FilterChip(
-                                        selected = role == state.activeColumnRole,
-                                        onClick = { onActiveRoleChange(role) },
-                                        label = {
-                                            Text(
-                                                if (assignedHeader != null) "${columnRoleLabel(role)}: $assignedHeader"
-                                                else columnRoleLabel(role),
-                                            )
-                                        },
-                                    )
+                            ColumnRole.ALL.forEach { role ->
+                                val col = columnDraft[role]
+                                val assignedHeader = col?.let {
+                                    selectedCandidate.headerRow.getOrNull(it)?.trim().orEmpty()
+                                        .ifEmpty { "Column ${it + 1}" }
                                 }
-                            }
-                            Row(
-                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                selectedCandidate.headerRow.forEachIndexed { index, header ->
-                                    val assignedRole = ColumnRole.ALL.firstOrNull { columnDraft[it] == index }
-                                    FilterChip(
-                                        selected = assignedRole == state.activeColumnRole,
-                                        onClick = { onAssignColumn(index) },
-                                        label = {
-                                            Text(
-                                                header.trim().ifEmpty { "Column ${index + 1}" } +
-                                                    (assignedRole?.let { " · ${columnRoleLabel(it)}" } ?: ""),
-                                            )
-                                        },
-                                    )
-                                }
-                            }
-                            if (columnValidation is ColumnMappingValidation.Invalid) {
-                                Text(
-                                    text = columnErrorLabel(columnValidation.error),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
+                                KharchaPill(
+                                    text = if (assignedHeader != null) "${columnRoleLabel(role)}: $assignedHeader"
+                                    else columnRoleLabel(role),
+                                    selected = role == state.activeColumnRole,
+                                    selectable = true,
+                                    onClick = { onActiveRoleChange(role) },
                                 )
                             }
-                            Button(
-                                onClick = onApplyMapping,
-                                enabled = columnValidation is ColumnMappingValidation.Valid,
-                                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(if (state.appliedMapping != null) "Update preview" else "Preview with these columns")
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            selectedCandidate.headerRow.forEachIndexed { index, header ->
+                                val assignedRole = ColumnRole.ALL.firstOrNull { columnDraft[it] == index }
+                                KharchaPill(
+                                    text = header.trim().ifEmpty { "Column ${index + 1}" } +
+                                        (assignedRole?.let { " · ${columnRoleLabel(it)}" } ?: ""),
+                                    selected = assignedRole == state.activeColumnRole,
+                                    selectable = true,
+                                    onClick = { onAssignColumn(index) },
+                                )
                             }
+                        }
+                        if (columnValidation is ColumnMappingValidation.Invalid) {
+                            Text(
+                                text = columnErrorLabel(columnValidation.error),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Button(
+                            onClick = onApplyMapping,
+                            enabled = columnValidation is ColumnMappingValidation.Valid,
+                            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(if (state.appliedMapping != null) "Update preview" else "Preview with these columns")
                         }
                     }
                 }
@@ -347,65 +362,56 @@ fun ImportStatementScreen(
 
             if (preview != null && parsed != null) {
                 item(key = "account") {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text("ACCOUNT (OPTIONAL)", style = MaterialTheme.typography.labelMedium)
-                            OutlinedTextField(
-                                value = state.bankNameInput,
-                                onValueChange = onBankNameChange,
-                                label = { Text("Bank name") },
-                                placeholder = { Text("Optional — e.g. HDFC") },
-                                singleLine = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                            OutlinedTextField(
-                                value = state.accountMaskInput,
-                                onValueChange = onAccountMaskChange,
-                                label = { Text("Last digits of account") },
-                                placeholder = { Text("1234") },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                                modifier = Modifier.fillMaxWidth(),
-                            )
-                        }
+                    KharchaCard {
+                        KharchaSectionHeader(title = "$accountStep. Account (optional)")
+                        OutlinedTextField(
+                            value = state.bankNameInput,
+                            onValueChange = onBankNameChange,
+                            label = { Text("Bank name") },
+                            placeholder = { Text("Optional — e.g. HDFC") },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        OutlinedTextField(
+                            value = state.accountMaskInput,
+                            onValueChange = onAccountMaskChange,
+                            label = { Text("Last digits of account") },
+                            placeholder = { Text("1234") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
                     }
                 }
                 item(key = "summary") {
                     val rejectedTotal = statementRejectedTotal(parsed, preview)
                     val rejectedSummary = statementRejectedSummary(parsed, preview)
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
+                    KharchaCard {
+                        KharchaSectionHeader(title = "$reviewStep. Review")
+                        Text(
+                            text = "${displayRows.size} rows · ${preview.newCount} new · ${preview.duplicateCount} duplicates · $rejectedTotal rejected",
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (rejectedSummary.isNotEmpty()) {
                             Text(
-                                text = "${displayRows.size} rows · ${preview.newCount} new · ${preview.duplicateCount} duplicates · $rejectedTotal rejected",
-                                style = MaterialTheme.typography.titleSmall,
-                            )
-                            if (rejectedSummary.isNotEmpty()) {
-                                Text(
-                                    text = rejectedSummary,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            if (parsed.truncated) {
-                                Text(
-                                    text = "This file has more than ${StatementTable.MAX_CSV_ROWS} rows — only the first " +
-                                        "${StatementTable.MAX_CSV_ROWS - 1} data rows were read. The rest were not imported.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error,
-                                )
-                            }
-                            Text(
-                                text = "Duplicates and rejected rows are locked off. Dedupe re-runs when you tap Import.",
+                                text = rejectedSummary,
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        if (parsed.truncated) {
+                            Text(
+                                text = "This file has more than ${StatementTable.MAX_CSV_ROWS} rows — only the first " +
+                                    "${StatementTable.MAX_CSV_ROWS - 1} data rows were read. The rest were not imported.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.error,
+                            )
+                        }
+                        Text(
+                            text = "Duplicates and rejected rows are locked off. Dedupe re-runs when you tap Import.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
                 if (displayRows.isEmpty()) {
@@ -435,32 +441,35 @@ fun ImportStatementScreen(
                     }
                 }
                 item(key = "commit") {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = onCommit,
-                            enabled = ticked > 0 && !state.committing,
-                            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                        ) {
-                            Text(
-                                when {
-                                    state.committing -> "Importing…"
-                                    else -> "Import $ticked transaction${if (ticked == 1) "" else "s"}"
-                                },
-                            )
-                        }
-                        state.commitNotice?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
-                        }
-                        state.commitError?.let {
-                            Text(
-                                text = it,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.error,
-                            )
+                    KharchaCard {
+                        KharchaSectionHeader(title = "$importStep. Import")
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(
+                                onClick = onCommit,
+                                enabled = ticked > 0 && !state.committing,
+                                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                            ) {
+                                Text(
+                                    when {
+                                        state.committing -> "Importing…"
+                                        else -> "Import $ticked transaction${if (ticked == 1) "" else "s"}"
+                                    },
+                                )
+                            }
+                            state.commitNotice?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
+                            state.commitError?.let {
+                                Text(
+                                    text = it,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                            }
                         }
                     }
                 }
@@ -482,67 +491,99 @@ private fun StatementRow(
     val entry = row.entry
     val isNew = entry.verdict == StatementVerdict.NEW && entry.draft != null
     val label = statementVerdictLabel(entry)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(enabled = isNew, onClick = onToggle)
-            .sizeIn(minHeight = 48.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    KharchaCard(
+        modifier = modifier,
+        onClick = if (isNew) onToggle else null,
+        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Text(
-            text = when {
-                !isNew -> ""
-                ticked -> "✓"
-                else -> "○"
-            },
-            modifier = Modifier.width(20.dp),
-            style = MaterialTheme.typography.titleMedium,
-        )
-        Column(modifier = Modifier.weight(1f)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
-                text = statementMerchantText(row),
-                style = MaterialTheme.typography.bodyLarge,
-                color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-            Text(
-                text = buildString {
-                    append(statementDateText(row))
-                    row.entry.draft?.category?.let { append(" · ").append(it) }
-                    append(" · ").append(label)
-                    if (isNew) append(if (ticked) ", included" else ", excluded")
+                text = when {
+                    !isNew -> ""
+                    ticked -> "✓"
+                    else -> "○"
                 },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.width(20.dp),
+                style = MaterialTheme.typography.titleMedium,
             )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = statementMerchantText(row),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                )
+                Text(
+                    text = buildString {
+                        append(statementDateText(row))
+                        row.entry.draft?.category?.let { append(" · ").append(it) }
+                        append(" · ").append(label)
+                        if (isNew) append(if (ticked) ", included" else ", excluded")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            StatementAmount(row = row, isNew = isNew)
         }
-        Text(
-            text = statementAmountText(row),
+    }
+}
+
+/** Amount through [MoneyText] whenever a paise value exists, else the "—" placeholder. */
+@Composable
+private fun StatementAmount(row: StatementDisplayRow, isNew: Boolean) {
+    val color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+    val draft = row.entry.draft
+    val paise = draft?.let { if (it.isIncome) it.amountPaise else -it.amountPaise }
+        ?: row.sourceRow?.signedPaise
+    if (paise != null && (draft != null || paise != 0L)) {
+        MoneyText(
+            paise = paise,
+            showPlus = true,
             style = MaterialTheme.typography.bodyLarge,
-            color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            color = color,
+        )
+    } else {
+        Text(
+            text = "—",
+            style = MaterialTheme.typography.bodyLarge,
+            color = color,
         )
     }
 }
 
 @Composable
 private fun MessageCard(title: String, message: String, isError: Boolean) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isError) {
-                MaterialTheme.colorScheme.errorContainer
-            } else {
-                MaterialTheme.colorScheme.surfaceVariant
-            },
-        ),
+    KharchaCard(
+        containerColor = if (isError) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
     ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleSmall)
-            Text(text = message, style = MaterialTheme.typography.bodySmall)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (isError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                },
+            )
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = if (isError) {
+                    MaterialTheme.colorScheme.onErrorContainer
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
         }
     }
 }

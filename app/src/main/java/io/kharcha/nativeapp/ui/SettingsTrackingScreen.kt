@@ -1,25 +1,28 @@
 package io.kharcha.nativeapp.ui
 
 import android.content.Context
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -30,6 +33,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
@@ -46,6 +50,9 @@ import io.kharcha.engine.CaptureHealth
 import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.ScanRecord
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -190,11 +197,22 @@ fun SettingsTrackingScreen(
 
         if (uiState.isLoading) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                CircularProgressIndicator()
+                KharchaCard {
+                    KharchaSectionHeader(title = "Capture health")
+                    KharchaSkeleton(height = 20.dp)
+                    Spacer(Modifier.height(12.dp))
+                    KharchaSkeleton(height = 20.dp)
+                }
+                KharchaCard {
+                    KharchaSectionHeader(title = "Last scan")
+                    KharchaSkeleton(height = 20.dp)
+                }
                 Text(
                     text = "Loading capture status…",
                     style = MaterialTheme.typography.bodyMedium,
@@ -217,63 +235,68 @@ fun SettingsTrackingScreen(
                     )
                 }
 
-                SectionTitle(text = "Capture health")
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HealthRowItem(row = listenerHealthRow(uiState.health))
-                        val listener = uiState.health
-                        if (listener != null && !listener.listenerRunning) {
-                            Text(
-                                text = "Enable notification access in Android Settings so new alerts " +
-                                    "are captured as they arrive.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { CaptureSystemSettings.openNotificationListener(context) },
-                                modifier = Modifier.sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(text = "Open notification access settings")
-                            }
+                KharchaSectionHeader(title = "Capture health")
+                HealthRowItem(row = listenerHealthRow(uiState.health)) {
+                    val listener = uiState.health
+                    if (listener != null && !listener.listenerRunning) {
+                        Text(
+                            text = "Enable notification access in Android Settings so new alerts " +
+                                "are captured as they arrive.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { CaptureSystemSettings.openNotificationListener(context) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Open notification access settings")
                         }
-                        HealthRowItem(row = batteryHealthRow(uiState.health))
-                        val battery = uiState.health
-                        if (battery != null && !battery.batteryExempt) {
-                            Text(
-                                text = "Allow unrestricted battery use in Android Settings so " +
-                                    "capture is not delayed in the background.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { CaptureSystemSettings.openBatteryOptimization(context) },
-                                modifier = Modifier.sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(text = "Open battery settings")
-                            }
+                    }
+                }
+                HealthRowItem(row = batteryHealthRow(uiState.health)) {
+                    val battery = uiState.health
+                    if (battery != null && !battery.batteryExempt) {
+                        Text(
+                            text = "Allow unrestricted battery use in Android Settings so " +
+                                "capture is not delayed in the background.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { CaptureSystemSettings.openBatteryOptimization(context) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Open battery settings")
                         }
                     }
                 }
 
-                SectionTitle(text = "Last scan")
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Text(
-                        text = lastScanLine(uiState.latest, nowMs),
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(16.dp),
-                    )
+                KharchaSectionHeader(title = "Last scan")
+                KharchaCard {
+                    val latest = uiState.latest
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        StatusDot(
+                            color = if (latest == null) {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            } else {
+                                scanToneColor(scanStatusTone(latest.status))
+                            },
+                        )
+                        Text(
+                            text = lastScanLine(latest, nowMs),
+                            style = MaterialTheme.typography.titleMedium,
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
                 }
 
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+                KharchaCard(onClick = { trackedAppsVisible = true }) {
                     Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { trackedAppsVisible = true }
-                            .sizeIn(minHeight = 48.dp)
-                            .padding(16.dp),
+                        modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                     ) {
@@ -407,39 +430,48 @@ private fun DialogSectionLabel(text: String) {
 }
 
 @Composable
-internal fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp),
+internal fun StatusDot(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Box(
+        modifier = modifier
+            .size(10.dp)
+            .clip(CircleShape)
+            .background(color),
     )
 }
 
 @Composable
-internal fun HealthRowItem(row: HealthRow) {
+internal fun HealthRowItem(
+    row: HealthRow,
+    modifier: Modifier = Modifier,
+    action: (@Composable ColumnScope.() -> Unit)? = null,
+) {
     val color = healthToneColor(row.tone)
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = row.label,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.widthIn(min = 72.dp),
-        )
-        Text(
-            text = if (row.tone == HealthTone.OK) "✓" else "!",
-            style = MaterialTheme.typography.titleMedium,
-            color = color,
-        )
-        Text(
-            text = row.text,
-            style = MaterialTheme.typography.titleMedium,
-            color = color,
-        )
+    KharchaCard(modifier = modifier) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            StatusDot(color = color)
+            Text(
+                text = row.label,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = row.text,
+                style = MaterialTheme.typography.titleSmall,
+                color = color,
+            )
+        }
+        if (action != null) {
+            Spacer(Modifier.height(8.dp))
+            action()
+        }
     }
 }
 
@@ -462,17 +494,34 @@ internal fun scanToneColor(tone: ScanStatusTone): Color = when (tone) {
 
 @Composable
 internal fun LoadErrorCard(title: String, message: String, onRetry: () -> Unit) {
-    Card(
-        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "$title. $message" },
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
+    KharchaCard(
+        modifier = Modifier.semantics { contentDescription = "$title. $message" },
+        containerColor = MaterialTheme.colorScheme.errorContainer,
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(text = title, style = MaterialTheme.typography.titleMedium)
-            Text(text = message, style = MaterialTheme.typography.bodySmall)
-            TextButton(onClick = onRetry, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                StatusDot(color = MaterialTheme.colorScheme.error)
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+            Text(
+                text = message,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onErrorContainer,
+            )
+            TextButton(
+                onClick = onRetry,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+                colors = ButtonDefaults.textButtonColors(
+                    contentColor = MaterialTheme.colorScheme.onErrorContainer,
+                ),
+            ) {
                 Text(text = "Retry")
             }
         }

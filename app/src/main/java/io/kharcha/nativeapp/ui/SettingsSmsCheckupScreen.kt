@@ -11,11 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,6 +34,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.CaptureHealth
 import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.ScanRecord
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -195,11 +196,18 @@ fun SettingsSmsCheckupScreen(
 
         if (uiState.isLoading) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 48.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                CircularProgressIndicator()
+                KharchaCard {
+                    KharchaSectionHeader(title = "Latest scan")
+                    KharchaSkeleton(height = 24.dp)
+                    Spacer(Modifier.sizeIn(minHeight = 8.dp))
+                    KharchaSkeleton(height = 16.dp)
+                }
                 Text(
                     text = "Loading scan records…",
                     style = MaterialTheme.typography.bodyMedium,
@@ -224,10 +232,9 @@ fun SettingsSmsCheckupScreen(
 
                 val latest = uiState.latest
                 if (uiState.error == null && latest == null) {
-                    ExpressiveEmptyState(
+                    KharchaEmptyState(
                         title = "No scan recorded yet",
-                        message = "Scan your SMS inbox to see the first result here.",
-                        modifier = Modifier.fillMaxWidth(),
+                        subtitle = "Scan your SMS inbox to see the first result here.",
                     )
                 } else if (latest != null) {
                     LatestScanCard(record = latest, nowMs = nowMs)
@@ -236,75 +243,58 @@ fun SettingsSmsCheckupScreen(
                 // Seam gap: no SMS inbox reader/scan action exists in the native
                 // app yet, so the JS Scan again / Cancel controls have nothing
                 // honest to call. Live SMS capture still works via the receiver.
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Text(text = "Scan again", style = MaterialTheme.typography.titleMedium)
-                        Text(
-                            text = "Rescanning the SMS inbox is not available in this build. " +
-                                "New SMS are still captured as they arrive, and finished " +
-                                "scans appear above.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                KharchaCard {
+                    Text(text = "Scan again", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Rescanning the SMS inbox is not available in this build. " +
+                            "New SMS are still captured as they arrive, and finished " +
+                            "scans appear above.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
 
                 if (uiState.history.isNotEmpty()) {
-                    SectionTitle(text = "Recent scans")
-                    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                            uiState.history.forEachIndexed { index, record ->
-                                if (index > 0) {
-                                    HorizontalDivider(
-                                        color = MaterialTheme.colorScheme.outlineVariant,
-                                    )
-                                }
-                                HistoryRow(record = record)
-                            }
+                    KharchaSectionHeader(title = "Recent scans", count = uiState.history.size)
+                    uiState.history.forEach { record ->
+                        KharchaCard {
+                            HistoryRow(record = record, nowMs = nowMs)
                         }
                     }
                 }
 
-                SectionTitle(text = "Capture health")
-                OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        HealthRowItem(row = listenerHealthRow(uiState.health))
-                        HealthRowItem(row = batteryHealthRow(uiState.health))
-                        HealthRowItem(row = hibernationHealthRow(uiState.unusedRestrictionsStatus))
-                        if (hibernationApplies(uiState.unusedRestrictionsStatus)) {
-                            Text(
-                                text = "Android can hibernate unused apps and remove permissions. " +
-                                    "Turn that off for Kharcha in Settings so capture keeps working.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { CaptureSystemSettings.openUnusedAppRestrictions(context) },
-                                modifier = Modifier.sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(text = "Open unused app settings")
-                            }
+                KharchaSectionHeader(title = "Capture health")
+                HealthRowItem(row = listenerHealthRow(uiState.health))
+                HealthRowItem(row = batteryHealthRow(uiState.health)) {
+                    val health = uiState.health
+                    if (health != null && !health.batteryExempt) {
+                        Text(
+                            text = "Allow unrestricted battery use in Android Settings so " +
+                                "capture is not delayed in the background.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { CaptureSystemSettings.openBatteryOptimization(context) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Open battery settings")
                         }
-                        val health = uiState.health
-                        if (health != null && !health.batteryExempt) {
-                            Text(
-                                text = "Allow unrestricted battery use in Android Settings so " +
-                                    "capture is not delayed in the background.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                            OutlinedButton(
-                                onClick = { CaptureSystemSettings.openBatteryOptimization(context) },
-                                modifier = Modifier.sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(text = "Open battery settings")
-                            }
+                    }
+                }
+                HealthRowItem(row = hibernationHealthRow(uiState.unusedRestrictionsStatus)) {
+                    if (hibernationApplies(uiState.unusedRestrictionsStatus)) {
+                        Text(
+                            text = "Android can hibernate unused apps and remove permissions. " +
+                                "Turn that off for Kharcha in Settings so capture keeps working.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { CaptureSystemSettings.openUnusedAppRestrictions(context) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Open unused app settings")
                         }
                     }
                 }
@@ -318,74 +308,61 @@ private fun LatestScanCard(record: ScanRecord, nowMs: Long) {
     val tone = scanStatusTone(record.status)
     val toneColor = scanToneColor(tone)
     val counts = scanCounts(record)
-    OutlinedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics {
-                contentDescription = "Latest scan. ${statusLine(record, nowMs)}. " +
-                    "${counts.firstOrNull { it.label == "Saved" }?.value ?: "—"} saved."
-            },
+    KharchaCard(
+        modifier = Modifier.semantics {
+            contentDescription = "Latest scan. ${statusLine(record, nowMs)}. " +
+                "${counts.firstOrNull { it.label == "Saved" }?.value ?: "—"} saved."
+        },
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+        KharchaSectionHeader(title = "Latest scan")
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            StatusDot(color = toneColor)
             Text(
-                text = "LATEST SCAN",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = if (record.status == "failed" || record.status == "running") "!" else "✓",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = toneColor,
-                )
-                Text(
-                    text = statusLine(record, nowMs),
-                    style = MaterialTheme.typography.titleMedium,
-                    color = toneColor,
-                )
-            }
-            Text(
-                text = scanWindowLine(record),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            counts.chunked(3).forEach { row ->
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    row.forEach { count ->
-                        Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
-                            Text(
-                                text = count.value,
-                                style = MaterialTheme.typography.titleLarge,
-                            )
-                            Text(
-                                text = count.label,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    repeat(3 - row.size) {
-                        Spacer(modifier = Modifier.weight(1f))
-                    }
-                }
-            }
-            Text(
-                text = "per-scan counts from the capture engine",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = statusLine(record, nowMs),
+                style = MaterialTheme.typography.titleMedium,
+                color = toneColor,
             )
         }
+        Text(
+            text = scanWindowLine(record),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        counts.chunked(3).forEach { row ->
+            Row(modifier = Modifier.fillMaxWidth()) {
+                row.forEach { count ->
+                    Column(modifier = Modifier.weight(1f).padding(vertical = 4.dp)) {
+                        Text(
+                            text = count.value,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontFeatureSettings = "tnum",
+                            ),
+                        )
+                        Text(
+                            text = count.label,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                repeat(3 - row.size) {
+                    Spacer(modifier = Modifier.weight(1f))
+                }
+            }
+        }
+        Text(
+            text = "per-scan counts from the capture engine",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
 @Composable
-private fun HistoryRow(record: ScanRecord) {
+private fun HistoryRow(record: ScanRecord, nowMs: Long) {
     val status = statusWord(record.status)
     val saved = if (record.status != "running") "${record.saved} saved" else "saved count unavailable"
     Row(
@@ -396,16 +373,28 @@ private fun HistoryRow(record: ScanRecord) {
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = dateTimeLabel(record.startedMs),
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
-        Text(
-            text = status,
-            style = MaterialTheme.typography.bodySmall,
-            color = scanToneColor(scanStatusTone(record.status)),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = dateTimeLabel(record.startedMs),
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = relativeTime(record.endedMs ?: record.startedMs, nowMs),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            StatusDot(color = scanToneColor(scanStatusTone(record.status)))
+            Text(
+                text = status,
+                style = MaterialTheme.typography.bodySmall,
+                color = scanToneColor(scanStatusTone(record.status)),
+            )
+        }
         Text(
             text = if (record.status != "running") "${record.saved} saved" else "—",
             style = MaterialTheme.typography.bodyMedium,
