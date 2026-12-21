@@ -30,6 +30,9 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [x] `share-card` (`563c930`)
 - [ ] `share-intake`
 - [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
+  - Review parity: JS `review-inbox.tsx` merges three sources (balance mismatch, needs-review, unparsed) with a count line, correction-event stats and dismissible balance-gap cards; native `ReviewScreen` today lists needs-review + unrecognized only (no balance section, no gap cards, no section caps/footers). JS `reviews.tsx` card flow is only partly represented.
+  - Split: UPI QR generation/scan not ported.
+  - Insights: analytics breakdown not ported.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
 
 ### B. Repository seam gaps (engine/)
