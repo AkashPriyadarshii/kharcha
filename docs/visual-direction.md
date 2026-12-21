@@ -101,3 +101,21 @@ Each visual batch runs this order before it reports:
 - The delusional pass for this axis: tame = "each screen looks a bit nicer";
   lever = "one component system plus a checklist every screen must pass";
   invariant = behaviour and 262+ tests unchanged; proof = the audit verdict.
+
+## Dependency posture (2026-12-22)
+
+A pasted "verified 2026 stack" was checked against the local Gradle cache and
+this project's invariants. Only `androidx.profileinstaller` was already cached.
+Decisions:
+
+- Adopt later: Roborazzi + Showkase (JVM screenshot verification - closes the
+  visual gate without a device), Glance appwidget (widgets), androidx.biometric
+  (biometric-only prompt), a rolling-number animation (unported
+  RollingCurrencyText).
+- Reject: Navigation 3 / Circuit / Decompose (architecture churn), Haze /
+  liquid glass / mesh gradients (GPU depth effects unverifiable without a
+  device), Rive / Compottie / Konfetti (assets + APK weight), MaterialKolor /
+  Squircle (already covered by accents, AMOLED and the shape language), M2 /
+  accompanist / Coil 2 (deprecated).
+- Any new dependency must keep the merged manifest free of INTERNET and pass
+  the full gate; none are added during an active wave.
