@@ -171,6 +171,9 @@ fun ProfileRoute(
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
+    onOpenPlan: () -> Unit,
+    onOpenAchievements: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -189,6 +192,9 @@ fun ProfileRoute(
         onOpenRules = onOpenRules,
         onOpenCategories = onOpenCategories,
         onOpenLearnedCategories = onOpenLearnedCategories,
+        onOpenPlan = onOpenPlan,
+        onOpenAchievements = onOpenAchievements,
+        onOpenCalendar = onOpenCalendar,
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
         onOpenImportStatement = onOpenImportStatement,
@@ -206,6 +212,9 @@ fun ProfileScreen(
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
+    onOpenPlan: () -> Unit,
+    onOpenAchievements: () -> Unit,
+    onOpenCalendar: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -276,6 +285,24 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Learned categories", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenPlan,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Plan", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenAchievements,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Achievements", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenCalendar,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Spending calendar", style = MaterialTheme.typography.labelLarge)
         }
         OutlinedButton(
             onClick = onOpenAccounts,

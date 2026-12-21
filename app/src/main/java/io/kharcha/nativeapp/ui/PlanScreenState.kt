@@ -1,0 +1,502 @@
+package io.kharcha.nativeapp.ui
+
+import io.kharcha.data.BudgetKind
+import io.kharcha.data.BudgetRow
+import io.kharcha.data.ChallengeRow
+import io.kharcha.data.GoalRow
+import io.kharcha.data.effectiveBudgets
+import io.kharcha.logic.BillCadence
+import io.kharcha.logic.BillSchedule
+import io.kharcha.logic.BudgetRollover
+import io.kharcha.logic.BudgetWindows
+import io.kharcha.logic.ChallengeDayKind
+import io.kharcha.logic.Challenges
+import io.kharcha.logic.ClassifyChallengeDaysInput
+import io.kharcha.logic.EffectiveBudgetRowLike
+import io.kharcha.logic.EffectiveBudgetTxLike
+import io.kharcha.logic.GoalContributionView
+import io.kharcha.logic.GoalInput
+import io.kharcha.logic.GoalMonthlyPaceInput
+import io.kharcha.logic.GoalProgresses
+import io.kharcha.logic.Money
+import io.kharcha.logic.TrackedBill
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+import java.util.UUID
+import kotlin.math.abs
+import kotlin.math.ceil
+
+/**
+ * Pure helpers for the Plan screen, a clean-room port of `app/plan.tsx`
+ * (helpers) plus the mark-paid/skip slice of the JS store. No Compose imports,
+ * so every rule here is JVM-unit-testable. Dates are local-calendar based like
+ * the JS oracle: day boundaries come from the system zone, never fixed 24h.
+ */
+
+const val PLAN_DAY_MS: Long = 86_400_000L
+
+private val SHORT_DATE: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM", Locale.ENGLISH)
+
+private val zone: ZoneId get() = ZoneId.systemDefault()
+
+enum class PlanTab(val label: String) {
+    BILLS("Bills"),
+    BUDGETS("Budgets"),
+    GOALS("Goals"),
+    CHALLENGES("Challenges"),
+}
+
+// ---- Dates ----
+
+fun startOfDayMs(ms: Long): Long =
+    Instant.ofEpochMilli(ms).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+
+/** Rounded whole-day difference, exactly like the JS helper (DST-safe by rounding). */
+fun dayDiffFromToday(nextDueMs: Long, todayStartMs: Long): Long =
+    Math.round((startOfDayMs(nextDueMs) - todayStartMs).toDouble() / PLAN_DAY_MS.toDouble())
+
+fun dueLabel(bill: TrackedBill, todayStartMs: Long): String {
+    val diff = dayDiffFromToday(bill.nextDueMs, todayStartMs)
+    if (diff < 0L) return "Overdue ${-diff}d"
+    if (diff == 0L) return "Due today"
+    if (diff <= 7L) return "Due in ${diff}d"
+    val due = Instant.ofEpochMilli(bill.nextDueMs).atZone(zone)
+    val base = due.format(SHORT_DATE)
+    val todayYear = Instant.ofEpochMilli(todayStartMs).atZone(zone).year
+    return if (due.year == todayYear) base else "$base ${due.year}"
+}
+
+fun initialOf(name: String): String {
+    val first = name.trim().firstOrNull() ?: return "?"
+    return first.uppercaseChar().toString()
+}
+
+/** Local YYYY-MM-DD key, exactly as the challenge classifier expects spend keys. */
+fun dateKeyOfLocal(ms: Long): String {
+    val d = Instant.ofEpochMilli(ms).atZone(zone).toLocalDate()
+    return "%04d-%02d-%02d".format(Locale.ROOT, d.year, d.monthValue, d.dayOfMonth)
+}
+
+private fun jsNumberOrNaN(s: String?): Double {
+    if (s == null) return Double.NaN
+    val trimmed = s.trim()
+    if (trimmed.isEmpty()) return 0.0 // JS Number('') == 0
+    return trimmed.toDoubleOrNull() ?: Double.NaN
+}
+
+private fun isSafeInteger(d: Double): Boolean =
+    d.isFinite() && d % 1.0 == 0.0 && abs(d) <= 9_007_199_254_740_991.0
+
+/** Formats a local date key; JS Date month/day overflow normalizes (2025-13-40 -> 9 Feb 2026). */
+fun formatDateKey(dateKey: String, nowMs: Long): String {
+    val parts = dateKey.split("-")
+    val year = jsNumberOrNaN(parts.getOrNull(0))
+    val month = jsNumberOrNaN(parts.getOrNull(1))
+    val day = jsNumberOrNaN(parts.getOrNull(2))
+    if (!isSafeInteger(year) || !isSafeInteger(month) || !isSafeInteger(day)) return dateKey
+    val date = try {
+        var y = year.toLong()
+        if (y in 0L..99L) y += 1900L // JS Date constructor maps 0..99 to 1900..1999
+        LocalDate.of(y.toInt(), 1, 1)
+            .plusMonths(month.toLong() - 1L)
+            .plusDays(day.toLong() - 1L)
+    } catch (_: Exception) {
+        return dateKey
+    }
+    val base = date.format(SHORT_DATE)
+    val nowYear = Instant.ofEpochMilli(nowMs).atZone(zone).year
+    return if (date.year == nowYear) base else "$base ${date.year}"
+}
+
+fun shortDateLabel(ms: Long): String = Instant.ofEpochMilli(ms).atZone(zone).format(SHORT_DATE)
+
+/** Start of the next local day (DST-safe calendar step). */
+fun nextMidnightMs(nowMs: Long): Long {
+    val date = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+    return date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+}
+
+fun parseDateKeyToMs(dateKey: String): Long? {
+    val parts = dateKey.trim().split("-")
+    if (parts.size != 3) return null
+    val y = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    val d = parts[2].toIntOrNull() ?: return null
+    return try {
+        LocalDate.of(y, m, d).atStartOfDay(zone).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+// ---- Money text ----
+
+fun planMoney(paise: Long, stealth: Boolean): String =
+    if (stealth) "•••••" else Money.formatPaise(paise)
+
+/** Rs text seed for an amount field: "1000" or "1000.50", empty when absent/invalid. */
+fun planRupeesText(paise: Long?): String {
+    if (paise == null || paise <= 0L) return ""
+    val rupees = paise / 100
+    val rem = (paise % 100).toInt()
+    return if (rem == 0) "$rupees" else "$rupees.${rem.toString().padStart(2, '0')}"
+}
+
+/** Digits and a single decimal point only. */
+fun sanitizePlanRupeeInput(raw: String): String {
+    val filtered = raw.filter { it.isDigit() || it == '.' }
+    val dot = filtered.indexOf('.')
+    if (dot < 0) return filtered
+    return filtered.substring(0, dot + 1) + filtered.substring(dot + 1).replace(".", "")
+}
+
+/** Parses a rupee text field to positive paise; null for empty/invalid/zero. */
+fun parseRupeesToPaise(raw: String): Long? {
+    val text = sanitizePlanRupeeInput(raw)
+    if (text.isEmpty() || text == ".") return null
+    return try {
+        val value = BigDecimal(text)
+        if (value <= BigDecimal.ZERO) return null
+        value.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+fun planRowId(prefix: String, nowMs: Long): String =
+    "$prefix-$nowMs-${UUID.randomUUID().toString().take(8)}"
+
+// ---- Transactions adapter ----
+
+/** One live transaction as Plan's math sees it (repository rows mapped here). */
+data class PlanTx(
+    val id: String,
+    val amountPaise: Long,
+    val isIncome: Boolean,
+    val category: String,
+    val paymentMethod: String? = null,
+    val timestampMs: Long,
+    val isDeleted: Boolean = false,
+)
+
+/**
+ * Daily counted-spend adapter for challenge classification: expense-only,
+ * no Transfer (category or payment method), not deleted, amount > 0, inside
+ * [startMs, endMs] inclusive, keyed by local date.
+ */
+fun buildDailySpendPaise(txs: List<PlanTx>, startMs: Long, endMs: Long): Map<String, Long> {
+    val totals = LinkedHashMap<String, Long>()
+    for (tx in txs) {
+        if (tx.isIncome || tx.isDeleted) continue
+        if (tx.category == "Transfer" || tx.paymentMethod == "TRANSFER") continue
+        if (tx.amountPaise <= 0L) continue
+        if (tx.timestampMs < startMs || tx.timestampMs > endMs) continue
+        val key = dateKeyOfLocal(tx.timestampMs)
+        val prev = totals[key] ?: 0L
+        totals[key] = try {
+            Math.addExact(prev, tx.amountPaise)
+        } catch (_: ArithmeticException) {
+            Long.MAX_VALUE // classifier rejects non-safe sums exactly like the JS guard
+        }
+    }
+    return totals
+}
+
+// ---- Bills ----
+
+data class BillGroups(
+    val todayStartMs: Long,
+    val overdue: List<TrackedBill>,
+    val dueSoon: List<TrackedBill>,
+    val later: List<TrackedBill>,
+) {
+    val activeCount: Int get() = overdue.size + dueSoon.size + later.size
+}
+
+fun billGroups(bills: List<TrackedBill>, nowMs: Long): BillGroups {
+    val todayStartMs = startOfDayMs(nowMs)
+    val active = bills.filter { it.active }.sortedBy { it.nextDueMs }
+    val overdue = mutableListOf<TrackedBill>()
+    val dueSoon = mutableListOf<TrackedBill>()
+    val later = mutableListOf<TrackedBill>()
+    for (bill in active) {
+        val diff = dayDiffFromToday(bill.nextDueMs, todayStartMs)
+        when {
+            diff < 0L -> overdue += bill
+            diff <= 7L -> dueSoon += bill
+            else -> later += bill
+        }
+    }
+    return BillGroups(todayStartMs, overdue, dueSoon, later)
+}
+
+// ---- Sorted tabs ----
+
+fun sortedGoals(goals: List<GoalRow>): List<GoalRow> = goals.sortedByDescending { it.createdAtMs }
+
+fun sortedChallenges(challenges: List<ChallengeRow>): List<ChallengeRow> =
+    challenges.sortedWith(
+        compareByDescending<ChallengeRow> { it.startMs }.thenByDescending { it.createdAtMs },
+    )
+
+// ---- Budgets ----
+
+data class PlanBudgetGroups(
+    val limits: List<BudgetRow>,
+    val expected: List<BudgetRow>,
+    val target: List<BudgetRow>,
+) {
+    val total: Int get() = limits.size + expected.size + target.size
+}
+
+fun budgetGroups(budgets: List<BudgetRow>, categoryLimitsPaise: Map<String, Any?>): PlanBudgetGroups {
+    val active = effectiveBudgets(budgets, categoryLimitsPaise).filter { it.active }
+    return PlanBudgetGroups(
+        limits = active.filter { it.kind == BudgetKind.LIMIT },
+        expected = active.filter { it.kind == BudgetKind.EXPECTED },
+        target = active.filter { it.kind == BudgetKind.TARGET },
+    )
+}
+
+// ---- Row views ----
+
+data class PlanGoalView(
+    val savedPaise: Long,
+    val remainingPaise: Long,
+    val pctFloored: Long,
+    val funded: Boolean,
+    val subText: String,
+    val remainingLabel: String,
+    val paceText: String?,
+)
+
+fun goalView(goal: GoalRow, txById: Map<String, PlanTx>, nowMs: Long, stealth: Boolean): PlanGoalView {
+    val contributions = mutableListOf<GoalContributionView>()
+    for (txId in goal.linkedTxIds) {
+        val tx = txById[txId] ?: continue
+        if (tx.isDeleted) continue
+        if (tx.category == "Transfer" || tx.paymentMethod == "TRANSFER" || tx.isIncome) continue
+        contributions += GoalContributionView(txId, tx.amountPaise, tx.timestampMs)
+    }
+    val progress = GoalProgresses.computeGoalProgress(GoalInput(goal.targetPaise, contributions), nowMs)
+    val savedPaise = progress?.savedPaise ?: 0L
+    val remainingPaise = progress?.remainingPaise ?: goal.targetPaise
+    val pctFloored = progress?.pctFloored ?: 0L
+    val funded = progress != null && remainingPaise == 0L
+
+    var paceText: String? = null
+    val targetDateMs = goal.targetDateMs
+    if (!funded && targetDateMs != null && targetDateMs > nowMs) {
+        val monthsLeft = maxOf(1L, ceil((targetDateMs - nowMs).toDouble() / (30.0 * PLAN_DAY_MS)).toLong())
+        val pacePaise = GoalProgresses.goalMonthlyPace(
+            GoalMonthlyPaceInput(savedPaise, goal.targetPaise, monthsLeft),
+        )
+        if (pacePaise != null && pacePaise > 0L) {
+            paceText = "${planMoney(pacePaise, stealth)}/mo by ${shortDateLabel(targetDateMs)}"
+        }
+    }
+    val remainingLabel = when {
+        funded -> "Funded"
+        stealth -> "remaining amount hidden"
+        else -> "${Money.formatPaise(remainingPaise)} remaining"
+    }
+    val subText = if (funded) "Funded" else "$pctFloored% · ${planMoney(remainingPaise, stealth)} left"
+    return PlanGoalView(savedPaise, remainingPaise, pctFloored, funded, subText, remainingLabel, paceText)
+}
+
+data class PlanChallengeView(
+    val pct: Long,
+    val statusText: String,
+    val failed: Boolean,
+    val streakText: String?,
+    val limitLabel: String,
+)
+
+fun challengeView(challenge: ChallengeRow, txs: List<PlanTx>, nowMs: Long, stealth: Boolean): PlanChallengeView {
+    val dailySpendPaise = buildDailySpendPaise(txs, challenge.startMs, challenge.endMs)
+    val classified = Challenges.classifyChallengeDays(
+        ClassifyChallengeDaysInput(
+            startMs = challenge.startMs,
+            endMs = challenge.endMs,
+            dailySpendPaise = dailySpendPaise,
+            dailyLimitPaise = challenge.dailyLimitPaise,
+            graceDaysAllowed = challenge.graceDaysAllowed,
+            nowMs = nowMs,
+        ),
+    )
+    val pct = classified?.let { Challenges.challengeProgressPct(it, it.days.size.toLong()) } ?: 0L
+    val ended = challenge.endMs < nowMs
+    var failed = false
+    val status = when {
+        classified == null -> "Status unavailable"
+        classified.failed -> {
+            failed = true
+            val firstSpent = classified.days.firstOrNull { it.kind == ChallengeDayKind.SPENT }
+            "Failed on ${firstSpent?.let { formatDateKey(it.dateKey, nowMs) } ?: "—"}"
+        }
+        ended -> "Finished · ${classified.cleanDays} clean days · ${classified.graceUsed} grace used"
+        else -> "${classified.cleanDays} clean days · ${classified.graceUsed} grace used"
+    }
+    val streakText = classified?.let {
+        "Longest streak ${it.longestCleanStreak} day${if (it.longestCleanStreak == 1L) "" else "s"}"
+    }
+    val limitLabel = if (stealth) {
+        "daily limit hidden"
+    } else {
+        "daily limit ${Money.formatPaise(challenge.dailyLimitPaise)} per day"
+    }
+    return PlanChallengeView(pct, status, failed, streakText, limitLabel)
+}
+
+data class PlanBudgetView(
+    val kindLabel: String,
+    val subText: String,
+    val pctFloored: Long,
+    val barPct: Long,
+    val statusText: String?,
+    val amountText: String,
+)
+
+fun budgetView(budget: BudgetRow, txs: List<PlanTx>, nowMs: Long, stealth: Boolean): PlanBudgetView {
+    val row = EffectiveBudgetRowLike(
+        category = budget.category,
+        basePaise = budget.basePaise,
+        rolloverEnabled = budget.rolloverEnabled,
+        cycleStartDay = budget.cycleStartDay.toInt(),
+        createdAtMs = budget.createdAtMs,
+    )
+    val txLikes = txs.map {
+        EffectiveBudgetTxLike(
+            amountPaise = it.amountPaise,
+            isIncome = it.isIncome,
+            category = it.category,
+            paymentMethod = it.paymentMethod,
+            isDeleted = it.isDeleted,
+            timestampMs = it.timestampMs,
+        )
+    }
+    val eff = BudgetRollover.computeEffectiveBudget(row, txLikes, nowMs)
+    val spentPaise = eff?.spentPaise ?: 0L
+    val carryPaise = eff?.carryPaise ?: 0L
+    val effectivePaise = eff?.effectiveLimitPaise ?: budget.basePaise
+    val usage = eff?.let {
+        BudgetWindows.budgetUsage(it.spentPaise, it.effectiveLimitPaise, it.elapsedMs, it.windowMs)
+    }
+    val pctFloored = usage?.pctFloored ?: 0L
+    val barPct = minOf(100L, pctFloored)
+    val isLimit = budget.kind == BudgetKind.LIMIT
+    val statusText = when {
+        isLimit && usage?.isOver == true -> "Over limit"
+        isLimit && usage?.warn == true -> "Near limit"
+        else -> null
+    }
+    val carryNote = when {
+        carryPaise > 0L -> " · +${planMoney(carryPaise, stealth)} carried"
+        carryPaise < 0L -> " · ${planMoney(carryPaise, stealth)} carried"
+        else -> ""
+    }
+    val kindLabel = when (budget.kind) {
+        BudgetKind.LIMIT -> "Limit"
+        BudgetKind.EXPECTED -> "Expected"
+        BudgetKind.TARGET -> "Target"
+    }
+    val subText = if (isLimit) {
+        "${planMoney(spentPaise, stealth)} of ${planMoney(effectivePaise, stealth)}$carryNote"
+    } else {
+        "$pctFloored% of ${planMoney(effectivePaise, stealth)}$carryNote"
+    }
+    return PlanBudgetView(kindLabel, subText, pctFloored, barPct, statusText, planMoney(effectivePaise, stealth))
+}
+
+// ---- Mark paid / skip (JS store semantics) ----
+
+/**
+ * One clamped cadence step from an anchor; the fallback when the schedule cap
+ * is hit. Weekly is fixed 7*24h like JS; month/year steps keep local wall time
+ * and clamp the day to the target month's length.
+ */
+fun advanceOneCadenceStep(anchorMs: Long, cadence: BillCadence): Long? {
+    if (cadence == BillCadence.WEEKLY) {
+        return try {
+            Math.addExact(anchorMs, 7L * PLAN_DAY_MS)
+        } catch (_: ArithmeticException) {
+            null
+        }
+    }
+    return try {
+        val anchor = Instant.ofEpochMilli(anchorMs).atZone(zone)
+        val next = if (cadence == BillCadence.YEARLY) anchor.plusYears(1) else anchor.plusMonths(1)
+        next.toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/**
+ * Port of the JS `markBillPaid`: rejects non-positive payment times, inactive
+ * or ended bills; increments payments, advances strictly past both the due
+ * date and the payment time, and deactivates on the final installment.
+ */
+fun markBillPaidUpdate(bill: TrackedBill, paidMs: Long): TrackedBill? {
+    if (paidMs <= 0L) return null
+    if (!bill.active || BillSchedule.isBillEnded(bill)) return null
+    val paymentsMade = bill.paymentsMade + 1
+    val total = bill.totalPayments
+    val ended = total != null && paymentsMade >= total
+    val base = maxOf(paidMs, bill.nextDueMs)
+    val nextDueMs = BillSchedule.nextDueAfter(bill, base + 1)
+        ?: advanceOneCadenceStep(base, bill.cadence)
+        ?: return null
+    return bill.copy(
+        paymentsMade = paymentsMade,
+        lastPaidMs = paidMs,
+        nextDueMs = nextDueMs,
+        active = if (ended) false else bill.active,
+    )
+}
+
+/** Port of the JS `skipBillOccurrence`: same guards, no payment bookkeeping. */
+fun skipBillOccurrenceUpdate(bill: TrackedBill): TrackedBill? {
+    if (!bill.active || BillSchedule.isBillEnded(bill)) return null
+    val nextDueMs = BillSchedule.nextDueAfter(bill, bill.nextDueMs + 1)
+        ?: advanceOneCadenceStep(bill.nextDueMs, bill.cadence)
+        ?: return null
+    return bill.copy(nextDueMs = nextDueMs)
+}
+
+// ---- Mark-paid date options ----
+
+enum class PaidDateKind(val label: String) {
+    TODAY("Today"),
+    YESTERDAY("Yesterday"),
+    DUE("Due date"),
+}
+
+data class PaidDateOption(val kind: PaidDateKind, val ms: Long)
+
+/**
+ * Port of `markPaidSummary` date options: today, yesterday and (when already
+ * reached) the due date, deduped with today/yesterday winning, never future,
+ * newest first.
+ */
+fun paidDateOptions(bill: TrackedBill, nowMs: Long): List<PaidDateOption> {
+    val todayStartMs = startOfDayMs(nowMs)
+    val todayDate = Instant.ofEpochMilli(todayStartMs).atZone(zone).toLocalDate()
+    val yesterdayStartMs = todayDate.minusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+    val dueStartMs = if (bill.nextDueMs > 0L) startOfDayMs(bill.nextDueMs) else todayStartMs
+    val byMs = LinkedHashMap<Long, PaidDateKind>()
+
+    fun offer(ms: Long, kind: PaidDateKind) {
+        if (ms > nowMs || byMs.containsKey(ms)) return
+        byMs[ms] = kind
+    }
+    offer(todayStartMs, PaidDateKind.TODAY)
+    offer(yesterdayStartMs, PaidDateKind.YESTERDAY)
+    if (bill.nextDueMs > 0L && bill.nextDueMs <= nowMs) offer(dueStartMs, PaidDateKind.DUE)
+    return byMs.entries.map { PaidDateOption(it.value, it.key) }.sortedByDescending { it.ms }
+}

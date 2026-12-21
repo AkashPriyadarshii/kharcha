@@ -136,6 +136,9 @@ fun KharchaAppShell(
                     onOpenRules = { navController.navigate("rules") },
                     onOpenCategories = { navController.navigate("categories") },
                     onOpenLearnedCategories = { navController.navigate("learned-categories") },
+                    onOpenPlan = { navController.navigate("plan") },
+                    onOpenAchievements = { navController.navigate("achievements") },
+                    onOpenCalendar = { navController.navigate("calendar") },
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
                     onOpenImportStatement = { navController.navigate("import-statement") },
@@ -193,6 +196,26 @@ fun KharchaAppShell(
             composable("learned-categories") {
                 LearnedCategoriesRoute(
                     settingsStore = settingsStore,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("plan") {
+                PlanRoute(
+                    settingsStore = settingsStore,
+                    repository = repository,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("achievements") {
+                AchievementsRoute(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("calendar") {
+                CalendarRoute(
+                    repository = repository,
                     onBack = { navController.popBackStack() },
                 )
             }
