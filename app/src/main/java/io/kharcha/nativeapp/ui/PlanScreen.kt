@@ -101,6 +101,9 @@ fun PlanRoute(
     val categoryStore = remember(settingsStore) { CategoriesStore(settingsStore) }
     val registry by remember(categoryStore) { categoryStore.registryFlow() }
         .collectAsStateWithLifecycle(initialValue = CategoryRegistryState())
+    val accountStore = remember(settingsStore) { AccountStore(settingsStore) }
+    val accounts by remember(accountStore) { accountStore.accountsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
     val transactions by produceState(initialValue = emptyList<PlanTx>(), repository) {
         value = withContext(Dispatchers.IO) {
             repository.liveTransactions().map { tx ->
@@ -149,6 +152,7 @@ fun PlanRoute(
         data = data,
         categoryLimitsPaise = registry.limitsPaise,
         transactions = transactions,
+        fundingAccountKeys = accounts.map { it.key },
         nowMs = nowMs,
         stealth = stealth,
         actions = actions,
@@ -176,6 +180,7 @@ fun PlanScreen(
     actions: PlanActions,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    fundingAccountKeys: List<String> = emptyList(),
 ) {
     var tab by remember { mutableStateOf(PlanTab.BILLS) }
     var dialog by remember { mutableStateOf<PlanDialog?>(null) }
@@ -276,6 +281,7 @@ fun PlanScreen(
         is PlanDialog.Bill -> BillEditDialog(
             bill = current.bill,
             nowMs = nowMs,
+            fundingAccountKeys = fundingAccountKeys,
             onDismiss = { dialog = null },
             onSave = { actions.saveBill(it); dialog = null },
             onDelete = current.bill?.let { bill ->
@@ -718,6 +724,7 @@ private fun BillEditDialog(
     onDismiss: () -> Unit,
     onSave: (TrackedBill) -> Unit,
     onDelete: (() -> Unit)?,
+    fundingAccountKeys: List<String> = emptyList(),
 ) {
     var form by remember(bill, nowMs) { mutableStateOf(seedBillForm(bill, nowMs)) }
     var dueTouched by remember(bill, nowMs) { mutableStateOf(false) }
@@ -725,6 +732,9 @@ private fun BillEditDialog(
     val dueMs = parseBillDueText(form.dueText, bill?.nextDueMs ?: nowMs)
     val totalField = parseBillTotalPayments(form.totalPaymentsText)
     val fundingError = billFundingKeyError(form.fundingAccountKeyText)
+    val fundingOptions = remember(fundingAccountKeys, form.fundingAccountKeyText) {
+        billFundingOptions(fundingAccountKeys, form.fundingAccountKeyText)
+    }
     // Built once per form change: validates every field and preserves the rest.
     val draft = remember(bill, form, nowMs) { applyBillForm(bill, form, nowMs) }
     val valid = draft != null
@@ -824,18 +834,31 @@ private fun BillEditDialog(
                     label = { Text("Note (optional)") },
                     singleLine = true,
                 )
-                OutlinedTextField(
-                    value = form.fundingAccountKeyText,
-                    onValueChange = { form = form.copy(fundingAccountKeyText = it) },
-                    label = { Text("Funding account key (optional)") },
-                    singleLine = true,
-                    isError = fundingError != null,
-                    supportingText = if (fundingError != null) {
-                        { Text(fundingError) }
-                    } else {
-                        null
-                    },
-                )
+                Text("Funding account", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    FilterChip(
+                        selected = form.fundingAccountKeyText.isBlank(),
+                        onClick = { form = form.copy(fundingAccountKeyText = "") },
+                        label = { Text("None") },
+                    )
+                    fundingOptions.forEach { key ->
+                        FilterChip(
+                            selected = form.fundingAccountKeyText == key,
+                            onClick = { form = form.copy(fundingAccountKeyText = key) },
+                            label = { Text(billFundingLabel(key)) },
+                        )
+                    }
+                }
+                if (fundingError != null) {
+                    Text(
+                        text = fundingError,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (bill != null) {
                     Text(
                         text = "Last paid: ${billLastPaidLabel(bill.lastPaidMs)} · " +

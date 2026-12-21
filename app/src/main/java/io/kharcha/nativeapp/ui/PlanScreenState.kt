@@ -5,6 +5,7 @@ import io.kharcha.data.BudgetRow
 import io.kharcha.data.ChallengeRow
 import io.kharcha.data.GoalRow
 import io.kharcha.data.effectiveBudgets
+import io.kharcha.logic.AccountKey
 import io.kharcha.logic.BillCadence
 import io.kharcha.logic.BillSchedule
 import io.kharcha.logic.BudgetRollover
@@ -783,11 +784,51 @@ fun sanitizeBillNote(raw: String): String? {
 
 /**
  * Trimmed funding account key capped like the sanitizer; blank clears to null.
- * Plan has no account registry, so this is free text rather than a picker.
+ * The sheet picks from the persisted account store, so this cap is only a
+ * final guard against a legacy key longer than the field ever allowed.
  */
 fun sanitizeBillFundingKey(raw: String): String? {
     val trimmed = raw.trim()
     return if (trimmed.isEmpty()) null else trimmed.take(BILL_FUNDING_ACCOUNT_MAX_LENGTH)
+}
+
+/**
+ * Funding account pills for the bill sheet: the persisted account keys in
+ * store order, deduped, plus the bill's current key when the account store no
+ * longer knows it. Editing must never silently clear an existing funding
+ * account, and a blank current value is the "None" option (adds nothing).
+ */
+fun billFundingOptions(accountKeys: List<String>, current: String?): List<String> {
+    val options = LinkedHashSet<String>()
+    for (key in accountKeys) {
+        val trimmed = key.trim()
+        if (trimmed.isNotEmpty()) options.add(trimmed)
+    }
+    val currentKey = current?.trim().orEmpty()
+    if (currentKey.isNotEmpty()) options.add(currentKey)
+    return options.toList()
+}
+
+/**
+ * Friendly label for a funding-account pill: prettified bank plus the last
+ * four digits ("HDFC ····1234" style), parsed from the canonical key. Optional
+ * [bankName]/[accountMask] win when a caller already has stored row fields.
+ * Falls back to the raw key when nothing can be resolved; a blank key is "".
+ */
+fun billFundingLabel(key: String, bankName: String? = null, accountMask: String? = null): String {
+    val raw = key.trim()
+    if (raw.isEmpty()) return ""
+    val parsed = AccountKey.parseAccountKey(raw)
+    val bank = AccountKey.normalizeBankName(bankName).ifEmpty { parsed?.bank.orEmpty() }
+    val mask = AccountKey.normalizeMask(accountMask).ifEmpty { parsed?.mask.orEmpty() }
+    val label = buildString {
+        if (bank.isNotEmpty()) append(prettifyBankName(bank))
+        if (mask.isNotEmpty()) {
+            if (isNotEmpty()) append(' ')
+            append("····").append(mask)
+        }
+    }
+    return label.ifEmpty { raw }
 }
 
 /** Blocking error for the funding key field (the sanitizer would silently truncate). */

@@ -833,6 +833,45 @@ class PlanScreenStateTest {
     }
 
     @Test
+    fun billFundingLabel_rendersFriendlyTextOrFallsBack() {
+        // Bank + mask from the canonical key.
+        assertEquals("Hdfc ····1234", billFundingLabel("hdfc|1234"))
+        // Bank only.
+        assertEquals("Hdfc", billFundingLabel("hdfc|"))
+        // Mask only.
+        assertEquals("····1234", billFundingLabel("|1234"))
+        // Unparseable key falls back to the raw key.
+        assertEquals("legacy-acct", billFundingLabel(" legacy-acct "))
+        // Empty key renders nothing.
+        assertEquals("", billFundingLabel("   "))
+        // Explicit stored-row fields win over the key's parsed parts.
+        assertEquals("Sbi ····9999", billFundingLabel("hdfc|1234", bankName = "SBI", accountMask = "9999"))
+    }
+
+    @Test
+    fun billFundingOptions_listsStoredKeysAndKeepsUnknownCurrent() {
+        assertEquals(
+            listOf("hdfc|1234", "sbi|5678"),
+            billFundingOptions(listOf("hdfc|1234", "sbi|5678"), current = null),
+        )
+        // Deduped, blanks dropped, store order kept.
+        assertEquals(
+            listOf("hdfc|1234", "sbi|5678"),
+            billFundingOptions(listOf(" hdfc|1234 ", "", "sbi|5678", "hdfc|1234"), current = "  "),
+        )
+        // A current key the store no longer knows is appended, never dropped.
+        assertEquals(
+            listOf("hdfc|1234", "legacy-acct"),
+            billFundingOptions(listOf("hdfc|1234"), current = " legacy-acct "),
+        )
+        // Already present: no duplicate.
+        assertEquals(
+            listOf("hdfc|1234"),
+            billFundingOptions(listOf("hdfc|1234"), current = "hdfc|1234"),
+        )
+    }
+
+    @Test
     fun billLastPaidLabel_isReadOnlyDisplay() {
         assertEquals("Never", billLastPaidLabel(null))
         val paid = localMs(2026, 3, 5, 12)
