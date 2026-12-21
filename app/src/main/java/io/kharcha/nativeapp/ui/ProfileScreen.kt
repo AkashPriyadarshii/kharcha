@@ -176,6 +176,7 @@ fun ProfileRoute(
     onOpenPlan: () -> Unit,
     onOpenAchievements: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenReviews: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -199,6 +200,7 @@ fun ProfileRoute(
         onOpenPlan = onOpenPlan,
         onOpenAchievements = onOpenAchievements,
         onOpenCalendar = onOpenCalendar,
+        onOpenReviews = onOpenReviews,
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
         onOpenImportStatement = onOpenImportStatement,
@@ -221,6 +223,7 @@ fun ProfileScreen(
     onOpenPlan: () -> Unit,
     onOpenAchievements: () -> Unit,
     onOpenCalendar: () -> Unit,
+    onOpenReviews: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -321,6 +324,12 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Spending calendar", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenReviews,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Reviews", style = MaterialTheme.typography.labelLarge)
         }
         OutlinedButton(
             onClick = onOpenAccounts,

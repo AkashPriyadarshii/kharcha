@@ -157,6 +157,7 @@ fun KharchaAppShell(
                     onOpenPlan = { navController.navigate("plan") },
                     onOpenAchievements = { navController.navigate("achievements") },
                     onOpenCalendar = { navController.navigate("calendar") },
+                    onOpenReviews = { navController.navigate("reviews") },
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
                     onOpenImportStatement = { navController.navigate("import-statement") },
@@ -233,6 +234,12 @@ fun KharchaAppShell(
             }
             composable("calendar") {
                 CalendarRoute(
+                    repository = repository,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("reviews") {
+                ReviewsRoute(
                     repository = repository,
                     onBack = { navController.popBackStack() },
                 )
