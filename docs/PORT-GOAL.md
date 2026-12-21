@@ -49,7 +49,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [x] Legacy 1000-iteration envelope decrypt in the interop test (`70f3096`).
 - [x] JS-oracle rich fixture: tracked bills, goals, challenges, budgets, accounts, custom/hidden categories, merchant categories, conscience prefs, insight dismissals, home layout, number/date formats (`37f28a6`).
 - [x] Rules from a real backup (`afb16f9`).
-- [ ] Export -> import round-trip both directions with identical counts/checksums.
+- [x] Export -> import round-trip both directions: JS fixture restores in Kotlin (`afb16f9`) and Kotlin export restores in the JS oracle (51 PASS crosscheck, `BackupExportInteropTest`).
 - [ ] CSV import incl. row-fix queue.
 
 ### D. M6 device proof (needs a user-provided ADB device)
