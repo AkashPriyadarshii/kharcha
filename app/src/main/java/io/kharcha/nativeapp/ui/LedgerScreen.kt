@@ -102,6 +102,9 @@ fun LedgerRoute(
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showQuickAdd by rememberSaveable { mutableStateOf(false) }
+    // Null when the editor is closed; the sheet is mounted only while a row is
+    // selected for editing (same conditional-mount rule as quick add).
+    var editTx by remember { mutableStateOf<StoredTransaction?>(null) }
     // One softDelete per selected id, off the main thread; every id lands in
     // exactly one bucket so the batch report can't overstate success.
     val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
@@ -125,11 +128,24 @@ fun LedgerRoute(
         uiState = uiState,
         onRefresh = viewModel::refresh,
         onAddClick = { showQuickAdd = true },
+        onEditClick = { editTx = it },
         modifier = modifier,
         stealth = stealth,
         initialFilter = parseInitialLedgerFilter(initialFilter),
         onDeleteSelected = onDeleteSelected,
     )
+    editTx?.let { tx ->
+        LedgerEditSheet(
+            tx = tx,
+            repository = repository,
+            stealth = stealth,
+            onDismiss = { editTx = null },
+            onFinished = {
+                editTx = null
+                viewModel.refresh()
+            },
+        )
+    }
     if (showQuickAdd) {
         QuickAddRoute(
             repository = repository,
@@ -150,6 +166,7 @@ fun LedgerScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     initialFilter: LedgerFilterId = LedgerFilterId.ALL,
+    onEditClick: (StoredTransaction) -> Unit = {},
     onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
         BatchDeleteResult(deleted = 0, failed = ids.size)
     },
@@ -415,6 +432,10 @@ fun LedgerScreen(
                                         onClick = {
                                             if (selectionMode) {
                                                 selectedIds = toggleLedgerSelection(selectedIds, stored.id)
+                                            } else {
+                                                // Normal tap opens the editor; selection
+                                                // mode keeps the row as a checkbox target.
+                                                onEditClick(stored)
                                             }
                                         },
                                         onLongClick = {
