@@ -1,8 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -13,6 +15,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -29,18 +33,31 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.CorrectionEventCounters
 import io.kharcha.data.SettingsStore
-import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.InboxItem
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.AccountBalance
+import io.kharcha.logic.BalanceDiscrepancies
+import io.kharcha.logic.BalanceDiscrepancy
+import io.kharcha.logic.BalanceGap
+import io.kharcha.logic.BalanceGaps
+import io.kharcha.logic.BalanceTxLike
+import io.kharcha.logic.ReviewInbox
+import io.kharcha.logic.ReviewInboxBalanceLike
+import io.kharcha.logic.ReviewInboxItem
+import io.kharcha.logic.ReviewInboxSource
+import io.kharcha.logic.ReviewInboxSources
+import io.kharcha.logic.ReviewInboxTxLike
+import io.kharcha.logic.ReviewInboxUnrecognizedLike
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,26 +72,72 @@ data class ReviewItem(
 
 data class ReviewUiState(
     val isLoading: Boolean = true,
-    val items: List<ReviewItem> = emptyList(),
-    val unrecognized: List<InboxItem> = emptyList(),
+    /** Unified merge of balance mismatches, needs-review rows and pending messages. */
+    val mergedItems: List<ReviewInboxItem> = emptyList(),
+    /** Every derived balance gap; dismissed ones are filtered by [balanceGaps]. */
+    val allGaps: List<BalanceGap> = emptyList(),
+    val dismissals: Map<String, Long> = emptyMap(),
+    val txById: Map<Long, StoredTransaction> = emptyMap(),
+    val hasTransactions: Boolean = false,
     /** False until seam-v2 lands: approve/fix/dismiss stay honestly disabled. */
     val actionsAvailable: Boolean = false,
     val busyId: Long? = null,
     val actionError: String? = null,
     val counters: CorrectionEventCounters? = null,
+    val stealth: Boolean = false,
     val error: String? = null,
+) {
+    val balanceGaps: List<BalanceGapCard> get() = balanceGapCards(allGaps, dismissals)
+}
+
+/** Plain-words labels for the parser's machine review-reason codes (raw codes/scores never shown). */
+internal fun plainReviewReason(tx: StoredTransaction): String = reviewReasonLabel(tx.reviewReason)
+
+private fun StoredTransaction.toBalanceTxLike(): BalanceTxLike = BalanceTxLike(
+    id = id,
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    category = category,
+    timestampMs = timestampMs,
+    isDeleted = isDeleted,
+    bankName = bankName,
+    accountMask = accountMask,
+    balancePaise = balancePaise,
+    paymentMethod = paymentMethod,
 )
 
-/** Plain-words labels for the parser's machine review-reason codes (JS review-inbox parity; raw codes/scores never shown). */
-internal fun plainReviewReason(tx: StoredTransaction): String {
-    return when (tx.reviewReason) {
-        "uncorroborated" -> "Couldn’t confirm the amount"
-        "fallback_merchant" -> "Merchant name was unclear"
-        "contextual_amount" -> "Amount needed a second look"
-        // Unknown codes get NO label (JS review-inbox omits them) — never invent copy.
-        else -> ""
-    }
-}
+private fun StoredTransaction.toReviewInboxTxLike(): ReviewInboxTxLike = ReviewInboxTxLike(
+    id = id,
+    amountPaise = amountPaise,
+    merchant = merchant,
+    category = category,
+    isIncome = isIncome,
+    needsReview = needsReview,
+    isDeleted = isDeleted,
+    sender = sender,
+    timestampMs = timestampMs,
+    confidence = confidence,
+    reviewReason = reviewReason,
+)
+
+private fun InboxItem.toReviewInboxUnrecognizedLike(): ReviewInboxUnrecognizedLike =
+    ReviewInboxUnrecognizedLike(
+        id = id,
+        sender = sender,
+        body = body,
+        receivedMs = receivedMs,
+        status = status,
+    )
+
+private fun BalanceDiscrepancy.toReviewInboxBalanceLike(): ReviewInboxBalanceLike =
+    ReviewInboxBalanceLike(
+        txId = txId,
+        key = key,
+        expectedPaise = expectedPaise,
+        reportedPaise = reportedPaise,
+        deltaPaise = deltaPaise,
+        atMs = atMs,
+    )
 
 class ReviewViewModel(
     private val repository: KharchaRepository,
@@ -92,36 +155,65 @@ class ReviewViewModel(
                     _uiState.update { it.copy(counters = counters) }
                 }
             }
+            viewModelScope.launch {
+                settingsStore.stringFlow(INSIGHT_DISMISSALS_SETTINGS_KEY).collect { raw ->
+                    _uiState.update { it.copy(dismissals = decodeInsightDismissals(raw)) }
+                }
+            }
+            viewModelScope.launch {
+                // There is no native stealth setting screen yet; the generic
+                // DataStore flag is honoured when present, defaulting to off.
+                settingsStore.booleanFlow("stealth", false).collect { stealth ->
+                    _uiState.update { it.copy(stealth = stealth) }
+                }
+            }
         }
     }
 
-    private var loadJob: kotlinx.coroutines.Job? = null
+    private var loadJob: Job? = null
 
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                val (items, unrecognized) = withContext(ioDispatcher) {
-                    val reviewItems = repository.liveTransactions()
-                        .filter { !it.isDeleted && it.needsReview }
-                        .map { ReviewItem(tx = it, reasonLabel = plainReviewReason(it)) }
+                val loaded = withContext(ioDispatcher) {
+                    val live = repository.liveTransactions()
                     val inbox = repository.unrecognizedInbox(UnrecognizedLimit)
-                    reviewItems to inbox
+                    val balanceTxs = live.map { it.toBalanceTxLike() }
+                    val discrepancies = BalanceDiscrepancies.findBalanceDiscrepancies(balanceTxs)
+                    // As-of the newest transaction (pure; no clock read in render).
+                    val newestMs = live.maxOfOrNull { it.timestampMs } ?: 0L
+                    val derivedBalances = AccountBalance.derivedBalancesByAccount(balanceTxs, newestMs)
+                    LoadedInbox(
+                        live = live,
+                        merged = ReviewInbox.mergeReviewInbox(
+                            ReviewInboxSources(
+                                transactions = live.map { it.toReviewInboxTxLike() },
+                                balanceDiscrepancies = discrepancies.map { it.toReviewInboxBalanceLike() },
+                                unrecognized = inbox.map { it.toReviewInboxUnrecognizedLike() },
+                            ),
+                        ),
+                        gaps = BalanceGaps.findBalanceGaps(discrepancies, derivedBalances),
+                    )
                 }
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    items = items,
-                    unrecognized = unrecognized,
-                    busyId = null,
-                )
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        mergedItems = loaded.merged,
+                        allGaps = loaded.gaps,
+                        txById = loaded.live.associateBy { tx -> tx.id },
+                        hasTransactions = loaded.live.isNotEmpty(),
+                        busyId = null,
+                    )
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _uiState.value = _uiState.value.copy(
-                    isLoading = false,
-                    error = "Couldn't load transactions that need review.",
-                )
+                // A loader throw is an error state, never an empty inbox.
+                _uiState.update {
+                    it.copy(isLoading = false, error = "Couldn’t load your inbox.")
+                }
             }
         }
     }
@@ -159,16 +251,24 @@ class ReviewViewModel(
         }
     }
 
-    fun dismissUnrecognized(item: InboxItem) {
-        runAction(item.id) {
-            repository.setInboxStatus(item.id, "dismissed")
+    fun dismissUnrecognized(id: Long) {
+        runAction(id) {
+            repository.setInboxStatus(id, "dismissed")
             true
         }
     }
 
-    private fun unavailable() {
-        _uiState.update {
-            it.copy(actionError = "This action isn't available in this build yet.")
+    /**
+     * Dismiss one balance-gap card: stamp now, re-sanitize and persist the
+     * record under [INSIGHT_DISMISSALS_SETTINGS_KEY]. Gaps stay flag-only.
+     */
+    fun dismissBalanceGap(key: String) {
+        val next = dismissInsight(_uiState.value.dismissals, key, System.currentTimeMillis())
+        if (next == _uiState.value.dismissals) return
+        _uiState.update { it.copy(dismissals = next) }
+        val store = settingsStore ?: return
+        viewModelScope.launch {
+            store.setString(INSIGHT_DISMISSALS_SETTINGS_KEY, encodeInsightDismissals(next))
         }
     }
 
@@ -193,16 +293,21 @@ class ReviewViewModel(
         }
     }
 
+    private data class LoadedInbox(
+        val live: List<StoredTransaction>,
+        val merged: List<ReviewInboxItem>,
+        val gaps: List<BalanceGap>,
+    )
+
     private companion object {
-        const val UnrecognizedLimit = 20
+        const val UnrecognizedLimit = 200
     }
 }
 
 fun reviewViewModelFactory(
     repository: KharchaRepository,
     settingsStore: SettingsStore?,
-): ViewModelProvider.Factory =
-    kharchaViewModelFactory { ReviewViewModel(repository, settingsStore) }
+): ViewModelProvider.Factory = kharchaViewModelFactory { ReviewViewModel(repository, settingsStore) }
 
 @Composable
 fun ReviewRoute(
@@ -210,6 +315,10 @@ fun ReviewRoute(
     settingsStore: SettingsStore?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // Documented gap: navigation is owned by KharchaAppShell (not editable in
+    // this slice), so these default to no-ops until the shell wires them.
+    onOpenLedger: (reviewOnly: Boolean) -> Unit = {},
+    onOpenUnrecognized: (id: Long?) -> Unit = {},
 ) {
     val viewModel: ReviewViewModel = viewModel(
         factory = reviewViewModelFactory(repository, settingsStore),
@@ -223,6 +332,9 @@ fun ReviewRoute(
         onFix = viewModel::fix,
         onNotATransaction = viewModel::notATransaction,
         onDismissUnrecognized = viewModel::dismissUnrecognized,
+        onDismissBalanceGap = viewModel::dismissBalanceGap,
+        onOpenLedger = onOpenLedger,
+        onOpenUnrecognized = onOpenUnrecognized,
         modifier = modifier,
     )
 }
@@ -236,117 +348,284 @@ fun ReviewScreen(
     onApprove: (StoredTransaction) -> Unit = {},
     onFix: (StoredTransaction, String, String, String?) -> Unit = { _, _, _, _ -> },
     onNotATransaction: (StoredTransaction) -> Unit = {},
-    onDismissUnrecognized: (InboxItem) -> Unit = {},
+    onDismissUnrecognized: (Long) -> Unit = {},
+    onDismissBalanceGap: (String) -> Unit = {},
+    onOpenLedger: (reviewOnly: Boolean) -> Unit = {},
+    onOpenUnrecognized: (id: Long?) -> Unit = {},
 ) {
+    val counts = remember(uiState.mergedItems) { reviewSectionCounts(uiState.mergedItems) }
+    val countLine = reviewCountLine(uiState.mergedItems.size, counts, uiState.counters)
+    val nowMs = remember(uiState.mergedItems, uiState.allGaps, uiState.dismissals) {
+        System.currentTimeMillis()
+    }
+
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Back")
-        }
-        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Refresh")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                Text(text = "Back")
+            }
+            TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                Text(text = "Refresh")
+            }
         }
         Text(text = "Review inbox", style = MaterialTheme.typography.headlineMedium)
         Text(
-            text = "Transactions flagged for a look — newest flagged first as stored.",
+            text = countLine,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
         )
-        uiState.counters?.let { counters ->
-            // JS parity: zero parts hidden; fix-rate shown only at >=5 reviewed events.
-            // Counters move only via the seam side-effect on save — never written here.
-            val parts = listOf(
-                "approved as-is ${counters.approveAsIs}".takeIf { counters.approveAsIs > 0 },
-                "fixed fields ${counters.fixFields}".takeIf { counters.fixFields > 0 },
-                "edited, never reviewed ${counters.editNeverReviewed}".takeIf { counters.editNeverReviewed > 0 },
-            ).filterNotNull()
-            if (parts.isNotEmpty()) {
-                val fixRate = correctionFixRate(counters)
-                val rateText = if (fixRate.rate != null && fixRate.reviewedEvents >= 5) {
-                    " · ${kotlin.math.floor(fixRate.rate!! * 100 + 0.5).toInt()}% needed a fix"
-                } else ""
-                Text(
-                    text = "Reviewed so far: ${parts.joinToString(" · ")}$rateText.",
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 12.dp),
-                )
-            }
-        }
         uiState.actionError?.let { message ->
             Text(
                 text = message,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 12.dp).sizeIn(minHeight = 48.dp),
+                modifier = Modifier.padding(bottom = 12.dp),
             )
         }
         when {
-            uiState.error != null -> ExpressiveEmptyState(
-                title = "Couldn't load the review inbox",
-                message = uiState.error,
-                modifier = Modifier.fillMaxWidth(),
+            uiState.error != null -> Column(modifier = Modifier.fillMaxWidth()) {
+                ExpressiveEmptyState(title = "Couldn’t load your inbox", message = uiState.error)
+                Button(
+                    onClick = onRefresh,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Retry")
+                }
+            }
+            uiState.isLoading && uiState.mergedItems.isEmpty() -> Text(
+                text = "Loading inbox…",
+                style = MaterialTheme.typography.bodyMedium,
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
             )
-            uiState.isLoading && uiState.items.isEmpty() && uiState.unrecognized.isEmpty() -> ExpressiveEmptyState(
-                title = "Loading…",
-                message = "Transactions that need review will appear here.",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            uiState.items.isEmpty() && uiState.unrecognized.isEmpty() -> ExpressiveEmptyState(
-                title = "Nothing needs review",
-                message = "Flagged transactions will appear here.",
+            uiState.mergedItems.isEmpty() -> ExpressiveEmptyState(
+                title = if (uiState.hasTransactions) "Inbox zero" else "Nothing captured yet",
+                message = if (uiState.hasTransactions) {
+                    "Balance mismatches, unsure transactions, and unrecognized messages will appear here."
+                } else {
+                    "Scan your SMS inbox to pull in transactions to review."
+                },
                 modifier = Modifier.fillMaxWidth(),
             )
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize().weight(1f),
                 contentPadding = PaddingValues(bottom = 16.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(uiState.items, key = { "review-${it.tx.id}" }) { item ->
-                    ReviewItemCard(
-                        item = item,
-                        actionsAvailable = uiState.actionsAvailable,
-                        busy = uiState.busyId == item.tx.id,
-                        anyBusy = uiState.busyId != null,
-                        onApprove = { onApprove(item.tx) },
-                        onFix = { merchant, category, note -> onFix(item.tx, merchant, category, note) },
-                        onNotATransaction = { onNotATransaction(item.tx) },
+                item(key = "evidence-note") {
+                    Text(
+                        text = "Saved entries show the details we worked out. Full message text is shown only for unrecognized messages.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                if (uiState.unrecognized.isNotEmpty()) {
-                    item(key = "unrecognized-header") {
-                        Text(
-                            text = "Not recognized",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                        )
-                        Text(
-                            text = "Messages Kharcha couldn't turn into a transaction.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(bottom = 8.dp),
-                        )
+                for (section in reviewSections(uiState.mergedItems)) {
+                    item(key = "section-${section.source.wire}") {
+                        SectionHeader(title = section.title, count = section.rows.size)
                     }
-                    items(uiState.unrecognized, key = { "inbox-${it.id}" }) { inboxItem ->
-                        UnrecognizedItemCard(
-                            item = inboxItem,
-                            actionsAvailable = uiState.actionsAvailable,
-                            busy = uiState.busyId == inboxItem.id,
-                            anyBusy = uiState.busyId != null,
-                            onDismiss = { onDismissUnrecognized(inboxItem) },
-                        )
+                    if (section.source == ReviewInboxSource.BALANCE) {
+                        items(uiState.balanceGaps, key = { "gap-${it.dismissalKey}" }) { gap ->
+                            BalanceGapCardView(
+                                card = gap,
+                                nowMs = nowMs,
+                                stealth = uiState.stealth,
+                                onDismiss = { onDismissBalanceGap(gap.dismissalKey) },
+                            )
+                        }
+                    }
+                    items(section.visibleRows, key = { "item-${it.id}" }) { item ->
+                        when (item.source) {
+                            ReviewInboxSource.REVIEW -> {
+                                val tx = item.txId?.let { uiState.txById[it] }
+                                if (tx != null) {
+                                    ReviewItemCard(
+                                        item = ReviewItem(tx = tx, reasonLabel = plainReviewReason(tx)),
+                                        actionsAvailable = uiState.actionsAvailable,
+                                        busy = uiState.busyId == tx.id,
+                                        anyBusy = uiState.busyId != null,
+                                        onApprove = { onApprove(tx) },
+                                        onFix = { merchant, category, note ->
+                                            onFix(tx, merchant, category, note)
+                                        },
+                                        onNotATransaction = { onNotATransaction(tx) },
+                                    )
+                                } else {
+                                    MergedInboxRow(
+                                        item = item,
+                                        reason = section.reason,
+                                        nowMs = nowMs,
+                                        stealth = uiState.stealth,
+                                        onOpen = { onOpenLedger(true) },
+                                    )
+                                }
+                            }
+                            ReviewInboxSource.BALANCE -> MergedInboxRow(
+                                item = item,
+                                reason = section.reason,
+                                nowMs = nowMs,
+                                stealth = uiState.stealth,
+                                onOpen = { onOpenLedger(false) },
+                            )
+                            ReviewInboxSource.UNPARSED -> UnparsedInboxRow(
+                                item = item,
+                                reason = section.reason,
+                                nowMs = nowMs,
+                                busy = uiState.busyId == item.refId.toLongOrNull(),
+                                anyBusy = uiState.busyId != null,
+                                onOpen = { onOpenUnrecognized(item.refId.toLongOrNull()) },
+                                onDismiss = { item.refId.toLongOrNull()?.let(onDismissUnrecognized) },
+                            )
+                        }
+                    }
+                    if (section.capped) {
+                        item(key = "footer-${section.source.wire}") {
+                            Column {
+                                Text(
+                                    text = sectionFooterText(section).orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = {
+                                        when (section.source) {
+                                            ReviewInboxSource.UNPARSED -> onOpenUnrecognized(null)
+                                            ReviewInboxSource.REVIEW -> onOpenLedger(true)
+                                            ReviewInboxSource.BALANCE -> onOpenLedger(false)
+                                        }
+                                    },
+                                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text(text = "See all ›")
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
-        if ((uiState.items.isNotEmpty() || uiState.unrecognized.isNotEmpty()) && !uiState.actionsAvailable) {
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String, count: Int) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+    ) {
+        Text(text = title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = "$count",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun BalanceGapCardView(
+    card: BalanceGapCard,
+    nowMs: Long,
+    stealth: Boolean,
+    onDismiss: () -> Unit,
+) {
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = balanceGapHeadline(card, stealth), style = MaterialTheme.typography.titleSmall)
             Text(
-                text = "Approving, fixing and dismissing aren't available in this build yet. " +
-                    "\"Not a transaction\" still works.",
+                text = balanceGapMeta(card, nowMs),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 12.dp),
+                modifier = Modifier.padding(top = 4.dp),
             )
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            ) {
+                Text(text = "Dismiss")
+            }
+        }
+    }
+}
+
+/** Read-only merged row for balance mismatches (and review rows whose tx is gone). */
+@Composable
+private fun MergedInboxRow(
+    item: ReviewInboxItem,
+    reason: String,
+    nowMs: Long,
+    stealth: Boolean,
+    onOpen: () -> Unit,
+) {
+    val detail = remember(item, stealth) { reviewRowDetail(item, stealth) }
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen)
+            .semantics { contentDescription = reviewRowLabel(item, nowMs, stealth) },
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = item.title,
+                style = MaterialTheme.typography.titleSmall,
+            )
+            Text(
+                text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            if (detail != null) {
+                Text(
+                    text = detail,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UnparsedInboxRow(
+    item: ReviewInboxItem,
+    reason: String,
+    nowMs: Long,
+    busy: Boolean,
+    anyBusy: Boolean,
+    onOpen: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    OutlinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onOpen),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(text = item.title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp),
+            )
+            item.body?.let { body ->
+                Text(
+                    text = body,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            OutlinedButton(
+                onClick = onDismiss,
+                enabled = !anyBusy,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp).padding(top = 8.dp),
+            ) {
+                Text(text = if (busy) "Working…" else "Dismiss")
+            }
         }
     }
 }
@@ -450,34 +729,6 @@ private fun ReviewItemCard(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Not a transaction")
-        }
-    }
-}
-
-@Composable
-private fun UnrecognizedItemCard(
-    item: InboxItem,
-    actionsAvailable: Boolean,
-    busy: Boolean,
-    anyBusy: Boolean,
-    onDismiss: () -> Unit,
-) {
-    Column(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(text = item.sender, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = item.body,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        OutlinedButton(
-            onClick = onDismiss,
-            enabled = actionsAvailable && !anyBusy,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = if (busy) "Working…" else "Dismiss")
         }
     }
 }

@@ -262,6 +262,8 @@ fun KharchaAppShell(
                 ReviewRoute(
                     repository = repository,
                     settingsStore = settingsStore,
+                    onOpenLedger = { navController.navigate("ledger") },
+                    onOpenUnrecognized = { navController.navigate("unrecognized") },
                     onBack = { navController.popBackStack() },
                 )
             }
