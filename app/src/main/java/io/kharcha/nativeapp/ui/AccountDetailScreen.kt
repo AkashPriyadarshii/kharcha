@@ -249,7 +249,7 @@ fun AccountDetailScreen(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                repeat(3) { KharchaSkeleton(height = 72.dp) }
+                repeat(3) { KharchaSkeleton(height = 80.dp) }
                 Text(text = "Loading account…", style = MaterialTheme.typography.titleMedium)
                 Text(
                     text = "Balance and history will appear here.",
@@ -584,11 +584,33 @@ private fun CardBillRow(bill: StoredCardBill, stealth: Boolean, modifier: Modifi
                     text = bill.bankName?.takeIf { it.isNotBlank() } ?: "Card bill",
                     style = MaterialTheme.typography.titleMedium,
                 )
-                Text(
-                    text = "Min due ${bill.minDuePaise?.let { if (stealth) "•••••" else Money.formatPaise(it) } ?: "—"}$dueText",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "Min due ",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    val minDue = bill.minDuePaise
+                    if (minDue == null) {
+                        Text(
+                            text = "—",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    } else {
+                        MoneyText(
+                            paise = minDue,
+                            stealth = stealth,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = dueText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             val total = bill.totalDuePaise
             if (total == null) {
@@ -627,7 +649,12 @@ private fun AccountHistoryRowItem(row: AccountHistoryRow, stealth: Boolean, modi
                 modifier = Modifier.clearAndSetSemantics {},
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = merchantLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    text = merchantLabel,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Text(
                     text = if (row.isTransfer) "Transfer" else row.category,
                     style = MaterialTheme.typography.bodySmall,

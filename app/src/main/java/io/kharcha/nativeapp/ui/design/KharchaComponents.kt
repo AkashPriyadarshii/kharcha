@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectable
@@ -234,7 +233,13 @@ fun KharchaPill(
             role = Role.Tab,
             onClick = onClick,
         )
-        else -> Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+        // Action pills are buttons; only tab-like filters are announced as tabs.
+        else -> Modifier.clickable(
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Button,
+            onClick = onClick,
+        )
     }
     Box(
         modifier = modifier
@@ -247,7 +252,13 @@ fun KharchaPill(
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = text, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            color = fg,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 
@@ -356,7 +367,8 @@ fun KharchaInitialTile(
 ) {
     Box(
         modifier = modifier
-            .size(size)
+            // min, not fixed: the initial can grow instead of clipping at 200% font scale.
+            .sizeIn(minWidth = size, minHeight = size)
             .clip(MaterialTheme.shapes.small)
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center,

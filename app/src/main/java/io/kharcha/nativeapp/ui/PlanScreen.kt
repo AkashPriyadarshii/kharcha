@@ -751,7 +751,10 @@ private fun BillEditDialog(
                     isError = amount.isNotEmpty() && amountPaise == null,
                 )
                 Text("Repeats", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
                     BillCadence.entries.forEach { option ->
                         FilterChip(
                             selected = cadence == option,
@@ -1187,8 +1190,6 @@ private fun AddToGoalSheet(
             Text(
                 text = "Add transactions to ${goal.name}",
                 style = MaterialTheme.typography.titleLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
             )
             Text(
                 text = "A transaction can fund one goal. Rows linked to another goal are disabled.",

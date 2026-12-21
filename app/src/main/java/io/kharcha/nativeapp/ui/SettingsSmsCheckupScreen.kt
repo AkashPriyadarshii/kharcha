@@ -308,12 +308,7 @@ private fun LatestScanCard(record: ScanRecord, nowMs: Long) {
     val tone = scanStatusTone(record.status)
     val toneColor = scanToneColor(tone)
     val counts = scanCounts(record)
-    KharchaCard(
-        modifier = Modifier.semantics {
-            contentDescription = "Latest scan. ${statusLine(record, nowMs)}. " +
-                "${counts.firstOrNull { it.label == "Saved" }?.value ?: "—"} saved."
-        },
-    ) {
+    KharchaCard {
         KharchaSectionHeader(title = "Latest scan")
         Row(
             verticalAlignment = Alignment.CenterVertically,

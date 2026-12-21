@@ -18,8 +18,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -160,7 +158,7 @@ fun NetWorthScreen(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                repeat(2) { KharchaSkeleton(height = 88.dp) }
+                repeat(2) { KharchaSkeleton(height = 110.dp) }
                 Text(
                     text = "Loading net worth…",
                     style = MaterialTheme.typography.titleMedium,
@@ -193,13 +191,6 @@ private fun NetWorthHeadlineCard(summary: NetWorthCurrencySummary, stealth: Bool
     KharchaStatTile(
         label = "Net worth",
         value = formatNetWorthMoney(summary.netPaise, stealth),
-        modifier = Modifier.semantics(mergeDescendants = true) {
-            contentDescription = if (stealth) {
-                "Net worth hidden"
-            } else {
-                "Net worth ${formatNetWorthMoney(summary.netPaise)}"
-            }
-        },
         footnote = netWorthAssetsLiabilitiesText(summary, stealth),
         accent = accent,
         valueContent = {

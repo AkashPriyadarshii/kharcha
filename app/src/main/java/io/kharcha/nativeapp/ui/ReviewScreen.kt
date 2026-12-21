@@ -397,7 +397,7 @@ fun ReviewScreen(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                repeat(3) { KharchaSkeleton(height = 56.dp) }
+                repeat(3) { KharchaSkeleton(height = 96.dp) }
                 Text(
                     text = "Loading inbox…",
                     style = MaterialTheme.typography.bodyMedium,

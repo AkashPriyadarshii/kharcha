@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -52,6 +52,10 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -573,7 +577,11 @@ fun InsightsScreen(
                         )
                     }
                     uiState.series.forEach { entry ->
-                        MonthRow(entry = entry, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                        MonthRow(
+                            entry = entry,
+                            stealth = stealth,
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                        )
                     }
                 }
 
@@ -724,6 +732,9 @@ private fun DonutRing(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
+                // The legend below exposes every slice as a labeled, selectable row,
+                // so the painted ring stays a sighted-only shortcut for TalkBack.
+                .clearAndSetSemantics {}
                 .pointerInput(rows, grandTotalPaise) {
                     detectTapGestures { offset ->
                         if (grandTotalPaise <= 0L || rows.isEmpty()) return@detectTapGestures
@@ -779,7 +790,7 @@ private fun DonutRing(
             }
         }
         Column(
-            modifier = Modifier.width(72.dp),
+            modifier = Modifier.widthIn(min = 72.dp).padding(horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -795,8 +806,6 @@ private fun DonutRing(
                 text = selectedRow?.let { "${it.category} · ${it.pct}%" } ?: periodLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center,
             )
         }
@@ -814,7 +823,7 @@ private fun DonutLegendRow(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .sizeIn(minHeight = 44.dp)
+            .sizeIn(minHeight = 48.dp)
             .alpha(if (dimmed) 0.5f else 1f)
             .clickable(role = Role.Button, onClick = onSelect)
             .padding(vertical = 6.dp),
@@ -868,7 +877,11 @@ private fun WhereItWentCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.Bottom,
             ) {
-                Text(text = "Where it went", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = "Where it went",
+                    style = MaterialTheme.typography.titleLarge,
+                    modifier = Modifier.weight(1f),
+                )
                 Text(
                     text = formatInsightsMoney(where.totalPaise, stealth),
                     style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -898,7 +911,7 @@ private fun WhereItWentRow(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .sizeIn(minHeight = 44.dp)
+            .sizeIn(minHeight = 48.dp)
             .clickable(role = Role.Button, onClick = onSelect)
             .padding(vertical = 9.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -947,7 +960,7 @@ private fun WhereItWentRow(
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
-                modifier = Modifier.width(36.dp),
+                modifier = Modifier.widthIn(min = 36.dp),
             )
         }
     }
@@ -979,7 +992,7 @@ private fun CategoryDetailSheet(
                     Text(
                         text = detail.title,
                         style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
@@ -1045,7 +1058,7 @@ private fun CategoryDetailRow(tx: InsightsDetailTx, stealth: Boolean) {
             Text(
                 text = primary,
                 style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
@@ -1122,7 +1135,7 @@ private fun MonthBars(series: List<PeriodSeriesEntry>, modifier: Modifier = Modi
 }
 
 @Composable
-private fun MonthRow(entry: PeriodSeriesEntry, modifier: Modifier = Modifier) {
+private fun MonthRow(entry: PeriodSeriesEntry, stealth: Boolean = false, modifier: Modifier = Modifier) {
     Column(modifier = modifier) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -1141,14 +1154,14 @@ private fun MonthRow(entry: PeriodSeriesEntry, modifier: Modifier = Modifier) {
                 )
                 if (entry.incomePaise > 0) {
                     Text(
-                        text = "Income ${Money.formatPaise(entry.incomePaise)}",
+                        text = "Income ${formatInsightsMoney(entry.incomePaise, stealth)}",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
             }
             Text(
-                text = Money.formatPaise(entry.spendPaise),
+                text = formatInsightsMoney(entry.spendPaise, stealth),
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
         }
@@ -1180,7 +1193,7 @@ private fun OutlookRowView(row: OutlookRow) {
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
-            Text(text = row.title, style = MaterialTheme.typography.titleSmall)
+            Text(text = row.title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.weight(1f))
             Text(
                 text = row.value,
                 style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
@@ -1205,7 +1218,11 @@ private fun ConsistencyCardView(card: ConsistencyCard, modifier: Modifier = Modi
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Bottom,
         ) {
-            Text(text = "Consistency", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "Consistency",
+                style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.weight(1f),
+            )
             Text(
                 text = "${card.scorePct}% · ${card.label}",
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
@@ -1254,13 +1271,17 @@ private fun WorthNotingCardView(
                 Box(
                     modifier = Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                        .clickable(role = Role.Button) { onDismiss(row.dismissKey) },
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Dismiss ${row.label}",
+                        ) { onDismiss(row.dismissKey) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
                         text = "✕",
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.clearAndSetSemantics {},
                     )
                 }
             }
@@ -1321,7 +1342,7 @@ private fun CategoryBudgetsCardView(
                             Text(
                                 text = row.category,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
@@ -1430,7 +1451,7 @@ private fun PaydayCardView(card: PaydayCardState, modifier: Modifier = Modifier)
                         text = row.dateLabel,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.width(48.dp),
+                        modifier = Modifier.widthIn(min = 48.dp),
                     )
                     Text(
                         text = row.label,
@@ -1506,12 +1527,15 @@ private fun HeatmapCardView(
             )
         } else {
             Column(
-                modifier = Modifier.padding(top = 12.dp),
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    // Seven week columns of 48dp cannot fit a phone width, so the
+                    // grid scrolls horizontally instead of shrinking touch targets.
+                    .horizontalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 card.rows.forEach { row ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1519,31 +1543,35 @@ private fun HeatmapCardView(
                             text = row.weekdayLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.width(28.dp),
+                            modifier = Modifier.widthIn(min = 28.dp),
                         )
                         row.cells.forEach { day ->
+                            val isSelected = day != null && day.dateKey == selectedDateKey
+                            val cell = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(
+                                    if (day == null || day.level == 0) {
+                                        track
+                                    } else {
+                                        accent.copy(alpha = HEATMAP_OPACITY[day.level])
+                                    },
+                                )
                             Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .aspectRatio(1f)
-                                    .clip(RoundedCornerShape(3.dp))
-                                    .background(
-                                        if (day == null || day.level == 0) {
-                                            track
-                                        } else {
-                                            accent.copy(alpha = HEATMAP_OPACITY[day.level])
-                                        },
-                                    )
-                                    .then(
-                                        if (day != null) {
-                                            Modifier.clickable(role = Role.Button) {
-                                                selectedDateKey =
-                                                    if (selectedDateKey == day.dateKey) null else day.dateKey
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    ),
+                                modifier = if (day != null) {
+                                    cell
+                                        .clickable(role = Role.Button) {
+                                            selectedDateKey =
+                                                if (selectedDateKey == day.dateKey) null else day.dateKey
+                                        }
+                                        .semantics {
+                                            contentDescription = "${day.dateKey}, spent " +
+                                                formatInsightsAmountLabel(day.totalPaise, stealth)
+                                            selected = isSelected
+                                        }
+                                } else {
+                                    cell.clearAndSetSemantics {}
+                                },
                             )
                         }
                     }
@@ -1554,7 +1582,7 @@ private fun HeatmapCardView(
             Box(
                 modifier = Modifier
                     .padding(top = 10.dp)
-                    .sizeIn(minHeight = 44.dp)
+                    .sizeIn(minHeight = 48.dp)
                     .clickable(role = Role.Button) { selectedDateKey = null },
                 contentAlignment = Alignment.CenterStart,
             ) {
@@ -1573,6 +1601,7 @@ private fun HeatmapCardView(
                 text = card.footerLabel,
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
             Row(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
@@ -1640,7 +1669,7 @@ private fun RecurringSectionView(
                             Text(
                                 text = row.merchant,
                                 style = MaterialTheme.typography.titleSmall,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Text(
@@ -1667,13 +1696,17 @@ private fun RecurringSectionView(
                         Box(
                             modifier = Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clickable(role = Role.Button) { onDismiss(row.dismissKey) },
+                                .clickable(
+                                    role = Role.Button,
+                                    onClickLabel = "Dismiss ${row.merchant}",
+                                ) { onDismiss(row.dismissKey) },
                             contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 text = "✕",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.clearAndSetSemantics {},
                             )
                         }
                     }

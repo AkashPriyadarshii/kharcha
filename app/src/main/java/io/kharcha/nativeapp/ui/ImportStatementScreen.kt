@@ -16,7 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -32,7 +32,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -279,7 +281,12 @@ fun ImportStatementScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
-                                Text(if (selected) "✓" else "○", modifier = Modifier.width(20.dp))
+                                Text(
+                                    text = if (selected) "✓" else "○",
+                                    modifier = Modifier
+                                        .widthIn(min = 20.dp)
+                                        .clearAndSetSemantics {},
+                                )
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = candidate.name,
@@ -639,7 +646,9 @@ private fun StatementRow(
                     ticked -> "✓"
                     else -> "○"
                 },
-                modifier = Modifier.width(20.dp),
+                modifier = Modifier
+                    .widthIn(min = 20.dp)
+                    .clearAndSetSemantics {},
                 style = MaterialTheme.typography.titleMedium,
             )
             Column(modifier = Modifier.weight(1f)) {
@@ -647,7 +656,8 @@ private fun StatementRow(
                     text = statementMerchantText(row),
                     style = MaterialTheme.typography.bodyLarge,
                     color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = buildString {

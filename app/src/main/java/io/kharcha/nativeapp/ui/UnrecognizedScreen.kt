@@ -315,7 +315,7 @@ private fun UnrecognizedItemCard(
     val actions = inboxActionAvailability(item.status, busy = anyBusy)
     val sender = senderLabel(item.sender)
 
-    KharchaCard(modifier = Modifier.semantics { contentDescription = "Message from $sender" }) {
+    KharchaCard {
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),

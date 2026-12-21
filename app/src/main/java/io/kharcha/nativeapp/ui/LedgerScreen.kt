@@ -54,7 +54,6 @@ import io.kharcha.engine.api.isValidAmountPaise
 import io.kharcha.logic.AccountIdentityInput
 import io.kharcha.logic.AccountKey
 import io.kharcha.logic.CornerBadgeInput
-import io.kharcha.logic.CornerBadgeKind
 import io.kharcha.logic.FilterableTransaction
 import io.kharcha.logic.LedgerDayRow
 import io.kharcha.logic.LedgerFilterId
@@ -627,27 +626,10 @@ internal fun TransactionRow(
 ) {
     val extra = LocalKharchaExtraColors.current
     val signedPaise = if (tx.isIncome) tx.amountPaise else -tx.amountPaise
-    val amount = if (stealth) "•••••" else io.kharcha.logic.Money.formatPaise(signedPaise)
-    val kind = if (tx.isIncome) "income" else "expense"
     val date = formatDate(tx.timestampMs)
     val cornerBadge = MerchantDisplay.resolveCornerBadgeKind(
         CornerBadgeInput(needsReview = tx.needsReview, paymentMethod = tx.paymentMethod),
     )
-    val badgeLabel = when (cornerBadge) {
-        CornerBadgeKind.REVIEW -> "needs review"
-        CornerBadgeKind.UPI -> "paid by UPI"
-        CornerBadgeKind.CARD -> "paid by card"
-        null -> ""
-    }
-    val rowDescription = listOf(
-        if (selected) "selected" else "",
-        tx.merchant,
-        tx.category,
-        "$amount $kind",
-        date,
-        badgeLabel,
-        footerText.orEmpty(),
-    ).filter { it.isNotBlank() }.joinToString(", ")
     val interaction = if (onClick != null || onLongClick != null) {
         Modifier.combinedClickable(
             onClick = { onClick?.invoke() },
@@ -661,8 +643,7 @@ internal fun TransactionRow(
         modifier = Modifier
             .fillMaxWidth()
             .sizeIn(minHeight = 48.dp)
-            .then(interaction)
-            .semantics { contentDescription = rowDescription },
+            .then(interaction),
     ) {
         Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
             Row(

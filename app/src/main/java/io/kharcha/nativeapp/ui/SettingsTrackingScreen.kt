@@ -36,8 +36,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
@@ -495,7 +493,6 @@ internal fun scanToneColor(tone: ScanStatusTone): Color = when (tone) {
 @Composable
 internal fun LoadErrorCard(title: String, message: String, onRetry: () -> Unit) {
     KharchaCard(
-        modifier = Modifier.semantics { contentDescription = "$title. $message" },
         containerColor = MaterialTheme.colorScheme.errorContainer,
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
