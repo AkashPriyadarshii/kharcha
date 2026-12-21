@@ -17,9 +17,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.SettingsStore
+import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
@@ -193,32 +194,49 @@ fun CategoriesRoute(
     onBack: () -> Unit,
 ) {
     val store = remember(settingsStore) { CategoriesStore(settingsStore) }
+    val planStore = remember(settingsStore) { PlanStore(settingsStore) }
     val registry by remember(store) { store.registryFlow() }
         .collectAsStateWithLifecycle(initialValue = CategoryRegistryState())
-    val transactions by produceState(initialValue = emptyList<CategoryTx>(), repository) {
-        value = withContext(Dispatchers.IO) {
-            repository.liveTransactions().map { CategoryTx(it.category, it.timestampMs, it.isDeleted) }
-        }
+    val merchantCategories by remember(store) { store.merchantCategoriesFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyMap<String, String>())
+    val planData by remember(planStore) { planStore.dataFlow() }
+        .collectAsStateWithLifecycle(initialValue = PlanData())
+    var liveTransactions by remember(repository) { mutableStateOf(emptyList<StoredTransaction>()) }
+    var transactionsReload by remember { mutableStateOf(0) }
+    LaunchedEffect(repository, transactionsReload) {
+        liveTransactions = withContext(Dispatchers.IO) { repository.liveTransactions() }
+    }
+    val transactionRows = remember(liveTransactions) {
+        liveTransactions.map { CategoryTx(it.category, it.timestampMs, it.isDeleted) }
     }
     val scope = rememberCoroutineScope()
     var createVisible by remember { mutableStateOf(false) }
     var editingId by remember { mutableStateOf<String?>(null) }
+    var editFeedback by remember { mutableStateOf<String?>(null) }
+    var renameStatus by remember { mutableStateOf<CategoryRenameFeedback?>(null) }
 
     val entries = remember(registry) { mergeCategoryRegistry(registry.custom, registry.hiddenIds) }
     val editingEntry = editingId?.let { id -> entries.firstOrNull { it.id == id && !it.system } }
-    val sections = remember(entries, registry.limitsPaise, transactions) {
+    val sections = remember(entries, registry.limitsPaise, transactionRows) {
         categorySections(
             entries = entries,
             limitsPaise = registry.limitsPaise,
-            counts = countTransactionsThisMonth(transactions, System.currentTimeMillis()),
+            counts = countTransactionsThisMonth(transactionRows, System.currentTimeMillis()),
         )
     }
 
     CategoriesScreen(
         sections = sections,
+        status = renameStatus,
         onBack = onBack,
-        onCreate = { createVisible = true },
-        onRename = { editingId = it.id },
+        onCreate = {
+            editFeedback = null
+            createVisible = true
+        },
+        onRename = { entry ->
+            editFeedback = null
+            editingId = entry.id
+        },
         onToggleHidden = { entry ->
             scope.launch {
                 val hidden = if (entry.id in registry.hiddenIds) {
@@ -236,28 +254,63 @@ fun CategoriesRoute(
             entry = editingEntry,
             entries = entries,
             currentLimitPaise = editingEntry?.let { registry.limitsPaise[it.id] },
+            feedback = editFeedback,
             onDismiss = {
                 createVisible = false
                 editingId = null
+                editFeedback = null
             },
             onSave = { name, limitPaise ->
-                val nextCustom = if (editingEntry == null) {
-                    CategoryRegistry.ensureCustomCategory(registry.custom, name)
+                val currentEdit = editingEntry
+                if (currentEdit == null) {
+                    val nextCustom = CategoryRegistry.ensureCustomCategory(registry.custom, name)
+                    val savedId = CategoryRegistry.idForCategoryName(nextCustom, name)
+                    val limits = LinkedHashMap(registry.limitsPaise)
+                    if (savedId != null) {
+                        if (limitPaise != null) limits[savedId] = limitPaise else limits.remove(savedId)
+                    }
+                    scope.launch {
+                        store.persistRegistry(registry.copy(custom = nextCustom, limitsPaise = limits))
+                    }
+                    createVisible = false
                 } else {
-                    registry.custom.map { if (it.id == editingEntry.id) it.copy(name = name) else it }
+                    scope.launch {
+                        val result = planCategoryRename(
+                            entries = entries,
+                            registry = registry,
+                            merchantCategories = merchantCategories,
+                            budgets = planData.budgets,
+                            transactions = liveTransactions.map { RenameTx(it.id, it.category) },
+                            id = currentEdit.id,
+                            rawName = name,
+                        )
+                        when (result) {
+                            is CategoryRenameResult.Invalid -> {
+                                editFeedback = categoryRenameRejectionMessage(result.reason)
+                            }
+                            is CategoryRenameResult.Ready -> {
+                                val limits = LinkedHashMap(result.plan.limitsPaise)
+                                if (limitPaise != null) limits[currentEdit.id] = limitPaise
+                                else limits.remove(currentEdit.id)
+                                val outcome = applyCategoryRename(
+                                    plan = result.plan.copy(limitsPaise = limits),
+                                    hiddenIds = registry.hiddenIds,
+                                    repository = repository,
+                                    categoriesStore = store,
+                                    planStore = planStore,
+                                )
+                                renameStatus = CategoryRenameFeedback(
+                                    message = formatCategoryRenameOutcome(outcome),
+                                    isError = outcome.hasFailures,
+                                )
+                                editFeedback = null
+                                createVisible = false
+                                editingId = null
+                                transactionsReload += 1
+                            }
+                        }
+                    }
                 }
-                val savedId = if (editingEntry == null) {
-                    CategoryRegistry.idForCategoryName(nextCustom, name)
-                } else {
-                    editingEntry.id
-                }
-                val limits = LinkedHashMap(registry.limitsPaise)
-                if (savedId != null) {
-                    if (limitPaise != null) limits[savedId] = limitPaise else limits.remove(savedId)
-                }
-                scope.launch { store.persistRegistry(registry.copy(custom = nextCustom, limitsPaise = limits)) }
-                createVisible = false
-                editingId = null
             },
         )
     }
@@ -270,6 +323,7 @@ fun CategoriesScreen(
     onCreate: () -> Unit,
     onRename: (CategoryEntry) -> Unit,
     onToggleHidden: (CategoryEntry) -> Unit,
+    status: CategoryRenameFeedback? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -292,6 +346,18 @@ fun CategoriesScreen(
             Button(onClick = onCreate, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                 Text("New category")
             }
+        }
+
+        if (status != null) {
+            Text(
+                text = status.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = if (status.isError) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
         }
 
         LazyColumn(
@@ -318,6 +384,77 @@ fun CategoriesScreen(
         }
     }
 }
+
+/**
+ * Applies a planned rename. Transaction rows update first on IO, one id at a
+ * time; every failed write is collected, never silently dropped. The registry,
+ * learned categories and budgets persist best-effort afterwards, each error
+ * reported in the outcome.
+ */
+private suspend fun applyCategoryRename(
+    plan: CategoryRenamePlan,
+    hiddenIds: Set<String>,
+    repository: KharchaRepository,
+    categoriesStore: CategoriesStore,
+    planStore: PlanStore,
+): CategoryRenameOutcome {
+    val live = withContext(Dispatchers.IO) { repository.liveTransactions() }.associateBy { it.id }
+    var transactionsRenamed = 0
+    val transactionFailures = mutableListOf<Long>()
+    for (id in plan.transactionIds) {
+        val tx = live[id]
+        if (tx == null) {
+            transactionFailures += id
+            continue
+        }
+        val updated = withContext(Dispatchers.IO) {
+            repository.updateTransactionPreservingReview(id, tx.merchant, plan.newName, tx.note, tx.isIncome)
+        }
+        if (updated) transactionsRenamed += 1 else transactionFailures += id
+    }
+
+    val errors = mutableListOf<String>()
+    var budgetsRenamed = 0
+    var budgetsDropped = 0
+    var aliasesRenamed = 0
+
+    runCatching {
+        categoriesStore.persistRegistry(
+            CategoryRegistryState(
+                custom = plan.nextCustom,
+                hiddenIds = hiddenIds,
+                limitsPaise = plan.limitsPaise,
+            ),
+        )
+    }.onFailure { errors += "Category registry not saved: ${it.reason()}" }
+
+    runCatching { categoriesStore.persistMerchantCategories(plan.merchantCategories) }
+        .onSuccess { aliasesRenamed = plan.aliasesRenamed }
+        .onFailure { errors += "Learned categories not saved: ${it.reason()}" }
+
+    for (row in plan.budgetSaves) {
+        runCatching { planStore.saveBudget(row) }
+            .onSuccess { budgetsRenamed += 1 }
+            .onFailure { errors += "Budget ${row.category} not saved: ${it.reason()}" }
+    }
+    for (id in plan.budgetDeletes) {
+        runCatching { planStore.deleteBudget(id) }
+            .onSuccess { budgetsDropped += 1 }
+            .onFailure { errors += "Duplicate budget $id not removed: ${it.reason()}" }
+    }
+
+    return CategoryRenameOutcome(
+        transactionsRenamed = transactionsRenamed,
+        transactionFailures = transactionFailures,
+        budgetsRenamed = budgetsRenamed,
+        budgetsDropped = budgetsDropped,
+        aliasesRenamed = aliasesRenamed,
+        persistErrors = errors,
+    )
+}
+
+private fun Throwable.reason(): String =
+    message?.takeIf { it.isNotBlank() } ?: this::class.simpleName ?: "unknown error"
 
 @Composable
 private fun CategoryCard(
@@ -369,6 +506,7 @@ private fun CategoryEditDialog(
     entry: CategoryEntry?,
     entries: List<CategoryEntry>,
     currentLimitPaise: Long?,
+    feedback: String?,
     onDismiss: () -> Unit,
     onSave: (name: String, limitPaise: Long?) -> Unit,
 ) {
@@ -418,6 +556,13 @@ private fun CategoryEditDialog(
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (feedback != null) {
+                    Text(
+                        text = feedback,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
         },
         confirmButton = {

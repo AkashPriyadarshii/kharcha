@@ -1,7 +1,9 @@
 package io.kharcha.nativeapp.ui
 
+import io.kharcha.data.BudgetRow
 import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
+import io.kharcha.logic.MerchantCategory
 import io.kharcha.logic.Money
 import java.time.Instant
 import java.time.ZoneId
@@ -196,3 +198,178 @@ fun pruneLearnedCategory(map: Map<String, String>, key: String): Map<String, Str
     next.remove(key)
     return next
 }
+
+// ---- Category rename propagation ----
+
+/** JS `normalizeCategoryRename`: trim, collapse whitespace runs, cap 60, trim again. */
+fun normalizeCategoryRename(raw: String): String = jsCollapse(raw).take(60).trim()
+
+/** Why a rename was rejected; null-equivalent when [CategoryRenameResult.Ready]. */
+enum class CategoryRenameRejection { UNKNOWN, SYSTEM, EMPTY, UNCHANGED, DUPLICATE }
+
+fun categoryRenameRejectionMessage(reason: CategoryRenameRejection): String = when (reason) {
+    CategoryRenameRejection.UNKNOWN -> "Category not found"
+    CategoryRenameRejection.SYSTEM -> "Built-in categories cannot be renamed"
+    CategoryRenameRejection.EMPTY -> "Enter a category name"
+    CategoryRenameRejection.UNCHANGED -> "Enter a different name"
+    CategoryRenameRejection.DUPLICATE -> "That category already exists"
+}
+
+/** Minimal transaction shape needed to plan a rename (id + exact category). */
+data class RenameTx(val id: Long, val category: String)
+
+/** Result of moving limit entries from old id/name keys onto the new ones. */
+data class LimitKeyRemap(val limitsPaise: Map<String, Long>, val moved: Int)
+
+/**
+ * Moves map values along `remaps` in order (from -> to). A value whose target
+ * key already exists is dropped, never summed, matching the JS rename's
+ * "existing newName value wins" rule. The id remap is identity for a rename
+ * (the entry id is preserved), so only legacy name-keyed entries move.
+ */
+fun remapLimitKeys(limitsPaise: Map<String, Long>, remaps: List<Pair<String, String>>): LimitKeyRemap {
+    val out = LinkedHashMap(limitsPaise)
+    var moved = 0
+    for ((from, to) in remaps) {
+        if (from == to) continue
+        val value = out[from] ?: continue
+        out.remove(from)
+        if (!out.containsKey(to)) {
+            out[to] = value
+            moved += 1
+        }
+    }
+    return LimitKeyRemap(out, moved)
+}
+
+/**
+ * Everything a category rename changes, computed purely: the renamed custom
+ * registry row (same id, so parent links stay intact), remapped limits, budget
+ * rows to save or drop, rewritten learned merchant categories and the ids of
+ * live transactions whose category equals the old name exactly.
+ */
+data class CategoryRenamePlan(
+    val entryId: String,
+    val oldName: String,
+    val newName: String,
+    val nextCustom: List<CategoryEntry>,
+    val limitsPaise: Map<String, Long>,
+    val limitsMoved: Int,
+    val budgetSaves: List<BudgetRow>,
+    val budgetDeletes: List<String>,
+    val merchantCategories: Map<String, String>,
+    val aliasesRenamed: Int,
+    val transactionIds: List<Long>,
+)
+
+sealed interface CategoryRenameResult {
+    data class Invalid(val reason: CategoryRenameRejection) : CategoryRenameResult
+    data class Ready(val plan: CategoryRenamePlan) : CategoryRenameResult
+}
+
+/**
+ * Plans a custom-category rename. Builtins are never renameable and a name
+ * colliding with any other registry entry (case-insensitive, hidden included)
+ * is rejected. Budgets: rename every row of the old category, or drop them
+ * when a row of the new name already exists. Learned aliases: values equal to
+ * the old name are rewritten and run through the persistence sanitizer.
+ */
+fun planCategoryRename(
+    entries: List<CategoryEntry>,
+    registry: CategoryRegistryState,
+    merchantCategories: Map<String, String>,
+    budgets: List<BudgetRow>,
+    transactions: List<RenameTx>,
+    id: String,
+    rawName: String,
+): CategoryRenameResult {
+    val entry = entries.firstOrNull { it.id == id }
+        ?: return CategoryRenameResult.Invalid(CategoryRenameRejection.UNKNOWN)
+    if (entry.system) return CategoryRenameResult.Invalid(CategoryRenameRejection.SYSTEM)
+    if (registry.custom.none { it.id == id }) {
+        return CategoryRenameResult.Invalid(CategoryRenameRejection.UNKNOWN)
+    }
+    val oldName = entry.name
+    val newName = normalizeCategoryRename(rawName)
+    if (newName.isEmpty()) return CategoryRenameResult.Invalid(CategoryRenameRejection.EMPTY)
+    if (newName == oldName) return CategoryRenameResult.Invalid(CategoryRenameRejection.UNCHANGED)
+    val newKey = categoryNameKey(newName)
+    if (entries.any { it.id != id && categoryNameKey(it.name) == newKey }) {
+        return CategoryRenameResult.Invalid(CategoryRenameRejection.DUPLICATE)
+    }
+
+    val nextCustom = registry.custom.map { if (it.id == id) it.copy(name = newName) else it }
+    val limits = remapLimitKeys(registry.limitsPaise, listOf(id to id, oldName to newName))
+
+    val affectedBudgets = budgets.filter { it.category == oldName }
+    val hasNewBudgetRow = budgets.any { it.category == newName }
+    val budgetSaves = if (hasNewBudgetRow) emptyList() else affectedBudgets.map { it.copy(category = newName) }
+    val budgetDeletes = if (hasNewBudgetRow) affectedBudgets.map { it.id } else emptyList()
+
+    val merchantNext = if (merchantCategories.values.any { it == oldName }) {
+        val rewritten = LinkedHashMap<String, String>()
+        for ((key, value) in merchantCategories) rewritten[key] = if (value == oldName) newName else value
+        MerchantCategory.sanitizeMerchantCategoryMap(rewritten) ?: emptyMap()
+    } else {
+        merchantCategories
+    }
+    // A rewritten value over the sanitizer's 40-char cap is dropped on reload
+    // exactly like the JS persistence boundary, so it is not counted as renamed.
+    val aliasesRenamed = merchantCategories.keys.count {
+        merchantCategories[it] == oldName && merchantNext[it] == newName
+    }
+
+    return CategoryRenameResult.Ready(
+        CategoryRenamePlan(
+            entryId = id,
+            oldName = oldName,
+            newName = newName,
+            nextCustom = nextCustom,
+            limitsPaise = limits.limitsPaise,
+            limitsMoved = limits.moved,
+            budgetSaves = budgetSaves,
+            budgetDeletes = budgetDeletes,
+            merchantCategories = merchantNext,
+            aliasesRenamed = aliasesRenamed,
+            transactionIds = transactions.filter { it.category == oldName }.map { it.id },
+        ),
+    )
+}
+
+/** What the rename actually wrote, including anything that failed. */
+data class CategoryRenameOutcome(
+    val transactionsRenamed: Int = 0,
+    val transactionFailures: List<Long> = emptyList(),
+    val budgetsRenamed: Int = 0,
+    val budgetsDropped: Int = 0,
+    val aliasesRenamed: Int = 0,
+    val persistErrors: List<String> = emptyList(),
+) {
+    val hasFailures: Boolean
+        get() = transactionFailures.isNotEmpty() || persistErrors.isNotEmpty()
+}
+
+/** Banner text: "Renamed N transactions, M budgets, K aliases" plus honest extras. */
+fun formatCategoryRenameOutcome(outcome: CategoryRenameOutcome): String {
+    val head = "Renamed " + listOf(
+        countLabel(outcome.transactionsRenamed, "transaction"),
+        countLabel(outcome.budgetsRenamed, "budget"),
+        countLabel(outcome.aliasesRenamed, "alias", "aliases"),
+    ).joinToString(", ")
+    val extras = mutableListOf<String>()
+    if (outcome.budgetsDropped > 0) {
+        extras += "dropped ${countLabel(outcome.budgetsDropped, "duplicate budget row")}"
+    }
+    if (outcome.transactionFailures.isNotEmpty()) {
+        extras += "${countLabel(outcome.transactionFailures.size, "transaction")} failed " +
+            "(ids ${outcome.transactionFailures.joinToString(", ")})"
+    }
+    extras += outcome.persistErrors
+    return if (extras.isEmpty()) head else "$head · ${extras.joinToString(" · ")}"
+}
+
+private fun countLabel(n: Int, singular: String, plural: String = "${singular}s"): String =
+    "$n ${if (n == 1) singular else plural}"
+
+/** One-shot banner state for the categories screen. */
+data class CategoryRenameFeedback(val message: String, val isError: Boolean = false)
