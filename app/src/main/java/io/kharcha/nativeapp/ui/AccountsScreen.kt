@@ -1,6 +1,6 @@
 package io.kharcha.nativeapp.ui
 
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -12,10 +12,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.FloatingActionButton
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -26,9 +24,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -37,7 +36,12 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
-import io.kharcha.nativeapp.ui.icons.AccountBadge
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.AccountKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -147,40 +151,43 @@ fun AccountsScreen(
                 )
             }
             when {
-                uiState.error != null -> ExpressiveEmptyState(
+                uiState.error != null -> KharchaEmptyState(
                     title = "Couldn't load accounts",
-                    message = uiState.error,
+                    subtitle = uiState.error,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
-                uiState.isLoading && uiState.rows.isEmpty() -> ExpressiveEmptyState(
-                    title = "Loading accounts…",
-                    message = "Accounts found in your transactions will appear here.",
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-                uiState.rows.isEmpty() -> Column(
+                uiState.isLoading && uiState.rows.isEmpty() -> Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ExpressiveEmptyState(
-                        title = "No accounts yet",
-                        message = "Accounts found in your transactions appear here. Add one yourself to get started.",
-                        modifier = Modifier.fillMaxWidth(),
+                    repeat(3) { KharchaSkeleton(height = 72.dp) }
+                    Text(
+                        text = "Loading accounts…",
+                        style = MaterialTheme.typography.titleMedium,
                     )
-                    TextButton(onClick = onAddAccount, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                        Text("Add account")
-                    }
+                    Text(
+                        text = "Accounts found in your transactions will appear here.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
+                uiState.rows.isEmpty() -> KharchaEmptyState(
+                    title = "No accounts yet",
+                    subtitle = "Accounts found in your transactions appear here. Add one yourself to get started.",
+                    actionLabel = "Add account",
+                    onAction = onAddAccount,
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
                 else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
                         TotalBalanceCard(rows = uiState.rows)
                     }
                     items(uiState.rows, key = { it.key }) { row ->
                         AccountRowItem(row = row, onClick = { onOpenAccount(row.key) })
-                        HorizontalDivider(color = LocalKharchaExtraColors.current.hairline)
                     }
                 }
             }
@@ -201,22 +208,29 @@ fun AccountsScreen(
 private fun TotalBalanceCard(rows: List<AccountListRow>, modifier: Modifier = Modifier) {
     val extra = LocalKharchaExtraColors.current
     val hasBalance = rows.any { it.balancePaise != null }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
-    ) {
-        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(
-                text = "In your accounts",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = if (hasBalance) formatAccountBalance(totalBalancePaise(rows)) else "No balance reported",
-                style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                color = if (hasBalance) extra.income else MaterialTheme.colorScheme.onSurface,
-            )
-        }
+    val total = totalBalancePaise(rows)
+    val tileModifier = modifier.fillMaxWidth().padding(vertical = 8.dp)
+    if (hasBalance) {
+        KharchaStatTile(
+            label = "In your accounts",
+            value = formatAccountBalance(total),
+            modifier = tileModifier,
+            accent = extra.income,
+            valueContent = {
+                MoneyText(
+                    paise = total,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = extra.income,
+                )
+            },
+        )
+    } else {
+        KharchaStatTile(
+            label = "In your accounts",
+            value = "No balance reported",
+            modifier = tileModifier,
+            accent = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
@@ -231,43 +245,99 @@ internal fun AccountRowItem(
         if (row.mask.isNotEmpty()) add("••${row.mask}")
         add(if (row.txCount == 1) "1 transaction" else "${row.txCount} transactions")
     }.joinToString(" · ")
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable(role = Role.Button, onClick = onClick)
-            .sizeIn(minHeight = 64.dp)
-            .padding(vertical = 8.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "${row.label}${if (row.mask.isNotEmpty()) " ending ${row.mask}" else ""}, " +
-                    "balance ${formatAccountBalance(row.balancePaise)}, ${row.currency}. Tap for details."
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    KharchaCard(
+        onClick = onClick,
+        modifier = modifier.semantics(mergeDescendants = true) {
+            contentDescription = "${row.label}${if (row.mask.isNotEmpty()) " ending ${row.mask}" else ""}, " +
+                "balance ${formatAccountBalance(row.balancePaise)}, ${row.currency}. Tap for details."
+        },
     ) {
-        AccountBadge(kind = kind, label = row.label)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = row.label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(
-                text = formatAccountBalance(row.balancePaise),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                color = if ((row.balancePaise ?: 0L) < 0L) {
-                    LocalKharchaExtraColors.current.spendOver
+        Row(
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(
+                text = row.label,
+                tint = if (row.isCard) {
+                    MaterialTheme.colorScheme.secondary
                 } else {
-                    MaterialTheme.colorScheme.onSurface
+                    MaterialTheme.colorScheme.primary
                 },
             )
-            Text(
-                text = row.currency,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = row.label,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    AccountTypeBadge(kind = kind)
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Column(horizontalAlignment = Alignment.End) {
+                val balance = row.balancePaise
+                if (balance == null) {
+                    Text(
+                        text = "No balance",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                } else {
+                    MoneyText(
+                        paise = balance,
+                        color = if (balance < 0L) {
+                            LocalKharchaExtraColors.current.spendOver
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                    )
+                }
+                Text(
+                    text = row.currency,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
+}
+
+/** Tiny rail badge ("Bank"/"Card") that rides next to an account title. */
+@Composable
+private fun AccountTypeBadge(kind: AccountKind) {
+    val container = when (kind) {
+        AccountKind.CARD -> MaterialTheme.colorScheme.secondaryContainer
+        else -> MaterialTheme.colorScheme.primaryContainer
+    }
+    val content = when (kind) {
+        AccountKind.CARD -> MaterialTheme.colorScheme.onSecondaryContainer
+        else -> MaterialTheme.colorScheme.onPrimaryContainer
+    }
+    Text(
+        text = when (kind) {
+            AccountKind.CARD -> "Card"
+            AccountKind.LOAN -> "Loan"
+            AccountKind.BANK -> "Bank"
+        },
+        style = MaterialTheme.typography.labelSmall,
+        color = content,
+        maxLines = 1,
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(container)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    )
 }

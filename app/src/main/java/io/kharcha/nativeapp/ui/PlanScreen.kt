@@ -1,6 +1,5 @@
 package io.kharcha.nativeapp.ui
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,24 +7,19 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -39,8 +33,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -56,6 +48,13 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BillCadence
 import io.kharcha.logic.BillSchedule
 import io.kharcha.logic.TrackedBill
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.MoneyText
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -185,10 +184,10 @@ fun PlanScreen(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = onBack) { Text("Back") }
+            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text("Back") }
             Text(
                 text = "Plan",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
             val addLabel = when (tab) {
@@ -197,7 +196,9 @@ fun PlanScreen(
                 PlanTab.GOALS -> "Add goal"
                 PlanTab.CHALLENGES -> "Add challenge"
             }
-            Button(
+            KharchaPill(
+                text = "+",
+                selected = true,
                 onClick = {
                     dialog = when (tab) {
                         PlanTab.BILLS -> PlanDialog.Bill(null)
@@ -207,17 +208,22 @@ fun PlanScreen(
                     }
                 },
                 modifier = Modifier.semantics { contentDescription = addLabel },
-            ) {
-                Text("+")
-            }
+            )
         }
 
-        TabRow(selectedTabIndex = tab.ordinal) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             PlanTab.entries.forEach { entry ->
-                Tab(
+                KharchaPill(
+                    text = entry.label,
                     selected = tab == entry,
+                    selectable = true,
                     onClick = { tab = entry },
-                    text = { Text(entry.label) },
                 )
             }
         }
@@ -322,19 +328,19 @@ private fun BillsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (groups.overdue.isNotEmpty()) {
-            item(key = "bills-overdue") { SectionHeader("Overdue", groups.overdue.size) }
+            item(key = "bills-overdue") { KharchaSectionHeader(title = "Overdue", count = groups.overdue.size) }
             items(groups.overdue, key = { it.id }) { bill ->
                 BillCard(bill, groups.todayStartMs, stealth, { onMarkPaid(bill) }, { onEdit(bill) })
             }
         }
         if (groups.dueSoon.isNotEmpty()) {
-            item(key = "bills-due-soon") { SectionHeader("Due soon", groups.dueSoon.size) }
+            item(key = "bills-due-soon") { KharchaSectionHeader(title = "Due soon", count = groups.dueSoon.size) }
             items(groups.dueSoon, key = { it.id }) { bill ->
                 BillCard(bill, groups.todayStartMs, stealth, { onMarkPaid(bill) }, { onEdit(bill) })
             }
         }
         if (groups.later.isNotEmpty()) {
-            item(key = "bills-later") { SectionHeader("Later", groups.later.size) }
+            item(key = "bills-later") { KharchaSectionHeader(title = "Later", count = groups.later.size) }
             items(groups.later, key = { it.id }) { bill ->
                 BillCard(bill, groups.todayStartMs, stealth, { onMarkPaid(bill) }, { onEdit(bill) })
             }
@@ -373,7 +379,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.budgetSection(
     onEdit: (BudgetRow) -> Unit,
 ) {
     if (rows.isEmpty()) return
-    item(key = "budgets-$title") { SectionHeader(title, rows.size) }
+    item(key = "budgets-$title") { KharchaSectionHeader(title = title, count = rows.size) }
     items(rows, key = { it.id }) { budget ->
         BudgetCard(budget, transactions, nowMs, stealth) { onEdit(budget) }
     }
@@ -438,42 +444,37 @@ private fun BillCard(
 ) {
     val label = dueLabel(bill, todayStartMs)
     val overdue = dayDiffFromToday(bill.nextDueMs, todayStartMs) < 0L
-    Card(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlanTile(initialOf(bill.merchant))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = bill.merchant,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = "$label · ${bill.cadence.wire}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (overdue) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+    KharchaCard(onClick = onEdit) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = initialOf(bill.merchant))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = planMoney(bill.amountPaise, stealth),
+                    text = bill.merchant,
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "$label · ${bill.cadence.wire}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (overdue) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(onClick = onMarkPaid) { Text("Mark paid") }
-                TextButton(onClick = onEdit) { Text("Edit") }
-            }
+            MoneyText(paise = bill.amountPaise, stealth = stealth)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+        ) {
+            TextButton(onClick = onMarkPaid) { Text("Mark paid") }
+            TextButton(onClick = onEdit) { Text("Edit") }
         }
     }
 }
@@ -487,40 +488,35 @@ private fun GoalCard(
     onEdit: () -> Unit,
 ) {
     val view = remember(goal, txById, nowMs, stealth) { goalView(goal, txById, nowMs, stealth) }
-    Card(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlanTile(initialOf(goal.name))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = goal.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = view.subText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+    KharchaCard(onClick = onEdit) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = initialOf(goal.name))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = planMoney(goal.targetPaise, stealth),
+                    text = goal.name,
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-            PlanProgressBar(pct = view.pctFloored, warn = false)
-            view.paceText?.let {
                 Text(
-                    text = it,
+                    text = view.subText,
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            MoneyText(paise = goal.targetPaise, stealth = stealth)
+        }
+        PlanProgressBar(pct = view.pctFloored, warn = false)
+        view.paceText?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -536,44 +532,39 @@ private fun ChallengeCard(
     val view = remember(challenge, transactions, nowMs, stealth) {
         challengeView(challenge, transactions, nowMs, stealth)
     }
-    Card(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlanTile(initialOf(challenge.name))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = challenge.name,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = view.statusText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (view.failed) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
-                }
+    KharchaCard(onClick = onEdit) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = initialOf(challenge.name))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = planMoney(challenge.dailyLimitPaise, stealth),
+                    text = challenge.name,
                     style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
-            }
-            PlanProgressBar(pct = view.pct, warn = view.failed)
-            view.streakText?.let {
                 Text(
-                    text = it,
+                    text = view.statusText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 4.dp),
+                    color = if (view.failed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
             }
+            MoneyText(paise = challenge.dailyLimitPaise, stealth = stealth)
+        }
+        PlanProgressBar(pct = view.pct, warn = view.failed)
+        view.streakText?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -589,37 +580,38 @@ private fun BudgetCard(
     val view = remember(budget, transactions, nowMs, stealth) {
         budgetView(budget, transactions, nowMs, stealth)
     }
-    Card(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                PlanTile(initialOf(budget.category))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = budget.category,
-                        style = MaterialTheme.typography.titleMedium,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Text(
-                        text = view.subText,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Text(text = view.amountText, style = MaterialTheme.typography.titleMedium)
-            }
-            PlanProgressBar(pct = view.barPct, warn = view.statusText != null)
-            view.statusText?.let {
+    KharchaCard(onClick = onEdit) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = initialOf(budget.category))
+            Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = it,
+                    text = budget.category,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = view.subText,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.padding(top = 4.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
+            Text(
+                text = view.amountText,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        PlanProgressBar(pct = view.barPct, warn = view.statusText != null)
+        view.statusText?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 4.dp),
+            )
         }
     }
 }
@@ -629,42 +621,15 @@ private fun BudgetCard(
 @Composable
 private fun EmptyTab(title: String, message: String) {
     Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-        ExpressiveEmptyState(title = title, message = message)
-    }
-}
-
-@Composable
-private fun SectionHeader(title: String, count: Int) {
-    Text(
-        text = "$title · $count",
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(top = 4.dp),
-    )
-}
-
-@Composable
-private fun PlanTile(initial: String) {
-    Box(
-        modifier = Modifier
-            .size(44.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = initial,
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-        )
+        KharchaEmptyState(title = title, subtitle = message)
     }
 }
 
 @Composable
 private fun PlanProgressBar(pct: Long, warn: Boolean) {
-    LinearProgressIndicator(
-        progress = { pct.coerceIn(0L, 100L) / 100f },
-        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+    KharchaProgressBar(
+        fraction = pct.coerceIn(0L, 100L) / 100f,
+        modifier = Modifier.padding(top = 12.dp),
         color = if (warn) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
     )
 }
@@ -1084,7 +1049,11 @@ private fun MarkPaidDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(bill.merchant, style = MaterialTheme.typography.titleMedium)
-                Text(planMoney(bill.amountPaise, stealth), style = MaterialTheme.typography.titleLarge)
+                MoneyText(
+                    paise = bill.amountPaise,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.titleLarge,
+                )
                 Text(
                     text = "${dueLabel(bill, startOfDayMs(nowMs))} · ${bill.cadence.wire}",
                     style = MaterialTheme.typography.bodySmall,

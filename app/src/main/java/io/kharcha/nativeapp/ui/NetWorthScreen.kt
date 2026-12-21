@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -27,6 +27,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -134,26 +142,31 @@ fun NetWorthScreen(
         }
 
         when {
-            uiState.error != null -> ExpressiveEmptyState(
+            uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load net worth",
-                message = uiState.error,
+                subtitle = uiState.error,
             )
-            uiState.isLoading && uiState.accounts.isEmpty() -> ExpressiveEmptyState(
-                title = "Loading net worth…",
-                message = "Balances from your accounts will appear here.",
-            )
-            summaries.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExpressiveEmptyState(
-                    title = "No balances yet",
-                    message = "Balances appear here once a balance is captured for your accounts. Set account types in Accounts to classify them.",
+            uiState.isLoading && uiState.accounts.isEmpty() -> Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                repeat(2) { KharchaSkeleton(height = 88.dp) }
+                Text(
+                    text = "Loading net worth…",
+                    style = MaterialTheme.typography.titleMedium,
                 )
-                TextButton(
-                    onClick = onOpenAccounts,
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                ) {
-                    Text("Go to Accounts")
-                }
+                Text(
+                    text = "Balances from your accounts will appear here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
+            summaries.isEmpty() -> KharchaEmptyState(
+                title = "No balances yet",
+                subtitle = "Balances appear here once a balance is captured for your accounts. Set account types in Accounts to classify them.",
+                actionLabel = "Go to Accounts",
+                onAction = onOpenAccounts,
+            )
             else -> {
                 headline?.let { summary -> NetWorthHeadlineCard(summary = summary, stealth = stealth) }
                 if (summaries.any { it.partial }) PartialNotice()
@@ -165,34 +178,29 @@ fun NetWorthScreen(
 
 @Composable
 private fun NetWorthHeadlineCard(summary: NetWorthCurrencySummary, stealth: Boolean) {
-    Surface(
-        color = MaterialTheme.colorScheme.primaryContainer,
-        shape = MaterialTheme.shapes.large,
-        modifier = Modifier
-            .fillMaxWidth()
-            .semantics(mergeDescendants = true) {
-                contentDescription = if (stealth) {
-                    "Net worth hidden"
-                } else {
-                    "Net worth ${formatNetWorthMoney(summary.netPaise)}"
-                }
-            },
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(text = "Net worth", style = MaterialTheme.typography.labelLarge)
-            Text(
-                text = formatNetWorthMoney(summary.netPaise, stealth),
-                style = MaterialTheme.typography.displaySmall.copy(fontFeatureSettings = "tnum"),
+    val extra = LocalKharchaExtraColors.current
+    val accent = if (summary.netPaise < 0L) extra.spendOver else MaterialTheme.colorScheme.primary
+    KharchaStatTile(
+        label = "Net worth",
+        value = formatNetWorthMoney(summary.netPaise, stealth),
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = if (stealth) {
+                "Net worth hidden"
+            } else {
+                "Net worth ${formatNetWorthMoney(summary.netPaise)}"
+            }
+        },
+        footnote = netWorthAssetsLiabilitiesText(summary, stealth),
+        accent = accent,
+        valueContent = {
+            MoneyText(
+                paise = summary.netPaise,
+                stealth = stealth,
+                style = MaterialTheme.typography.headlineMedium,
+                color = accent,
             )
-            Text(
-                text = netWorthAssetsLiabilitiesText(summary, stealth),
-                style = MaterialTheme.typography.bodyMedium,
-            )
-        }
-    }
+        },
+    )
 }
 
 @Composable
@@ -206,23 +214,54 @@ private fun PartialNotice() {
 
 @Composable
 private fun CurrencySection(summary: NetWorthCurrencySummary, stealth: Boolean) {
+    val extra = LocalKharchaExtraColors.current
+    val exposure = summary.assetsPaise + summary.liabilitiesPaise
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = summary.currency,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.padding(top = 4.dp),
-        )
-        SummaryLine(label = "Assets", value = formatNetWorthMoney(summary.assetsPaise, stealth))
-        SummaryLine(label = "Liabilities", value = formatNetWorthMoney(summary.liabilitiesPaise, stealth))
-        SummaryLine(label = "Net", value = formatNetWorthMoney(summary.netPaise, stealth))
-        if (summary.unknownPaise > 0) {
-            SummaryLine(label = "Uncategorised", value = formatNetWorthMoney(summary.unknownPaise, stealth))
+        KharchaSectionHeader(title = summary.currency)
+        KharchaCard {
+            SummaryLine(
+                label = "Assets",
+                paise = summary.assetsPaise,
+                stealth = stealth,
+                color = if (summary.assetsPaise > 0L) extra.income else Color.Unspecified,
+            )
+            SummaryLine(
+                label = "Liabilities",
+                paise = summary.liabilitiesPaise,
+                stealth = stealth,
+                color = if (summary.liabilitiesPaise > 0L) extra.spendOver else Color.Unspecified,
+            )
+            SummaryLine(
+                label = "Net",
+                paise = summary.netPaise,
+                stealth = stealth,
+                color = if (summary.netPaise < 0L) extra.spendOver else MaterialTheme.colorScheme.onSurface,
+            )
+            if (summary.unknownPaise > 0) {
+                SummaryLine(
+                    label = "Uncategorised",
+                    paise = summary.unknownPaise,
+                    stealth = stealth,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (exposure > 0L) {
+                KharchaProgressBar(
+                    fraction = summary.assetsPaise.toFloat() / exposure.toFloat(),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun SummaryLine(label: String, value: String) {
+private fun SummaryLine(
+    label: String,
+    paise: Long,
+    stealth: Boolean,
+    color: Color = Color.Unspecified,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -234,9 +273,6 @@ private fun SummaryLine(label: String, value: String) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
-        Text(
-            text = value,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-        )
+        MoneyText(paise = paise, stealth = stealth, color = color)
     }
 }

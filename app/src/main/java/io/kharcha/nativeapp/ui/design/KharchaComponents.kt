@@ -282,7 +282,13 @@ fun KharchaSkeleton(
     )
 }
 
-/** Big-number stat tile: caption above, value below, optional footnote. */
+/**
+ * Big-number stat tile: caption above, value below, optional footnote.
+ *
+ * [valueContent] lets callers render the figure with a richer component
+ * (e.g. stealth-aware [MoneyText]) while keeping the tile's layout; when it is
+ * null the plain [value] string is shown.
+ */
 @Composable
 fun KharchaStatTile(
     label: String,
@@ -290,6 +296,7 @@ fun KharchaStatTile(
     modifier: Modifier = Modifier,
     footnote: String? = null,
     accent: Color = MaterialTheme.colorScheme.primary,
+    valueContent: (@Composable () -> Unit)? = null,
 ) {
     KharchaCard(modifier = modifier) {
         Text(
@@ -298,11 +305,15 @@ fun KharchaStatTile(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(4.dp))
-        Text(
-            text = value,
-            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-            color = accent,
-        )
+        if (valueContent != null) {
+            valueContent()
+        } else {
+            Text(
+                text = value,
+                style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                color = accent,
+            )
+        }
         if (footnote != null) {
             Text(
                 text = footnote,

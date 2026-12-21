@@ -10,9 +10,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -21,8 +18,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -34,6 +33,13 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.AccountBalance
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.AccountBadge
 import io.kharcha.nativeapp.ui.icons.AccountKind
 import java.text.SimpleDateFormat
@@ -136,7 +142,6 @@ fun AccountDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val extra = LocalKharchaExtraColors.current
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -146,78 +151,40 @@ fun AccountDetailScreen(
             TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
                 Text("Back")
             }
-            Text(
-                text = uiState.label,
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-            )
         }
         when {
-            uiState.error != null -> ExpressiveEmptyState(
+            uiState.error != null -> KharchaEmptyState(
                 title = "Account unavailable",
-                message = uiState.error,
+                subtitle = uiState.error,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
-            uiState.isLoading -> ExpressiveEmptyState(
-                title = "Loading account…",
-                message = "Balance and history will appear here.",
+            uiState.isLoading -> Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            )
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                repeat(3) { KharchaSkeleton(height = 72.dp) }
+                Text(text = "Loading account…", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Balance and history will appear here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(top = 8.dp, bottom = 32.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            ) {
-                                AccountBadge(
-                                    kind = if (uiState.cardBills.isNotEmpty()) AccountKind.CARD else AccountKind.BANK,
-                                    label = uiState.label,
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(text = uiState.label, style = MaterialTheme.typography.titleMedium)
-                                    if (uiState.mask.isNotEmpty()) {
-                                        Text(
-                                            text = "••${uiState.mask}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                    }
-                                }
-                            }
-                            Text(
-                                text = formatAccountBalance(uiState.balancePaise),
-                                style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
-                                color = if ((uiState.balancePaise ?: 0L) < 0L) extra.spendOver else MaterialTheme.colorScheme.onSurface,
-                            )
-                            Text(
-                                text = "INR · derived from your latest balance snapshot",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
+                    AccountIdentityCard(uiState = uiState)
+                }
+                item {
+                    AccountBalanceTiles(uiState = uiState)
                 }
 
                 if (uiState.cardBills.isNotEmpty()) {
                     item {
-                        Text(
-                            text = "Card bills",
-                            style = MaterialTheme.typography.titleMedium,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 4.dp),
-                        )
+                        KharchaSectionHeader(title = "Card bills")
                     }
                     items(uiState.cardBills, key = { "bill-${it.id}" }) { bill ->
                         CardBillRow(bill = bill)
@@ -225,11 +192,7 @@ fun AccountDetailScreen(
                 }
 
                 item {
-                    Text(
-                        text = "History",
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
-                    )
+                    KharchaSectionHeader(title = "History")
                 }
                 if (uiState.history.isEmpty()) {
                     item {
@@ -242,12 +205,7 @@ fun AccountDetailScreen(
                 }
                 uiState.history.forEach { group ->
                     item(key = "day-${group.dayLabel}") {
-                        Text(
-                            text = group.dayLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                        )
+                        KharchaSectionHeader(title = group.dayLabel)
                     }
                     items(group.rows, key = { it.id }) { row ->
                         AccountHistoryRowItem(row = row)
@@ -255,25 +213,25 @@ fun AccountDetailScreen(
                 }
 
                 item {
-                    HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(vertical = 12.dp))
-                    Text(
-                        text = "Account actions",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    Text(
-                        text = "Not available yet: the repository has no account write methods (rename, merge, remove, type changes).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp, bottom = 8.dp),
-                    )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("Rename account", "Merge into another account", "Remove account").forEach { label ->
-                            OutlinedButton(
-                                onClick = {},
-                                enabled = false,
-                                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(label)
+                    KharchaSectionHeader(title = "Account actions")
+                    KharchaCard {
+                        Text(
+                            text = "Not available yet: the repository has no account write methods (rename, merge, remove, type changes).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("Rename account", "Merge into another account", "Remove account").forEach { label ->
+                                OutlinedButton(
+                                    onClick = {},
+                                    enabled = false,
+                                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text(label)
+                                }
                             }
                         }
                     }
@@ -284,35 +242,123 @@ fun AccountDetailScreen(
 }
 
 @Composable
+private fun AccountIdentityCard(uiState: AccountDetailUiState) {
+    KharchaCard {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            AccountBadge(
+                kind = if (uiState.cardBills.isNotEmpty()) AccountKind.CARD else AccountKind.BANK,
+                label = uiState.label,
+                size = 48.dp,
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = uiState.label,
+                    style = MaterialTheme.typography.titleLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (uiState.mask.isNotEmpty()) {
+                    Text(
+                        text = "••${uiState.mask}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountBalanceTiles(uiState: AccountDetailUiState) {
+    val extra = LocalKharchaExtraColors.current
+    val balance = uiState.balancePaise
+    val cardDue = uiState.cardBills.mapNotNull { it.totalDuePaise }.takeIf { it.isNotEmpty() }?.sum()
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (balance == null) {
+            KharchaStatTile(
+                label = "Balance",
+                value = "No balance",
+                modifier = Modifier.weight(1f),
+                footnote = "INR · derived from your latest balance snapshot",
+            )
+        } else {
+            KharchaStatTile(
+                label = "Balance",
+                value = formatAccountBalance(balance),
+                modifier = Modifier.weight(1f),
+                footnote = "INR · derived from your latest balance snapshot",
+                accent = if (balance < 0L) extra.spendOver else MaterialTheme.colorScheme.primary,
+                valueContent = {
+                    MoneyText(
+                        paise = balance,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = if (balance < 0L) extra.spendOver else MaterialTheme.colorScheme.onSurface,
+                    )
+                },
+            )
+        }
+        if (cardDue != null) {
+            KharchaStatTile(
+                label = "Card due",
+                value = Money.formatPaise(cardDue),
+                modifier = Modifier.weight(1f),
+                accent = extra.warn,
+                valueContent = {
+                    MoneyText(
+                        paise = cardDue,
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = extra.warn,
+                    )
+                },
+            )
+        }
+    }
+}
+
+@Composable
 private fun CardBillRow(bill: StoredCardBill, modifier: Modifier = Modifier) {
     val extra = LocalKharchaExtraColors.current
     val dueText = bill.dueMs?.let { " · due ${shortDate(it)}" }.orEmpty()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .sizeIn(minHeight = 48.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "Card bill${bill.bankName?.let { " from $it" }.orEmpty()}$dueText"
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = bill.bankName?.takeIf { it.isNotBlank() } ?: "Card bill",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = "Min due ${bill.minDuePaise?.let { Money.formatPaise(it) } ?: "—"}$dueText",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+    KharchaCard(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minHeight = 48.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "Card bill${bill.bankName?.let { " from $it" }.orEmpty()}$dueText"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = bill.bankName?.takeIf { it.isNotBlank() } ?: "Card bill",
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Text(
+                    text = "Min due ${bill.minDuePaise?.let { Money.formatPaise(it) } ?: "—"}$dueText",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            val total = bill.totalDuePaise
+            if (total == null) {
+                Text(
+                    text = "—",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = extra.warn,
+                )
+            } else {
+                MoneyText(paise = total, color = extra.warn)
+            }
         }
-        Text(
-            text = bill.totalDuePaise?.let { Money.formatPaise(it) } ?: "—",
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            color = extra.warn,
-        )
     }
 }
 
@@ -321,40 +367,44 @@ private fun AccountHistoryRowItem(row: AccountHistoryRow, modifier: Modifier = M
     val extra = LocalKharchaExtraColors.current
     val amount = historyAmountText(row)
     val merchantLabel = row.merchant.ifBlank { if (row.isTransfer) "Transfer" else "Transaction" }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .sizeIn(minHeight = 48.dp)
-            .padding(vertical = 4.dp)
-            .semantics(mergeDescendants = true) {
-                contentDescription = "$merchantLabel, ${shortDate(row.timestampMs)}, " +
-                    (if (row.isTransfer) "transfer, " else "") + amount
-            },
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        AccountBadge(
-            kind = AccountKind.BANK,
-            label = if (row.isTransfer) "T" else merchantLabel,
-            size = 32.dp,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(text = merchantLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1)
-            Text(
-                text = if (row.isTransfer) "Transfer" else row.category,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    KharchaCard(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minHeight = 48.dp)
+                .semantics(mergeDescendants = true) {
+                    contentDescription = "$merchantLabel, ${shortDate(row.timestampMs)}, " +
+                        (if (row.isTransfer) "transfer, " else "") + amount
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(
+                text = if (row.isTransfer) "T" else merchantLabel,
+                size = 36.dp,
+                modifier = Modifier.clearAndSetSemantics {},
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = merchantLabel, style = MaterialTheme.typography.titleMedium, maxLines = 1)
+                Text(
+                    text = if (row.isTransfer) "Transfer" else row.category,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            MoneyText(
+                paise = when {
+                    row.isTransfer || row.isIncome -> row.amountPaise
+                    else -> -row.amountPaise
+                },
+                isIncome = row.isIncome && !row.isTransfer,
+                color = when {
+                    row.isTransfer -> MaterialTheme.colorScheme.onSurfaceVariant
+                    row.isIncome -> extra.income
+                    else -> MaterialTheme.colorScheme.onSurface
+                },
             )
         }
-        Text(
-            text = amount,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            color = when {
-                row.isTransfer -> MaterialTheme.colorScheme.onSurfaceVariant
-                row.isIncome -> extra.income
-                else -> MaterialTheme.colorScheme.onSurface
-            },
-        )
     }
 }
 
