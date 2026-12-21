@@ -1,230 +1,363 @@
 package io.kharcha.nativeapp.ui
 
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PrimaryTabRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.Button
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
-import androidx.lifecycle.viewModelScope
-import kotlinx.coroutines.launch
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 
-data class SplitParticipant(
-    val id: String,
-    val name: String = "",
-    val netRupees: String = "",
-)
-
-data class SettlementLine(
-    val debtorName: String,
-    val creditorName: String,
-    val amountPaise: Long,
-)
-
-data class SplitUiState(
-    val participants: List<SplitParticipant> = listOf(
-        SplitParticipant(id = "p-1"),
-        SplitParticipant(id = "p-2"),
-    ),
-    val prepared: SplitLogic.PreparedBalances? = null,
-    val settlements: List<SettlementLine> = emptyList(),
-    val sumBlocked: Boolean = false,
-    /** True only while a save is in flight (button disabled, size reserved). */
-    val isSaving: Boolean = false,
-    val saveError: String? = null,
-    /** The exact settlement lines already persisted; re-saving them stays disabled. */
-    val savedLines: List<SettlementLine>? = null,
-)
-
+/**
+ * Split + Settle Up, ported from `kharcha/app/(tabs)/split.tsx`.
+ *
+ * The JS screen keeps every piece of state in the component; here it lives in
+ * [SplitViewModel] so configuration changes survive. Logged-row keys and payee
+ * VPAs are deliberately never cleared when participants change (renaming must
+ * not orphan a VPA or un-mark an already-booked settlement).
+ */
 class SplitViewModel(
     private val repository: KharchaRepository?,
 ) : ViewModel() {
-    private val stateFlow = MutableStateFlow(recompute(SplitUiState().participants))
+    private var nextId = 3
+    private val stateFlow = MutableStateFlow(initialState())
     val uiState: StateFlow<SplitUiState> = stateFlow.asStateFlow()
 
-    private var nextId = 3
-
-    fun onNameChange(id: String, value: String) {
-        updateParticipant(id) { it.copy(name = value) }
+    init {
+        refreshRecentExpenses()
     }
 
-    fun onBalanceChange(id: String, value: String) {
-        updateParticipant(id) { it.copy(netRupees = value) }
+    private fun initialState(): SplitUiState {
+        val participants = listOf(SplitParticipant(id = "p-1"), SplitParticipant(id = "p-2"))
+        val computation = computeSettlement(participants)
+        return SplitUiState(
+            participants = participants,
+            prepared = computation.prepared,
+            settlements = computation.settlements,
+            sumBlocked = computation.sumBlocked,
+            splitParts = splitPartsFor(billRupees = "", peopleInput = "3"),
+        )
     }
 
-    fun onAddParticipant() {
-        val participants = stateFlow.value.participants + SplitParticipant(id = "p-${nextId++}")
-        scheduleRecompute(participants)
+    private fun newParticipant(): SplitParticipant = SplitParticipant(id = "p-${nextId++}")
+
+    fun onModeChange(mode: SplitMode) {
+        stateFlow.update { it.copy(mode = mode) }
     }
 
-    fun onRemoveParticipant(id: String) {
-        val current = stateFlow.value.participants
-        if (current.size <= 2) return
-        scheduleRecompute(current.filterNot { it.id == id })
+    fun onBillChange(value: String) {
+        stateFlow.update {
+            it.copy(billRupees = value, splitParts = splitPartsFor(value, it.peopleInput))
+        }
+    }
+
+    fun onPeopleChange(value: String) {
+        val sanitized = SplitScreenState.sanitizePeopleInput(value)
+        stateFlow.update {
+            it.copy(peopleInput = sanitized, splitParts = splitPartsFor(it.billRupees, sanitized))
+        }
+    }
+
+    fun onPeopleStep(delta: Int) {
+        stateFlow.update {
+            val next = (SplitScreenState.peopleCount(it.peopleInput) + delta)
+                .coerceIn(SplitScreenState.MIN_PEOPLE, SplitScreenState.MAX_PEOPLE)
+            it.copy(
+                peopleInput = next.toString(),
+                splitParts = splitPartsFor(it.billRupees, next.toString()),
+            )
+        }
+    }
+
+    fun onPresetPeople(count: Int) {
+        stateFlow.update {
+            it.copy(
+                peopleInput = count.toString(),
+                splitParts = splitPartsFor(it.billRupees, count.toString()),
+            )
+        }
+    }
+
+    fun onUseRecent(expense: RecentExpense) {
+        val rupees = SplitScreenState.rupeesText(expense.amountPaise)
+        stateFlow.update {
+            it.copy(billRupees = rupees, splitParts = splitPartsFor(rupees, it.peopleInput))
+        }
+    }
+
+    fun onNameChange(id: String, value: String) = updateParticipants { participants ->
+        participants.map { if (it.id == id) it.copy(name = value) else it }
+    }
+
+    fun onBalanceChange(id: String, value: String) = updateParticipants { participants ->
+        participants.map { if (it.id == id) it.copy(netRupees = value) else it }
+    }
+
+    fun onToggleSign(id: String) = updateParticipants { participants ->
+        participants.map {
+            if (it.id == id) it.copy(netRupees = SplitScreenState.toggleSign(it.netRupees)) else it
+        }
+    }
+
+    fun onAddParticipant() = updateParticipants { it + newParticipant() }
+
+    fun onRemoveParticipant(id: String) = updateParticipants { participants ->
+        if (participants.size <= 2) participants else participants.filterNot { it.id == id }
+    }
+
+    fun onResetParticipants() = applyParticipants(listOf(newParticipant(), newParticipant()))
+
+    fun onVpaChange(creditorId: String, value: String) {
+        stateFlow.update {
+            it.copy(
+                payeeVpaByCreditorId = it.payeeVpaByCreditorId + (creditorId to value),
+                upiError = null,
+            )
+        }
+    }
+
+    fun onUpiError(message: String?) {
+        stateFlow.update { it.copy(upiError = message) }
     }
 
     /**
-     * Persist each settlement line through the existing insertTransactions
-     * seam (no seam-v2 method needed, so no adapter gate). Payload mirrors
-     * JS addManual: sender "MANUAL", paymentMethod "CASH", contentHash "0"
-     * (exempt from the unique hash index), category/note from
-     * SplitLogic.buildSettlementTxPayload. Honestly blocked when sums are
-     * invalid/non-zero, already saving, or these exact lines were saved.
+     * Books one settlement row through the existing insert seam (JS `addManual`):
+     * sender "MANUAL", paymentMethod "CASH", contentHash "0" (exempt from the
+     * unique hash index), Transfer category and "Split settlement" note.
      */
-    fun onSaveSettlements() {
-        val repo = repository ?: run {
-            stateFlow.update { it.copy(saveError = "Saving isn't available in this build yet.") }
+    fun onLogSettlement(line: SettlementLine) {
+        val rowKey = SplitScreenState.settlementRowKey(line)
+        val current = stateFlow.value
+        if (rowKey in current.loggedKeys || rowKey in current.loggingKeys) return
+        val repo = repository
+        if (repo == null) {
+            stateFlow.update { it.copy(logError = "Logging isn't available in this build yet.") }
             return
         }
-        val current = stateFlow.value
-        if (current.isSaving || current.settlements.isEmpty() || current.sumBlocked) return
-        if (current.prepared?.hasInvalid == true) return
-        if (current.savedLines == current.settlements) return
-        val lines = current.settlements
-        stateFlow.update { it.copy(isSaving = true, saveError = null) }
-        viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val ok = try {
-                val nowMs = System.currentTimeMillis()
-                val rows = lines.mapIndexed { index, line ->
-                    val payload = SplitLogic.buildSettlementTxPayload(
-                        debtor = line.debtorName,
-                        creditor = line.creditorName,
-                        amountPaise = line.amountPaise,
-                    )
-                    StoredTransaction(
-                        id = 0L,
-                        amountPaise = payload.amountPaise,
-                        merchant = payload.merchant,
-                        category = payload.category,
-                        isIncome = false,
-                        upiRef = null,
-                        balancePaise = null,
-                        accountMask = null,
-                        bankName = null,
-                        needsReview = false,
-                        paymentMethod = "CASH",
-                        note = payload.note,
-                        sender = "MANUAL",
-                        timestampMs = nowMs + index,
-                        contentHash = "0",
-                        isDeleted = false,
-                    )
-                }
-                val ids = repo.insertTransactions(rows)
-                ids.size == rows.size && ids.all { it > 0L }
+        stateFlow.update {
+            it.copy(loggingKeys = it.loggingKeys + rowKey, logError = null)
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val saved = try {
+                val ids = repo.insertTransactions(listOf(settlementRow(line)))
+                ids.size == 1 && ids.first() > 0L
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 false
             }
             stateFlow.update {
-                if (ok) {
-                    it.copy(isSaving = false, savedLines = lines, saveError = null)
+                if (saved) {
+                    it.copy(
+                        loggingKeys = it.loggingKeys - rowKey,
+                        loggedKeys = it.loggedKeys + rowKey,
+                    )
                 } else {
                     it.copy(
-                        isSaving = false,
-                        saveError = "Couldn't save settlements. Nothing was saved — try again.",
+                        loggingKeys = it.loggingKeys - rowKey,
+                        logError = "Couldn't log this settlement. Nothing was saved — try again.",
                     )
                 }
             }
+            if (saved) refreshRecentExpenses()
         }
     }
 
-    private var recomputeJob: kotlinx.coroutines.Job? = null
-
-    private fun scheduleRecompute(participants: List<SplitParticipant>) {
-        recomputeJob?.cancel()
-        recomputeJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
-            val next = recompute(participants)
-            stateFlow.update {
-                it.copy(
-                    participants = next.participants,
-                    prepared = next.prepared,
-                    settlements = next.settlements,
-                    sumBlocked = next.sumBlocked,
-                )
-            }
-        }
-    }
-
-    private fun updateParticipant(id: String, transform: (SplitParticipant) -> SplitParticipant) {
-        val participants = stateFlow.value.participants.map { if (it.id == id) transform(it) else it }
-        scheduleRecompute(participants)
-    }
-
-    // TODO(port): logic has no simplifyDebts port yet (Rust-only); greedy lines below are the wave-2 local solver.
-    private fun recompute(participants: List<SplitParticipant>): SplitUiState {
-        val drafts = participants.map {
-            SplitLogic.BalanceDraft(id = it.id, name = it.name, netRupees = it.netRupees)
-        }
-        val prepared = SplitLogic.prepareBalancesForSettlement(drafts, Money::parseSignedRupeesToPaise)
-        val blocked = !prepared.hasInvalid && prepared.hasNonZero && prepared.sumPaise != 0L
-        val settlements = if (prepared.hasInvalid || prepared.hasNonZero.not() || prepared.sumPaise != 0L) {
-            emptyList()
-        } else {
-            greedySettlements(prepared.parsed)
-        }
-        return SplitUiState(
-            participants = participants,
-            prepared = prepared,
-            settlements = settlements,
-            sumBlocked = blocked,
-            isSaving = stateFlow.value.isSaving,
-            saveError = stateFlow.value.saveError,
-            savedLines = stateFlow.value.savedLines,
+    private fun settlementRow(line: SettlementLine): StoredTransaction {
+        val payload = SplitScreenState.settlementPayload(line)
+        return StoredTransaction(
+            id = 0L,
+            amountPaise = payload.amountPaise,
+            merchant = payload.merchant,
+            category = payload.category,
+            isIncome = false,
+            upiRef = null,
+            balancePaise = null,
+            accountMask = null,
+            bankName = null,
+            needsReview = false,
+            paymentMethod = "CASH",
+            note = payload.note,
+            sender = "MANUAL",
+            timestampMs = System.currentTimeMillis(),
+            contentHash = "0",
+            isDeleted = false,
         )
     }
 
-    private fun greedySettlements(parsed: List<SplitLogic.PreparedBalance>): List<SettlementLine> {
+    private fun refreshRecentExpenses() {
+        val repo = repository ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val recent = try {
+                repo.liveTransactions()
+                    .filter { !it.isDeleted && !it.isIncome && it.amountPaise > 0 }
+                    .sortedByDescending { it.timestampMs }
+                    .take(4)
+                    .map { RecentExpense(id = it.id, merchant = it.merchant, amountPaise = it.amountPaise) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                emptyList()
+            }
+            stateFlow.update { it.copy(recentExpenses = recent) }
+        }
+    }
+
+    private fun splitPartsFor(billRupees: String, peopleInput: String): List<Long> {
+        val billPaise = Money.parseRupeesToPaise(billRupees) ?: 0L
+        return SplitScreenState.splitBill(billPaise, SplitScreenState.peopleCount(peopleInput))
+    }
+
+    private fun updateParticipants(transform: (List<SplitParticipant>) -> List<SplitParticipant>) {
+        applyParticipants(transform(stateFlow.value.participants))
+    }
+
+    private fun applyParticipants(participants: List<SplitParticipant>) {
+        val computation = computeSettlement(participants)
+        stateFlow.update {
+            it.copy(
+                participants = participants,
+                prepared = computation.prepared,
+                settlements = computation.settlements,
+                sumBlocked = computation.sumBlocked,
+            )
+        }
+    }
+
+    private fun computeSettlement(participants: List<SplitParticipant>): SettlementComputation {
+        val drafts = participants.map {
+            SplitLogic.BalanceDraft(id = it.id, name = it.name, netRupees = it.netRupees)
+        }
+        val prepared = SplitLogic.prepareBalancesForSettlement(
+            drafts,
+            Money::parseSignedRupeesToPaise,
+        )
+        val blocked = !prepared.hasInvalid && prepared.hasNonZero && prepared.sumPaise != 0L
+        val settlements = if (prepared.hasInvalid || !prepared.hasNonZero || prepared.sumPaise != 0L) {
+            emptyList()
+        } else {
+            simplifyDebts(prepared.parsed)
+        }
+        return SettlementComputation(prepared, settlements, blocked)
+    }
+
+    /**
+     * Same greedy pass as the JS fallback `simplifyDebts`: largest debtor pays
+     * largest creditor each round (stable descending sort). The Rust solver is
+     * not part of the Kotlin logic module yet, so this is the local equivalent.
+     */
+    private fun simplifyDebts(parsed: List<SplitLogic.PreparedBalance>): List<SettlementLine> {
+        data class Obligation(val id: String, val name: String, val amount: Long)
+
         val debtors = parsed.filter { it.netBalancePaise < 0 }
-            .map { it.name to -it.netBalancePaise }.toMutableList()
+            .map { Obligation(it.id, it.name, -it.netBalancePaise) }
+            .toMutableList()
         val creditors = parsed.filter { it.netBalancePaise > 0 }
-            .map { it.name to it.netBalancePaise }.toMutableList()
+            .map { Obligation(it.id, it.name, it.netBalancePaise) }
+            .toMutableList()
         val lines = mutableListOf<SettlementLine>()
         while (debtors.isNotEmpty() && creditors.isNotEmpty()) {
-            val (debtor, debt) = debtors[0]
-            val (creditor, credit) = creditors[0]
-            val amount = minOf(debt, credit)
-            lines += SettlementLine(debtorName = debtor, creditorName = creditor, amountPaise = amount)
-            if (debt == amount) debtors.removeAt(0) else debtors[0] = debtor to (debt - amount)
-            if (credit == amount) creditors.removeAt(0) else creditors[0] = creditor to (credit - amount)
+            debtors.sortByDescending { it.amount }
+            creditors.sortByDescending { it.amount }
+            val debtor = debtors.removeAt(0)
+            val creditor = creditors.removeAt(0)
+            val pay = minOf(debtor.amount, creditor.amount)
+            lines += SettlementLine(
+                debtorId = debtor.id,
+                debtorName = debtor.name,
+                creditorId = creditor.id,
+                creditorName = creditor.name,
+                amountPaise = pay,
+            )
+            if (debtor.amount > pay) {
+                debtors += Obligation(debtor.id, debtor.name, debtor.amount - pay)
+            }
+            if (creditor.amount > pay) {
+                creditors += Obligation(creditor.id, creditor.name, creditor.amount - pay)
+            }
         }
         return lines
     }
 }
 
+private data class SettlementComputation(
+    val prepared: SplitLogic.PreparedBalances,
+    val settlements: List<SettlementLine>,
+    val sumBlocked: Boolean,
+)
+
 fun splitViewModelFactory(repository: KharchaRepository?): androidx.lifecycle.ViewModelProvider.Factory =
     kharchaViewModelFactory { SplitViewModel(repository) }
+
+/** Callbacks the stateless screen raises; the route wires them to the ViewModel. */
+data class SplitActions(
+    val onModeChange: (SplitMode) -> Unit,
+    val onBillChange: (String) -> Unit,
+    val onPeopleChange: (String) -> Unit,
+    val onPeopleStep: (Int) -> Unit,
+    val onPresetPeople: (Int) -> Unit,
+    val onUseRecent: (RecentExpense) -> Unit,
+    val onNameChange: (String, String) -> Unit,
+    val onBalanceChange: (String, String) -> Unit,
+    val onToggleSign: (String) -> Unit,
+    val onAddParticipant: () -> Unit,
+    val onRemoveParticipant: (String) -> Unit,
+    val onResetParticipants: () -> Unit,
+    val onVpaChange: (String, String) -> Unit,
+    val onPayViaUpi: (SettlementLine, String) -> Unit,
+    val onLogSettlement: (SettlementLine) -> Unit,
+)
 
 @Composable
 fun SplitRoute(
@@ -233,159 +366,408 @@ fun SplitRoute(
 ) {
     val viewModel: SplitViewModel = viewModel(factory = splitViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    SplitScreen(
-        uiState = uiState,
-        onNameChange = viewModel::onNameChange,
-        onBalanceChange = viewModel::onBalanceChange,
-        onAddParticipant = viewModel::onAddParticipant,
-        onRemoveParticipant = viewModel::onRemoveParticipant,
-        onSaveSettlements = viewModel::onSaveSettlements,
-        modifier = modifier,
-    )
+    val context = LocalContext.current
+    val actions = remember(viewModel, context) {
+        SplitActions(
+            onModeChange = viewModel::onModeChange,
+            onBillChange = viewModel::onBillChange,
+            onPeopleChange = viewModel::onPeopleChange,
+            onPeopleStep = viewModel::onPeopleStep,
+            onPresetPeople = viewModel::onPresetPeople,
+            onUseRecent = viewModel::onUseRecent,
+            onNameChange = viewModel::onNameChange,
+            onBalanceChange = viewModel::onBalanceChange,
+            onToggleSign = viewModel::onToggleSign,
+            onAddParticipant = viewModel::onAddParticipant,
+            onRemoveParticipant = viewModel::onRemoveParticipant,
+            onResetParticipants = viewModel::onResetParticipants,
+            onVpaChange = viewModel::onVpaChange,
+            onPayViaUpi = { line, rawVpa ->
+                val validation = SplitScreenState.vpaError(rawVpa)
+                if (validation != null) {
+                    viewModel.onUpiError(validation)
+                } else {
+                    viewModel.onUpiError(null)
+                    val uri = SplitScreenState.buildUpiUri(line.creditorName, rawVpa, line.amountPaise)
+                    try {
+                        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(uri)))
+                    } catch (e: ActivityNotFoundException) {
+                        viewModel.onUpiError(SplitScreenState.upiLaunchError(e.message))
+                    } catch (e: Exception) {
+                        viewModel.onUpiError(SplitScreenState.upiLaunchError(e.message))
+                    }
+                }
+            },
+            onLogSettlement = viewModel::onLogSettlement,
+        )
+    }
+    SplitScreen(uiState = uiState, actions = actions, modifier = modifier)
 }
 
 @Composable
 fun SplitScreen(
     uiState: SplitUiState,
-    onNameChange: (String, String) -> Unit,
-    onBalanceChange: (String, String) -> Unit,
-    onAddParticipant: () -> Unit,
-    onRemoveParticipant: (String) -> Unit,
+    actions: SplitActions,
     modifier: Modifier = Modifier,
-    onSaveSettlements: () -> Unit = {},
 ) {
-    val prepared = uiState.prepared
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .imePadding()
+            .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text = "Split", style = MaterialTheme.typography.headlineMedium)
-        Text(
-            text = "Enter each person's net balance: positive if they should receive money, negative if they owe.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        PrimaryTabRow(selectedTabIndex = uiState.mode.ordinal) {
+            Tab(
+                selected = uiState.mode == SplitMode.SPLIT,
+                onClick = { actions.onModeChange(SplitMode.SPLIT) },
+                text = { Text("Split Bill") },
+            )
+            Tab(
+                selected = uiState.mode == SplitMode.SETTLE,
+                onClick = { actions.onModeChange(SplitMode.SETTLE) },
+                text = { Text("Settle Up") },
+            )
+        }
+        when (uiState.mode) {
+            SplitMode.SPLIT -> SplitBillCard(uiState, actions)
+            SplitMode.SETTLE -> SettleUpCard(uiState, actions)
+        }
+    }
+}
+
+@Composable
+private fun SplitBillCard(state: SplitUiState, actions: SplitActions) {
+    val billPaise = Money.parseRupeesToPaise(state.billRupees) ?: 0L
+    val people = SplitScreenState.peopleCount(state.peopleInput)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)
+        OutlinedTextField(
+            value = state.billRupees,
+            onValueChange = actions.onBillChange,
+            label = { Text("Total (₹)") },
+            placeholder = { Text("100.00") },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Decimal,
+                imeAction = ImeAction.Done,
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp)
+                .semantics { contentDescription = "Total bill amount in rupees" },
         )
-        uiState.participants.forEachIndexed { index, participant ->
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            OutlinedButton(
+                onClick = { actions.onPeopleStep(-1) },
+                enabled = people > SplitScreenState.MIN_PEOPLE,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
             ) {
-                // Stacked full-width fields: stay usable at 320dp / 200% font.
+                Text("−")
+            }
+            OutlinedTextField(
+                value = state.peopleInput,
+                onValueChange = actions.onPeopleChange,
+                label = { Text("People") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Number of people" },
+            )
+            OutlinedButton(
+                onClick = { actions.onPeopleStep(1) },
+                enabled = people < SplitScreenState.MAX_PEOPLE,
+                contentPadding = PaddingValues(0.dp),
+                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+            ) {
+                Text("+")
+            }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(2, 3, 4, 5).forEach { preset ->
+                FilterChip(
+                    selected = people == preset,
+                    onClick = { actions.onPresetPeople(preset) },
+                    label = { Text(preset.toString()) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+        if (state.recentExpenses.isNotEmpty()) {
+            Text(text = "Pick from recent", style = MaterialTheme.typography.labelLarge)
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                state.recentExpenses.forEach { expense ->
+                    FilterChip(
+                        selected = billPaise == expense.amountPaise,
+                        onClick = { actions.onUseRecent(expense) },
+                        label = {
+                            Text(
+                                text = "${expense.merchant} ${Money.formatPaise(expense.amountPaise)}",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        },
+                    )
+                }
+            }
+        }
+        if (billPaise <= 0L) {
+            Text(
+                text = "Enter a total bill amount to see each person's share.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            state.splitParts.withIndex().chunked(4).forEach { chunk ->
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    chunk.forEach { indexed ->
+                        Surface(
+                            shape = MaterialTheme.shapes.small,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Text(
+                                text = "P${indexed.index + 1}: ${Money.formatPaise(indexed.value)}",
+                                style = MaterialTheme.typography.labelMedium.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettleUpCard(state: SplitUiState, actions: SplitActions) {
+    val prepared = state.prepared
+    val busy = state.loggingKeys.isNotEmpty()
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = "Settle Up", style = MaterialTheme.typography.titleMedium)
+            TextButton(
+                onClick = actions.onResetParticipants,
+                enabled = !busy,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text("Reset")
+            }
+        }
+        state.participants.forEachIndexed { index, participant ->
+            val negative = participant.netRupees.trim().startsWith("-")
+            val label = participant.name.ifBlank { "Participant ${index + 1}" }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = participant.name,
-                    onValueChange = { onNameChange(participant.id, it) },
-                    label = { Text(text = "Name") },
-                    placeholder = { Text(text = "Person ${index + 1}") },
+                    onValueChange = { actions.onNameChange(participant.id, it) },
+                    label = { Text("Name") },
+                    placeholder = { Text("Person ${index + 1}") },
                     singleLine = true,
+                    enabled = !busy,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next,
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .sizeIn(minHeight = 48.dp)
+                        .heightIn(min = 48.dp)
                         .semantics { contentDescription = "Participant ${index + 1} name" },
                 )
-                OutlinedTextField(
-                    value = participant.netRupees,
-                    onValueChange = { onBalanceChange(participant.id, it) },
-                    label = { Text(text = "Balance (₹)") },
-                    placeholder = { Text(text = "0") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Decimal,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .sizeIn(minHeight = 48.dp)
-                        .semantics { contentDescription = "Participant ${index + 1} balance in rupees" },
-                )
-                if (uiState.participants.size > 2) {
-                    TextButton(
-                        onClick = { onRemoveParticipant(participant.id) },
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    OutlinedButton(
+                        onClick = { actions.onToggleSign(participant.id) },
+                        contentPadding = PaddingValues(0.dp),
+                        modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
                     ) {
-                        Text(text = "Remove")
+                        Text(if (negative) "−" else "+")
+                    }
+                    OutlinedTextField(
+                        value = participant.netRupees,
+                        onValueChange = { actions.onBalanceChange(participant.id, it) },
+                        label = { Text("Balance (₹)") },
+                        placeholder = { Text("0") },
+                        singleLine = true,
+                        enabled = !busy,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Decimal,
+                            imeAction = ImeAction.Done,
+                        ),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription = "$label net balance in rupees"
+                            },
+                    )
+                    if (state.participants.size > 2) {
+                        OutlinedButton(
+                            onClick = { actions.onRemoveParticipant(participant.id) },
+                            enabled = !busy,
+                            contentPadding = PaddingValues(0.dp),
+                            modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+                        ) {
+                            Text("×")
+                        }
                     }
                 }
             }
         }
         OutlinedButton(
-            onClick = onAddParticipant,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            onClick = actions.onAddParticipant,
+            enabled = !busy,
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
-            Text(text = "Add participant")
+            Text("+ Add person")
         }
+        if (state.settlements.isNotEmpty()) {
+            Text(
+                text = "Optional: add each payee's UPI ID (VPA) below if your UPI app requires it to prefill payments.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        when {
+            prepared != null && prepared.hasInvalid -> WarningPill(
+                text = "Enter a valid net balance for ${prepared.invalidLabels.joinToString(", ")} — " +
+                    "amounts must be numbers like 100 or -50. Settlements are blocked until then.",
+            )
+            state.sumBlocked && prepared != null -> WarningPill(
+                text = "Off by ${Money.formatPaise(kotlin.math.abs(prepared.sumPaise))} — " +
+                    "net balances must sum to ₹0.",
+            )
+            state.settlements.isEmpty() -> Text(
+                text = if (prepared?.hasNonZero == true) {
+                    "Everyone is settled up."
+                } else {
+                    "Enter each person's net balance (+owed, -owes) to simplify debts."
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            else -> state.settlements.forEach { line ->
+                key(SplitScreenState.settlementRowKey(line)) {
+                    SettlementRow(line = line, state = state, actions = actions)
+                }
+            }
+        }
+        state.upiError?.let { WarningPill(text = it, isError = true) }
+        state.logError?.let { WarningPill(text = it, isError = true) }
+    }
+}
 
-        if (prepared != null && prepared.hasInvalid) {
-            // hasInvalid blocks settlement lines in the ViewModel — honest block, no partial math.
+@Composable
+private fun SettlementRow(
+    line: SettlementLine,
+    state: SplitUiState,
+    actions: SplitActions,
+) {
+    val rowKey = SplitScreenState.settlementRowKey(line)
+    val isLogged = rowKey in state.loggedKeys
+    val isLogging = rowKey in state.loggingKeys
+    val vpa = state.payeeVpaByCreditorId[line.creditorId].orEmpty()
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+    ) {
+        Column(
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
             Text(
-                text = "Couldn't read the balance for ${prepared.invalidLabels.joinToString(", ")}. Fix it to see settlements.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
+                text = "${line.debtorName} pays ${line.creditorName}",
+                style = MaterialTheme.typography.bodyMedium,
             )
-        } else if (uiState.sumBlocked && prepared != null) {
             Text(
-                text = "Balances add up to ${Money.formatPaise(prepared.sumPaise)} — they need to add up to ₹0 to settle.",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
+                text = Money.formatPaise(line.amountPaise),
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary,
             )
-        } else if (uiState.settlements.isNotEmpty()) {
-            Text(text = "Settlements", style = MaterialTheme.typography.titleMedium)
-            uiState.settlements.forEach { line ->
-                val payload = SplitLogic.buildSettlementTxPayload(
-                    debtor = line.debtorName,
-                    creditor = line.creditorName,
-                    amountPaise = line.amountPaise,
-                )
-                Text(
-                    text = "${payload.merchant} — ${Money.formatPaise(line.amountPaise)}",
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                )
-            }
-            val alreadySaved = uiState.savedLines != null && uiState.savedLines == uiState.settlements
-            Button(
-                onClick = onSaveSettlements,
-                enabled = !uiState.isSaving && !alreadySaved,
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-            ) {
-                Text(
-                    text = when {
-                        uiState.isSaving -> "Saving…"
-                        alreadySaved -> "Saved ✓"
-                        uiState.settlements.size == 1 -> "Save settlement"
-                        else -> "Save ${uiState.settlements.size} settlements"
-                    },
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
-                )
-            }
-            if (uiState.saveError != null) {
-                Text(
-                    text = uiState.saveError,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                )
-            } else if (alreadySaved) {
-                Text(
-                    text = "Saved to your ledger as Transfer settlements.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else if (prepared != null && !prepared.hasNonZero) {
-            Text(
-                text = "Enter at least one non-zero balance to see who pays whom.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            OutlinedTextField(
+                value = vpa,
+                onValueChange = { actions.onVpaChange(line.creditorId, it) },
+                label = { Text("UPI ID (optional)") },
+                placeholder = { Text("${line.creditorName} UPI ID (optional)") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    capitalization = KeyboardCapitalization.None,
+                    keyboardType = KeyboardType.Email,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Optional payee UPI ID for ${line.creditorName}" },
             )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(
+                    onClick = { actions.onPayViaUpi(line, vpa) },
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text("Pay via UPI")
+                }
+                Button(
+                    onClick = { actions.onLogSettlement(line) },
+                    enabled = !isLogged && !isLogging,
+                    modifier = Modifier.weight(1f).heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = when {
+                            isLogged -> "Logged ✓"
+                            isLogging -> "Logging..."
+                            else -> "Log settlement"
+                        },
+                    )
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun WarningPill(text: String, isError: Boolean = true) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = if (isError) {
+            MaterialTheme.colorScheme.errorContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .semantics { liveRegion = LiveRegionMode.Polite },
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.bodySmall,
+            color = if (isError) {
+                MaterialTheme.colorScheme.onErrorContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+        )
     }
 }
