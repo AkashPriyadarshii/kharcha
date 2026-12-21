@@ -5,6 +5,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -35,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -54,13 +57,22 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.BudgetKind
+import io.kharcha.data.BudgetRow
+import io.kharcha.data.ConsciencePrefs
+import io.kharcha.data.DEFAULT_CONSCIENCE_PREFS
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.PeriodSeries
 import io.kharcha.logic.PeriodSeriesEntry
 import io.kharcha.logic.PeriodSeriesTx
+import io.kharcha.logic.TrackedBill
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
 import io.kharcha.nativeapp.ui.icons.IconMath
 import kotlin.math.atan2
@@ -94,6 +106,8 @@ data class InsightsUiState(
     val series: List<PeriodSeriesEntry> = emptyList(),
     val spendDeltaPct: Long? = null,
     val analytics: InsightsAnalytics? = null,
+    /** Same live rows with account/balance fields kept for the parity cards. */
+    val cardTxs: List<InsightsCardTx> = emptyList(),
     val error: String? = null,
 )
 
@@ -108,11 +122,12 @@ class InsightsViewModel(
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
-    private val anchorMs: Long = nowMsProvider()
+    val anchorMs: Long = nowMsProvider()
     private val _uiState = MutableStateFlow(InsightsUiState())
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
 
     private var txs: List<InsightsTx> = emptyList()
+    private var cardTxs: List<InsightsCardTx> = emptyList()
     private var loadJob: Job? = null
 
     init { refresh() }
@@ -122,9 +137,9 @@ class InsightsViewModel(
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                txs = withContext(ioDispatcher) {
-                    repository.liveTransactions().map { it.toInsightsTx() }
-                }
+                val loaded = withContext(ioDispatcher) { repository.liveTransactions() }
+                txs = loaded.map { it.toInsightsTx() }
+                cardTxs = loaded.map { it.toInsightsCardTx() }
                 rebuild(_uiState.value.analytics?.period ?: InsightsPeriod.MONTH)
             } catch (e: CancellationException) {
                 throw e
@@ -188,6 +203,7 @@ class InsightsViewModel(
                 whereItWent = buildWhereItWent(monthBreakdown),
                 txsByCategory = insightsDetailMap(txs, monthWindow),
             ),
+            cardTxs = cardTxs,
         )
     }
 }
@@ -203,6 +219,20 @@ private fun StoredTransaction.toInsightsTx(): InsightsTx = InsightsTx(
     timestampMs = timestampMs,
 )
 
+private fun StoredTransaction.toInsightsCardTx(): InsightsCardTx = InsightsCardTx(
+    id = id,
+    merchant = merchant,
+    category = category,
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    paymentMethod = paymentMethod,
+    isDeleted = isDeleted,
+    timestampMs = timestampMs,
+    bankName = bankName,
+    accountMask = accountMask,
+    balancePaise = balancePaise,
+)
+
 fun insightsViewModelFactory(repository: KharchaRepository): ViewModelProvider.Factory =
     kharchaViewModelFactory { InsightsViewModel(repository) }
 
@@ -211,23 +241,81 @@ fun InsightsRoute(
     repository: KharchaRepository,
     stealth: Boolean = false,
     modifier: Modifier = Modifier,
+    settingsStore: SettingsStore? = null,
 ) {
+    val context = LocalContext.current
+    // The shell does not hand this route a SettingsStore yet. The
+    // preferencesDataStore delegate is process-wide, so a store built from the
+    // context reads exactly the same preferences; pass `settingsStore`
+    // explicitly once the route is wired like Plan/Profile.
+    val store = settingsStore ?: remember(context) { SettingsStore(context) }
     val viewModel: InsightsViewModel = viewModel(factory = insightsViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+
+    val planStore = remember(store) { PlanStore(store) }
+    val planData by remember(planStore) { planStore.dataFlow() }
+        .collectAsStateWithLifecycle(initialValue = PlanData())
+    val categoryStore = remember(store) { CategoriesStore(store) }
+    val registry by remember(categoryStore) { categoryStore.registryFlow() }
+        .collectAsStateWithLifecycle(initialValue = CategoryRegistryState())
+    val dismissalsRaw by remember(store) { store.stringFlow(INSIGHT_DISMISSALS_SETTINGS_KEY) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val dismissals = remember(dismissalsRaw) { decodeInsightDismissals(dismissalsRaw) }
+    // Optimistic overlay: a fast second tap must not be computed from the
+    // stale persisted record before the first write round-trips.
+    var pendingDismissals by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    val mergedDismissals = remember(dismissals, pendingDismissals) { dismissals + pendingDismissals }
+    val consciencePrefs by store.consciencePrefs
+        .collectAsStateWithLifecycle(initialValue = DEFAULT_CONSCIENCE_PREFS)
+    val scope = rememberCoroutineScope()
+
     InsightsScreen(
         uiState = uiState,
         onRefresh = viewModel::refresh,
         onPeriodSelected = viewModel::selectPeriod,
         stealth = stealth,
         modifier = modifier,
+        nowMs = viewModel.anchorMs,
+        budgets = planData.budgets,
+        categoryLimitsPaise = registry.limitsPaise,
+        dismissals = mergedDismissals,
+        consciencePrefs = consciencePrefs,
+        trackedBills = planData.trackedBills,
+        onDismissFact = { dismissKey ->
+            val now = System.currentTimeMillis()
+            val next = dismissInsight(mergedDismissals, dismissKey, now)
+            pendingDismissals = pendingDismissals + (dismissKey to now)
+            scope.launch {
+                store.setString(INSIGHT_DISMISSALS_SETTINGS_KEY, encodeInsightDismissals(next))
+            }
+        },
+        onApplyBudgetTemplate = { category, limitPaise ->
+            scope.launch {
+                val now = System.currentTimeMillis()
+                planStore.saveBudget(
+                    BudgetRow(
+                        id = "insights-$category-$now",
+                        category = category,
+                        kind = BudgetKind.LIMIT,
+                        basePaise = limitPaise,
+                        rolloverEnabled = false,
+                        cycleStartDay = 1L,
+                        createdAtMs = now,
+                        active = true,
+                    ),
+                )
+            }
+        },
     )
 }
 
 /**
- * Insights screen. This slice ports the JS analytics breakdown: the donut card
- * (trailing week/month/year), the "Where it went" list (calendar month to date)
- * and the category drill-down sheet. Monthly history below keeps the earlier
- * port. [stealth] masks every money figure; no native stealth setting exists yet.
+ * Insights screen. This slice ports the JS analytics breakdown plus the parity
+ * cards (month outlook, consistency, worth noting, category budgets): the donut
+ * card (trailing week/month/year), the "Where it went" list (calendar month to
+ * date) and the category drill-down sheet. Monthly history below keeps the
+ * earlier port. [stealth] masks every money figure; no native stealth setting
+ * exists yet.
  */
 @Composable
 fun InsightsScreen(
@@ -236,10 +324,38 @@ fun InsightsScreen(
     onPeriodSelected: (InsightsPeriod) -> Unit = {},
     stealth: Boolean = false,
     modifier: Modifier = Modifier,
+    nowMs: Long = System.currentTimeMillis(),
+    budgets: List<BudgetRow> = emptyList(),
+    categoryLimitsPaise: Map<String, Long> = emptyMap(),
+    dismissals: Map<String, Long> = emptyMap(),
+    consciencePrefs: ConsciencePrefs = DEFAULT_CONSCIENCE_PREFS,
+    trackedBills: List<TrackedBill> = emptyList(),
+    onDismissFact: (String) -> Unit = {},
+    onApplyBudgetTemplate: ((String, Long) -> Unit)? = null,
 ) {
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
     val analytics = uiState.analytics
+    val cardTxs = uiState.cardTxs
+    val budgetCard = remember(cardTxs, budgets, categoryLimitsPaise, nowMs) {
+        buildCategoryBudgetsCard(budgets, categoryLimitsPaise, cardTxs, nowMs)
+    }
+    val outlook = remember(cardTxs, nowMs, analytics?.monthLabel, stealth) {
+        buildMonthOutlook(cardTxs, nowMs, analytics?.monthLabel.orEmpty(), stealth)
+    }
+    val worthNotingRows = remember(cardTxs, nowMs, dismissals, consciencePrefs, trackedBills, stealth) {
+        buildWorthNotingRows(
+            txs = cardTxs,
+            nowMs = nowMs,
+            inputs = WorthNotingInputs(
+                consciencePrefs = consciencePrefs,
+                trackedBills = trackedBills,
+                dismissals = dismissals,
+                stealth = stealth,
+            ),
+        )
+    }
+    val consistencyCard = remember(cardTxs, nowMs) { buildConsistencyCard(cardTxs, nowMs) }
 
     Column(
         modifier = modifier
@@ -270,6 +386,15 @@ fun InsightsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 )
 
+                CategoryBudgetsCardView(
+                    card = budgetCard,
+                    stealth = stealth,
+                    onApplyTemplate = onApplyBudgetTemplate,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                MonthOutlookCardView(card = outlook, modifier = Modifier.fillMaxWidth())
+
                 WhereItWentCard(
                     where = analytics.whereItWent,
                     monthLabel = analytics.monthLabel,
@@ -282,6 +407,12 @@ fun InsightsScreen(
                             periodTotalPaise = analytics.whereItWent.totalPaise,
                         )
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                WorthNotingCardView(
+                    rows = worthNotingRows,
+                    onDismiss = onDismissFact,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -326,6 +457,11 @@ fun InsightsScreen(
                         MonthRow(entry = entry, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
                     }
                 }
+
+                ConsistencyCardView(
+                    card = consistencyCard,
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                )
             }
         }
     }
@@ -874,6 +1010,203 @@ private fun MonthRow(entry: PeriodSeriesEntry, modifier: Modifier = Modifier) {
                 text = Money.formatPaise(entry.spendPaise),
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
+        }
+    }
+}
+
+@Composable
+private fun MonthOutlookCardView(card: MonthOutlookCard, modifier: Modifier = Modifier) {
+    if (!card.visible) return
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Text(text = card.title, style = MaterialTheme.typography.titleMedium)
+        Text(
+            text = card.caption,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 12.dp),
+        )
+        card.projection?.let { OutlookRowView(it) }
+        card.savings?.let { OutlookRowView(it) }
+        card.runway?.let { OutlookRowView(it) }
+    }
+}
+
+@Composable
+private fun OutlookRowView(row: OutlookRow) {
+    Column(modifier = Modifier.padding(bottom = 12.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(text = row.title, style = MaterialTheme.typography.titleSmall)
+            Text(
+                text = row.value,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                textAlign = TextAlign.End,
+            )
+        }
+        row.detail?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConsistencyCardView(card: ConsistencyCard, modifier: Modifier = Modifier) {
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(text = "Consistency", style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = "${card.scorePct}% · ${card.label}",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+        KharchaProgressBar(
+            fraction = card.fraction,
+            modifier = Modifier.padding(top = 10.dp),
+            color = MaterialTheme.colorScheme.primary,
+        )
+        Text(
+            text = card.daySummary,
+            style = MaterialTheme.typography.bodySmall,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun WorthNotingCardView(
+    rows: List<WorthNotingRow>,
+    onDismiss: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (rows.isEmpty()) return
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Text(
+            text = "Worth noting",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = row.label,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .clickable(role = Role.Button) { onDismiss(row.dismissKey) },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "✕",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryBudgetsCardView(
+    card: CategoryBudgetsCard,
+    stealth: Boolean,
+    onApplyTemplate: ((String, Long) -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Text(
+            text = "Category Budgets",
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(bottom = 10.dp),
+        )
+        if (card.rows.isEmpty()) {
+            Text(
+                text = "Set a monthly limit per category to track traffic-light alerts.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            Text(
+                text = "Quick templates",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CATEGORY_BUDGET_TEMPLATES.forEach { (category, limitPaise) ->
+                    KharchaPill(
+                        text = categoryBudgetTemplateLabel(category, limitPaise),
+                        onClick = onApplyTemplate?.let { apply -> { apply(category, limitPaise) } },
+                    )
+                }
+            }
+        } else {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                card.rows.forEach { row ->
+                    val barColor = when (row.status) {
+                        io.kharcha.logic.BudgetTrafficStatus.OVER -> extra.spendOver
+                        io.kharcha.logic.BudgetTrafficStatus.WARN -> extra.warn
+                        io.kharcha.logic.BudgetTrafficStatus.OK -> MaterialTheme.colorScheme.primary
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = row.category,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = categoryBudgetLegend(row, stealth),
+                                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                color = barColor,
+                                textAlign = TextAlign.End,
+                            )
+                        }
+                        KharchaProgressBar(fraction = row.barPct / 100f, color = barColor)
+                    }
+                }
+            }
+        }
+        if (card.unbudgetedCategories.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .padding(top = 12.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                card.unbudgetedCategories.forEach { category ->
+                    KharchaPill(text = "+ $category")
+                }
+            }
         }
     }
 }
