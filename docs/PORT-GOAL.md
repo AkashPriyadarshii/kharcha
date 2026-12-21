@@ -70,6 +70,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (set
 - [ ] Security review of the whole surface: secrets, exported components, intent handling, SQL parameters.
 - [ ] Coverage-guided fuzzing of every parser: SMS parse, CSV/XLSX statement, backup JSON.
 - [ ] Post-merge regression ledger closed: each regression has a failing test + rule/check.
+- [x] Judge fails first: mutating `SettingsSearch.searchSettings` turned `SettingsSearchTest` red, the mutation was reverted (diff 0) and the suite went green again (2026-12-22).
 - [ ] Rulebook stress test re-run (3 files translated twice, diffed into rules, translations discarded).
 
 ### E. Module-level quirks (documented, not yet closed)
