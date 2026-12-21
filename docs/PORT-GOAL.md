@@ -18,12 +18,12 @@ device proof open. Branch `port`, local-only, no remote.
 ## Open gaps
 
 ### A. UI screens (M4) - 29-route checklist
-Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories.
-- [ ] `achievements`
+Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized.
+- [ ] `achievements` (screen written, awaiting gate)
 - [ ] `calendar` (spending calendar)
-- [ ] `import-statement`
-- [ ] `plan`
-- [ ] `unrecognized`
+- [x] `import-statement` (`b1720f3`)
+- [ ] `plan` (in progress)
+- [x] `unrecognized` (`6ae148c`)
 - [ ] `settings`
 - [ ] `settings-sms-checkup`
 - [ ] `settings-tracking`
