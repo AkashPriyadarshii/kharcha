@@ -37,12 +37,12 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
 
 ### B. Repository seam gaps (engine/)
-- [ ] Account rows: list/insert/rename/merge/remove, typed metadata (`type`, `currency`, `active`).
-- [ ] Rule CRUD (currently SettingsStore + capture-engine prefs).
-- [ ] Category store (currently SettingsStore keys; not in backup blob).
-- [ ] `stealth`/privacy setting exposure.
-- [ ] Category rename propagation to transactions/budgets/aliases.
-- [x] Widen `TrackedBill.paymentsMade/totalPayments` to `Long` (and the payday/insight Like models).
+- [x] Account rows: persisted `AccountStore` with typed metadata (`type`, `active`, credit limit, statement day), add/edit/remove/merge (`f6d5e1f`). Remaining: merge cannot re-key transactions (needs an engine bank/mask update).
+- [x] Rule CRUD via `RulesStore` (SettingsStore + capture-engine prefs, `b9f31b3`) - the JS app also kept rules in AsyncStorage, not SQLite.
+- [ ] Category store: `CategoriesStore` (`006f217`) is not yet part of the backup payload writer.
+- [x] `stealth`/privacy setting exposure: `PrivacyStore` + Profile toggle + masking everywhere (`225dc5f`, `da6e7d1`).
+- [ ] Category rename propagation to transactions/budgets/aliases (in progress).
+- [x] Widen `TrackedBill.paymentsMade/totalPayments` to `Long` (and the payday/insight Like models) (`5fcbc7f`).
 
 ### C. M5 interop
 - [x] Backup settings subset + 1 transaction round-trip (`f65297f`).
