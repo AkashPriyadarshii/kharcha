@@ -10,18 +10,25 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,9 +47,12 @@ import io.kharcha.data.CorrectionEventCounters
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.SettingsAction
+import io.kharcha.logic.SettingsEntry
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -324,6 +334,50 @@ fun ProfileScreen(
 ) {
     val extra = LocalKharchaExtraColors.current
     val deviceSecure = rememberDeviceSecure()
+    var query by rememberSaveable { mutableStateOf("") }
+    var pendingSection by remember { mutableStateOf<String?>(null) }
+    val appearanceRequester = remember { BringIntoViewRequester() }
+
+    // A toggle hit has nowhere to navigate: clear the search, then scroll the
+    // Appearance card into view once the grouped screen is composed again.
+    LaunchedEffect(pendingSection, query) {
+        if (pendingSection != null && query.isBlank()) {
+            appearanceRequester.bringIntoView()
+            pendingSection = null
+        }
+    }
+
+    fun openDestination(destination: ProfileDestination) {
+        when (destination) {
+            ProfileDestination.REVIEW -> onOpenReview()
+            ProfileDestination.UNRECOGNIZED -> onOpenUnrecognized()
+            ProfileDestination.CAPTURE_STATUS -> onOpenCaptureStatus()
+            ProfileDestination.SMS_CHECKUP -> onOpenSmsCheckup()
+            ProfileDestination.RULES -> onOpenRules()
+            ProfileDestination.CATEGORIES -> onOpenCategories()
+            ProfileDestination.LEARNED_CATEGORIES -> onOpenLearnedCategories()
+            ProfileDestination.PLAN -> onOpenPlan()
+            ProfileDestination.ACHIEVEMENTS -> onOpenAchievements()
+            ProfileDestination.CALENDAR -> onOpenCalendar()
+            ProfileDestination.REVIEWS -> onOpenReviews()
+            ProfileDestination.SHARE_CARD -> onOpenShareCard()
+            ProfileDestination.ACCOUNTS -> onOpenAccounts()
+            ProfileDestination.NET_WORTH -> onOpenNetWorth()
+            ProfileDestination.IMPORT_STATEMENT -> onOpenImportStatement()
+        }
+    }
+
+    val onSearchEntryClick: (SettingsEntry) -> Unit = { entry ->
+        when (val action = entry.action) {
+            is SettingsAction.Route ->
+                profileDestinationForRoute(action.route)?.let { openDestination(it) }
+            is SettingsAction.OpenSettingsSection -> {
+                query = ""
+                pendingSection = action.sectionId
+            }
+            SettingsAction.None -> Unit
+        }
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -339,6 +393,15 @@ fun ProfileScreen(
             style = MaterialTheme.typography.headlineMedium,
             modifier = Modifier.padding(bottom = 4.dp),
         )
+
+        ProfileSearchField(query = query, onQueryChange = { query = it })
+        if (query.isNotBlank()) {
+            ProfileSearchResults(
+                results = profileSearchResults(query),
+                onEntryClick = onSearchEntryClick,
+            )
+            return@Column
+        }
 
         if (uiState.accounts.isNotEmpty()) {
             KharchaSectionHeader(title = "Accounts", count = uiState.accounts.size)
@@ -405,7 +468,7 @@ fun ProfileScreen(
         }
 
         KharchaSectionHeader(title = "Appearance")
-        KharchaCard {
+        KharchaCard(modifier = Modifier.bringIntoViewRequester(appearanceRequester)) {
             Row(
                 modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -625,7 +688,12 @@ private fun AccountRow(account: AccountChip, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProfileActionRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ProfileActionRow(
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitle: String? = null,
+) {
     val interaction = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
@@ -638,17 +706,77 @@ private fun ProfileActionRow(label: String, onClick: () -> Unit, modifier: Modif
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.titleMedium,
-            modifier = Modifier.weight(1f),
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium,
+            )
+            if (subtitle != null) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
         Text(
             text = "›",
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.clearAndSetSemantics { },
         )
+    }
+}
+
+@Composable
+private fun ProfileSearchField(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    OutlinedTextField(
+        value = query,
+        onValueChange = onQueryChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = { Text(text = "Search settings") },
+        trailingIcon = {
+            if (query.isNotEmpty()) {
+                TextButton(onClick = { onQueryChange("") }) {
+                    Text(text = "Clear")
+                }
+            }
+        },
+    )
+}
+
+/**
+ * Flat ranked hit list. Section captions ride along as row subtitles so the
+ * result order stays exactly the order [profileSearchResults] returned.
+ */
+@Composable
+private fun ProfileSearchResults(
+    results: List<SettingsEntry>,
+    onEntryClick: (SettingsEntry) -> Unit,
+) {
+    if (results.isEmpty()) {
+        KharchaEmptyState(
+            title = "No settings found",
+            subtitle = "Try a shorter word, like \"backup\" or \"lock\".",
+        )
+        return
+    }
+    val extra = LocalKharchaExtraColors.current
+    KharchaSectionHeader(title = "Results", count = results.size)
+    KharchaCard {
+        results.forEachIndexed { index, entry ->
+            if (index > 0) HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(
+                label = entry.title,
+                subtitle = entry.section,
+                onClick = { onEntryClick(entry) },
+            )
+        }
     }
 }
 
