@@ -146,6 +146,197 @@ fun tickedNewCount(preview: StatementPreviewResult?, unticked: Set<Int>): Int =
         it.verdict == StatementVerdict.NEW && it.draft != null && it.rowIndex !in unticked
     } ?: 0
 
+/** Honest counts for the review header: importable, still broken, deduped. */
+data class StatementFixCounts(val ready: Int, val needsFixing: Int, val duplicates: Int)
+
+fun statementFixCounts(
+    parsed: ParseStatementResult?,
+    preview: StatementPreviewResult?,
+): StatementFixCounts {
+    if (parsed == null || preview == null) return StatementFixCounts(0, 0, 0)
+    return StatementFixCounts(
+        ready = preview.newCount,
+        needsFixing = preview.rejectedCount + parsed.rejected.size,
+        duplicates = preview.duplicateCount,
+    )
+}
+
+/** Which inline-fix field a validation message belongs to. */
+enum class RowFixField { DATE, MERCHANT, AMOUNT, CATEGORY }
+
+/** Editable values for one rejected statement row (one editor at a time). */
+data class StatementRowFix(
+    val rowIndex: Int,
+    val dateText: String = "",
+    val merchant: String = "",
+    val amountText: String = "",
+    val category: String = "Other",
+)
+
+/** Outcome of checking a [StatementRowFix] against the same parsing the import uses. */
+sealed interface RowFixValidation {
+    data class Valid(val row: StatementRow, val dateMs: Long, val category: String) : RowFixValidation
+    data class Invalid(val field: RowFixField, val message: String) : RowFixValidation
+}
+
+/** Minimal CSV escaping so an edited merchant/amount containing a comma stays one cell. */
+private fun csvCell(value: String): String =
+    if (value.any { it == ',' || it == '"' || it == '\n' || it == '\r' }) {
+        "\"" + value.replace("\"", "\"\"") + "\""
+    } else {
+        value
+    }
+
+/**
+ * Validate one fixed row by feeding it through [StatementTable] with the
+ * same header shape the statement parser uses, then the date parser the
+ * preview uses. Nothing is guessed: an unparseable field keeps the row
+ * rejected with a message naming that field.
+ */
+fun validateRowFix(fix: StatementRowFix): RowFixValidation {
+    val dateText = fix.dateText.trim()
+    val merchant = fix.merchant.trim()
+    val amountText = fix.amountText.trim()
+    val category = fix.category.trim().ifEmpty { "Other" }
+    if (dateText.isEmpty()) return RowFixValidation.Invalid(RowFixField.DATE, "Enter a date.")
+    if (merchant.isEmpty()) return RowFixValidation.Invalid(RowFixField.MERCHANT, "Enter a merchant.")
+    if (amountText.isEmpty()) return RowFixValidation.Invalid(RowFixField.AMOUNT, "Enter an amount.")
+
+    val csv = "date,description,amount\n" +
+        listOf(dateText, merchant, amountText).joinToString(",") { csvCell(it) }
+    val parsed = StatementTable.parseStatementCsv(csv)
+    val rejected = parsed.rejected.firstOrNull()
+    if (rejected != null) {
+        return when (rejected.reason) {
+            "bad-date" -> RowFixValidation.Invalid(RowFixField.DATE, "Enter a date.")
+            "no-description" -> RowFixValidation.Invalid(RowFixField.MERCHANT, "Enter a merchant.")
+            else -> RowFixValidation.Invalid(
+                RowFixField.AMOUNT,
+                "Enter an amount like 450.00, -450.00 or 450 CR.",
+            )
+        }
+    }
+    val source = parsed.rows.firstOrNull()
+        ?: return RowFixValidation.Invalid(RowFixField.AMOUNT, "Enter an amount like 450.00, -450.00 or 450 CR.")
+    val dateMs = StatementPreview.parseStatementDateMs(source.dateRaw)
+        ?: return RowFixValidation.Invalid(
+            RowFixField.DATE,
+            "Use a date like 12/03/2026, 2026-03-12 or 12 Mar 2026.",
+        )
+    val signed = source.signedPaise
+        ?: return RowFixValidation.Invalid(RowFixField.AMOUNT, "Enter an amount like 450.00, -450.00 or 450 CR.")
+    if (signed == 0L) return RowFixValidation.Invalid(RowFixField.AMOUNT, "Amount can't be zero.")
+    return RowFixValidation.Valid(
+        row = StatementRow(
+            rowIndex = fix.rowIndex,
+            dateRaw = dateText,
+            description = merchant,
+            debitPaise = null,
+            creditPaise = null,
+            signedPaise = signed,
+            balancePaise = null,
+        ),
+        dateMs = dateMs,
+        category = category,
+    )
+}
+
+/** Only fixes that validate are applied; an invalid draft leaves the row rejected. */
+private fun validFixMap(fixes: Map<Int, StatementRowFix>): Map<Int, RowFixValidation.Valid> =
+    fixes.values.mapNotNull { fix ->
+        (validateRowFix(fix) as? RowFixValidation.Valid)?.let { fix.rowIndex to it }
+    }.toMap()
+
+/**
+ * The single source the preview and the import read: raw parse with every
+ * valid fix substituted for its rejected row. Row order and total row count
+ * are preserved, so dedupe sees the fixed values.
+ */
+fun applyRowFixes(
+    parsed: ParseStatementResult,
+    fixes: Map<Int, StatementRowFix>,
+): ParseStatementResult {
+    if (fixes.isEmpty()) return parsed
+    val applied = validFixMap(fixes)
+    if (applied.isEmpty()) return parsed
+    val rows = (parsed.rows.filter { it.rowIndex !in applied } + applied.values.map { it.row })
+        .sortedBy { it.rowIndex }
+    val rejected = parsed.rejected.filter { it.rowIndex !in applied }
+    return parsed.copy(rows = rows, rejected = rejected)
+}
+
+/** Carry the edited category into the preview drafts (counts are unaffected). */
+fun applyFixCategories(
+    preview: StatementPreviewResult,
+    fixes: Map<Int, StatementRowFix>,
+): StatementPreviewResult {
+    if (fixes.isEmpty()) return preview
+    val categories = validFixMap(fixes).mapValues { it.value.category }
+    if (categories.isEmpty()) return preview
+    val entries = preview.entries.map { entry ->
+        val category = categories[entry.rowIndex]
+        val draft = entry.draft
+        if (category != null && draft != null) entry.copy(draft = draft.copy(category = category)) else entry
+    }
+    return preview.copy(entries = entries)
+}
+
+/** Plain signed rupee text for the amount field (no symbol/grouping), or "" when unknown. */
+fun statementAmountInput(paise: Long?): String {
+    if (paise == null) return ""
+    val abs = kotlin.math.abs(paise)
+    val rem = (abs % 100).toInt()
+    val decimals = if (rem == 0) "" else "." + rem.toString().padStart(2, '0')
+    return (if (paise < 0) "-" else "") + (abs / 100) + decimals
+}
+
+/**
+ * Prefill the inline editor: a row the parser rejected has no [StatementRow],
+ * so its raw cells are recovered from the CSV text by replaying the parser's
+ * non-empty-row indexing; a row the preview rejected keeps its source values.
+ */
+fun statementRowFixDraft(
+    row: StatementDisplayRow,
+    parsed: ParseStatementResult? = null,
+    csvText: String = "",
+): StatementRowFix {
+    val index = row.entry.rowIndex
+    val source = row.sourceRow
+    if (source != null) {
+        return StatementRowFix(
+            rowIndex = index,
+            dateText = source.dateRaw,
+            merchant = source.description,
+            amountText = statementAmountInput(
+                source.signedPaise ?: source.creditPaise ?: source.debitPaise?.let { -it },
+            ),
+        )
+    }
+    val header = parsed?.header
+    if (header == null || csvText.isEmpty()) return StatementRowFix(index)
+    val table = StatementTable.parseCsvText(csvText)
+    val raw = table.drop(1)
+        .filterNot { cells -> cells.all { it.trim().isEmpty() } }
+        .getOrNull(index)
+        ?: return StatementRowFix(index)
+    fun cell(col: Int?): String = col?.let { raw.getOrNull(it) }?.trim().orEmpty()
+    val debit = cell(header.debitCol)
+    val credit = cell(header.creditCol)
+    val signed = cell(header.signedAmountCol)
+    val amount = when {
+        signed.isNotEmpty() -> signed
+        credit.isNotEmpty() -> credit
+        debit.isNotEmpty() -> debit
+        else -> ""
+    }
+    return StatementRowFix(
+        rowIndex = index,
+        dateText = cell(header.dateCol),
+        merchant = cell(header.descriptionCol),
+        amountText = amount,
+    )
+}
+
 fun statementMerchantText(row: StatementDisplayRow): String =
     row.entry.draft?.merchant ?: row.sourceRow?.description ?: "Row ${row.entry.rowIndex + 1}"
 
@@ -244,7 +435,15 @@ data class ImportDone(val inserted: Int, val skippedDuplicates: Int, val rowErro
 data class ImportStatementUiState(
     val picking: Boolean = false,
     val fileName: String = "",
+    val csvText: String = "",
+    /** Raw parse: never mutated by fixes, so rejected rows stay visible. */
     val parsed: ParseStatementResult? = null,
+    /** Raw parse with every valid fix applied; preview and import read this. */
+    val fixedParsed: ParseStatementResult? = null,
+    val rowFixes: Map<Int, StatementRowFix> = emptyMap(),
+    val editingRow: Int? = null,
+    val fixDraft: StatementRowFix? = null,
+    val fixError: String? = null,
     val preview: StatementPreviewResult? = null,
     val pickError: String? = null,
     val showPdfGuidance: Boolean = false,
@@ -297,7 +496,8 @@ class ImportStatementViewModel(
         now: Long,
     ): StatementPreviewResult? {
         if (parsed.header == null) return null
-        return StatementPreview.buildStatementPreview(parsed, existing, previewOpts(state, now))
+        val built = StatementPreview.buildStatementPreview(parsed, existing, previewOpts(state, now))
+        return applyFixCategories(built, state.rowFixes)
     }
 
     private suspend fun loadExisting(): List<PreviewExistingTx> = withContext(ioDispatcher) {
@@ -383,7 +583,13 @@ class ImportStatementViewModel(
         _uiState.update { state ->
             val next = state.copy(
                 picking = false,
+                csvText = text,
                 parsed = parsed,
+                fixedParsed = parsed,
+                rowFixes = emptyMap(),
+                editingRow = null,
+                fixDraft = null,
+                fixError = null,
                 fileName = fileName,
                 unticked = emptySet(),
                 done = null,
@@ -438,7 +644,13 @@ class ImportStatementViewModel(
             _uiState.update { current ->
                 val next = current.copy(
                     appliedMapping = validated.mapping,
+                    csvText = candidate.csvText,
                     parsed = parsed,
+                    fixedParsed = parsed,
+                    rowFixes = emptyMap(),
+                    editingRow = null,
+                    fixDraft = null,
+                    fixError = null,
                     unticked = emptySet(),
                     done = null,
                     commitError = null,
@@ -453,7 +665,7 @@ class ImportStatementViewModel(
     fun onBankNameChange(value: String) {
         _uiState.update { state ->
             val next = state.copy(bankNameInput = value)
-            next.copy(preview = state.parsed?.let { previewFor(next, it, existingTxs, nowMs()) })
+            next.copy(preview = (state.fixedParsed ?: state.parsed)?.let { previewFor(next, it, existingTxs, nowMs()) })
         }
     }
 
@@ -461,7 +673,7 @@ class ImportStatementViewModel(
         val digits = value.filter { it.isDigit() }.take(4)
         _uiState.update { state ->
             val next = state.copy(accountMaskInput = digits)
-            next.copy(preview = state.parsed?.let { previewFor(next, it, existingTxs, nowMs()) })
+            next.copy(preview = (state.fixedParsed ?: state.parsed)?.let { previewFor(next, it, existingTxs, nowMs()) })
         }
     }
 
@@ -472,9 +684,65 @@ class ImportStatementViewModel(
         }
     }
 
+    /** Open the inline editor for one rejected row, prefilled from its source cells. */
+    fun startFix(rowIndex: Int) {
+        val state = _uiState.value
+        val parsed = state.fixedParsed ?: state.parsed ?: return
+        val preview = state.preview ?: return
+        val row = statementDisplayRows(parsed, preview)
+            .firstOrNull { it.entry.rowIndex == rowIndex && it.entry.verdict == StatementVerdict.REJECTED }
+            ?: return
+        _uiState.update {
+            it.copy(
+                editingRow = rowIndex,
+                fixDraft = statementRowFixDraft(row, state.parsed, state.csvText),
+                fixError = null,
+            )
+        }
+    }
+
+    fun updateFixDraft(draft: StatementRowFix) {
+        _uiState.update { if (it.fixDraft == null) it else it.copy(fixDraft = draft, fixError = null) }
+    }
+
+    fun cancelFix() {
+        _uiState.update { it.copy(editingRow = null, fixDraft = null, fixError = null) }
+    }
+
+    /**
+     * Save one fix: an invalid draft keeps the row rejected with a field
+     * message; a valid one joins the fixed parse, and the preview (with
+     * dedupe) is rebuilt so the row moves into the importable counts.
+     */
+    fun saveFix() {
+        val state = _uiState.value
+        val draft = state.fixDraft ?: return
+        val parsed = state.parsed ?: return
+        when (val checked = validateRowFix(draft)) {
+            is RowFixValidation.Invalid -> _uiState.update { it.copy(fixError = checked.message) }
+            is RowFixValidation.Valid -> {
+                val fixes = state.rowFixes + (draft.rowIndex to draft)
+                val fixedParsed = applyRowFixes(parsed, fixes)
+                val now = nowMs()
+                _uiState.update { current ->
+                    val next = current.copy(
+                        rowFixes = fixes,
+                        fixedParsed = fixedParsed,
+                        editingRow = null,
+                        fixDraft = null,
+                        fixError = null,
+                        unticked = current.unticked - draft.rowIndex,
+                        nowMs = now,
+                    )
+                    next.copy(preview = previewFor(next, fixedParsed, existingTxs, now))
+                }
+            }
+        }
+    }
+
     fun commit() {
         val state = _uiState.value
-        val parsed = state.parsed ?: return
+        val parsed = state.fixedParsed ?: state.parsed ?: return
         if (state.committing) return
         _uiState.update { it.copy(committing = true, commitError = null, commitNotice = null) }
         viewModelScope.launch {
@@ -486,7 +754,10 @@ class ImportStatementViewModel(
                 val now = nowMs()
                 val current = _uiState.value
                 val recomputed = withContext(ioDispatcher) {
-                    StatementPreview.buildStatementPreview(parsed, existing, previewOpts(current, now))
+                    applyFixCategories(
+                        StatementPreview.buildStatementPreview(parsed, existing, previewOpts(current, now)),
+                        current.rowFixes,
+                    )
                 }
                 val unticked = current.unticked
                 val drafts = recomputed.entries
@@ -555,6 +826,12 @@ class ImportStatementViewModel(
 
 private fun ImportStatementUiState.clearParsed(fileName: String) = copy(
     parsed = null,
+    fixedParsed = null,
+    csvText = "",
+    rowFixes = emptyMap(),
+    editingRow = null,
+    fixDraft = null,
+    fixError = null,
     preview = null,
     fileName = fileName,
     unticked = emptySet(),

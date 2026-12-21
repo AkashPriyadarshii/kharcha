@@ -98,6 +98,10 @@ fun ImportStatementRoute(
         onBankNameChange = viewModel::onBankNameChange,
         onAccountMaskChange = viewModel::onAccountMaskChange,
         onToggleRow = viewModel::toggleRow,
+        onStartFix = viewModel::startFix,
+        onFixDraftChange = viewModel::updateFixDraft,
+        onSaveFix = viewModel::saveFix,
+        onCancelFix = viewModel::cancelFix,
         onCommit = viewModel::commit,
         onBack = onBack,
         modifier = modifier,
@@ -116,12 +120,17 @@ fun ImportStatementScreen(
     onBankNameChange: (String) -> Unit,
     onAccountMaskChange: (String) -> Unit,
     onToggleRow: (Int) -> Unit,
+    onStartFix: (Int) -> Unit,
+    onFixDraftChange: (StatementRowFix) -> Unit,
+    onSaveFix: () -> Unit,
+    onCancelFix: () -> Unit,
     onCommit: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
 ) {
     val parsed = state.parsed
+    val fixedParsed = state.fixedParsed ?: parsed
     val preview = state.preview
     val selectedCandidate = state.sheetCandidates?.firstOrNull { it.name == state.selectedSheetName }
     val columnDraft = state.columnDraft
@@ -132,8 +141,15 @@ fun ImportStatementScreen(
         null
     }
     val unrecognized = parsed != null && parsed.header == null && !showColumnPicker
-    val displayRows = remember(parsed, preview) {
-        if (parsed == null || preview == null) emptyList() else statementDisplayRows(parsed, preview)
+    val displayRows = remember(fixedParsed, preview) {
+        if (fixedParsed == null || preview == null) emptyList() else statementDisplayRows(fixedParsed, preview)
+    }
+    val fixCounts = statementFixCounts(fixedParsed, preview)
+    val rejectedRows = remember(displayRows) {
+        displayRows.filter { it.entry.verdict == StatementVerdict.REJECTED }
+    }
+    val importableRows = remember(displayRows) {
+        displayRows.filter { it.entry.verdict != StatementVerdict.REJECTED }
     }
     val ticked = tickedNewCount(preview, state.unticked)
     val done = state.done
@@ -387,12 +403,11 @@ fun ImportStatementScreen(
                     }
                 }
                 item(key = "summary") {
-                    val rejectedTotal = statementRejectedTotal(parsed, preview)
-                    val rejectedSummary = statementRejectedSummary(parsed, preview)
+                    val rejectedSummary = statementRejectedSummary(fixedParsed ?: parsed, preview)
                     KharchaCard {
                         KharchaSectionHeader(title = "$reviewStep. Review")
                         Text(
-                            text = "${displayRows.size} rows · ${preview.newCount} new · ${preview.duplicateCount} duplicates · $rejectedTotal rejected",
+                            text = "${fixCounts.ready} ready · ${fixCounts.needsFixing} needs fixing · ${fixCounts.duplicates} duplicates",
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (rejectedSummary.isNotEmpty()) {
@@ -411,7 +426,7 @@ fun ImportStatementScreen(
                             )
                         }
                         Text(
-                            text = "Duplicates and rejected rows are locked off. Dedupe re-runs when you tap Import.",
+                            text = "Duplicates are locked off. Fix a rejected row below to include it; dedupe re-runs when you tap Import.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -426,7 +441,21 @@ fun ImportStatementScreen(
                         )
                     }
                 } else {
-                    items(displayRows.take(MAX_RENDERED_ROWS), key = { it.entry.rowIndex }) { row ->
+                    if (rejectedRows.isNotEmpty()) {
+                        item(key = "needs-fixing") {
+                            NeedsFixingCard(
+                                rows = rejectedRows.take(MAX_RENDERED_ROWS),
+                                editingRow = state.editingRow,
+                                fixDraft = state.fixDraft,
+                                fixError = state.fixError,
+                                onStartFix = onStartFix,
+                                onFixDraftChange = onFixDraftChange,
+                                onSaveFix = onSaveFix,
+                                onCancelFix = onCancelFix,
+                            )
+                        }
+                    }
+                    items(importableRows.take(MAX_RENDERED_ROWS), key = { it.entry.rowIndex }) { row ->
                         StatementRow(
                             row = row,
                             ticked = row.entry.rowIndex !in state.unticked,
@@ -484,6 +513,104 @@ fun ImportStatementScreen(
 }
 
 private const val MAX_RENDERED_ROWS = 200
+
+/**
+ * Rejected rows with one inline editor at a time. Saving validates through
+ * the same parser the import uses; a bad field keeps the row here with a
+ * message, a good one moves it into the preview above.
+ */
+@Composable
+private fun NeedsFixingCard(
+    rows: List<StatementDisplayRow>,
+    editingRow: Int?,
+    fixDraft: StatementRowFix?,
+    fixError: String?,
+    onStartFix: (Int) -> Unit,
+    onFixDraftChange: (StatementRowFix) -> Unit,
+    onSaveFix: () -> Unit,
+    onCancelFix: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    KharchaCard(modifier = modifier) {
+        KharchaSectionHeader(title = "Needs fixing", count = rows.size)
+        Text(
+            text = "These rows couldn't be read. Correct one and it joins the import.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        rows.forEach { row ->
+            val index = row.entry.rowIndex
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Row ${index + 1}", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            text = "${rejectedReasonLabel(row.entry.reason)} · ${statementDateText(row)}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (editingRow != index) {
+                        TextButton(onClick = { onStartFix(index) }) { Text("Fix") }
+                    }
+                }
+                if (editingRow == index && fixDraft != null) {
+                    OutlinedTextField(
+                        value = fixDraft.dateText,
+                        onValueChange = { onFixDraftChange(fixDraft.copy(dateText = it)) },
+                        label = { Text("Date") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fixDraft.merchant,
+                        onValueChange = { onFixDraftChange(fixDraft.copy(merchant = it)) },
+                        label = { Text("Merchant") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fixDraft.amountText,
+                        onValueChange = { onFixDraftChange(fixDraft.copy(amountText = it)) },
+                        label = { Text("Amount") },
+                        placeholder = { Text("450.00 or -450.00") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    OutlinedTextField(
+                        value = fixDraft.category,
+                        onValueChange = { onFixDraftChange(fixDraft.copy(category = it)) },
+                        label = { Text("Category") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (fixError != null) {
+                        Text(
+                            text = fixError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onSaveFix, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                            Text("Save fix")
+                        }
+                        TextButton(onClick = onCancelFix, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                            Text("Cancel")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun StatementRow(

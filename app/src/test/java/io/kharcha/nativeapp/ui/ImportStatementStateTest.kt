@@ -4,12 +4,16 @@ import io.kharcha.logic.ColumnMappingDraft
 import io.kharcha.logic.ColumnRole
 import io.kharcha.logic.DraftTx
 import io.kharcha.logic.ParseStatementResult
+import io.kharcha.logic.PreviewExistingTx
 import io.kharcha.logic.SheetCandidate
 import io.kharcha.logic.StatementHeaderMapping
+import io.kharcha.logic.StatementPreview
 import io.kharcha.logic.StatementPreviewEntry
+import io.kharcha.logic.StatementPreviewOpts
 import io.kharcha.logic.StatementPreviewResult
 import io.kharcha.logic.StatementRejectedRow
 import io.kharcha.logic.StatementRow
+import io.kharcha.logic.StatementTable
 import io.kharcha.logic.StatementVerdict
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -210,5 +214,169 @@ class ImportStatementStateTest {
             sourceRow = row(0, signed = 0L),
         )
         assertEquals("—", statementAmountText(noAmount))
+    }
+
+    @Test
+    fun validateRowFixParsesDateMerchantAndSignedAmount() {
+        val result = validateRowFix(StatementRowFix(0, "12/03/2026", " Cafe ", "-450.50", category = " Food "))
+
+        assertTrue(result is RowFixValidation.Valid)
+        result as RowFixValidation.Valid
+        assertEquals("Cafe", result.row.description)
+        assertEquals("12/03/2026", result.row.dateRaw)
+        assertEquals(-45_050L, result.row.signedPaise)
+        assertEquals("Food", result.category)
+        assertEquals(StatementPreview.parseStatementDateMs("12/03/2026"), result.dateMs)
+    }
+
+    @Test
+    fun validateRowFixKeepsInvalidRowsRejectedWithFieldMessages() {
+        fun invalid(fix: StatementRowFix): RowFixValidation.Invalid {
+            val result = validateRowFix(fix)
+            assertTrue(result is RowFixValidation.Invalid)
+            return result as RowFixValidation.Invalid
+        }
+
+        val base = StatementRowFix(0, "12/03/2026", "Shop", "10")
+        assertEquals(RowFixField.DATE, invalid(base.copy(dateText = " ")).field)
+        assertEquals(RowFixField.MERCHANT, invalid(base.copy(merchant = " ")).field)
+        assertEquals(RowFixField.AMOUNT, invalid(base.copy(amountText = "abc")).field)
+        assertEquals(RowFixField.AMOUNT, invalid(base.copy(amountText = "0")).field)
+        assertEquals(RowFixField.DATE, invalid(base.copy(dateText = "31/02/2026")).field)
+        // A valid fix never invents a value: blank category falls back to the import default.
+        assertEquals("Other", (validateRowFix(base.copy(category = "")) as RowFixValidation.Valid).category)
+    }
+
+    @Test
+    fun applyRowFixesReplacesOnlyValidFixesAndKeepsRowOrder() {
+        val source = parsed(
+            rows = listOf(row(0), row(2)),
+            rejected = listOf(StatementRejectedRow(1, "bad-amount")),
+        )
+
+        val fixed = applyRowFixes(
+            source,
+            mapOf(
+                1 to StatementRowFix(1, "12/03/2026", "Fixed Shop", "99.50"),
+                2 to StatementRowFix(2, "not a date", "Still Bad", "10"),
+            ),
+        )
+
+        assertEquals(listOf(0, 1, 2), fixed.rows.map { it.rowIndex })
+        assertEquals("Fixed Shop", fixed.rows[1].description)
+        assertEquals(9_950L, fixed.rows[1].signedPaise)
+        // An invalid draft changes nothing: row 2 keeps its original values.
+        assertEquals("Merchant 2", fixed.rows[2].description)
+        assertTrue(fixed.rejected.isEmpty())
+    }
+
+    @Test
+    fun applyFixCategoriesCarriesEditedCategoryOnlyForValidFixes() {
+        val source = preview(
+            listOf(
+                entry(0),
+                entry(1, StatementVerdict.REJECTED, draft = null, reason = "bad-date-format"),
+            ),
+        )
+
+        val next = applyFixCategories(
+            source,
+            mapOf(
+                0 to StatementRowFix(0, "12/03/2026", "Shop", "10", category = "Food"),
+                1 to StatementRowFix(1, "", "Shop", "10", category = "Travel"),
+            ),
+        )
+
+        assertEquals("Food", next.entries[0].draft?.category)
+        assertNull(next.entries[1].draft)
+    }
+
+    @Test
+    fun fixCountsSplitReadyNeedsFixingAndDuplicates() {
+        val source = parsed(
+            rows = listOf(row(0), row(1), row(2)),
+            rejected = listOf(StatementRejectedRow(3, "bad-amount")),
+        )
+        val sourcePreview = preview(
+            listOf(
+                entry(0),
+                entry(1, StatementVerdict.DUPLICATE_HASH, draft = null),
+                entry(2, StatementVerdict.REJECTED, draft = null, reason = "bad-date-format"),
+            ),
+        )
+
+        val counts = statementFixCounts(source, sourcePreview)
+
+        assertEquals(1, counts.ready)
+        assertEquals(2, counts.needsFixing) // one preview reject + one parser reject
+        assertEquals(1, counts.duplicates)
+        assertEquals(StatementFixCounts(0, 0, 0), statementFixCounts(null, null))
+    }
+
+    @Test
+    fun rowFixDraftPrefillsFromSourceRowAndFromRawCsv() {
+        val fromSource = statementRowFixDraft(
+            StatementDisplayRow(
+                entry(3, StatementVerdict.REJECTED, draft = null, reason = "bad-date-format"),
+                row(3, description = "Cafe", signed = -45_050L),
+            ),
+        )
+        assertEquals("01/02/2026", fromSource.dateText)
+        assertEquals("Cafe", fromSource.merchant)
+        assertEquals("-450.50", fromSource.amountText)
+
+        // Parser-rejected rows have no StatementRow: recover the raw cells.
+        val csv = "Date,Description,Debit\n12/03/2026,Good,10\n,Missing date,20\n"
+        val source = StatementTable.parseStatementCsv(csv)
+        val rejected = StatementDisplayRow(
+            StatementPreviewEntry(1, null, null, StatementVerdict.REJECTED, "bad-date"),
+            sourceRow = null,
+        )
+        val fromRaw = statementRowFixDraft(rejected, source, csv)
+        assertEquals("", fromRaw.dateText)
+        assertEquals("Missing date", fromRaw.merchant)
+        assertEquals("20", fromRaw.amountText)
+
+        assertEquals(
+            StatementRowFix(9),
+            statementRowFixDraft(StatementDisplayRow(entry(9, StatementVerdict.REJECTED, draft = null), sourceRow = null)),
+        )
+    }
+
+    @Test
+    fun fixedRowJoinsPreviewAndDedupeStillApplies() {
+        val csv = "Date,Description,Amount\n12/03/2026,Cafe,-450.50\n,Broken,-10\n"
+        val raw = StatementTable.parseStatementCsv(csv)
+        assertEquals(listOf(StatementRejectedRow(1, "bad-date")), raw.rejected)
+        val before = StatementPreview.buildStatementPreview(raw, emptyList(), StatementPreviewOpts(null, null, 0))
+        assertEquals(1, before.newCount)
+        assertEquals(1, statementFixCounts(raw, before).needsFixing)
+
+        val fixes = mapOf(1 to StatementRowFix(1, "13/03/2026", "Repair Shop", "250", category = "Repairs"))
+        val fixed = applyRowFixes(raw, fixes)
+        val after = applyFixCategories(
+            StatementPreview.buildStatementPreview(
+                fixed,
+                existingTxs = listOf(
+                    PreviewExistingTx(
+                        id = 1L,
+                        amountPaise = 25_000L,
+                        isIncome = true,
+                        category = "Other",
+                        merchant = "Repair Shop",
+                        timestampMs = StatementPreview.parseStatementDateMs("13/03/2026")!!,
+                    ),
+                ),
+                opts = StatementPreviewOpts(null, null, 0),
+            ),
+            fixes,
+        )
+
+        assertEquals(2, after.entries.size)
+        assertEquals(1, after.newCount)
+        assertEquals(1, after.duplicateCount)
+        assertEquals(0, after.rejectedCount)
+        assertEquals(0, statementFixCounts(fixed, after).needsFixing)
+        assertEquals("Repairs", after.entries.first { it.rowIndex == 1 }.draft?.category)
     }
 }
