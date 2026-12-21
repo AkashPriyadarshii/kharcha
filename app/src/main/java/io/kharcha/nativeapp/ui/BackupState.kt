@@ -1,0 +1,175 @@
+package io.kharcha.nativeapp.ui
+
+import io.kharcha.logic.BackupCrypto
+import java.time.Instant
+import java.time.ZoneOffset
+
+/**
+ * Pure helpers for the encrypted backup screen (JS `EncryptedBackupSheet` +
+ * `backupCrypto`/`backupPreview` copy). No Android or Compose imports, so the
+ * passphrase rules, file naming, size copy and preview summary are all
+ * JVM-unit-testable.
+ */
+
+enum class BackupMode { EXPORT, RESTORE }
+
+/** Export passphrase rules, exactly the JS checks (empty, short, mismatch). */
+sealed interface PassphraseCheck {
+    data object Ok : PassphraseCheck
+    data class Invalid(val message: String) : PassphraseCheck
+}
+
+const val BACKUP_PASSPHRASE_EMPTY = "Enter a passphrase first."
+const val BACKUP_PASSPHRASE_SHORT = "Use a passphrase of at least 12 characters."
+const val BACKUP_PASSPHRASE_MISMATCH = "Passphrases do not match."
+
+const val BACKUP_EXPORT_SUCCESS =
+    "Encrypted backup saved — keep your passphrase safe, it cannot be recovered."
+// GCM cannot separate a wrong key from tampered bytes, so this copy covers a
+// damaged file too; a file that is not even a well-formed envelope gets its
+// own distinct copy.
+const val BACKUP_WRONG_PASSPHRASE =
+    "Wrong passphrase or damaged file — check the passphrase and try again."
+const val BACKUP_CORRUPT_FILE =
+    "This file is not a valid encrypted backup. Choose a kharcha-backup.enc.json file."
+const val BACKUP_UNSUPPORTED_VERSION =
+    "This backup was made by a newer version of Kharcha and cannot be restored here. " +
+        "Update the app, then try again."
+
+fun validateExportPassphrase(passphrase: String, confirmPassphrase: String): PassphraseCheck = when {
+    passphrase.isEmpty() -> PassphraseCheck.Invalid(BACKUP_PASSPHRASE_EMPTY)
+    passphrase.length < BackupCrypto.MIN_PASSPHRASE_LENGTH ->
+        PassphraseCheck.Invalid(BACKUP_PASSPHRASE_SHORT)
+    passphrase != confirmPassphrase -> PassphraseCheck.Invalid(BACKUP_PASSPHRASE_MISMATCH)
+    else -> PassphraseCheck.Ok
+}
+
+/** Restore only needs a picked envelope and a non-empty passphrase (no length floor: legacy files). */
+fun canDecryptBackup(fileLoaded: Boolean, passphrase: String): Boolean =
+    fileLoaded && passphrase.isNotEmpty()
+
+/** Suggested SAF file name, UTC date like the JS `new Date().toISOString().slice(0, 10)`. */
+fun backupFileName(nowMs: Long): String {
+    val date = Instant.ofEpochMilli(nowMs).atZone(ZoneOffset.UTC).toLocalDate().toString()
+    return "kharcha-backup-$date.json"
+}
+
+/** Human file size for the success line ("512 B", "1.5 KB", "2 MB"). */
+fun formatFileSize(bytes: Long): String {
+    val size = bytes.coerceAtLeast(0L)
+    return when {
+        size < 1024L -> "$size B"
+        size < 1024L * 1024L -> "${oneDecimal(size / 1024.0)} KB"
+        size < 1024L * 1024L * 1024L -> "${oneDecimal(size / (1024.0 * 1024.0))} MB"
+        else -> "${oneDecimal(size / (1024.0 * 1024.0 * 1024.0))} GB"
+    }
+}
+
+private fun oneDecimal(value: Double): String {
+    val tenths = kotlin.math.round(value * 10.0).toLong()
+    val whole = tenths / 10
+    val fraction = tenths % 10
+    return if (fraction == 0L) "$whole" else "$whole.$fraction"
+}
+
+/** One settings section present in a decrypted backup, with an optional row count. */
+data class BackupSectionSummary(
+    val key: String,
+    val label: String,
+    val count: Int? = null,
+)
+
+data class BackupPreviewSummary(
+    val transactionCount: Int,
+    val sections: List<BackupSectionSummary>,
+)
+
+/**
+ * Enumerates what a decrypted backup carries for the confirm card: the
+ * transaction count plus every settings section this build can apply. Empty
+ * arrays/objects are omitted exactly like `buildBackupPayload` omits them, so
+ * the list never promises a section the restore would skip.
+ */
+fun summarizeBackup(parsed: Map<String, Any?>): BackupPreviewSummary {
+    val sections = mutableListOf<BackupSectionSummary>()
+
+    fun list(key: String): List<*>? = parsed[key] as? List<*>
+    fun map(key: String): Map<*, *>? = parsed[key] as? Map<*, *>
+    fun add(key: String, label: String, count: Int? = null) {
+        sections += BackupSectionSummary(key, label, count)
+    }
+
+    parsed["themeMode"]?.let { add("themeMode", "Theme") }
+    parsed["stealth"]?.let { add("stealth", "Privacy mode") }
+    parsed["hapticsEnabled"]?.let { add("hapticsEnabled", "Haptics") }
+    (parsed["monthlyLimitPaise"] as? Number)?.let { add("monthlyLimitPaise", "Monthly limit") }
+    map("categoryLimitsPaise")?.takeIf { it.isNotEmpty() }
+        ?.let { add("categoryLimitsPaise", "Category limits", it.size) }
+    list("customCategories")?.takeIf { it.isNotEmpty() }
+        ?.let { add("customCategories", "Custom categories", it.size) }
+    list("hiddenCategoryIds")?.takeIf { it.isNotEmpty() }
+        ?.let { add("hiddenCategoryIds", "Hidden categories", it.size) }
+    map("merchantCategories")?.takeIf { it.isNotEmpty() }
+        ?.let { add("merchantCategories", "Learned categories", it.size) }
+    parsed["profileName"]?.let { add("profileName", "Profile name") }
+    (parsed["lockTimeoutMs"] as? Number)?.takeIf { it.toDouble() > 0.0 }
+        ?.let { add("lockTimeoutMs", "App lock timeout") }
+    list("accounts")?.takeIf { it.isNotEmpty() }?.let { add("accounts", "Accounts", it.size) }
+    list("budgets")?.takeIf { it.isNotEmpty() }?.let { add("budgets", "Budgets", it.size) }
+    list("trackedBills")?.takeIf { it.isNotEmpty() }
+        ?.let { add("trackedBills", "Tracked bills", it.size) }
+    list("goals")?.takeIf { it.isNotEmpty() }?.let { add("goals", "Goals", it.size) }
+    list("challenges")?.takeIf { it.isNotEmpty() }
+        ?.let { add("challenges", "Challenges", it.size) }
+    list("rules")?.takeIf { it.isNotEmpty() }?.let { add("rules", "Smart rules", it.size) }
+    map("consciencePrefs")?.let { add("consciencePrefs", "Conscience alerts") }
+    map("insightDismissals")?.takeIf { it.isNotEmpty() }
+        ?.let { add("insightDismissals", "Dismissed insights", it.size) }
+    if (list("homeSectionOrder") != null || list("homeHiddenSections") != null) {
+        add("homeSectionOrder", "Home layout")
+    }
+    parsed["numberFormat"]?.let { add("numberFormat", "Number format") }
+    parsed["dateFormat"]?.let { add("dateFormat", "Date format") }
+    parsed["homeBannerDismissedForPeriod"]?.let { add("homeBannerDismissedForPeriod", "Home banner") }
+
+    return BackupPreviewSummary(
+        transactionCount = list("transactions")?.size ?: 0,
+        sections = sections,
+    )
+}
+
+/**
+ * Confirm-card copy. The transaction count is shown for context, but this
+ * build's restore path applies settings only (the repository seam has no
+ * wholesale ledger replace), so the copy never claims to replace transactions.
+ */
+fun restoreConfirmMessage(backupTransactionCount: Int, currentTransactionCount: Int): String {
+    val entries = if (backupTransactionCount == 1) {
+        "1 transaction entry"
+    } else {
+        "$backupTransactionCount transaction entries"
+    }
+    val current = if (currentTransactionCount == 1) {
+        "1 transaction"
+    } else {
+        "$currentTransactionCount transactions"
+    }
+    return "This backup contains $entries. Matching settings replace this device's " +
+        "settings; your ledger ($current) is kept."
+}
+
+fun decryptErrorCopy(kind: BackupCrypto.DecryptResult.ErrorKind): String = when (kind) {
+    BackupCrypto.DecryptResult.ErrorKind.WRONG_PASSPHRASE -> BACKUP_WRONG_PASSPHRASE
+    BackupCrypto.DecryptResult.ErrorKind.CORRUPT -> BACKUP_CORRUPT_FILE
+}
+
+/**
+ * A well-formed Kharcha envelope whose version is newer than this build:
+ * the decrypt path reports CORRUPT (the version is not accepted), but the
+ * UI can say something more useful than "not a valid encrypted backup".
+ */
+fun unsupportedEnvelopeVersion(envelope: Map<String, Any?>): Int? {
+    if (envelope["app"] != BackupCrypto.ENVELOPE_APP) return null
+    val version = (envelope["version"] as? Number)?.toInt() ?: return null
+    return version.takeIf { it > BackupCrypto.ENVELOPE_VERSION }
+}

@@ -270,6 +270,7 @@ fun ProfileRoute(
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
+    onOpenBackup: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -300,6 +301,7 @@ fun ProfileRoute(
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
         onOpenImportStatement = onOpenImportStatement,
+        onOpenBackup = onOpenBackup,
         onBack = onBack,
         modifier = modifier,
     )
@@ -329,6 +331,7 @@ fun ProfileScreen(
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
+    onOpenBackup: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -454,6 +457,8 @@ fun ProfileScreen(
             ProfileActionRow(label = "Net worth", onClick = onOpenNetWorth)
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(label = "Import statement", onClick = onOpenImportStatement)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Encrypted backup", onClick = onOpenBackup)
         }
 
         KharchaSectionHeader(title = "Capture")

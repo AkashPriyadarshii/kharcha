@@ -181,6 +181,14 @@ fun KharchaAppShell(
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
                     onOpenImportStatement = { navController.navigate("import-statement") },
+                    onOpenBackup = { navController.navigate("backup") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("backup") {
+                BackupRoute(
+                    repository = repository,
+                    settingsStore = settingsStore,
                     onBack = { navController.popBackStack() },
                 )
             }
