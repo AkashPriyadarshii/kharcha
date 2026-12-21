@@ -32,7 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -424,6 +430,14 @@ fun ImportStatementScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
+                        state.fixNotice?.let { notice ->
+                            Text(
+                                text = notice,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                            )
+                        }
                         if (parsed.truncated) {
                             Text(
                                 text = "This file has more than ${StatementTable.MAX_CSV_ROWS} rows — only the first " +
@@ -630,13 +644,20 @@ private fun StatementRow(
     val entry = row.entry
     val isNew = entry.verdict == StatementVerdict.NEW && entry.draft != null
     val label = statementVerdictLabel(entry)
+    val rowLabel = statementRowLabel(row, ticked, stealth)
     KharchaCard(
         modifier = modifier,
         onClick = if (isNew) onToggle else null,
         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minHeight = 48.dp)
+                .semantics {
+                    contentDescription = rowLabel
+                    if (isNew) selected = ticked else disabled()
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {

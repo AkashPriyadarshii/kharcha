@@ -161,6 +161,28 @@ fun statementFixCounts(
     )
 }
 
+/**
+ * One-line status after saving a fix, mirroring the JS row-fix flow's
+ * announcement. A fixed row that deduped into the ledger is called out
+ * instead of silently leaving the queue; otherwise the remaining rejects
+ * are counted from the fresh parse.
+ */
+fun statementFixNotice(
+    parsed: ParseStatementResult,
+    preview: StatementPreviewResult,
+    fixedRowIndex: Int,
+): String {
+    val entry = preview.entries.firstOrNull { it.rowIndex == fixedRowIndex }
+    if (entry != null && entry.verdict != StatementVerdict.NEW && entry.verdict != StatementVerdict.REJECTED) {
+        return "Row fixed, but it matches an existing transaction, so it stays excluded."
+    }
+    return when (val remaining = preview.rejectedCount + parsed.rejected.size) {
+        0 -> "All rejected rows now parse. Review the list and import."
+        1 -> "Row fixed. 1 rejected row remains."
+        else -> "Row fixed. $remaining rejected rows remain."
+    }
+}
+
 /** Which inline-fix field a validation message belongs to. */
 enum class RowFixField { DATE, MERCHANT, AMOUNT, CATEGORY }
 
@@ -340,14 +362,38 @@ fun statementRowFixDraft(
 fun statementMerchantText(row: StatementDisplayRow): String =
     row.entry.draft?.merchant ?: row.sourceRow?.description ?: "Row ${row.entry.rowIndex + 1}"
 
-fun statementAmountText(row: StatementDisplayRow): String {
+const val STATEMENT_STEALTH_MASK = "••••"
+
+/**
+ * Row amount for text/accessibility surfaces. Stealth hides real money but
+ * keeps the "—" placeholder, mirroring the JS `amountText`.
+ */
+fun statementAmountText(row: StatementDisplayRow, stealth: Boolean = false): String {
     val draft = row.entry.draft
     if (draft != null) {
+        if (stealth) return STATEMENT_STEALTH_MASK
         return Money.formatPaise(if (draft.isIncome) draft.amountPaise else -draft.amountPaise, showPlus = true)
     }
     val signed = row.sourceRow?.signedPaise
     if (signed == null || signed == 0L) return "—"
+    if (stealth) return STATEMENT_STEALTH_MASK
     return Money.formatPaise(signed, showPlus = true)
+}
+
+/**
+ * TalkBack label for one row: merchant, date, amount, verdict. New rows add
+ * "included"/"excluded" so the tick state is audible; duplicates and rejects
+ * are locked and say nothing extra. Mirrors the JS `rowLabel`.
+ */
+fun statementRowLabel(row: StatementDisplayRow, ticked: Boolean, stealth: Boolean = false): String {
+    val isNew = row.entry.verdict == StatementVerdict.NEW && row.entry.draft != null
+    val suffix = when {
+        !isNew -> ""
+        ticked -> ", included"
+        else -> ", excluded"
+    }
+    return "${statementMerchantText(row)}, ${statementDateText(row)}, " +
+        "${statementAmountText(row, stealth)}, ${statementVerdictLabel(row.entry)}$suffix"
 }
 
 private val DATE_FORMAT: DateTimeFormatter = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH)
@@ -444,6 +490,7 @@ data class ImportStatementUiState(
     val editingRow: Int? = null,
     val fixDraft: StatementRowFix? = null,
     val fixError: String? = null,
+    val fixNotice: String? = null,
     val preview: StatementPreviewResult? = null,
     val pickError: String? = null,
     val showPdfGuidance: Boolean = false,
@@ -590,6 +637,7 @@ class ImportStatementViewModel(
                 editingRow = null,
                 fixDraft = null,
                 fixError = null,
+                fixNotice = null,
                 fileName = fileName,
                 unticked = emptySet(),
                 done = null,
@@ -651,6 +699,7 @@ class ImportStatementViewModel(
                     editingRow = null,
                     fixDraft = null,
                     fixError = null,
+                    fixNotice = null,
                     unticked = emptySet(),
                     done = null,
                     commitError = null,
@@ -664,7 +713,7 @@ class ImportStatementViewModel(
 
     fun onBankNameChange(value: String) {
         _uiState.update { state ->
-            val next = state.copy(bankNameInput = value)
+            val next = state.copy(bankNameInput = value, fixNotice = null)
             next.copy(preview = (state.fixedParsed ?: state.parsed)?.let { previewFor(next, it, existingTxs, nowMs()) })
         }
     }
@@ -672,7 +721,7 @@ class ImportStatementViewModel(
     fun onAccountMaskChange(value: String) {
         val digits = value.filter { it.isDigit() }.take(4)
         _uiState.update { state ->
-            val next = state.copy(accountMaskInput = digits)
+            val next = state.copy(accountMaskInput = digits, fixNotice = null)
             next.copy(preview = (state.fixedParsed ?: state.parsed)?.let { previewFor(next, it, existingTxs, nowMs()) })
         }
     }
@@ -697,16 +746,19 @@ class ImportStatementViewModel(
                 editingRow = rowIndex,
                 fixDraft = statementRowFixDraft(row, state.parsed, state.csvText),
                 fixError = null,
+                fixNotice = null,
             )
         }
     }
 
     fun updateFixDraft(draft: StatementRowFix) {
-        _uiState.update { if (it.fixDraft == null) it else it.copy(fixDraft = draft, fixError = null) }
+        _uiState.update {
+            if (it.fixDraft == null) it else it.copy(fixDraft = draft, fixError = null, fixNotice = null)
+        }
     }
 
     fun cancelFix() {
-        _uiState.update { it.copy(editingRow = null, fixDraft = null, fixError = null) }
+        _uiState.update { it.copy(editingRow = null, fixDraft = null, fixError = null, fixNotice = null) }
     }
 
     /**
@@ -719,7 +771,9 @@ class ImportStatementViewModel(
         val draft = state.fixDraft ?: return
         val parsed = state.parsed ?: return
         when (val checked = validateRowFix(draft)) {
-            is RowFixValidation.Invalid -> _uiState.update { it.copy(fixError = checked.message) }
+            is RowFixValidation.Invalid -> _uiState.update {
+                it.copy(fixError = checked.message, fixNotice = null)
+            }
             is RowFixValidation.Valid -> {
                 val fixes = state.rowFixes + (draft.rowIndex to draft)
                 val fixedParsed = applyRowFixes(parsed, fixes)
@@ -734,7 +788,11 @@ class ImportStatementViewModel(
                         unticked = current.unticked - draft.rowIndex,
                         nowMs = now,
                     )
-                    next.copy(preview = previewFor(next, fixedParsed, existingTxs, now))
+                    val preview = previewFor(next, fixedParsed, existingTxs, now)
+                    next.copy(
+                        preview = preview,
+                        fixNotice = preview?.let { statementFixNotice(fixedParsed, it, draft.rowIndex) },
+                    )
                 }
             }
         }
@@ -832,6 +890,7 @@ private fun ImportStatementUiState.clearParsed(fileName: String) = copy(
     editingRow = null,
     fixDraft = null,
     fixError = null,
+    fixNotice = null,
     preview = null,
     fileName = fileName,
     unticked = emptySet(),

@@ -217,6 +217,72 @@ class ImportStatementStateTest {
     }
 
     @Test
+    fun rowLabelMarksNewRowsIncludedOrExcludedAndLeavesLockedRowsPlain() {
+        val newRow = StatementDisplayRow(entry(0).copy(dateMs = null, draft = draft()), sourceRow = null)
+        assertTrue(statementRowLabel(newRow, ticked = true).endsWith("New, included"))
+        assertTrue(statementRowLabel(newRow, ticked = false).endsWith("New, excluded"))
+
+        val duplicate = StatementDisplayRow(
+            entry(1, StatementVerdict.DUPLICATE_HASH, draft = null),
+            sourceRow = null,
+        )
+        val duplicateLabel = statementRowLabel(duplicate, ticked = true)
+        assertTrue(duplicateLabel.endsWith("Duplicate"))
+        assertFalse(duplicateLabel.contains("included"))
+    }
+
+    @Test
+    fun amountTextHidesRealMoneyInStealthButKeepsThePlaceholder() {
+        val draftRow = StatementDisplayRow(entry(0, draft = draft()), sourceRow = null)
+        assertEquals(STATEMENT_STEALTH_MASK, statementAmountText(draftRow, stealth = true))
+
+        val sourceRow = StatementDisplayRow(
+            entry(0, StatementVerdict.REJECTED, draft = null, reason = "bad-date-format"),
+            sourceRow = row(0, signed = -12_345L),
+        )
+        assertEquals(STATEMENT_STEALTH_MASK, statementAmountText(sourceRow, stealth = true))
+
+        val noAmount = StatementDisplayRow(
+            entry(0, StatementVerdict.REJECTED, draft = null, reason = "no-amount"),
+            sourceRow = row(0, signed = 0L),
+        )
+        assertEquals("—", statementAmountText(noAmount, stealth = true))
+    }
+
+    @Test
+    fun fixNoticeReportsRemainingRejectsOrADedupedFix() {
+        val source = parsed(
+            rows = listOf(row(0), row(1)),
+            rejected = listOf(StatementRejectedRow(2, "bad-amount")),
+        )
+        val withRejects = preview(
+            listOf(
+                entry(0),
+                entry(1),
+                entry(2, StatementVerdict.REJECTED, draft = null, reason = "bad-date-format"),
+            ),
+        )
+        assertEquals("Row fixed. 2 rejected rows remain.", statementFixNotice(source, withRejects, fixedRowIndex = 0))
+
+        val single = preview(
+            listOf(entry(0), entry(1, StatementVerdict.REJECTED, draft = null, reason = "zero-amount")),
+        )
+        assertEquals("Row fixed. 1 rejected row remains.", statementFixNotice(parsed(), single, fixedRowIndex = 0))
+
+        val deduped = preview(listOf(entry(0, StatementVerdict.DUPLICATE_AMOUNT_DATE, draft = null)))
+        assertEquals(
+            "Row fixed, but it matches an existing transaction, so it stays excluded.",
+            statementFixNotice(parsed(), deduped, fixedRowIndex = 0),
+        )
+
+        val clean = preview(listOf(entry(0)))
+        assertEquals(
+            "All rejected rows now parse. Review the list and import.",
+            statementFixNotice(parsed(), clean, fixedRowIndex = 0),
+        )
+    }
+
+    @Test
     fun validateRowFixParsesDateMerchantAndSignedAmount() {
         val result = validateRowFix(StatementRowFix(0, "12/03/2026", " Cafe ", "-450.50", category = " Food "))
 
