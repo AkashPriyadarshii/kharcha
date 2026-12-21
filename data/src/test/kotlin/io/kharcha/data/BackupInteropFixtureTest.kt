@@ -5,6 +5,7 @@ import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import io.kharcha.logic.BackupCrypto
+import io.kharcha.logic.NumberGrouping
 
 /**
  * M5 backup interop: `backup-fixture.json` was produced by the JS oracle
@@ -26,6 +27,16 @@ class BackupInteropFixtureTest {
     @Suppress("UNCHECKED_CAST")
     private fun backup(): Map<String, Any?> =
         JsonParser(fixture()["plaintext"] as String).parse() as Map<String, Any?>
+
+    private fun richFixtureText(): String =
+        javaClass.getResourceAsStream("/backup-fixture-rich.json")!!.use { it.readBytes().decodeToString() }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun richFixture(): Map<String, Any?> = JsonParser(richFixtureText()).parse() as Map<String, Any?>
+
+    @Suppress("UNCHECKED_CAST")
+    private fun richBackup(): Map<String, Any?> =
+        JsonParser(richFixture()["plaintext"] as String).parse() as Map<String, Any?>
 
     @Test
     fun settingsRoundTripThroughExtractAndRebuild() {
@@ -103,6 +114,146 @@ class BackupInteropFixtureTest {
         assertTrue(legacy is BackupCrypto.DecryptResult.Ok)
         assertEquals(plaintext, (modern as BackupCrypto.DecryptResult.Ok).plaintext)
         assertEquals(plaintext, (legacy as BackupCrypto.DecryptResult.Ok).plaintext)
+    }
+
+    @Test
+    fun richFixtureRestoresEverySettingsSection() {
+        val source = richBackup()
+        // Sentinel `current` disagrees everywhere, so a fallback instead of a
+        // restored value fails the asserts.
+        val current = BackupSettingsInput(
+            monthlyLimitPaise = 9_999_999L,
+            categoryLimitsPaise = linkedMapOf("Sentinel" to 1L),
+            themeMode = ThemeMode.LIGHT,
+            stealth = false,
+            hapticsEnabled = true,
+        )
+        val patch = extractBackupSettingsPatch(source, current)
+
+        assertEquals((source["monthlyLimitPaise"] as Number).toLong(), patch.monthlyLimitPaise)
+        assertEquals(mapOf("Food" to 500_000L, "Transport" to 250_000L), patch.categoryLimitsPaise)
+        assertEquals(ThemeMode.DARK, patch.themeMode)
+        assertEquals(true, patch.stealth)
+        assertEquals(false, patch.hapticsEnabled)
+        assertEquals(NumberGrouping.INTL, patch.numberFormat)
+        assertEquals(DateFormatPref.ISO, patch.dateFormat)
+        assertEquals(mapOf("cafe chai" to "Food"), patch.merchantCategories)
+        assertEquals(listOf("pets"), patch.customCategories!!.map { it.id })
+        assertEquals(listOf("shopping"), patch.hiddenCategoryIds)
+        assertEquals("Interop Tester", patch.profileName)
+        val lockTimeoutMs = patch.lockTimeoutMs!!
+        assertEquals(60_000.0, lockTimeoutMs, 0.0)
+        assertEquals("2027-01", patch.homeBannerDismissedForPeriod)
+
+        val bills = patch.trackedBills!!
+        assertEquals(2, bills.size)
+        assertEquals("bill-1", bills[0].id)
+        assertEquals(99_900L, bills[0].amountPaise)
+        assertEquals(3, bills[0].paymentsMade)
+        assertEquals(12, bills[0].totalPayments)
+        assertEquals("hdfc|1234", bills[0].fundingAccountKey)
+        assertTrue(bills[0].active)
+        assertEquals(false, bills[1].active)
+
+        val goal = patch.goals!!.single()
+        assertEquals("Phone fund", goal.name)
+        assertEquals(5_000_000L, goal.targetPaise)
+        assertEquals(listOf("11"), goal.linkedTxIds)
+        assertTrue(goal.targetDateMs != null)
+
+        val challenge = patch.challenges!!.single()
+        assertEquals(50_000L, challenge.dailyLimitPaise)
+        assertEquals(1L, challenge.graceDaysAllowed)
+
+        val budgets = patch.budgets!!
+        assertEquals(2, budgets.size)
+        assertEquals(BudgetKind.LIMIT, budgets[0].kind)
+        assertTrue(budgets[0].rolloverEnabled)
+        assertEquals(5L, budgets[0].cycleStartDay)
+        assertEquals(BudgetKind.TARGET, budgets[1].kind)
+
+        val accounts = patch.accounts!!
+        assertEquals(2, accounts.size)
+        assertEquals("hdfc|1234", accounts[0].key)
+        assertEquals(AccountType.BANK, accounts[0].type)
+        assertEquals(AccountType.CARD, accounts[1].type)
+        assertEquals(10_000_000L, accounts[1].creditLimitPaise)
+        assertEquals(12L, accounts[1].statementDay)
+        assertEquals(false, accounts[1].active)
+
+        assertEquals(ConsciencePrefs(burst = false, lateNight = true, weeklySpike = true), patch.consciencePrefs)
+        assertTrue(patch.insightDismissals!!.containsKey("spike:Food:2.5"))
+        assertEquals(8, patch.homeSectionOrder!!.size)
+        assertEquals("hero", patch.homeSectionOrder!!.first())
+        assertEquals(listOf("budgets"), patch.homeHiddenSections)
+    }
+
+    @Test
+    fun richFixtureRebuildsEverySection() {
+        val source = richBackup()
+        val current = BackupSettingsInput(
+            monthlyLimitPaise = 9_999_999L,
+            categoryLimitsPaise = linkedMapOf("Sentinel" to 1L),
+            themeMode = ThemeMode.LIGHT,
+            stealth = false,
+            hapticsEnabled = true,
+        )
+        val patch = extractBackupSettingsPatch(source, current)
+        val rebuilt = buildBackupPayload(
+            BackupSettingsInput(
+                monthlyLimitPaise = patch.monthlyLimitPaise,
+                categoryLimitsPaise = patch.categoryLimitsPaise,
+                themeMode = patch.themeMode,
+                stealth = patch.stealth,
+                hapticsEnabled = patch.hapticsEnabled,
+                numberFormat = patch.numberFormat?.let { if (it == NumberGrouping.INTL) "intl" else "in" },
+                dateFormat = patch.dateFormat?.wire,
+                merchantCategories = patch.merchantCategories,
+                customCategories = patch.customCategories,
+                hiddenCategoryIds = patch.hiddenCategoryIds,
+                profileName = patch.profileName,
+                lockTimeoutMs = patch.lockTimeoutMs,
+                homeBannerDismissedForPeriod = patch.homeBannerDismissedForPeriod,
+                trackedBills = patch.trackedBills,
+                goals = patch.goals,
+                challenges = patch.challenges,
+                budgets = patch.budgets,
+                accounts = patch.accounts,
+                consciencePrefs = patch.consciencePrefs,
+                insightDismissals = patch.insightDismissals,
+                homeSectionOrder = patch.homeSectionOrder,
+                homeHiddenSections = patch.homeHiddenSections,
+            ),
+            transactions = source["transactions"] as List<Any?>,
+            nowMs = 0L,
+        )
+
+        assertEquals(patch.trackedBills, rebuilt["trackedBills"])
+        assertEquals(patch.goals, rebuilt["goals"])
+        assertEquals(patch.challenges, rebuilt["challenges"])
+        assertEquals(patch.budgets, rebuilt["budgets"])
+        assertEquals(patch.accounts, rebuilt["accounts"])
+        assertEquals(patch.customCategories, rebuilt["customCategories"])
+        assertEquals(patch.merchantCategories, rebuilt["merchantCategories"])
+        assertEquals(patch.insightDismissals, rebuilt["insightDismissals"])
+        assertEquals(patch.consciencePrefs, rebuilt["consciencePrefs"])
+        assertEquals(patch.homeSectionOrder, rebuilt["homeSectionOrder"])
+        assertEquals(patch.homeHiddenSections, rebuilt["homeHiddenSections"])
+        assertEquals(patch.homeBannerDismissedForPeriod, rebuilt["homeBannerDismissedForPeriod"])
+        assertEquals(patch.profileName, rebuilt["profileName"])
+        assertEquals("ISO", rebuilt["dateFormat"])
+        assertEquals("intl", rebuilt["numberFormat"])
+        assertEquals(patch.lockTimeoutMs!!, (rebuilt["lockTimeoutMs"] as Number).toDouble(), 0.0)
+        assertEquals(patch.categoryLimitsPaise, rebuilt["categoryLimitsPaise"])
+        assertEquals(patch.monthlyLimitPaise, rebuilt["monthlyLimitPaise"])
+    }
+
+    @Test
+    fun richFixtureEnvelopeDecryptsToPlaintext() {
+        val f = richFixture()
+        val result = BackupCrypto.decryptBackup(f["envelope"] as String, f["passphrase"] as String)
+        assertTrue(result is BackupCrypto.DecryptResult.Ok)
+        assertEquals(f["plaintext"], (result as BackupCrypto.DecryptResult.Ok).plaintext)
     }
 
     @Test
