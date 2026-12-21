@@ -21,6 +21,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -41,6 +43,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -185,6 +188,7 @@ fun PlanScreen(
     var tab by remember { mutableStateOf(PlanTab.BILLS) }
     var dialog by remember { mutableStateOf<PlanDialog?>(null) }
     var detailGoalId by remember { mutableStateOf<String?>(null) }
+    var historyBudgetId by remember { mutableStateOf<String?>(null) }
 
     val groups = remember(data.trackedBills, nowMs) { billGroups(data.trackedBills, nowMs) }
     val goals = remember(data.goals) { sortedGoals(data.goals) }
@@ -194,8 +198,20 @@ fun PlanScreen(
     }
     val txById = remember(transactions) { transactions.associateBy { it.id } }
     val detailGoal = detailGoalId?.let { id -> goals.firstOrNull { it.id == id } }
+    val historyBudget = historyBudgetId?.let { id ->
+        (budgets.limits + budgets.expected + budgets.target).firstOrNull { it.id == id }
+    }
 
-    if (detailGoal != null) {
+    if (detailGoal == null && historyBudget != null) {
+        BudgetHistoryScreen(
+            budget = historyBudget,
+            transactions = transactions,
+            onBack = { historyBudgetId = null },
+            modifier = modifier,
+            nowMs = nowMs,
+            stealth = stealth,
+        )
+    } else if (detailGoal != null) {
         val goal = detailGoal
         GoalDetailScreen(
             goal = goal,
@@ -277,6 +293,7 @@ fun PlanScreen(
                     nowMs = nowMs,
                     stealth = stealth,
                     onEdit = { dialog = PlanDialog.Budget(it) },
+                    onHistory = { historyBudgetId = it.id },
                 )
                 PlanTab.GOALS -> GoalsTab(
                     goals = goals,
@@ -405,6 +422,7 @@ private fun BudgetsTab(
     nowMs: Long,
     stealth: Boolean,
     onEdit: (BudgetRow) -> Unit,
+    onHistory: (BudgetRow) -> Unit,
 ) {
     if (groups.total == 0) {
         EmptyTab("No budgets yet", "Tap + to set a limit, an expected amount, or a target for a category.")
@@ -414,9 +432,9 @@ private fun BudgetsTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        budgetSection("Limits", groups.limits, transactions, nowMs, stealth, onEdit)
-        budgetSection("Expected", groups.expected, transactions, nowMs, stealth, onEdit)
-        budgetSection("Target", groups.target, transactions, nowMs, stealth, onEdit)
+        budgetSection("Limits", groups.limits, transactions, nowMs, stealth, onEdit, onHistory)
+        budgetSection("Expected", groups.expected, transactions, nowMs, stealth, onEdit, onHistory)
+        budgetSection("Target", groups.target, transactions, nowMs, stealth, onEdit, onHistory)
     }
 }
 
@@ -427,11 +445,12 @@ private fun androidx.compose.foundation.lazy.LazyListScope.budgetSection(
     nowMs: Long,
     stealth: Boolean,
     onEdit: (BudgetRow) -> Unit,
+    onHistory: (BudgetRow) -> Unit,
 ) {
     if (rows.isEmpty()) return
     item(key = "budgets-$title") { KharchaSectionHeader(title = title, count = rows.size) }
     items(rows, key = { it.id }) { budget ->
-        BudgetCard(budget, transactions, nowMs, stealth) { onEdit(budget) }
+        BudgetCard(budget, transactions, nowMs, stealth, { onEdit(budget) }, { onHistory(budget) })
     }
 }
 
@@ -656,6 +675,7 @@ private fun BudgetCard(
     nowMs: Long,
     stealth: Boolean,
     onEdit: () -> Unit,
+    onHistory: () -> Unit,
 ) {
     val view = remember(budget, transactions, nowMs, stealth) {
         budgetView(budget, transactions, nowMs, stealth)
@@ -683,6 +703,13 @@ private fun BudgetCard(
                 text = view.amountText,
                 style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
             )
+            IconButton(onClick = onHistory, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
+                Icon(
+                    painter = painterResource(android.R.drawable.ic_menu_recent_history),
+                    contentDescription = "Budget history for ${budget.category}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
         PlanProgressBar(pct = view.barPct, warn = view.statusText != null)
         view.statusText?.let {
