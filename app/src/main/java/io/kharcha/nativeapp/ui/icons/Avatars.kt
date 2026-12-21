@@ -28,6 +28,39 @@ import androidx.compose.ui.unit.dp
 import io.kharcha.logic.CornerBadgeKind
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 
+/** Monogram inputs for a merchant: initials, resolved tone and the matched category. */
+data class MerchantMonogram(
+    val initials: String,
+    val tone: AvatarTone,
+    val category: String?,
+)
+
+/**
+ * Pure monogram resolution. A dictionary hit tints the avatar with its category
+ * colour and takes initials from the curated short name (or the matched key when
+ * the entry has none); an unknown merchant keeps the hash-based tone and plain
+ * initials unchanged.
+ */
+fun merchantMonogram(name: String): MerchantMonogram {
+    val entry = MerchantDictionary.lookup(name)
+        ?: return MerchantMonogram(
+            initials = IconMath.initials(name),
+            tone = IconMath.avatarTone(name),
+            category = null,
+        )
+    return MerchantMonogram(
+        initials = IconMath.initials(entry.shortName ?: entry.key),
+        tone = categoryAvatarTone(entry.category),
+        category = entry.category,
+    )
+}
+
+/** Solid monogram backdrop from a category hue, with contrast-checked ink. */
+fun categoryAvatarTone(category: String): AvatarTone {
+    val background = categoryArgb(category)
+    return AvatarTone(background = background, ink = IconMath.readableInk(background, minRatio = 4.5))
+}
+
 /**
  * Merchant monogram avatar: a 40dp circle with a deterministic hue and
  * contrast-checked initials. Purely geometric, no brand assets.
@@ -38,19 +71,19 @@ fun MerchantAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
 ) {
-    val tone = remember(name) { IconMath.avatarTone(name) }
+    val monogram = remember(name) { merchantMonogram(name) }
     Box(
         modifier = modifier
             .size(size)
             .clip(CircleShape)
-            .background(Color(tone.background))
+            .background(Color(monogram.tone.background))
             .clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = IconMath.initials(name),
+            text = monogram.initials,
             style = MaterialTheme.typography.labelLarge,
-            color = Color(tone.ink),
+            color = Color(monogram.tone.ink),
             maxLines = 1,
         )
     }
@@ -131,14 +164,14 @@ private val CornerReviewGlyph: ImageVector = vectorGlyph("Kharcha.Badge.Review")
     }
 }
 
-private val CornerUpiGlyph: ImageVector = vectorGlyph("Kharcha.Badge.Upi") {
+internal val CornerUpiGlyph: ImageVector = vectorGlyph("Kharcha.Badge.Upi") {
     path(fill = SolidColor(Color.Black)) {
         moveTo(5f, 11f); lineTo(14f, 11f); lineTo(14f, 6f); lineTo(20f, 12f)
         lineTo(14f, 18f); lineTo(14f, 13f); lineTo(5f, 13f); close()
     }
 }
 
-private val CornerCardGlyph: ImageVector = vectorGlyph("Kharcha.Badge.Card") {
+internal val CornerCardGlyph: ImageVector = vectorGlyph("Kharcha.Badge.Card") {
     path(fill = SolidColor(Color.Black), pathFillType = PathFillType.EvenOdd) {
         moveTo(2f, 5f); lineTo(22f, 5f); lineTo(22f, 19f); lineTo(2f, 19f); close()
         moveTo(2f, 8f); lineTo(22f, 8f); lineTo(22f, 10f); lineTo(2f, 10f); close()
