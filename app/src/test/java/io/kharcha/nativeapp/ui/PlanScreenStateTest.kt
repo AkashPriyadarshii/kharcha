@@ -82,10 +82,20 @@ class PlanScreenStateTest {
         amountPaise: Long,
         isIncome: Boolean = false,
         category: String = "Food",
+        merchant: String = "",
         paymentMethod: String? = null,
         timestampMs: Long,
         isDeleted: Boolean = false,
-    ) = PlanTx(id, amountPaise, isIncome, category, paymentMethod, timestampMs, isDeleted)
+    ) = PlanTx(
+        id = id,
+        amountPaise = amountPaise,
+        isIncome = isIncome,
+        category = category,
+        merchant = merchant,
+        paymentMethod = paymentMethod,
+        timestampMs = timestampMs,
+        isDeleted = isDeleted,
+    )
 
     // ---- Dates ----
 
@@ -575,6 +585,158 @@ class PlanScreenStateTest {
         )
         assertEquals(Money.formatPaise(50_000L), view.amountText)
         assertEquals(0L, view.pctFloored)
+    }
+
+    // ---- Goal linking ----
+
+    @Test
+    fun goalLinkCandidates_filterCountedExpensesAndSortNewestFirst() {
+        val now = localMs(2026, 3, 15, 12)
+        val txs = listOf(
+            tx(id = "old", amountPaise = 100L, timestampMs = now - 2 * PLAN_DAY_MS),
+            tx(id = "new", amountPaise = 100L, timestampMs = now - 1_000),
+            tx(id = "now", amountPaise = 100L, timestampMs = now),
+            tx(id = "future", amountPaise = 100L, timestampMs = now + 1),
+            tx(id = "income", amountPaise = 100L, isIncome = true, timestampMs = now),
+            tx(id = "deleted", amountPaise = 100L, isDeleted = true, timestampMs = now),
+            tx(id = "transfer-cat", amountPaise = 100L, category = "Transfer", timestampMs = now),
+            tx(id = "transfer-pm", amountPaise = 100L, paymentMethod = "TRANSFER", timestampMs = now),
+            tx(id = "zero", amountPaise = 0L, timestampMs = now),
+            tx(id = "negative", amountPaise = -5L, timestampMs = now),
+        )
+        assertEquals(listOf("now", "new", "old"), goalLinkCandidates(txs, now).map { it.id })
+    }
+
+    @Test
+    fun claimedGoalByTxId_skipsCurrentGoalAndKeepsFirstClaimant() {
+        val goals = listOf(
+            goal(id = "current", name = "Trip", linkedTxIds = listOf("t1", "t2")),
+            goal(id = "other1", name = "Bike", linkedTxIds = listOf("t2", "t3")),
+            goal(id = "other2", name = "Laptop", linkedTxIds = listOf("t3", "t4")),
+        )
+        val claimed = claimedGoalByTxId(goals, "current")
+        assertEquals(mapOf("t2" to "Bike", "t3" to "Bike", "t4" to "Laptop"), claimed)
+        assertFalse(claimed.containsKey("t1"))
+    }
+
+    @Test
+    fun seedGoalLinkDraft_keepsOnlyCandidateLinkedIds() {
+        val goal = goal(linkedTxIds = listOf("t1", "gone", "t2"))
+        val candidates = listOf(
+            tx(id = "t1", amountPaise = 1L, timestampMs = 1L),
+            tx(id = "t2", amountPaise = 1L, timestampMs = 1L),
+        )
+        assertEquals(setOf("t1", "t2"), seedGoalLinkDraft(goal, candidates))
+    }
+
+    @Test
+    fun toggleGoalLink_flipsAndRefusesClaimedTransactions() {
+        val claimed = mapOf("claimed" to "Bike")
+        val one = toggleGoalLink(emptySet(), "t1", claimed)
+        assertEquals(setOf("t1"), one)
+        assertEquals(emptySet<String>(), toggleGoalLink(one, "t1", claimed))
+        assertEquals(one, toggleGoalLink(one, "claimed", claimed))
+    }
+
+    @Test
+    fun goalLinkRows_marksCheckedClaimedAndFiltersByMerchant() {
+        val candidates = listOf(
+            tx(id = "t1", amountPaise = 1L, merchant = "Cafe Coffee", timestampMs = 1L),
+            tx(id = "t2", amountPaise = 1L, merchant = "Swiggy", timestampMs = 1L),
+        )
+        val draft = setOf("t1")
+        val claimed = mapOf("t2" to "Bike")
+        val rows = goalLinkRows(candidates, draft, claimed)
+        assertTrue(rows[0].checked)
+        assertTrue(rows[0].enabled)
+        assertFalse(rows[1].checked)
+        assertEquals("Bike", rows[1].claimedByGoalName)
+        assertFalse(rows[1].enabled)
+        assertEquals(listOf("t2"), goalLinkRows(candidates, draft, claimed, "  swig ").map { it.tx.id })
+        assertEquals(listOf("t1"), goalLinkRows(candidates, draft, claimed, "COFFEE").map { it.tx.id })
+    }
+
+    @Test
+    fun planGoalLinkSave_addsRemovesAndKeepsInvisibleLinks() {
+        val goal = goal(linkedTxIds = listOf("keep", "gone", "remove"))
+        val candidates = listOf(
+            tx(id = "remove", amountPaise = 1L, timestampMs = 1L),
+            tx(id = "add", amountPaise = 1L, timestampMs = 1L),
+        )
+        val result = planGoalLinkSave(goal, draft = setOf("add"), candidates = candidates)
+        val save = (result as GoalLinkSaveResult.Success).save
+        assertEquals(listOf("keep", "gone", "add"), save.updated.linkedTxIds)
+        assertEquals(listOf("remove"), save.removals)
+        assertEquals(listOf("add"), save.additions)
+    }
+
+    @Test
+    fun planGoalLinkSave_dedupesLinkedIds() {
+        val goal = goal(linkedTxIds = listOf("t1", "t1"))
+        val result = planGoalLinkSave(goal, setOf("t1"), emptyList())
+        val save = (result as GoalLinkSaveResult.Success).save
+        assertEquals(listOf("t1"), save.updated.linkedTxIds)
+        assertTrue(save.removals.isEmpty())
+        assertTrue(save.additions.isEmpty())
+    }
+
+    @Test
+    fun planGoalLinkSave_rejectsMissingGoal() {
+        val result = planGoalLinkSave(null, emptySet(), emptyList())
+        assertTrue(result is GoalLinkSaveResult.Error)
+        assertTrue((result as GoalLinkSaveResult.Error).message.contains("no longer exists"))
+    }
+
+    @Test
+    fun planGoalLinkSave_capsAtFiveHundredLinks() {
+        val linked = (1..500).map { "t$it" }
+        val goal = goal(linkedTxIds = linked)
+        val candidates = (1..501).map { tx(id = "t$it", amountPaise = 1L, timestampMs = 1L) }
+        val full = planGoalLinkSave(goal, (1..501).map { "t$it" }.toSet(), candidates)
+        assertTrue(full is GoalLinkSaveResult.Error)
+        assertTrue((full as GoalLinkSaveResult.Error).message.contains("limit"))
+        // Replacing a contribution at the cap is allowed: one removal funds one addition.
+        val replace = planGoalLinkSave(goal, (2..501).map { "t$it" }.toSet(), candidates)
+        assertTrue(replace is GoalLinkSaveResult.Success)
+    }
+
+    @Test
+    fun planGoalLinkSave_blocksNewLinksForInactiveGoalButAllowsRemoval() {
+        val goal = goal(linkedTxIds = emptyList(), active = false)
+        val candidates = listOf(tx(id = "t1", amountPaise = 1L, timestampMs = 1L))
+        val add = planGoalLinkSave(goal, setOf("t1"), candidates)
+        assertTrue(add is GoalLinkSaveResult.Error)
+        assertTrue((add as GoalLinkSaveResult.Error).message.contains("inactive"))
+
+        val unlink = planGoalLinkSave(
+            goal.copy(linkedTxIds = listOf("t1")),
+            emptySet(),
+            candidates,
+        )
+        assertTrue(unlink is GoalLinkSaveResult.Success)
+    }
+
+    @Test
+    fun planGoalLinkSave_rejectsTickedTransactionClaimedByAnotherGoal() {
+        val goal = goal(linkedTxIds = emptyList())
+        val candidates = listOf(tx(id = "t1", amountPaise = 1L, timestampMs = 1L))
+        val result = planGoalLinkSave(goal, setOf("t1"), candidates, mapOf("t1" to "Bike"))
+        assertTrue(result is GoalLinkSaveResult.Error)
+        val message = (result as GoalLinkSaveResult.Error).message
+        assertTrue(message.contains("another goal"))
+    }
+
+    @Test
+    fun goalLinkPreview_usesDraftAsLinkedIds() {
+        val now = localMs(2026, 3, 15)
+        val goal = goal(targetPaise = 100_000L, linkedTxIds = listOf("t1"))
+        val txById = mapOf(
+            "t1" to tx(id = "t1", amountPaise = 40_000L, timestampMs = now - 1),
+            "t2" to tx(id = "t2", amountPaise = 60_000L, timestampMs = now - 1),
+        )
+        val preview = goalLinkPreview(goal, setOf("t1", "t2"), txById, now, stealth = false)
+        assertEquals(100_000L, preview.savedPaise)
+        assertTrue(preview.funded)
     }
 
     @Test

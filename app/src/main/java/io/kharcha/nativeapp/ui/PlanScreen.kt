@@ -7,24 +7,31 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -33,6 +40,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -101,6 +110,7 @@ fun PlanRoute(
                     amountPaise = tx.amountPaise,
                     isIncome = tx.isIncome,
                     category = tx.category,
+                    merchant = tx.merchant,
                     paymentMethod = tx.paymentMethod,
                     timestampMs = tx.timestampMs,
                     isDeleted = tx.isDeleted,
@@ -154,6 +164,7 @@ private sealed interface PlanDialog {
     data class Challenge(val challenge: ChallengeRow?) : PlanDialog
     data class Budget(val budget: BudgetRow?) : PlanDialog
     data class MarkPaid(val bill: TrackedBill) : PlanDialog
+    data class GoalLink(val goal: GoalRow) : PlanDialog
 }
 
 @Composable
@@ -248,6 +259,7 @@ fun PlanScreen(
                     nowMs = nowMs,
                     stealth = stealth,
                     onEdit = { dialog = PlanDialog.Goal(it) },
+                    onLink = { dialog = PlanDialog.GoalLink(it) },
                 )
                 PlanTab.CHALLENGES -> ChallengesTab(
                     challenges = challenges,
@@ -305,6 +317,15 @@ fun PlanScreen(
             onDismiss = { dialog = null },
             onConfirm = { paidMs -> actions.markBillPaid(current.bill.id, paidMs); dialog = null },
             onSkip = { actions.skipBill(current.bill.id); dialog = null },
+        )
+        is PlanDialog.GoalLink -> AddToGoalSheet(
+            goal = current.goal,
+            goals = data.goals,
+            transactions = transactions,
+            nowMs = nowMs,
+            stealth = stealth,
+            onDismiss = { dialog = null },
+            onSave = { updated -> actions.saveGoal(updated); dialog = null },
         )
     }
 }
@@ -391,6 +412,7 @@ private fun GoalsTab(
     nowMs: Long,
     stealth: Boolean,
     onEdit: (GoalRow) -> Unit,
+    onLink: (GoalRow) -> Unit,
 ) {
     if (goals.isEmpty()) {
         EmptyTab("No goals yet", "Tap + to set a target. Progress comes from linked transactions.")
@@ -401,7 +423,14 @@ private fun GoalsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         items(goals, key = { it.id }) { goal ->
-            GoalCard(goal, txById, nowMs, stealth) { onEdit(goal) }
+            GoalCard(
+                goal = goal,
+                txById = txById,
+                nowMs = nowMs,
+                stealth = stealth,
+                onEdit = { onEdit(goal) },
+                onLink = { onLink(goal) },
+            )
         }
     }
 }
@@ -485,6 +514,7 @@ private fun GoalCard(
     nowMs: Long,
     stealth: Boolean,
     onEdit: () -> Unit,
+    onLink: () -> Unit,
 ) {
     val view = remember(goal, txById, nowMs, stealth) { goalView(goal, txById, nowMs, stealth) }
     KharchaCard(onClick = onEdit) {
@@ -507,8 +537,29 @@ private fun GoalCard(
                 )
             }
             MoneyText(paise = goal.targetPaise, stealth = stealth)
+            KharchaPill(
+                text = "+",
+                selected = true,
+                enabled = goal.active,
+                onClick = onLink,
+                modifier = Modifier.semantics {
+                    contentDescription = if (goal.active) {
+                        "Add transactions to ${goal.name}"
+                    } else {
+                        "Add transactions to ${goal.name} (disabled: goal is inactive)"
+                    }
+                },
+            )
         }
         PlanProgressBar(pct = view.pctFloored, warn = false)
+        if (!goal.active) {
+            Text(
+                text = "Inactive goal · linking transactions is disabled",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
         view.paceText?.let {
             Text(
                 text = it,
@@ -1085,4 +1136,208 @@ private fun MarkPaidDialog(
             TextButton(onClick = onDismiss) { Text("Cancel") }
         },
     )
+}
+
+// ---- Goal transaction linking ----
+
+private const val GOAL_LINK_PAGE = 50
+
+/**
+ * Funding picker for one goal, the clean-room port of `AddToGoalSheet`:
+ * counted expenses can be ticked and their amounts become the goal's progress
+ * (derived, never typed). Ticks live in a local draft, so dismissing discards
+ * every change; Save validates the whole draft first, then persists through
+ * [PlanStore.saveGoal] (which sanitizes again on write).
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AddToGoalSheet(
+    goal: GoalRow,
+    goals: List<GoalRow>,
+    transactions: List<PlanTx>,
+    nowMs: Long,
+    stealth: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (GoalRow) -> Unit,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val candidates = remember(transactions, nowMs) { goalLinkCandidates(transactions, nowMs) }
+    val claimed = remember(goals, goal.id) { claimedGoalByTxId(goals, goal.id) }
+    val txById = remember(transactions) { transactions.associateBy { it.id } }
+    var draft by remember(goal.id) { mutableStateOf(seedGoalLinkDraft(goal, candidates)) }
+    var search by remember(goal.id) { mutableStateOf("") }
+    var renderLimit by remember(goal.id) { mutableIntStateOf(GOAL_LINK_PAGE) }
+    var saveError by remember(goal.id) { mutableStateOf<String?>(null) }
+    val rows = remember(candidates, draft, claimed, search) {
+        goalLinkRows(candidates, draft, claimed, search)
+    }
+    val rendered = rows.take(renderLimit)
+    val preview = remember(goal, draft, txById, nowMs, stealth) {
+        goalLinkPreview(goal, draft, txById, nowMs, stealth)
+    }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Text(
+                text = "Add transactions to ${goal.name}",
+                style = MaterialTheme.typography.titleLarge,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "A transaction can fund one goal. Rows linked to another goal are disabled.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                text = "${preview.subText} · ${draft.size} linked",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (!goal.active) {
+                Text(
+                    text = "This goal is inactive. Reactivate it to add transactions.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            OutlinedTextField(
+                value = search,
+                onValueChange = {
+                    search = it
+                    renderLimit = GOAL_LINK_PAGE
+                    saveError = null
+                },
+                label = { Text("Search by merchant") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (rows.isEmpty()) {
+                Text(
+                    text = if (candidates.isEmpty()) {
+                        "No expenses to link yet"
+                    } else {
+                        "No transactions match your search"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp),
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(rendered, key = { it.tx.id }) { row ->
+                        GoalLinkTxRow(
+                            row = row,
+                            nowMs = nowMs,
+                            stealth = stealth,
+                            onToggle = {
+                                draft = toggleGoalLink(draft, row.tx.id, claimed)
+                                saveError = null
+                            },
+                        )
+                    }
+                    if (rows.size > rendered.size) {
+                        item(key = "goal-link-more") {
+                            TextButton(
+                                onClick = { renderLimit += GOAL_LINK_PAGE },
+                                modifier = Modifier.fillMaxWidth(),
+                            ) {
+                                Text("Show more · ${rendered.size} of ${rows.size}")
+                            }
+                        }
+                    }
+                }
+            }
+            saveError?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Cancel")
+                }
+                TextButton(
+                    onClick = {
+                        when (val result = planGoalLinkSave(goal, draft, candidates, claimed)) {
+                            is GoalLinkSaveResult.Error -> saveError = result.message
+                            is GoalLinkSaveResult.Success -> onSave(result.save.updated)
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) {
+                    Text("Save links")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GoalLinkTxRow(
+    row: GoalLinkRow,
+    nowMs: Long,
+    stealth: Boolean,
+    onToggle: () -> Unit,
+) {
+    val tx = row.tx
+    val dateText = formatDateKey(dateKeyOfLocal(tx.timestampMs), nowMs)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .toggleable(
+                value = row.checked,
+                enabled = row.enabled,
+                role = Role.Checkbox,
+                onValueChange = { onToggle() },
+            )
+            .padding(horizontal = 4.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Checkbox(checked = row.checked, onCheckedChange = null, enabled = row.enabled)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tx.merchant.ifBlank { tx.category },
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                color = if (row.enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+            )
+            Text(
+                text = "${tx.category} · $dateText",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            row.claimedByGoalName?.let { name ->
+                Text(
+                    text = "Linked to $name",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        MoneyText(
+            paise = tx.amountPaise,
+            stealth = stealth,
+            style = MaterialTheme.typography.titleSmall,
+        )
+    }
 }

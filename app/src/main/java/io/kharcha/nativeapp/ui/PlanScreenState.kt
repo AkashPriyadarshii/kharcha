@@ -179,6 +179,7 @@ data class PlanTx(
     val amountPaise: Long,
     val isIncome: Boolean,
     val category: String,
+    val merchant: String = "",
     val paymentMethod: String? = null,
     val timestampMs: Long,
     val isDeleted: Boolean = false,
@@ -308,6 +309,167 @@ fun goalView(goal: GoalRow, txById: Map<String, PlanTx>, nowMs: Long, stealth: B
     val subText = if (funded) "Funded" else "$pctFloored% · ${planMoney(remainingPaise, stealth)} left"
     return PlanGoalView(savedPaise, remainingPaise, pctFloored, funded, subText, remainingLabel, paceText)
 }
+
+// ---- Goal transaction linking (AddToGoalSheet) ----
+
+/** Sanitizer cap for one goal's `linkedTxIds` (data StoreHelpers). */
+const val MAX_GOAL_LINKS: Int = 500
+
+/**
+ * Counted-expense predicate from the JS picker: a transaction can only move a
+ * goal's progress when it is a live, non-Transfer expense with a positive
+ * amount and a timestamp that is not in the future.
+ */
+fun isGoalLinkCandidate(tx: PlanTx, nowMs: Long): Boolean =
+    !tx.isIncome &&
+        !tx.isDeleted &&
+        tx.category != "Transfer" &&
+        tx.paymentMethod != "TRANSFER" &&
+        tx.amountPaise > 0L &&
+        tx.timestampMs <= nowMs
+
+/** Linkable transactions, newest first (stable for equal timestamps like JS sort). */
+fun goalLinkCandidates(txs: List<PlanTx>, nowMs: Long): List<PlanTx> =
+    txs.filter { isGoalLinkCandidate(it, nowMs) }.sortedByDescending { it.timestampMs }
+
+/**
+ * Transaction id -> name of the goal that already owns it, ignoring
+ * [currentGoalId]. The first goal in stored order wins, mirroring the
+ * sanitizer's claim order so the picker never promises a link the write drops.
+ */
+fun claimedGoalByTxId(goals: List<GoalRow>, currentGoalId: String?): Map<String, String> {
+    val claimed = LinkedHashMap<String, String>()
+    for (goal in goals) {
+        if (goal.id == currentGoalId) continue
+        for (txId in goal.linkedTxIds) {
+            if (!claimed.containsKey(txId)) claimed[txId] = goal.name
+        }
+    }
+    return claimed
+}
+
+/**
+ * Initial ticks when the sheet opens: only linked ids that are still counted
+ * candidates. Linked ids outside the picker (deleted, transfer, future, …) are
+ * left untouched by Save so undoing a delete can make them count again.
+ */
+fun seedGoalLinkDraft(goal: GoalRow, candidates: List<PlanTx>): Set<String> {
+    val candidateIds = candidates.mapTo(HashSet()) { it.id }
+    val seed = LinkedHashSet<String>()
+    for (txId in goal.linkedTxIds) if (txId in candidateIds) seed.add(txId)
+    return seed
+}
+
+/** Flips one tick; a transaction claimed by another goal can never be ticked. */
+fun toggleGoalLink(
+    draft: Set<String>,
+    txId: String,
+    claimedByOtherGoal: Map<String, String>,
+): Set<String> {
+    if (claimedByOtherGoal.containsKey(txId)) return draft
+    val next = LinkedHashSet(draft)
+    if (!next.remove(txId)) next.add(txId)
+    return next
+}
+
+/** One picker row: the transaction, its tick, and the other goal owning it. */
+data class GoalLinkRow(
+    val tx: PlanTx,
+    val checked: Boolean,
+    val claimedByGoalName: String?,
+) {
+    val enabled: Boolean get() = claimedByGoalName == null
+}
+
+/**
+ * Picker rows for a search query (merchant contains, case-insensitive).
+ * Claimed rows stay in the list but are disabled with their owner's name.
+ */
+fun goalLinkRows(
+    candidates: List<PlanTx>,
+    draft: Set<String>,
+    claimedByOtherGoal: Map<String, String>,
+    query: String = "",
+): List<GoalLinkRow> {
+    val q = query.trim().lowercase(Locale.ROOT)
+    return candidates.asSequence()
+        .filter { q.isEmpty() || it.merchant.lowercase(Locale.ROOT).contains(q) }
+        .map { GoalLinkRow(it, it.id in draft, claimedByOtherGoal[it.id]) }
+        .toList()
+}
+
+/** The persisted change a successful save applies. */
+data class GoalLinkSave(
+    val updated: GoalRow,
+    val removals: List<String>,
+    val additions: List<String>,
+)
+
+sealed interface GoalLinkSaveResult {
+    data class Error(val message: String) : GoalLinkSaveResult
+    data class Success(val save: GoalLinkSave) : GoalLinkSaveResult
+}
+
+private fun tickedTransactions(n: Int): String =
+    "$n ticked transaction${if (n == 1) "" else "s"}"
+
+/**
+ * Validates a draft against the current goal before anything is written, the
+ * JS handleSave contract: unticking a counted link removes it, ticking adds it,
+ * invisible links are preserved, the 500 cap and inactive goals only block
+ * additions, and a claimed transaction is refused instead of silently stolen.
+ */
+fun planGoalLinkSave(
+    goal: GoalRow?,
+    draft: Set<String>,
+    candidates: List<PlanTx>,
+    claimedByOtherGoal: Map<String, String> = emptyMap(),
+): GoalLinkSaveResult {
+    if (goal == null) {
+        return GoalLinkSaveResult.Error("This goal no longer exists. Close and try again.")
+    }
+    val candidateIds = candidates.mapTo(HashSet()) { it.id }
+    val liveLinked = LinkedHashSet(goal.linkedTxIds)
+    val removals = liveLinked.filter { it in candidateIds && it !in draft }
+    val additions = candidates.asSequence()
+        .map { it.id }
+        .filter { it in draft && it !in liveLinked }
+        .toList()
+    val blocked = additions.filter { claimedByOtherGoal.containsKey(it) }
+    if (blocked.isNotEmpty()) {
+        val n = blocked.size
+        return GoalLinkSaveResult.Error(
+            "${tickedTransactions(n)} already linked to another goal. " +
+                "Untick ${if (n == 1) "it" else "them"} and try again.",
+        )
+    }
+    val resultingCount = liveLinked.size - removals.size + additions.size
+    if (additions.isNotEmpty() && resultingCount > MAX_GOAL_LINKS) {
+        return GoalLinkSaveResult.Error(
+            "${tickedTransactions(additions.size)} could not be linked — this goal is at its limit. " +
+                "Untick some transactions and try again.",
+        )
+    }
+    if (additions.isNotEmpty() && !goal.active) {
+        return GoalLinkSaveResult.Error(
+            "${tickedTransactions(additions.size)} could not be linked — this goal is inactive. " +
+                "Reactivate it and try again.",
+        )
+    }
+    val updatedLinks = liveLinked.filter { it !in removals } + additions
+    return GoalLinkSaveResult.Success(
+        GoalLinkSave(goal.copy(linkedTxIds = updatedLinks), removals, additions),
+    )
+}
+
+/** Progress the goal would show if the draft were saved now. */
+fun goalLinkPreview(
+    goal: GoalRow,
+    draft: Set<String>,
+    txById: Map<String, PlanTx>,
+    nowMs: Long,
+    stealth: Boolean,
+): PlanGoalView = goalView(goal.copy(linkedTxIds = draft.toList()), txById, nowMs, stealth)
 
 data class PlanChallengeView(
     val pct: Long,
