@@ -11,12 +11,14 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.KharchaAppShell
 import io.kharcha.nativeapp.ui.SharedTextDelivery
 import io.kharcha.nativeapp.ui.THEME_MODE_KEY
+import io.kharcha.nativeapp.ui.ThemeVariantStore
 
 private const val KEY_SHARE_TEXT = "share_intake_text"
 
@@ -43,6 +45,7 @@ class MainActivity : ComponentActivity() {
         val repository: KharchaRepository =
             if (useFakePreview) FakeKharchaRepository() else KharchaRepositoryImpl(applicationContext)
         val settingsStore = SettingsStore(applicationContext)
+        val themeVariantStore = ThemeVariantStore(settingsStore)
         setContent {
             // Persisted theme choice (Profile toggle) via SettingsStore;
             // absent key follows the system. Initial null = system until first emission.
@@ -53,7 +56,13 @@ class MainActivity : ComponentActivity() {
                 "light" -> false
                 else -> systemDark
             }
-            KharchaTheme(darkTheme = darkTheme) {
+            // Accent and AMOLED defaults match the no-preference look until
+            // the first DataStore emission arrives.
+            val accent by themeVariantStore.accentFlow()
+                .collectAsStateWithLifecycle(initialValue = KharchaAccent.Emerald)
+            val amoled by themeVariantStore.amoledFlow()
+                .collectAsStateWithLifecycle(initialValue = false)
+            KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled) {
                 // App-lock gate sits above the shell (chrome included) and
                 // owns the device-credential activity result. It no-ops while
                 // the lock preference is off.

@@ -4,6 +4,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,8 +40,10 @@ import io.kharcha.data.CorrectionEventCounters
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.design.pressScale
@@ -75,6 +78,8 @@ data class ProfileUiState(
     val counters: CorrectionEventCounters? = null,
     val themePersisted: Boolean = false,
     val darkResolved: Boolean = false,
+    val accent: KharchaAccent = KharchaAccent.Emerald,
+    val amoled: Boolean = false,
     val stealth: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMs: Long = DEFAULT_LOCK_TIMEOUT_MS,
@@ -101,6 +106,7 @@ class ProfileViewModel(
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
     private val appLockStore = AppLockStore(settingsStore)
+    private val themeVariantStore = ThemeVariantStore(settingsStore)
 
     // In-memory fallback only when no SettingsStore is wired (not the app path).
     private var inMemoryDark: Boolean? = null
@@ -115,6 +121,16 @@ class ProfileViewModel(
         viewModelScope.launch {
             appLockStore.timeoutFlow().collect { timeoutMs ->
                 _uiState.update { it.copy(appLockTimeoutMs = timeoutMs) }
+            }
+        }
+        viewModelScope.launch {
+            themeVariantStore.accentFlow().collect { accent ->
+                _uiState.update { it.copy(accent = accent) }
+            }
+        }
+        viewModelScope.launch {
+            themeVariantStore.amoledFlow().collect { amoled ->
+                _uiState.update { it.copy(amoled = amoled) }
             }
         }
         if (settingsStore != null) {
@@ -185,6 +201,16 @@ class ProfileViewModel(
         }
     }
 
+    /** Accent choice persisted under `appearance.accent`; applied app-wide by MainActivity. */
+    fun onAccentChange(accent: KharchaAccent) {
+        viewModelScope.launch { themeVariantStore.setAccent(accent) }
+    }
+
+    /** AMOLED flag persisted under `appearance.amoled`; only affects dark mode. */
+    fun onAmoledChange(enabled: Boolean) {
+        viewModelScope.launch { themeVariantStore.setAmoled(enabled) }
+    }
+
     /** Privacy mode: masks every amount routed through the stealth boundary. */
     fun onStealthChange(hideAmounts: Boolean) {
         val store = settingsStore
@@ -244,6 +270,8 @@ fun ProfileRoute(
     ProfileScreen(
         uiState = uiState,
         onDarkThemeChange = viewModel::onDarkThemeChange,
+        onAccentChange = viewModel::onAccentChange,
+        onAmoledChange = viewModel::onAmoledChange,
         onStealthChange = viewModel::onStealthChange,
         onAppLockChange = viewModel::onAppLockChange,
         onAppLockTimeoutChange = viewModel::onAppLockTimeoutChange,
@@ -271,6 +299,8 @@ fun ProfileRoute(
 fun ProfileScreen(
     uiState: ProfileUiState,
     onDarkThemeChange: (Boolean) -> Unit,
+    onAccentChange: (KharchaAccent) -> Unit,
+    onAmoledChange: (Boolean) -> Unit,
     onStealthChange: (Boolean) -> Unit,
     onAppLockChange: (Boolean) -> Unit,
     onAppLockTimeoutChange: (Long) -> Unit,
@@ -395,6 +425,59 @@ fun ProfileScreen(
                     modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics { contentDescription = "Dark theme" },
                 )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Row(
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "AMOLED black", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (uiState.darkResolved) {
+                            "True black surfaces in dark theme."
+                        } else {
+                            "Available in dark theme."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = resolveAmoled(uiState.darkResolved, uiState.amoled),
+                    onCheckedChange = onAmoledChange,
+                    enabled = uiState.darkResolved,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                        .semantics { contentDescription = "AMOLED black" },
+                )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                Text(text = "Accent", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Tints actions and progress across the app.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    ACCENT_OPTIONS.forEach { option ->
+                        val selected = uiState.accent == option
+                        KharchaPill(
+                            text = option.label,
+                            selected = selected,
+                            selectable = true,
+                            onClick = { onAccentChange(option) },
+                            modifier = Modifier.semantics {
+                                contentDescription = accentDescription(option, selected)
+                            },
+                        )
+                    }
+                }
             }
             HorizontalDivider(color = extra.hairline)
             Row(

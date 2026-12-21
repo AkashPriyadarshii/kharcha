@@ -7,15 +7,20 @@ import androidx.compose.runtime.CompositionLocalProvider
 
 /**
  * Kharcha theme. Dark = Obsidian Metal (default on dark systems, matching
- * DESIGN.md startup resolution); light = Paper Alabaster. Override explicitly
- * once the persisted theme-mode preference lands from the data module.
+ * DESIGN.md startup resolution); light = Paper Alabaster.
+ *
+ * [accent] and [amoled] come from the persisted appearance settings and are
+ * applied on top of the base scheme. The defaults keep every existing call
+ * site source-compatible: emerald, non-AMOLED.
  */
 @Composable
 fun KharchaTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    accent: KharchaAccent = KharchaAccent.Emerald,
+    amoled: Boolean = false,
     content: @Composable () -> Unit,
 ) {
-    val colorScheme = if (darkTheme) KharchaDarkColorScheme else KharchaLightColorScheme
+    val colorScheme = kharchaColorScheme(accent = accent, darkTheme = darkTheme, amoled = amoled)
     val extra = if (darkTheme) KharchaDarkExtraColors else KharchaLightExtraColors
     CompositionLocalProvider(LocalKharchaExtraColors provides extra) {
         MaterialTheme(colorScheme = colorScheme, typography = KharchaTypography, shapes = KharchaShapes, content = content)

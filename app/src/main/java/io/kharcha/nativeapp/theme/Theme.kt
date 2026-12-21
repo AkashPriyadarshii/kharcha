@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.theme
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -112,6 +113,124 @@ val KharchaLightColorScheme = lightColorScheme(
     inverseSurface = Color(0xFF111114),
     inverseOnSurface = Color(0xFFF6F4EF),
 )
+
+/**
+ * User-selectable accent. Emerald is the original Obsidian Metal / Paper
+ * Alabaster accent, so it stays the default and the fallback for unknown
+ * persisted values. [wire] is the stored string, [label] the picker text.
+ */
+enum class KharchaAccent(val wire: String, val label: String) {
+    Emerald("emerald", "Emerald"),
+    Indigo("indigo", "Indigo"),
+    Amber("amber", "Amber"),
+    Rose("rose", "Rose"),
+}
+
+/** The scheme roles an accent owns; every other role keeps the base scheme. */
+data class KharchaAccentRoles(
+    val primary: Color,
+    val onPrimary: Color,
+    val primaryContainer: Color,
+    val onPrimaryContainer: Color,
+    val tertiary: Color,
+)
+
+fun kharchaAccentRoles(accent: KharchaAccent, darkTheme: Boolean): KharchaAccentRoles =
+    if (darkTheme) {
+        when (accent) {
+            KharchaAccent.Emerald -> KharchaAccentRoles(
+                primary = Color(0xFF22C58B),
+                onPrimary = Color(0xFF032217),
+                primaryContainer = Color(0xFF0B6E4F),
+                onPrimaryContainer = Color(0xFFF4F4F6),
+                tertiary = Color(0xFF34D399),
+            )
+            KharchaAccent.Indigo -> KharchaAccentRoles(
+                primary = Color(0xFF818CF8),
+                onPrimary = Color(0xFF1E1B4B),
+                primaryContainer = Color(0xFF3730A3),
+                onPrimaryContainer = Color(0xFFF4F4F6),
+                tertiary = Color(0xFFA5B4FC),
+            )
+            KharchaAccent.Amber -> KharchaAccentRoles(
+                primary = Color(0xFFFBBF24),
+                onPrimary = Color(0xFF2B1D00),
+                primaryContainer = Color(0xFF92400E),
+                onPrimaryContainer = Color(0xFFF4F4F6),
+                tertiary = Color(0xFFFCD34D),
+            )
+            KharchaAccent.Rose -> KharchaAccentRoles(
+                primary = Color(0xFFFB7185),
+                onPrimary = Color(0xFF3B0A12),
+                primaryContainer = Color(0xFF9F1239),
+                onPrimaryContainer = Color(0xFFF4F4F6),
+                tertiary = Color(0xFFFDA4AF),
+            )
+        }
+    } else {
+        when (accent) {
+            KharchaAccent.Emerald -> KharchaAccentRoles(
+                primary = Color(0xFF0B6E4F),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFDFF2E9),
+                onPrimaryContainer = Color(0xFF111114),
+                tertiary = Color(0xFF046C4E),
+            )
+            KharchaAccent.Indigo -> KharchaAccentRoles(
+                primary = Color(0xFF4338CA),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFE0E7FF),
+                onPrimaryContainer = Color(0xFF111114),
+                tertiary = Color(0xFF6366F1),
+            )
+            KharchaAccent.Amber -> KharchaAccentRoles(
+                primary = Color(0xFFB45309),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFFEF3C7),
+                onPrimaryContainer = Color(0xFF111114),
+                tertiary = Color(0xFFD97706),
+            )
+            KharchaAccent.Rose -> KharchaAccentRoles(
+                primary = Color(0xFFBE123C),
+                onPrimary = Color.White,
+                primaryContainer = Color(0xFFFFE4E6),
+                onPrimaryContainer = Color(0xFF111114),
+                tertiary = Color(0xFFE11D48),
+            )
+        }
+    }
+
+/**
+ * Resolve the whole scheme: accent roles over the base Obsidian Metal / Paper
+ * Alabaster scheme, then AMOLED turns dark surfaces true black. AMOLED is a
+ * dark-mode modifier only, so light mode is untouched. Hairline borders and
+ * `surfaceVariant` stay as-is so cards and chips keep their edges.
+ */
+fun kharchaColorScheme(
+    accent: KharchaAccent = KharchaAccent.Emerald,
+    darkTheme: Boolean = false,
+    amoled: Boolean = false,
+): ColorScheme {
+    val base = if (darkTheme) KharchaDarkColorScheme else KharchaLightColorScheme
+    val roles = kharchaAccentRoles(accent, darkTheme)
+    val accented = base.copy(
+        primary = roles.primary,
+        onPrimary = roles.onPrimary,
+        primaryContainer = roles.primaryContainer,
+        onPrimaryContainer = roles.onPrimaryContainer,
+        tertiary = roles.tertiary,
+    )
+    if (!darkTheme || !amoled) return accented
+    return accented.copy(
+        background = Color.Black,
+        surface = Color.Black,
+        surfaceContainerLowest = Color.Black,
+        surfaceContainerLow = Color.Black,
+        surfaceContainer = Color.Black,
+        surfaceContainerHigh = Color.Black,
+        surfaceContainerHighest = Color.Black,
+    )
+}
 
 // Type scale from tokens.ts Type (heroRupees 44/700, display 34/700, screenTitle
 // 28/700, cardTitle 18/700, rowTitle/amount 15/600, body 14/400, rowSub/meta
