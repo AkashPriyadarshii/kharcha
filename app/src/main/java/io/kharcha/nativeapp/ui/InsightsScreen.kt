@@ -1,11 +1,17 @@
 package io.kharcha.nativeapp.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,17 +31,22 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,6 +62,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -58,8 +70,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,6 +96,8 @@ import io.kharcha.logic.PeriodSeriesTx
 import io.kharcha.logic.PriceChangeTxLike
 import io.kharcha.logic.RhythmTx
 import io.kharcha.logic.TrackedBill
+import io.kharcha.nativeapp.notifications.BillReminderNotificationState
+import io.kharcha.nativeapp.notifications.BillReminderScheduling
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -306,6 +322,8 @@ fun InsightsRoute(
     stealth: Boolean = false,
     modifier: Modifier = Modifier,
     settingsStore: SettingsStore? = null,
+    onOpenShareCard: (ShareCardPeriod) -> Unit = {},
+    onOpenLedger: () -> Unit = {},
 ) {
     val context = LocalContext.current
     // The shell does not hand this route a SettingsStore yet. The
@@ -341,11 +359,36 @@ fun InsightsRoute(
     val consciencePrefs by store.consciencePrefs
         .collectAsStateWithLifecycle(initialValue = DEFAULT_CONSCIENCE_PREFS)
     val scope = rememberCoroutineScope()
+    var billReminderDenied by remember { mutableStateOf(false) }
+    // The ONLY permission prompt path: an explicit tap on the Reminders switch.
+    val billReminderPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            billReminderDenied = false
+            scope.launch {
+                store.setBoolean(BILL_REMINDERS_SETTINGS_KEY, true)
+                BillReminderScheduling.enable(context)
+                BillReminderScheduling.postDueNow(context)
+            }
+        } else {
+            billReminderDenied = true
+        }
+    }
+    // Re-assert a persisted opt-in (work survives reboot but not a cleared
+    // queue); never prompts from here.
+    LaunchedEffect(billRemindersOptIn) {
+        if (billRemindersOptIn) BillReminderScheduling.enable(context)
+    }
 
     InsightsScreen(
         uiState = uiState,
         onRefresh = viewModel::refresh,
         onPeriodSelected = viewModel::selectPeriod,
+        onOpenShareCard = onOpenShareCard,
+        onOpenLedger = onOpenLedger,
+        onSaveBudget = { row -> scope.launch { planStore.saveBudget(row) } },
+        onDeleteBudget = { id -> scope.launch { planStore.deleteBudget(id) } },
         stealth = stealth,
         modifier = modifier,
         nowMs = viewModel.anchorMs,
@@ -355,9 +398,31 @@ fun InsightsRoute(
         consciencePrefs = consciencePrefs,
         trackedBills = planData.trackedBills,
         billRemindersOptIn = billRemindersOptIn,
+        billReminderDenied = billReminderDenied,
         dismissedRecurring = dismissedRecurring,
         onToggleBillReminders = { enabled ->
-            scope.launch { store.setBoolean(BILL_REMINDERS_SETTINGS_KEY, enabled) }
+            if (!enabled) {
+                billReminderDenied = false
+                scope.launch {
+                    store.setBoolean(BILL_REMINDERS_SETTINGS_KEY, false)
+                    BillReminderScheduling.disable(context)
+                }
+            } else if (
+                BillReminderNotificationState.needsPostNotificationsPermission(Build.VERSION.SDK_INT) &&
+                ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ) != PackageManager.PERMISSION_GRANTED
+            ) {
+                billReminderPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                billReminderDenied = false
+                scope.launch {
+                    store.setBoolean(BILL_REMINDERS_SETTINGS_KEY, true)
+                    BillReminderScheduling.enable(context)
+                    BillReminderScheduling.postDueNow(context)
+                }
+            }
         },
         onDismissRecurring = { key ->
             scope.launch {
@@ -417,14 +482,20 @@ fun InsightsScreen(
     consciencePrefs: ConsciencePrefs = DEFAULT_CONSCIENCE_PREFS,
     trackedBills: List<TrackedBill> = emptyList(),
     billRemindersOptIn: Boolean = false,
+    billReminderDenied: Boolean = false,
     dismissedRecurring: Set<String> = emptySet(),
     onDismissFact: (String) -> Unit = {},
     onApplyBudgetTemplate: ((String, Long) -> Unit)? = null,
     onToggleBillReminders: (Boolean) -> Unit = {},
     onDismissRecurring: (String) -> Unit = {},
+    onOpenShareCard: (ShareCardPeriod) -> Unit = {},
+    onOpenLedger: () -> Unit = {},
+    onSaveBudget: (BudgetRow) -> Unit = {},
+    onDeleteBudget: (String) -> Unit = {},
 ) {
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
+    var editingBudgetCategory by remember { mutableStateOf<String?>(null) }
     val analytics = uiState.analytics
     val cardTxs = uiState.cardTxs
     val budgetCard = remember(cardTxs, budgets, categoryLimitsPaise, nowMs) {
@@ -506,6 +577,7 @@ fun InsightsScreen(
                     },
                     onPeriodSelected = onPeriodSelected,
                     stealth = stealth,
+                    onShare = { onOpenShareCard(shareCardPeriodFor(analytics.period)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -513,6 +585,7 @@ fun InsightsScreen(
                     card = budgetCard,
                     stealth = stealth,
                     onApplyTemplate = onApplyBudgetTemplate,
+                    onOpenBudget = { category -> editingBudgetCategory = category },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -587,6 +660,7 @@ fun InsightsScreen(
 
                 RemindersCardView(
                     optIn = billRemindersOptIn,
+                    denied = billReminderDenied,
                     onToggle = onToggleBillReminders,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -609,6 +683,7 @@ fun InsightsScreen(
                 RecurringSectionView(
                     section = recurringSection,
                     onDismiss = onDismissRecurring,
+                    onOpen = { onOpenLedger() },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -622,6 +697,131 @@ fun InsightsScreen(
             onDismiss = { detail = null },
         )
     }
+
+    editingBudgetCategory?.let { category ->
+        val existing = budgets.firstOrNull { it.category == category }
+        InsightsBudgetEditDialog(
+            category = category,
+            existing = existing,
+            stealth = stealth,
+            nowMs = nowMs,
+            onDismiss = { editingBudgetCategory = null },
+            onSave = { row ->
+                onSaveBudget(row)
+                editingBudgetCategory = null
+            },
+            onDelete = existing?.let { row ->
+                fun() {
+                    onDeleteBudget(row.id)
+                    editingBudgetCategory = null
+                }
+            },
+        )
+    }
+}
+
+/**
+ * Budget editor opened from a category-budget row: the category is fixed by
+ * the tapped row, the rest mirrors the JS BudgetEditSheet fields (kind, base
+ * amount, cycle day, rollover for LIMIT). Saving goes through PlanStore in the
+ * caller, so the insights list refreshes from the same data flow.
+ */
+@Composable
+private fun InsightsBudgetEditDialog(
+    category: String,
+    existing: BudgetRow?,
+    stealth: Boolean,
+    nowMs: Long,
+    onDismiss: () -> Unit,
+    onSave: (BudgetRow) -> Unit,
+    onDelete: (() -> Unit)?,
+) {
+    var kind by remember(existing) { mutableStateOf(existing?.kind ?: BudgetKind.LIMIT) }
+    var amount by remember(existing) { mutableStateOf(planRupeesText(existing?.basePaise)) }
+    var cycleText by remember(existing) { mutableStateOf((existing?.cycleStartDay ?: 1L).toString()) }
+    var rollover by remember(existing) { mutableStateOf(existing?.rolloverEnabled ?: false) }
+
+    val draft = BudgetEditDraft(
+        category = category,
+        kind = kind,
+        amountText = amount,
+        cycleStartDayText = cycleText,
+        rolloverEnabled = rollover,
+    )
+    val row = budgetDraftToRow(draft, existing, nowMs)
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (existing == null) "New budget" else "Edit budget") },
+        text = {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = "Category: $category", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Kind",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    BudgetKind.entries.forEach { option ->
+                        FilterChip(
+                            selected = kind == option,
+                            onClick = { kind = option },
+                            label = { Text(budgetKindLabel(option)) },
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = amount,
+                    onValueChange = { amount = sanitizePlanRupeeInput(it) },
+                    label = { Text("Amount (₹)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    singleLine = true,
+                    isError = amount.isNotEmpty() && row == null,
+                )
+                if (row != null) {
+                    Text(
+                        text = formatInsightsMoney(row.basePaise, stealth),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                OutlinedTextField(
+                    value = cycleText,
+                    onValueChange = { cycleText = it.filter(Char::isDigit) },
+                    label = { Text("Cycle start day (1-28)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Roll unused amount", modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = kind == BudgetKind.LIMIT && rollover,
+                        onCheckedChange = { rollover = it },
+                        enabled = kind == BudgetKind.LIMIT,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = row != null, onClick = { row?.let(onSave) }) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            Row {
+                if (onDelete != null) {
+                    TextButton(onClick = onDelete) { Text("Delete") }
+                }
+                TextButton(onClick = onDismiss) { Text("Cancel") }
+            }
+        },
+    )
 }
 
 @Composable
@@ -631,6 +831,7 @@ private fun DonutCard(
     onSelectCategory: (String) -> Unit,
     onPeriodSelected: (InsightsPeriod) -> Unit,
     stealth: Boolean,
+    onShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
@@ -648,11 +849,25 @@ private fun DonutCard(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(text = "Spend Breakdown", style = MaterialTheme.typography.titleLarge)
-                Text(
-                    text = formatInsightsMoney(donut.grandTotalPaise, stealth),
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = formatInsightsMoney(donut.grandTotalPaise, stealth),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onShare != null && donut.rows.isNotEmpty()) {
+                        IconButton(onClick = onShare) {
+                            Icon(
+                                painter = painterResource(android.R.drawable.ic_menu_share),
+                                contentDescription = "Share summary",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
             Text(
                 text = analytics.trailingLabel,
@@ -1294,6 +1509,7 @@ private fun CategoryBudgetsCardView(
     card: CategoryBudgetsCard,
     stealth: Boolean,
     onApplyTemplate: ((String, Long) -> Unit)?,
+    onOpenBudget: (String) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
@@ -1333,7 +1549,15 @@ private fun CategoryBudgetsCardView(
                         io.kharcha.logic.BudgetTrafficStatus.WARN -> extra.warn
                         io.kharcha.logic.BudgetTrafficStatus.OK -> MaterialTheme.colorScheme.primary
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Edit ${row.category} budget",
+                            ) { onOpenBudget(row.category) },
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1366,7 +1590,7 @@ private fun CategoryBudgetsCardView(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 card.unbudgetedCategories.forEach { category ->
-                    KharchaPill(text = "+ $category")
+                    KharchaPill(text = "+ $category", onClick = { onOpenBudget(category) })
                 }
             }
         }
@@ -1392,6 +1616,7 @@ private val HEATMAP_OPACITY: List<Float> = listOf(0.08f, 0.25f, 0.48f, 0.72f, 1f
 @Composable
 private fun RemindersCardView(
     optIn: Boolean,
+    denied: Boolean,
     onToggle: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1404,7 +1629,7 @@ private fun RemindersCardView(
             Column(modifier = Modifier.weight(1f)) {
                 Text(text = "Reminders", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    text = billReminderStatusLabel(optIn = optIn, denied = false),
+                    text = billReminderStatusLabel(optIn = optIn, denied = denied),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1634,6 +1859,7 @@ private fun HeatmapCardView(
 private fun RecurringSectionView(
     section: RecurringSection,
     onDismiss: (String) -> Unit,
+    onOpen: (RecurringRow) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(top = 8.dp)) {
@@ -1661,7 +1887,12 @@ private fun RecurringSectionView(
             section.rows.forEach { row ->
                 KharchaCard(modifier = Modifier.padding(bottom = 10.dp)) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(
+                                role = Role.Button,
+                                onClickLabel = "Search ledger for ${row.merchant}",
+                            ) { onOpen(row) },
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                     ) {

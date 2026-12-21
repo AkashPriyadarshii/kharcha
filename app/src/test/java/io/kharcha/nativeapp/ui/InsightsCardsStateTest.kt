@@ -279,4 +279,73 @@ class InsightsCardsStateTest {
     fun templateLabelUsesThePortedMoneyFormat() {
         assertEquals("Food ₹5,000", categoryBudgetTemplateLabel("Food", 500_000))
     }
+
+    // ---- Share + budget-edit actions ----
+
+    @Test
+    fun shareCardPeriodMapsTheTrailingWindowToACalendarPeriod() {
+        assertEquals(ShareCardPeriod.WEEK, shareCardPeriodFor(InsightsPeriod.WEEK))
+        assertEquals(ShareCardPeriod.MONTH, shareCardPeriodFor(InsightsPeriod.MONTH))
+        assertEquals(ShareCardPeriod.YEAR, shareCardPeriodFor(InsightsPeriod.YEAR))
+    }
+
+    @Test
+    fun budgetKindLabelsMatchTheEditorChips() {
+        assertEquals("Limit", budgetKindLabel(BudgetKind.LIMIT))
+        assertEquals("Expected", budgetKindLabel(BudgetKind.EXPECTED))
+        assertEquals("Target", budgetKindLabel(BudgetKind.TARGET))
+    }
+
+    @Test
+    fun budgetDraftSeedsFromTheExistingRow() {
+        val existing = budget("Food", 250_000, id = "b1").copy(
+            kind = BudgetKind.EXPECTED,
+            cycleStartDay = 11L,
+            rolloverEnabled = true,
+        )
+        val draft = budgetEditDraft("Food", existing)
+        assertEquals("Food", draft.category)
+        assertEquals(BudgetKind.EXPECTED, draft.kind)
+        assertEquals("2500", draft.amountText)
+        assertEquals("11", draft.cycleStartDayText)
+        assertTrue(draft.rolloverEnabled)
+    }
+
+    @Test
+    fun budgetDraftForANewCategoryStartsAsLimit() {
+        val draft = budgetEditDraft("Transport", null)
+        assertEquals(BudgetKind.LIMIT, draft.kind)
+        assertEquals("", draft.amountText)
+        assertEquals("1", draft.cycleStartDayText)
+        assertFalse(draft.rolloverEnabled)
+    }
+
+    @Test
+    fun budgetDraftRejectsAnInvalidAmount() {
+        val draft = BudgetEditDraft("Food", BudgetKind.LIMIT, "abc", "1", false)
+        assertNull(budgetDraftToRow(draft, null, 1_000L, newId = "new"))
+        assertNull(budgetDraftToRow(draft.copy(amountText = "0"), null, 1_000L, newId = "new"))
+    }
+
+    @Test
+    fun budgetDraftClampsCycleDayAndDropsRolloverOutsideLimit() {
+        val draft = BudgetEditDraft("Food", BudgetKind.TARGET, "500", "99", true)
+        val row = budgetDraftToRow(draft, null, 1_000L, newId = "new")!!
+        assertEquals(1L, row.cycleStartDay)
+        assertFalse(row.rolloverEnabled)
+        val limit = budgetDraftToRow(draft.copy(kind = BudgetKind.LIMIT), null, 1_000L, newId = "new")!!
+        assertTrue(limit.rolloverEnabled)
+    }
+
+    @Test
+    fun budgetDraftReusesTheExistingIdentity() {
+        val existing = budget("Food", 1_000, id = "keep-me").copy(createdAtMs = 42L, active = false)
+        val draft = BudgetEditDraft("Food", BudgetKind.LIMIT, "1500", "21", false)
+        val row = budgetDraftToRow(draft, existing, 9_999L, newId = "ignored")!!
+        assertEquals("keep-me", row.id)
+        assertEquals(42L, row.createdAtMs)
+        assertFalse(row.active)
+        assertEquals(150_000L, row.basePaise)
+        assertEquals(21L, row.cycleStartDay)
+    }
 }

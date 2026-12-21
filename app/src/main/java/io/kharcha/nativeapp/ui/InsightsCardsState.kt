@@ -602,3 +602,72 @@ val CATEGORY_BUDGET_TEMPLATES: List<Pair<String, Long>> = listOf(
 /** `Food ₹5,000` chip label, keeping the JS rupee rendering for template chips. */
 fun categoryBudgetTemplateLabel(category: String, limitPaise: Long): String =
     "$category ${Money.formatPaiseWhole(limitPaise)}"
+
+// ---- Share + budget-edit actions ----
+
+/** Editor chip label for a budget kind (JS KIND_OPTIONS order: Limit, Expected, Target). */
+fun budgetKindLabel(kind: BudgetKind): String = when (kind) {
+    BudgetKind.LIMIT -> "Limit"
+    BudgetKind.EXPECTED -> "Expected"
+    BudgetKind.TARGET -> "Target"
+}
+
+/**
+ * JS `handleDonutSharePress`: the trailing donut window maps to the calendar
+ * period the share card actually renders (week from Monday, calendar
+ * month/year), so the shared summary is never mistaken for the chart's
+ * trailing range.
+ */
+fun shareCardPeriodFor(period: InsightsPeriod): ShareCardPeriod = when (period) {
+    InsightsPeriod.WEEK -> ShareCardPeriod.WEEK
+    InsightsPeriod.MONTH -> ShareCardPeriod.MONTH
+    InsightsPeriod.YEAR -> ShareCardPeriod.YEAR
+}
+
+/**
+ * Editable budget form seeded from an existing row (or a fresh LIMIT for an
+ * unbudgeted category). Category is fixed by the row the user tapped.
+ */
+data class BudgetEditDraft(
+    val category: String,
+    val kind: BudgetKind,
+    val amountText: String,
+    val cycleStartDayText: String,
+    val rolloverEnabled: Boolean,
+)
+
+fun budgetEditDraft(category: String, existing: BudgetRow?): BudgetEditDraft = BudgetEditDraft(
+    category = category,
+    kind = existing?.kind ?: BudgetKind.LIMIT,
+    amountText = planRupeesText(existing?.basePaise),
+    cycleStartDayText = (existing?.cycleStartDay ?: 1L).toString(),
+    rolloverEnabled = existing?.rolloverEnabled ?: false,
+)
+
+/** The store accepts a cycle start day in 1..28; anything else snaps to 1. */
+fun budgetCycleDay(text: String): Long =
+    text.trim().toIntOrNull()?.takeIf { it in 1..28 }?.toLong() ?: 1L
+
+/**
+ * Valid draft to a persistable row: a positive amount is required, rollover is
+ * kept only for LIMIT rows, and id/createdAt/active are reused from the
+ * existing row when editing. Null means the draft is not savable.
+ */
+fun budgetDraftToRow(
+    draft: BudgetEditDraft,
+    existing: BudgetRow?,
+    nowMs: Long,
+    newId: String = planRowId("insights-budget", nowMs),
+): BudgetRow? {
+    val basePaise = parseRupeesToPaise(draft.amountText) ?: return null
+    return BudgetRow(
+        id = existing?.id ?: newId,
+        category = draft.category,
+        kind = draft.kind,
+        basePaise = basePaise,
+        rolloverEnabled = draft.kind == BudgetKind.LIMIT && draft.rolloverEnabled,
+        cycleStartDay = budgetCycleDay(draft.cycleStartDayText),
+        createdAtMs = existing?.createdAtMs ?: nowMs,
+        active = existing?.active ?: true,
+    )
+}

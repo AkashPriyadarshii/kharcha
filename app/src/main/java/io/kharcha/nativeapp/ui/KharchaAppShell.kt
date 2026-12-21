@@ -158,6 +158,7 @@ fun KharchaAppShell(
                     stealth = stealth,
                     initialFilter = entry.arguments?.getString("filter")?.takeIf { it.isNotBlank() },
                     onOpenUnsortedWalk = { navController.navigate("unsorted-walk") },
+                    settingsStore = settingsStore,
                 )
             }
             composable("unsorted-walk") {
@@ -168,7 +169,16 @@ fun KharchaAppShell(
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable("insights") { InsightsRoute(repository, stealth = stealth) }
+            composable("insights") {
+                InsightsRoute(
+                    repository = repository,
+                    stealth = stealth,
+                    onOpenShareCard = { period ->
+                        navController.navigate("share-card?period=${period.key}")
+                    },
+                    onOpenLedger = { navController.navigate("ledger") },
+                )
+            }
             composable("split") { SplitRoute(repository, stealth = stealth) }
             composable("profile") {
                 ProfileRoute(
@@ -217,10 +227,15 @@ fun KharchaAppShell(
                     onBack = { navController.popBackStack() },
                 )
             }
-            composable("share-card") {
+            composable(
+                route = "share-card?period={period}",
+                arguments = listOf(
+                    navArgument("period") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
                 ShareCardRoute(
                     repository = repository,
-                    initialPeriod = null,
+                    initialPeriod = entry.arguments?.getString("period")?.takeIf { it.isNotBlank() },
                     stealth = stealth,
                     onBack = { navController.popBackStack() },
                 )
