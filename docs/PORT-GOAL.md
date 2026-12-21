@@ -48,7 +48,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [x] Backup settings subset + 1 transaction round-trip (`f65297f`).
 - [x] Legacy 1000-iteration envelope decrypt in the interop test (`70f3096`).
 - [x] JS-oracle rich fixture: tracked bills, goals, challenges, budgets, accounts, custom/hidden categories, merchant categories, conscience prefs, insight dismissals, home layout, number/date formats (`37f28a6`).
-- [ ] Rules from a real backup (the rich fixture deliberately omits them).
+- [x] Rules from a real backup (`afb16f9`).
 - [ ] Export -> import round-trip both directions with identical counts/checksums.
 - [ ] CSV import incl. row-fix queue.
 
@@ -73,7 +73,7 @@ Visual bar goal: every screen should look and feel **better than the upstream re
   - All screens migrated: review, unrecognized, categories, learned (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`); settings capture, SMS check-up, import, share intake (`5d0d9fa`); share card, reviews, achievements, calendar (`e8161be`).
   - Remaining visual work: rendered screenshot/200%-font proof on a device (blocked with M6), and the motion/haptics taxonomy.
 - [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
-- [ ] Privacy mode: store + Profile toggle + stealth wired to insights, plan, calendar, reviews, share card, net worth, review (`225dc5f`). Remaining: ledger/home/split/accounts/account detail/import/share intake masking, and biometric lock.
+- [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`). Remaining: biometric lock.
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
 - [ ] Interactive charts, analytics breakdown.
 - [ ] Widgets, voice quick-add, share studio, achievements + celebration, PDF report, spending calendar screen.
