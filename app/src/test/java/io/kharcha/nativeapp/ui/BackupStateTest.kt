@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import io.kharcha.logic.BackupCrypto
+import io.kharcha.logic.ExportRange
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -144,5 +145,45 @@ class BackupStateTest {
             "This file is not a valid encrypted backup. Choose a kharcha-backup.enc.json file.",
             decryptErrorCopy(BackupCrypto.DecryptResult.ErrorKind.CORRUPT),
         )
+    }
+
+    @Test
+    fun plainExportFormatsCarryTheJsFileNamesAndMimeTypes() {
+        assertEquals("text/csv", PlainExportFormat.CSV.mimeType)
+        assertEquals("kharcha-export.csv", PlainExportFormat.CSV.fileName)
+        assertEquals("application/json", PlainExportFormat.JSON.mimeType)
+        assertEquals("kharcha-export.json", PlainExportFormat.JSON.fileName)
+    }
+
+    @Test
+    fun exportRangeLabelsMatchTheJsDialog() {
+        assertEquals("This month", exportRangeLabel(ExportRange.THIS_MONTH))
+        assertEquals("Last 3 months", exportRangeLabel(ExportRange.LAST_3_MONTHS))
+        assertEquals("All", exportRangeLabel(ExportRange.ALL))
+    }
+
+    @Test
+    fun exportCountLabelMatchesTheJsDialog() {
+        assertEquals("No transactions in this range", exportCountLabel(0))
+        assertEquals("1 transaction", exportCountLabel(1))
+        assertEquals("2 transactions", exportCountLabel(2))
+    }
+
+    @Test
+    fun plainExportSuccessNamesTheFileSizeAndRows() {
+        assertEquals(
+            "Saved kharcha-export.csv (1.5 KB) with 3 transactions.",
+            plainExportSuccess("kharcha-export.csv", 1536, 3),
+        )
+        assertEquals(
+            "Saved kharcha-export.json (512 B) with 1 transaction.",
+            plainExportSuccess("kharcha-export.json", 512, 1),
+        )
+    }
+
+    @Test
+    fun stealthWarningSaysTheExportedAmountsAreReal() {
+        assertTrue(PLAIN_EXPORT_STEALTH_WARNING.contains("Stealth mode only hides amounts on screen"))
+        assertTrue(PLAIN_EXPORT_STEALTH_WARNING.contains("real amounts"))
     }
 }

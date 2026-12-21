@@ -7,6 +7,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,6 +26,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,10 +46,14 @@ import io.kharcha.data.buildBackupPayload
 import io.kharcha.data.extractBackupSettingsPatch
 import io.kharcha.data.sanitizeThemeMode
 import io.kharcha.data.storedTransactionFromBackup
+import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BackupCrypto
 import io.kharcha.logic.BackupPreview
 import io.kharcha.logic.BackupPreviewResult
+import io.kharcha.logic.ExportData
+import io.kharcha.logic.ExportRange
+import io.kharcha.logic.ExportTxLike
 import io.kharcha.logic.NumberGrouping
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -93,6 +99,16 @@ private data class PendingRestore(
     val summary: BackupPreviewSummary,
 )
 
+private data class PendingPlainExport(
+    val format: PlainExportFormat,
+    val content: String,
+    val rowCount: Int,
+)
+
+private val PLAIN_EXPORT_FORMATS = listOf(PlainExportFormat.CSV, PlainExportFormat.JSON)
+private val PLAIN_EXPORT_RANGES =
+    listOf(ExportRange.THIS_MONTH, ExportRange.LAST_3_MONTHS, ExportRange.ALL)
+
 @Composable
 fun BackupRoute(
     repository: KharchaRepository,
@@ -120,10 +136,26 @@ fun BackupRoute(
     var status by remember { mutableStateOf<String?>(null) }
     var currentTransactionCount by remember { mutableStateOf(0) }
 
+    // Plain CSV/JSON export (JS `ExportDialog`), separate from the encrypted backup.
+    val stealth by privacyStore.stealthFlow().collectAsState(initial = false)
+    var plainFormat by remember { mutableStateOf(PlainExportFormat.CSV) }
+    var plainRange by remember { mutableStateOf(ExportRange.THIS_MONTH) }
+    var plainRows by remember { mutableStateOf<List<ExportTxLike>>(emptyList()) }
+    var pendingPlainExport by remember { mutableStateOf<PendingPlainExport?>(null) }
+    var confirmPlainExport by remember { mutableStateOf(false) }
+    var plainBusy by remember { mutableStateOf(false) }
+    // Ranges anchor once when the screen opens, like the JS dialog re-anchoring
+    // on its rising `visible` edge.
+    val plainAnchorMs = remember { System.currentTimeMillis() }
+    val plainExportCount = remember(plainRows, plainRange, plainAnchorMs) {
+        ExportData.filterExportRange(plainRows, plainRange, plainAnchorMs).size
+    }
+
     LaunchedEffect(repository) {
         currentTransactionCount = withContext(Dispatchers.IO) {
             runCatching { repository.transactionCount() }.getOrDefault(0)
         }
+        plainRows = loadPlainExportRows(repository)
     }
 
     fun clearSecrets() {
@@ -215,6 +247,65 @@ fun BackupRoute(
                 busy = false
             }
         }
+    }
+
+    fun finishPlainExport(uri: Uri?) {
+        val pending = pendingPlainExport
+        pendingPlainExport = null
+        if (uri == null || pending == null) {
+            plainBusy = false
+            return
+        }
+        scope.launch {
+            error = null
+            status = null
+            try {
+                val bytes = pending.content.toByteArray(Charsets.UTF_8)
+                val written = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the chosen file for writing.")
+                    stream.use { it.write(bytes) }
+                    bytes.size
+                }
+                val name = displayNameOf(context, uri) ?: pending.format.fileName
+                status = plainExportSuccess(name, written.toLong(), pending.rowCount)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                error = e.message ?: "Could not export transactions."
+            } finally {
+                plainBusy = false
+            }
+        }
+    }
+
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(PlainExportFormat.CSV.mimeType),
+    ) { uri -> finishPlainExport(uri) }
+
+    val jsonExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(PlainExportFormat.JSON.mimeType),
+    ) { uri -> finishPlainExport(uri) }
+
+    fun launchPlainExport() {
+        val pending = pendingPlainExport ?: return
+        plainBusy = true
+        when (pending.format) {
+            PlainExportFormat.CSV -> csvExportLauncher.launch(pending.format.fileName)
+            PlainExportFormat.JSON -> jsonExportLauncher.launch(pending.format.fileName)
+        }
+    }
+
+    fun requestPlainExport(format: PlainExportFormat) {
+        if (busy || plainBusy || plainExportCount == 0) return
+        val nowMs = System.currentTimeMillis()
+        pendingPlainExport = when (format) {
+            PlainExportFormat.CSV -> ExportData.buildExportCsv(plainRows, plainRange, nowMs)
+                .let { PendingPlainExport(format, it.csv, it.rowCount) }
+            PlainExportFormat.JSON -> ExportData.buildExportJson(plainRows, plainRange, nowMs)
+                .let { PendingPlainExport(format, it.json, it.rowCount) }
+        }
+        if (stealth) confirmPlainExport = true else launchPlainExport()
     }
 
     fun decryptPickedFile() {
@@ -356,6 +447,87 @@ fun BackupRoute(
                     ) {
                         Text(if (busy) "Encrypting…" else "Encrypt & save")
                     }
+                }
+            }
+
+            KharchaCard {
+                KharchaSectionHeader(title = "Export transactions (CSV / JSON)")
+                Text(
+                    text = "The file contains full details — dates, merchants, categories, " +
+                        "amounts, notes and accounts — just like your ledger. Deleted " +
+                        "transactions are not included.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "FORMAT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PLAIN_EXPORT_FORMATS.forEach { format ->
+                        KharchaPill(
+                            text = "${format.label} · ${format.hint}",
+                            selected = plainFormat == format,
+                            selectable = true,
+                            enabled = !plainBusy && !busy,
+                            onClick = { plainFormat = format },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "RANGE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PLAIN_EXPORT_RANGES.forEach { range ->
+                        KharchaPill(
+                            text = exportRangeLabel(range),
+                            selected = plainRange == range,
+                            selectable = true,
+                            enabled = !plainBusy && !busy,
+                            onClick = { plainRange = range },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = exportCountLabel(plainExportCount),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (stealth) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = PLAIN_EXPORT_STEALTH_WARNING,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { requestPlainExport(plainFormat) },
+                    enabled = !busy && !plainBusy && plainExportCount > 0,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(
+                        if (plainBusy) {
+                            "Exporting…"
+                        } else {
+                            "Export ${plainFormat.label}"
+                        },
+                    )
                 }
             }
         } else {
@@ -504,6 +676,7 @@ fun BackupRoute(
                                 )
                                 val (restoredRows, droppedRows) =
                                     restoreBackupTransactions(repository, parsed)
+                                plainRows = loadPlainExportRows(repository)
                                 pending = null
                                 clearSecrets()
                                 status = buildString {
@@ -538,6 +711,37 @@ fun BackupRoute(
                     onClick = {
                         pending = null
                         clearSecrets()
+                    },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
+
+    if (confirmPlainExport) {
+        AlertDialog(
+            onDismissRequest = {
+                confirmPlainExport = false
+                pendingPlainExport = null
+            },
+            title = { Text("Export real amounts?") },
+            text = { Text(PLAIN_EXPORT_STEALTH_WARNING) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmPlainExport = false
+                        launchPlainExport()
+                    },
+                ) {
+                    Text("Export anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        confirmPlainExport = false
+                        pendingPlainExport = null
                     },
                 ) {
                     Text("Cancel")
@@ -629,6 +833,34 @@ private suspend fun restoreBackupTransactions(
     repository.replaceTransactions(rows)
     rows.size to (raw.size - rows.size)
 }
+
+/* ---------------- plain CSV / JSON export ---------------- */
+
+/**
+ * Live rows for the plain export, mapped to the ported `ExportData` shape.
+ * `liveTransactions` already excludes deleted rows; the mapping keeps the
+ * flag so the export filter's contract stays the same as the JS oracle.
+ */
+private suspend fun loadPlainExportRows(repository: KharchaRepository): List<ExportTxLike> =
+    withContext(Dispatchers.IO) {
+        runCatching { repository.liveTransactions() }.getOrDefault(emptyList())
+            .map { it.toExportTxLike() }
+    }
+
+private fun StoredTransaction.toExportTxLike(): ExportTxLike = ExportTxLike(
+    id = id,
+    amountPaise = amountPaise,
+    merchant = merchant,
+    category = category,
+    isIncome = isIncome,
+    timestampMs = timestampMs,
+    bankName = bankName,
+    accountMask = accountMask,
+    note = note,
+    paymentMethod = paymentMethod,
+    upiRef = upiRef,
+    isDeleted = isDeleted,
+)
 
 private suspend fun applyBackupSettings(
     parsed: Map<String, Any?>,

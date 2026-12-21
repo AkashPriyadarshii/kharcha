@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import io.kharcha.logic.BackupCrypto
+import io.kharcha.logic.ExportRange
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -172,4 +173,48 @@ fun unsupportedEnvelopeVersion(envelope: Map<String, Any?>): Int? {
     if (envelope["app"] != BackupCrypto.ENVELOPE_APP) return null
     val version = (envelope["version"] as? Number)?.toInt() ?: return null
     return version.takeIf { it > BackupCrypto.ENVELOPE_VERSION }
+}
+
+/* ---------------- plain CSV / JSON export (JS `ExportDialog`) ---------------- */
+
+/**
+ * Plain, unencrypted transaction export (JS `ExportDialog`): the two formats
+ * with the exact JS file names and MIME types used for the SAF document.
+ */
+enum class PlainExportFormat(
+    val label: String,
+    val hint: String,
+    val mimeType: String,
+    val fileName: String,
+) {
+    CSV("CSV", "Spreadsheet", "text/csv", "kharcha-export.csv"),
+    JSON("JSON", "For apps & tools", "application/json", "kharcha-export.json"),
+}
+
+/** JS `RANGE_OPTIONS` labels, in the dialog's order. */
+fun exportRangeLabel(range: ExportRange): String = when (range) {
+    ExportRange.THIS_MONTH -> "This month"
+    ExportRange.LAST_3_MONTHS -> "Last 3 months"
+    ExportRange.ALL -> "All"
+}
+
+/** JS `countLabel`: "No transactions in this range" or "N transaction(s)". */
+fun exportCountLabel(count: Int): String = when {
+    count <= 0 -> "No transactions in this range"
+    count == 1 -> "1 transaction"
+    else -> "$count transactions"
+}
+
+/**
+ * Stealth only hides amounts on screen; an export always carries the real
+ * values, so the native dialog says so before the SAF picker opens.
+ */
+const val PLAIN_EXPORT_STEALTH_WARNING =
+    "Stealth mode only hides amounts on screen. This file contains your real " +
+        "amounts, merchants, notes and account details in plain text."
+
+/** Success line with the SAF file name, written size and exported rows. */
+fun plainExportSuccess(fileName: String, bytes: Long, rowCount: Int): String {
+    val rows = if (rowCount == 1) "1 transaction" else "$rowCount transactions"
+    return "Saved $fileName (${formatFileSize(bytes)}) with $rows."
 }
