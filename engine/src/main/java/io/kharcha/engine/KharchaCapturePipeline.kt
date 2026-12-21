@@ -3,7 +3,9 @@ package io.kharcha.engine
 import android.content.Context
 import android.content.res.Resources
 import android.database.sqlite.SQLiteConstraintException
+import android.os.PowerManager
 import android.os.SystemClock
+import androidx.core.content.PackageManagerCompat
 import java.util.Locale
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.CaptureInput
@@ -41,6 +43,16 @@ data class UnrecognizedCapture(
         "kind" to kind
     )
 }
+
+/**
+ * Read-only capture health snapshot for the settings screens
+ * (JS `getCaptureHealth`): listener bound state + battery-optimization
+ * exemption. Plain data so the pure UI mapping stays JVM-testable.
+ */
+data class CaptureHealth(
+    val listenerRunning: Boolean,
+    val batteryExempt: Boolean
+)
 
 object KharchaCapturePipeline {
 
@@ -319,6 +331,55 @@ object KharchaCapturePipeline {
     fun clearUnrecognized() = synchronized(unrecognizedBuffer) {
         unrecognizedBuffer.clear()
     }
+
+    // ---- Read-only settings/status surface (settings-tracking +
+    // settings-sms-checkup). Queries and snapshots only: nothing here writes
+    // prefs, DB rows or capture state.
+
+    /**
+     * Capture health snapshot (JS `getCaptureHealth`): whether the
+     * notification listener is actually bound and whether the app is exempt
+     * from battery optimization.
+     */
+    fun captureHealth(appContext: Context): CaptureHealth {
+        val powerManager = appContext.applicationContext
+            .getSystemService(Context.POWER_SERVICE) as? PowerManager
+        return CaptureHealth(
+            listenerRunning = KharchaNotificationListenerService.isBound(),
+            batteryExempt = powerManager?.isIgnoringBatteryOptimizations(appContext.packageName) ?: false
+        )
+    }
+
+    /**
+     * Unused-app-restrictions status (JS `getUnusedAppRestrictionsStatus`).
+     * Values are androidx.core's `UnusedAppRestrictionsConstants`; -1 means
+     * unavailable (no context/feature or a failed future), as in JS.
+     */
+    fun unusedAppRestrictionsStatus(appContext: Context): Int = try {
+        PackageManagerCompat.getUnusedAppRestrictionsStatus(appContext).get()
+    } catch (_: InterruptedException) {
+        Thread.currentThread().interrupt()
+        -1
+    } catch (_: Exception) {
+        -1
+    }
+
+    /** Newest scan record, or null when no scan has run (JS `getLatestScanRecord`). */
+    fun latestScanRecord(appContext: Context): ScanRecord? =
+        ScanRecords.latestScanRecord(
+            KharchaDb.getInstance(appContext.applicationContext).writableDatabase
+        )
+
+    /** Newest-first scan history; [ScanRecords] clamps the limit (JS `getScanHistory`). */
+    fun scanHistory(appContext: Context, limit: Int): List<ScanRecord> =
+        ScanRecords.scanHistory(
+            KharchaDb.getInstance(appContext.applicationContext).writableDatabase,
+            limit
+        )
+
+    /** Packages the notification listener treats as payment alert sources. */
+    fun trackedAppPackages(): List<String> =
+        KharchaNotificationListenerService.DEFAULT_UPI_PACKAGES.sorted()
 
     /** Store validated enabled rules JSON natively; blank resets to `[]`. */
     fun setNativeRulesJson(appContext: Context, json: String) {

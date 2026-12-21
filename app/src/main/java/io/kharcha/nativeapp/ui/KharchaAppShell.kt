@@ -16,7 +16,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -133,6 +135,8 @@ fun KharchaAppShell(
                     systemDark = isSystemInDarkTheme(),
                     onOpenReview = { navController.navigate("review") },
                     onOpenUnrecognized = { navController.navigate("unrecognized") },
+                    onOpenCaptureStatus = { navController.navigate("settings-tracking") },
+                    onOpenSmsCheckup = { navController.navigate("settings-sms-checkup") },
                     onOpenRules = { navController.navigate("rules") },
                     onOpenCategories = { navController.navigate("categories") },
                     onOpenLearnedCategories = { navController.navigate("learned-categories") },
@@ -243,6 +247,23 @@ fun KharchaAppShell(
             composable("unrecognized") {
                 UnrecognizedRoute(
                     repository = repository,
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("settings-tracking") {
+                val context = LocalContext.current
+                val source = remember(context) { EngineCaptureStatusSource(context.applicationContext) }
+                SettingsTrackingRoute(
+                    source = source,
+                    onOpenSmsCheckup = { navController.navigate("settings-sms-checkup") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("settings-sms-checkup") {
+                val context = LocalContext.current
+                val source = remember(context) { EngineSmsCheckupSource(context.applicationContext) }
+                SettingsSmsCheckupRoute(
+                    source = source,
                     onBack = { navController.popBackStack() },
                 )
             }

@@ -24,9 +24,9 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [x] `import-statement` (`b1720f3`)
 - [ ] `plan` (in progress)
 - [x] `unrecognized` (`6ae148c`)
-- [ ] `settings`
-- [ ] `settings-sms-checkup`
-- [ ] `settings-tracking`
+- [ ] `settings` (JS redirect shim to `/profile`; native Profile is the settings hub, nothing to port)
+- [ ] `settings-sms-checkup` (Compose screen + nav from Profile; awaiting gate)
+- [ ] `settings-tracking` (Compose screen + nav from Profile; awaiting gate)
 - [ ] `share-card`
 - [ ] `share-intake`
 - [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.

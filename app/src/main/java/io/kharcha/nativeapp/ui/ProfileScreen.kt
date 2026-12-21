@@ -168,6 +168,8 @@ fun ProfileRoute(
     systemDark: Boolean,
     onOpenReview: () -> Unit,
     onOpenUnrecognized: () -> Unit,
+    onOpenCaptureStatus: () -> Unit,
+    onOpenSmsCheckup: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
@@ -189,6 +191,8 @@ fun ProfileRoute(
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onOpenReview = onOpenReview,
         onOpenUnrecognized = onOpenUnrecognized,
+        onOpenCaptureStatus = onOpenCaptureStatus,
+        onOpenSmsCheckup = onOpenSmsCheckup,
         onOpenRules = onOpenRules,
         onOpenCategories = onOpenCategories,
         onOpenLearnedCategories = onOpenLearnedCategories,
@@ -209,6 +213,8 @@ fun ProfileScreen(
     onDarkThemeChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
     onOpenUnrecognized: () -> Unit,
+    onOpenCaptureStatus: () -> Unit,
+    onOpenSmsCheckup: () -> Unit,
     onOpenRules: () -> Unit,
     onOpenCategories: () -> Unit,
     onOpenLearnedCategories: () -> Unit,
@@ -267,6 +273,18 @@ fun ProfileScreen(
             modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         ) {
             Text(text = "Unrecognized messages", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenCaptureStatus,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Capture status", style = MaterialTheme.typography.labelLarge)
+        }
+        OutlinedButton(
+            onClick = onOpenSmsCheckup,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "SMS check-up", style = MaterialTheme.typography.labelLarge)
         }
         OutlinedButton(
             onClick = onOpenRules,
