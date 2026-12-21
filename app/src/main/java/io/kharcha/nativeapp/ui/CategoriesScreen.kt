@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -195,6 +196,8 @@ fun CategoriesRoute(
 ) {
     val store = remember(settingsStore) { CategoriesStore(settingsStore) }
     val planStore = remember(settingsStore) { PlanStore(settingsStore) }
+    val context = LocalContext.current
+    val rulesStore = remember(settingsStore, context) { RulesStore(settingsStore, context) }
     val registry by remember(store) { store.registryFlow() }
         .collectAsStateWithLifecycle(initialValue = CategoryRegistryState())
     val merchantCategories by remember(store) { store.merchantCategoriesFlow() }
@@ -298,6 +301,7 @@ fun CategoriesRoute(
                                     repository = repository,
                                     categoriesStore = store,
                                     planStore = planStore,
+                                    rulesStore = rulesStore,
                                 )
                                 renameStatus = CategoryRenameFeedback(
                                     message = formatCategoryRenameOutcome(outcome),
@@ -397,6 +401,7 @@ private suspend fun applyCategoryRename(
     repository: KharchaRepository,
     categoriesStore: CategoriesStore,
     planStore: PlanStore,
+    rulesStore: RulesStore,
 ): CategoryRenameOutcome {
     val live = withContext(Dispatchers.IO) { repository.liveTransactions() }.associateBy { it.id }
     var transactionsRenamed = 0
@@ -417,6 +422,7 @@ private suspend fun applyCategoryRename(
     var budgetsRenamed = 0
     var budgetsDropped = 0
     var aliasesRenamed = 0
+    var rulesRenamed = 0
 
     runCatching {
         categoriesStore.persistRegistry(
@@ -443,12 +449,20 @@ private suspend fun applyCategoryRename(
             .onFailure { errors += "Duplicate budget $id not removed: ${it.reason()}" }
     }
 
+    runCatching { rulesStore.renameCategory(plan.oldName, plan.newName) }
+        .onSuccess { report ->
+            rulesRenamed = report.changed
+            report.error?.let { errors += it }
+        }
+        .onFailure { errors += "Smart rules not saved: ${it.reason()}" }
+
     return CategoryRenameOutcome(
         transactionsRenamed = transactionsRenamed,
         transactionFailures = transactionFailures,
         budgetsRenamed = budgetsRenamed,
         budgetsDropped = budgetsDropped,
         aliasesRenamed = aliasesRenamed,
+        rulesRenamed = rulesRenamed,
         persistErrors = errors,
     )
 }

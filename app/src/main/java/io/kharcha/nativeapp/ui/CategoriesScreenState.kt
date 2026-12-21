@@ -343,18 +343,20 @@ data class CategoryRenameOutcome(
     val budgetsRenamed: Int = 0,
     val budgetsDropped: Int = 0,
     val aliasesRenamed: Int = 0,
+    val rulesRenamed: Int = 0,
     val persistErrors: List<String> = emptyList(),
 ) {
     val hasFailures: Boolean
         get() = transactionFailures.isNotEmpty() || persistErrors.isNotEmpty()
 }
 
-/** Banner text: "Renamed N transactions, M budgets, K aliases" plus honest extras. */
+/** Banner text: "Renamed N transactions, M budgets, K aliases, R rules" plus honest extras. */
 fun formatCategoryRenameOutcome(outcome: CategoryRenameOutcome): String {
     val head = "Renamed " + listOf(
         countLabel(outcome.transactionsRenamed, "transaction"),
         countLabel(outcome.budgetsRenamed, "budget"),
         countLabel(outcome.aliasesRenamed, "alias", "aliases"),
+        countLabel(outcome.rulesRenamed, "rule"),
     ).joinToString(", ")
     val extras = mutableListOf<String>()
     if (outcome.budgetsDropped > 0) {

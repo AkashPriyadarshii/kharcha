@@ -5,6 +5,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -826,5 +827,74 @@ class RuleEngineTest {
         val res = RuleEngine.validateRule(bad)
         assertTrue(res is ValidateRuleResult.Err)
         assertEquals(20, (res as ValidateRuleResult.Err).errors.size)
+    }
+
+    // ---- renameCategoryInRule (JS renameCustomCategory rules remap) ----
+
+    @Test
+    fun `renameCategoryInRule remaps category conditions and setCategory actions only`() {
+        val rule = baseRule(
+            conditions = listOf(
+                cond(RuleField.CATEGORY, "eq", "Pets"),
+                cond(RuleField.CATEGORY, "contains", "Pets", RuleConnector.OR),
+                cond(RuleField.MERCHANT, "contains", "Pets", RuleConnector.AND),
+            ),
+            actions = listOf(
+                RuleAction(RuleActionType.SET_CATEGORY, "Pets"),
+                RuleAction(RuleActionType.RENAME_MERCHANT, "Pets"),
+                RuleAction(RuleActionType.BLOCK_SAVE),
+            ),
+        )
+        val next = RuleEngine.renameCategoryInRule(rule, "Pets", "Animals")
+        assertEquals(listOf("Animals", "Animals", "Pets"), next.conditions.map { it.value })
+        assertEquals(listOf("eq", "contains", "contains"), next.conditions.map { it.op })
+        assertEquals(RuleConnector.OR, next.conditions[1].connector)
+        assertEquals(RuleConnector.AND, next.conditions[2].connector)
+        assertEquals(listOf("Animals", "Pets", null), next.actions.map { it.value })
+        assertEquals(rule.id, next.id)
+        assertEquals(rule.priority, next.priority)
+        assertTrue(RuleEngine.validateRule(next) is ValidateRuleResult.Ok)
+    }
+
+    @Test
+    fun `renameCategoryInRule leaves unrelated rules identical`() {
+        val rule = baseRule(
+            conditions = listOf(cond(RuleField.MERCHANT, "contains", "zomato")),
+            actions = listOf(RuleAction(RuleActionType.SET_CATEGORY, "Dining")),
+        )
+        assertSame(rule, RuleEngine.renameCategoryInRule(rule, "Pets", "Animals"))
+        assertSame(rule, RuleEngine.renameCategoryInRule(rule, "Pets", "Pets"))
+    }
+
+    @Test
+    fun `renameCategoryInRule matches exactly case-sensitively after trimming`() {
+        val lower = baseRule(
+            conditions = listOf(cond(RuleField.CATEGORY, "eq", "pets")),
+            actions = listOf(RuleAction(RuleActionType.SET_CATEGORY, "PETS")),
+        )
+        assertSame(lower, RuleEngine.renameCategoryInRule(lower, "Pets", "Animals"))
+
+        val padded = baseRule(
+            conditions = listOf(cond(RuleField.CATEGORY, "eq", "  Pets  ")),
+            actions = listOf(RuleAction(RuleActionType.SET_CATEGORY, " Pets")),
+        )
+        val next = RuleEngine.renameCategoryInRule(padded, "Pets", "Animals")
+        assertEquals("Animals", next.conditions[0].value)
+        assertEquals("Animals", next.actions[0].value)
+    }
+
+    @Test
+    fun `renameCategoryInRule keeps the original when the remap would not validate`() {
+        val actionRule = baseRule(actions = listOf(RuleAction(RuleActionType.SET_CATEGORY, "Pets")))
+        assertSame(actionRule, RuleEngine.renameCategoryInRule(actionRule, "Pets", "x".repeat(61)))
+
+        val conditionRule = baseRule(conditions = listOf(cond(RuleField.CATEGORY, "eq", "Pets")))
+        assertSame(conditionRule, RuleEngine.renameCategoryInRule(conditionRule, "Pets", "x".repeat(121)))
+    }
+
+    @Test
+    fun `renameCategoryInRule ignores non-string condition values`() {
+        val rule = baseRule(conditions = listOf(cond(RuleField.CATEGORY, "eq", null)))
+        assertSame(rule, RuleEngine.renameCategoryInRule(rule, "Pets", "Animals"))
     }
 }

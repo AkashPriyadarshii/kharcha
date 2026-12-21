@@ -532,4 +532,42 @@ object RuleEngine {
     }
 
     fun canDeleteRule(rule: SmartRule): Boolean = rule.system != true
+
+    /** Exact category-name match, case-sensitive like the JS `===` (values are trimmed at the boundary). */
+    private fun sameCategoryName(value: Any?, name: String): Boolean =
+        value is String && JsCompat.trimJs(value) == JsCompat.trimJs(name)
+
+    /**
+     * Port of the smart-rules half of the JS `renameCustomCategory`: a
+     * `category` condition and a `setCategory` action holding the old name
+     * exactly follow the rename, so a later save/capture cannot resurrect it.
+     * Matching stays case-sensitive (JS `===`). Other fields, and rules with
+     * no reference, are returned unchanged (same instance when nothing
+     * matches). If the remapped rule would no longer validate (e.g. the new
+     * name is too long for an action value), the original rule is returned
+     * rather than persisting a rule the store would silently drop.
+     */
+    fun renameCategoryInRule(rule: SmartRule, oldName: String, newName: String): SmartRule {
+        if (oldName == newName) return rule
+        var changed = false
+        val actions = rule.actions.map { action ->
+            if (action.type == RuleActionType.SET_CATEGORY && sameCategoryName(action.value, oldName)) {
+                changed = true
+                action.copy(value = newName)
+            } else {
+                action
+            }
+        }
+        val conditions = rule.conditions.map { condition ->
+            if (condition.field == RuleField.CATEGORY && sameCategoryName(condition.value, oldName)) {
+                changed = true
+                condition.copy(value = newName)
+            } else {
+                condition
+            }
+        }
+        if (!changed) return rule
+        val next = rule.copy(conditions = conditions, actions = actions)
+        return if (validateRule(next) is ValidateRuleResult.Ok) next else rule
+    }
 }

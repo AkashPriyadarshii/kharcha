@@ -417,7 +417,7 @@ class CategoriesScreenStateTest {
     @Test
     fun outcome_formatsCountsAndHonestExtras() {
         assertEquals(
-            "Renamed 2 transactions, 1 budget, 3 aliases",
+            "Renamed 2 transactions, 1 budget, 3 aliases, 0 rules",
             formatCategoryRenameOutcome(
                 CategoryRenameOutcome(transactionsRenamed = 2, budgetsRenamed = 1, aliasesRenamed = 3),
             ),
@@ -430,12 +430,31 @@ class CategoriesScreenStateTest {
                 persistErrors = listOf("Category registry not saved: boom"),
             ),
         )
-        assertTrue(partial.startsWith("Renamed 1 transaction, 0 budgets, 0 aliases"))
+        assertTrue(partial.startsWith("Renamed 1 transaction, 0 budgets, 0 aliases, 0 rules"))
         assertTrue(partial.contains("dropped 1 duplicate budget row"))
         assertTrue(partial.contains("1 transaction failed (ids 7)"))
         assertTrue(partial.contains("Category registry not saved: boom"))
         assertTrue(CategoryRenameOutcome(transactionFailures = listOf(1L)).hasFailures)
         assertTrue(CategoryRenameOutcome(persistErrors = listOf("x")).hasFailures)
         assertFalse(CategoryRenameOutcome(transactionsRenamed = 2).hasFailures)
+    }
+
+    @Test
+    fun outcome_reportsRulesCountSingularAndTheirFailure() {
+        assertEquals(
+            "Renamed 0 transactions, 0 budgets, 0 aliases, 1 rule",
+            formatCategoryRenameOutcome(CategoryRenameOutcome(rulesRenamed = 1)),
+        )
+        val failed = formatCategoryRenameOutcome(
+            CategoryRenameOutcome(
+                rulesRenamed = 2,
+                persistErrors = listOf("Smart rules not saved: boom"),
+            ),
+        )
+        assertEquals(
+            "Renamed 0 transactions, 0 budgets, 0 aliases, 2 rules · Smart rules not saved: boom",
+            failed,
+        )
+        assertTrue(CategoryRenameOutcome(persistErrors = listOf("Smart rules not saved: boom")).hasFailures)
     }
 }
