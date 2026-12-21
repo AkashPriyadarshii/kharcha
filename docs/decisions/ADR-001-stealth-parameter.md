@@ -26,5 +26,6 @@ wired into every route yet, so screens that need masking accept
 - Every screen is already testable with stealth on and off.
 - No masked amount can leak through a forgotten branch, because masking is a
   component boundary rather than scattered conditionals.
-- Until the store lands, stealth is off in the running app; the UI has no
-  toggle. Tracked in `docs/PORT-GOAL.md` section F (privacy mode).
+- Stealth is toggled from Profile and collected once by the shell
+  (`PrivacyStore` over `privacy.stealth`); every screen receives it as a
+  parameter and masks at one boundary.

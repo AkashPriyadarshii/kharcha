@@ -30,8 +30,9 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [x] `share-card` (`563c930`)
 - [x] `share-intake` (`360b558`)
 - [ ] Finish partial screens: ledger deep-link filter, Insights remaining cards, stealth UI.
-  - Review parity: unified native `ReviewScreen` (`32cae22`) matches JS `review-inbox.tsx` (three merged sources, count line, correction stats, gap cards, section caps). Remaining: no native stealth UI, and the ledger deep-link lacks the JS `filter=review` parameter. Period reviews are ported (`712e9d5`).
-  - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` has no filter parameter yet.
+  - Review parity: unified native `ReviewScreen` (`32cae22`) matches JS `review-inbox.tsx` (three merged sources, count line, correction stats, gap cards, section caps). Stealth masking and the `filter=review` ledger deep link are wired (`225dc5f`, `44ed045`). Period reviews are ported (`712e9d5`).
+  - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` supports it (`44ed045`).
+  - Ledger editor: merchant/category/note/income edit + delete (`14df56d`); amount is read-only (seam carries no amount) and the category list is builtin-only until the merged registry is passed into `LedgerRoute`.
   - Split: full JS parity ported (`4c7bc05`) including per-creditor UPI pay links, settlement logging and split-bill modes.
   - Insights: analytics (`fcfe23d`), month outlook/consistency/worth-noting/category budgets (`ca866de`), payday/heatmap/recurring/reminders (`2103467`) all ported. Remaining: donut share + scan actions, budget-edit dialog, recurring-row navigation, native notification scheduler for reminders.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
@@ -41,7 +42,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [x] Rule CRUD via `RulesStore` (SettingsStore + capture-engine prefs, `b9f31b3`) - the JS app also kept rules in AsyncStorage, not SQLite.
 - [ ] Category store: `CategoriesStore` (`006f217`) is not yet part of the backup payload writer.
 - [x] `stealth`/privacy setting exposure: `PrivacyStore` + Profile toggle + masking everywhere (`225dc5f`, `da6e7d1`).
-- [ ] Category rename propagation to transactions/budgets/aliases (in progress).
+- [x] Category rename propagation to transactions/budgets/limits/aliases (`b0f05d6`). Limits: smart-rule actions/conditions are not remapped, and soft-deleted rows are invisible to the seam.
 - [x] Widen `TrackedBill.paymentsMade/totalPayments` to `Long` (and the payday/insight Like models) (`5fcbc7f`).
 
 ### C. M5 interop
@@ -49,7 +50,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [x] Legacy 1000-iteration envelope decrypt in the interop test (`70f3096`).
 - [x] JS-oracle rich fixture: tracked bills, goals, challenges, budgets, accounts, custom/hidden categories, merchant categories, conscience prefs, insight dismissals, home layout, number/date formats (`37f28a6`).
 - [x] Rules from a real backup (`afb16f9`).
-- [x] Export -> import round-trip both directions: JS fixture restores in Kotlin (`afb16f9`) and Kotlin export restores in the JS oracle (51 PASS crosscheck, `BackupExportInteropTest`).
+- [x] Export -> import round-trip both directions: JS fixture restores in Kotlin (`afb16f9`) and Kotlin export restores in the JS oracle (51 PASS crosscheck via the committed `data/tools/crosscheck-export.js`; `BackupExportInteropTest` writes the export it consumes).
 - [ ] CSV import incl. row-fix queue.
 
 ### D. M6 device proof (needs a user-provided ADB device)
