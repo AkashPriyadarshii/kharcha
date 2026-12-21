@@ -1,6 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -10,31 +14,60 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.PeriodSeries
 import io.kharcha.logic.PeriodSeriesEntry
 import io.kharcha.logic.PeriodSeriesTx
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
+import io.kharcha.nativeapp.ui.icons.IconMath
+import kotlin.math.atan2
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -42,75 +75,172 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Everything the first analytics slice renders, rebuilt whenever data or the period tab changes. */
+data class InsightsAnalytics(
+    val period: InsightsPeriod = InsightsPeriod.MONTH,
+    val monthLabel: String = "",
+    /** Trailing-window range label under the donut title, e.g. `Last 30 days · 10 Nov – 10 Dec 2026`. */
+    val windowLabel: String = "",
+    /** Footnote under the donut title, e.g. `Trailing Month · last 30 days`. */
+    val trailingLabel: String = "",
+    val donut: InsightsDonut = InsightsDonut(),
+    val whereItWent: InsightsWhereItWent = InsightsWhereItWent(),
+    /** Calendar-month transactions per category, feeding the drill-down sheet. */
+    val txsByCategory: Map<String, List<InsightsDetailTx>> = emptyMap(),
+)
+
 data class InsightsUiState(
     val isLoading: Boolean = true,
     val series: List<PeriodSeriesEntry> = emptyList(),
     val spendDeltaPct: Long? = null,
+    val analytics: InsightsAnalytics? = null,
     val error: String? = null,
 )
 
+/**
+ * Insights data over the seam: reads [KharchaRepository.liveTransactions] once
+ * on [Dispatchers.IO] and rebuilds the pure analytics models when the period tab
+ * changes. The anchor is fixed when the screen opens, mirroring the JS `nowMs`
+ * state snapshot.
+ */
 class InsightsViewModel(
     private val repository: KharchaRepository,
     private val nowMsProvider: () -> Long = { System.currentTimeMillis() },
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) : ViewModel() {
+    private val anchorMs: Long = nowMsProvider()
     private val _uiState = MutableStateFlow(InsightsUiState())
     val uiState: StateFlow<InsightsUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    private var txs: List<InsightsTx> = emptyList()
+    private var loadJob: Job? = null
 
-    private var loadJob: kotlinx.coroutines.Job? = null
+    init { refresh() }
 
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                // API fit: map StoredTransaction -> PeriodSeriesTx (logic counting rules reused as-is).
-                val series = withContext(ioDispatcher) {
-                    val txs = repository.liveTransactions().map { tx ->
-                        PeriodSeriesTx(
-                            amountPaise = tx.amountPaise,
-                            isIncome = tx.isIncome,
-                            category = tx.category,
-                            paymentMethod = tx.paymentMethod,
-                            isDeleted = tx.isDeleted,
-                            timestampMs = tx.timestampMs,
-                        )
-                    }
-                    PeriodSeries.buildMonthlySeries(txs, nowMsProvider(), monthCount = 12)
+                txs = withContext(ioDispatcher) {
+                    repository.liveTransactions().map { it.toInsightsTx() }
                 }
-                val delta = if (series.size >= 2) {
-                    PeriodSeries.seriesDeltaPct(series.last().spendPaise, series[series.size - 2].spendPaise)
-                } else {
-                    null
-                }
-                _uiState.value = InsightsUiState(isLoading = false, series = series, spendDeltaPct = delta)
+                rebuild(_uiState.value.analytics?.period ?: InsightsPeriod.MONTH)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                _uiState.value = InsightsUiState(
-                    isLoading = false,
-                    series = _uiState.value.series,
-                    error = "Couldn't load monthly history.",
-                )
+                _uiState.update {
+                    it.copy(isLoading = false, error = "Couldn't load insights.")
+                }
             }
         }
     }
+
+    fun selectPeriod(period: InsightsPeriod) {
+        val state = _uiState.value
+        if (state.analytics?.period == period) return
+        if (state.isLoading || state.analytics == null) {
+            _uiState.update { it.copy(analytics = it.analytics?.copy(period = period)) }
+            return
+        }
+        rebuild(period)
+    }
+
+    private fun rebuild(period: InsightsPeriod) {
+        val now = anchorMs
+        val series = PeriodSeries.buildMonthlySeries(
+            txs = txs.map { tx ->
+                PeriodSeriesTx(
+                    amountPaise = tx.amountPaise,
+                    isIncome = tx.isIncome,
+                    category = tx.category,
+                    paymentMethod = tx.paymentMethod,
+                    isDeleted = tx.isDeleted,
+                    timestampMs = tx.timestampMs,
+                )
+            },
+            nowMs = now,
+            monthCount = 12,
+        )
+        val delta = if (series.size >= 2) {
+            PeriodSeries.seriesDeltaPct(series.last().spendPaise, series[series.size - 2].spendPaise)
+        } else {
+            null
+        }
+        val monthWindow = monthToDateInsightsWindow(now)
+        val monthBreakdown = insightsBreakdown(txs, monthWindow)
+        val trailingBreakdown = insightsBreakdown(txs, trailingInsightsWindow(now, period.days))
+
+        _uiState.value = InsightsUiState(
+            isLoading = false,
+            series = series,
+            spendDeltaPct = delta,
+            analytics = InsightsAnalytics(
+                period = period,
+                monthLabel = insightsMonthLabel(now),
+                windowLabel = insightsTrailingLabel(period, now),
+                trailingLabel = "Trailing ${period.label} · last ${period.days} days",
+                donut = buildInsightsDonut(
+                    rows = trailingBreakdown.rows,
+                    grandTotalPaise = trailingBreakdown.totalPaise,
+                    ringColors = CategoryRingPalette,
+                ),
+                whereItWent = buildWhereItWent(monthBreakdown),
+                txsByCategory = insightsDetailMap(txs, monthWindow),
+            ),
+        )
+    }
 }
+
+private fun StoredTransaction.toInsightsTx(): InsightsTx = InsightsTx(
+    id = id,
+    merchant = merchant,
+    category = category,
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    paymentMethod = paymentMethod,
+    isDeleted = isDeleted,
+    timestampMs = timestampMs,
+)
 
 fun insightsViewModelFactory(repository: KharchaRepository): ViewModelProvider.Factory =
     kharchaViewModelFactory { InsightsViewModel(repository) }
 
 @Composable
-fun InsightsRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
+fun InsightsRoute(
+    repository: KharchaRepository,
+    stealth: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val viewModel: InsightsViewModel = viewModel(factory = insightsViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    InsightsScreen(uiState = uiState, onRefresh = viewModel::refresh, modifier = modifier)
+    InsightsScreen(
+        uiState = uiState,
+        onRefresh = viewModel::refresh,
+        onPeriodSelected = viewModel::selectPeriod,
+        stealth = stealth,
+        modifier = modifier,
+    )
 }
 
+/**
+ * Insights screen. This slice ports the JS analytics breakdown: the donut card
+ * (trailing week/month/year), the "Where it went" list (calendar month to date)
+ * and the category drill-down sheet. Monthly history below keeps the earlier
+ * port. [stealth] masks every money figure; no native stealth setting exists yet.
+ */
 @Composable
-fun InsightsScreen(uiState: InsightsUiState, onRefresh: () -> Unit = {}, modifier: Modifier = Modifier) {
+fun InsightsScreen(
+    uiState: InsightsUiState,
+    onRefresh: () -> Unit = {},
+    onPeriodSelected: (InsightsPeriod) -> Unit = {},
+    stealth: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
+    var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
+    val analytics = uiState.analytics
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -121,55 +251,537 @@ fun InsightsScreen(uiState: InsightsUiState, onRefresh: () -> Unit = {}, modifie
         TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
             Text(text = "Refresh")
         }
-        Text(
-            text = "Monthly spending",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-        )
         when {
             uiState.error != null -> ExpressiveEmptyState(
                 title = "Couldn't load insights",
                 message = uiState.error,
                 modifier = Modifier.fillMaxWidth(),
             )
-            uiState.isLoading -> MonthBarsLoadingReserve(modifier = Modifier.fillMaxWidth())
-            uiState.series.isEmpty() -> ExpressiveEmptyState(
-                title = "No monthly history yet",
-                message = "Once counted transactions span a month, your monthly spending will appear here.",
-                modifier = Modifier.fillMaxWidth(),
-            )
+            analytics == null -> MonthBarsLoadingReserve(modifier = Modifier.fillMaxWidth())
             else -> {
-                MonthBars(series = uiState.series, modifier = Modifier.fillMaxWidth())
-                uiState.spendDeltaPct?.let { delta ->
-                    Text(
-                        text = buildString {
-                            val latest = uiState.series.last()
-                            val qualifier = if (!latest.complete) " (this month is still in progress)" else ""
-                            when {
-                                delta == 0L -> append("Latest month spending is about the same as the month before$qualifier.")
-                                delta > 0 -> append("Latest month spending is up $delta% from the month before$qualifier.")
-                                else -> append("Latest month spending is down ${-delta}% from the month before$qualifier.")
-                            }
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
+                DonutCard(
+                    analytics = analytics,
+                    selectedCategory = selectedCategory,
+                    onSelectCategory = { category ->
+                        selectedCategory = if (selectedCategory == category) null else category
+                    },
+                    onPeriodSelected = onPeriodSelected,
+                    stealth = stealth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                WhereItWentCard(
+                    where = analytics.whereItWent,
+                    monthLabel = analytics.monthLabel,
+                    stealth = stealth,
+                    onSelectRow = { row ->
+                        detail = buildCategoryDetail(
+                            title = row.label,
+                            categories = row.categories,
+                            txsByCategory = analytics.txsByCategory,
+                            periodTotalPaise = analytics.whereItWent.totalPaise,
+                        )
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                Text(
+                    text = "Monthly history",
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp, bottom = 8.dp),
+                )
+                if (uiState.series.isEmpty()) {
+                    ExpressiveEmptyState(
+                        title = "No monthly history yet",
+                        message = "Once counted transactions span a month, your monthly spending will appear here.",
+                        modifier = Modifier.fillMaxWidth(),
                     )
-                }
-                if (uiState.series.size == 1) {
-                    Text(
-                        text = "Only one month of history so far.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-                uiState.series.forEach { entry ->
-                    MonthRow(entry = entry, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                } else {
+                    MonthBars(series = uiState.series, modifier = Modifier.fillMaxWidth())
+                    uiState.spendDeltaPct?.let { delta ->
+                        Text(
+                            text = buildString {
+                                val latest = uiState.series.last()
+                                val qualifier = if (!latest.complete) " (this month is still in progress)" else ""
+                                when {
+                                    delta == 0L -> append("Latest month spending is about the same as the month before$qualifier.")
+                                    delta > 0 -> append("Latest month spending is up $delta% from the month before$qualifier.")
+                                    else -> append("Latest month spending is down ${-delta}% from the month before$qualifier.")
+                                }
+                            },
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    if (uiState.series.size == 1) {
+                        Text(
+                            text = "Only one month of history so far.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 12.dp),
+                        )
+                    }
+                    uiState.series.forEach { entry ->
+                        MonthRow(entry = entry, modifier = Modifier.fillMaxWidth().padding(top = 12.dp))
+                    }
                 }
             }
         }
+    }
+
+    detail?.let { shown ->
+        CategoryDetailSheet(
+            detail = shown,
+            stealth = stealth,
+            onDismiss = { detail = null },
+        )
+    }
+}
+
+@Composable
+private fun DonutCard(
+    analytics: InsightsAnalytics,
+    selectedCategory: String?,
+    onSelectCategory: (String) -> Unit,
+    onPeriodSelected: (InsightsPeriod) -> Unit,
+    stealth: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val donut = analytics.donut
+    Surface(
+        modifier = modifier.padding(bottom = 18.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extra.hairline),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(text = "Spend Breakdown", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = formatInsightsMoney(donut.grandTotalPaise, stealth),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                text = analytics.trailingLabel,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                InsightsPeriod.entries.forEach { option ->
+                    FilterChip(
+                        selected = analytics.period == option,
+                        onClick = { onPeriodSelected(option) },
+                        label = { Text(text = option.label) },
+                    )
+                }
+            }
+            if (donut.rows.isEmpty()) {
+                ExpressiveEmptyState(
+                    title = "No expenses logged yet",
+                    message = "Add an expense to see your category breakdown.",
+                    modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    DonutRing(
+                        rows = donut.rows,
+                        grandTotalPaise = donut.grandTotalPaise,
+                        selectedCategory = selectedCategory,
+                        onSelectCategory = onSelectCategory,
+                        stealth = stealth,
+                        periodLabel = analytics.windowLabel,
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        val hasSelection = selectedCategory != null &&
+                            donut.rows.any { it.category == selectedCategory }
+                        donut.rows.forEach { row ->
+                            DonutLegendRow(
+                                row = row,
+                                selected = row.category == selectedCategory,
+                                dimmed = hasSelection && row.category != selectedCategory,
+                                stealth = stealth,
+                                onSelect = { onSelectCategory(row.category) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun categoryColor(hex: String): Color =
+    IconMath.parseHex(hex)?.let { Color(it) } ?: Color(0xFF888888)
+
+@Composable
+private fun DonutRing(
+    rows: List<InsightsDonutRow>,
+    grandTotalPaise: Long,
+    selectedCategory: String?,
+    onSelectCategory: (String) -> Unit,
+    stealth: Boolean,
+    periodLabel: String,
+) {
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val hasSelection = selectedCategory != null && rows.any { it.category == selectedCategory }
+    val selectedRow = rows.firstOrNull { it.category == selectedCategory }
+    val centerAmount = selectedRow?.amountPaise ?: grandTotalPaise
+
+    Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(rows, grandTotalPaise) {
+                    detectTapGestures { offset ->
+                        if (grandTotalPaise <= 0L || rows.isEmpty()) return@detectTapGestures
+                        val center = Offset(size.width / 2f, size.height / 2f)
+                        val degrees = (
+                            Math.toDegrees(atan2((offset.y - center.y).toDouble(), (offset.x - center.x).toDouble())) +
+                                90.0 + 360.0
+                            ) % 360.0
+                        var cumulative = 0.0
+                        for (row in rows) {
+                            val sweep = row.amountPaise.toDouble() / grandTotalPaise.toDouble() * 360.0
+                            if (degrees >= cumulative && degrees < cumulative + sweep) {
+                                onSelectCategory(row.category)
+                                return@detectTapGestures
+                            }
+                            cumulative += sweep
+                        }
+                    }
+                },
+        ) {
+            val stroke = 11.dp.toPx()
+            val selectedStroke = 13.dp.toPx()
+            drawArc(
+                color = trackColor,
+                startAngle = -90f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = stroke),
+            )
+            var start = -90f
+            rows.forEach { row ->
+                val sweep = if (grandTotalPaise > 0L) {
+                    (row.amountPaise.toDouble() / grandTotalPaise.toDouble() * 360.0).toFloat()
+                } else {
+                    0f
+                }
+                if (sweep > 0f) {
+                    val isSelected = row.category == selectedCategory
+                    drawArc(
+                        color = categoryColor(row.color).copy(
+                            alpha = if (hasSelection && !isSelected) 0.35f else 1f,
+                        ),
+                        startAngle = start,
+                        sweepAngle = sweep,
+                        useCenter = false,
+                        style = Stroke(
+                            width = if (isSelected) selectedStroke else stroke,
+                            cap = StrokeCap.Butt,
+                        ),
+                    )
+                }
+                start += sweep
+            }
+        }
+        Column(
+            modifier = Modifier.width(72.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = formatInsightsMoney(centerAmount, stealth),
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = selectedRow?.let { "${it.category} · ${it.pct}%" } ?: periodLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DonutLegendRow(
+    row: InsightsDonutRow,
+    selected: Boolean,
+    dimmed: Boolean,
+    stealth: Boolean,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 44.dp)
+            .alpha(if (dimmed) 0.5f else 1f)
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .width(12.dp)
+                .height(4.dp)
+                .background(categoryColor(row.color), CircleShape),
+        )
+        Text(
+            text = row.category,
+            style = MaterialTheme.typography.titleSmall.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+            ),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = if (stealth) INSIGHTS_STEALTH_MASK else "${Money.formatPaise(row.amountPaise)} · ${row.pct}%",
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            textAlign = TextAlign.End,
+        )
+    }
+}
+
+@Composable
+private fun WhereItWentCard(
+    where: InsightsWhereItWent,
+    monthLabel: String,
+    stealth: Boolean,
+    onSelectRow: (InsightsWhereRow) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (where.rows.isEmpty()) return
+    val extra = LocalKharchaExtraColors.current
+    Surface(
+        modifier = modifier.padding(bottom = 18.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extra.hairline),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                Text(text = "Where it went", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = formatInsightsMoney(where.totalPaise, stealth),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            where.rows.forEachIndexed { index, row ->
+                if (index > 0) HorizontalDivider(color = extra.hairline)
+                WhereItWentRow(row = row, stealth = stealth, onSelect = { onSelectRow(row) })
+            }
+            Text(
+                text = "$monthLabel · Calendar month so far",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WhereItWentRow(
+    row: InsightsWhereRow,
+    stealth: Boolean,
+    onSelect: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 44.dp)
+            .clickable(role = Role.Button, onClick = onSelect)
+            .padding(vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = row.label,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = formatInsightsMoney(row.spendPaise, stealth),
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(6.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+            ) {
+                val fill = if (row.sharePct == 0L && row.spendPaise > 0L) {
+                    Modifier.width(2.dp)
+                } else {
+                    Modifier.fillMaxWidth((row.sharePct / 100f).coerceIn(0f, 1f))
+                }
+                Box(
+                    modifier = fill
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary, CircleShape),
+                )
+            }
+            Text(
+                text = "${row.sharePct}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.width(36.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CategoryDetailSheet(
+    detail: InsightsCategoryDetail,
+    stealth: Boolean,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = detail.title,
+                        style = MaterialTheme.typography.titleLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = buildString {
+                            append(formatInsightsMoney(detail.totalPaise, stealth))
+                            append(" · ${detail.totalCount} transaction")
+                            if (detail.totalCount != 1) append('s')
+                            append(" · ${detail.sharePctFloored}% of month so far")
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                    Text(text = "Close")
+                }
+            }
+            HorizontalDivider(color = LocalKharchaExtraColors.current.hairline)
+            if (detail.rows.isEmpty()) {
+                Text(
+                    text = "No transactions",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                )
+            } else {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 480.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    detail.rows.forEachIndexed { index, tx ->
+                        if (index > 0) {
+                            HorizontalDivider(color = LocalKharchaExtraColors.current.hairline)
+                        }
+                        CategoryDetailRow(tx = tx, stealth = stealth)
+                    }
+                    if (detail.hasMore) {
+                        Text(
+                            text = "Showing ${detail.rows.size} of ${detail.totalCount}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CategoryDetailRow(tx: InsightsDetailTx, stealth: Boolean) {
+    val primary = insightsDetailPrimaryLabel(tx.merchant, tx.category)
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = primary,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = insightsDetailDate(tx.timestampMs),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Text(
+            text = formatInsightsMoney(tx.amountPaise, stealth),
+            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+            textAlign = TextAlign.End,
+        )
     }
 }
 
@@ -183,7 +795,7 @@ private fun MonthBarsLoadingReserve(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "Loading monthly spending…",
+            text = "Loading insights…",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
