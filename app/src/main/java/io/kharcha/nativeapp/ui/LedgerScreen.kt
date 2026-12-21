@@ -1,5 +1,11 @@
 package io.kharcha.nativeapp.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +19,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
@@ -23,13 +31,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -42,6 +53,7 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.CornerBadgeInput
 import io.kharcha.logic.CornerBadgeKind
 import io.kharcha.logic.FilterableTransaction
+import io.kharcha.logic.LedgerDayRow
 import io.kharcha.logic.LedgerFilterId
 import io.kharcha.logic.LedgerSortKey
 import io.kharcha.logic.MerchantDisplay
@@ -55,6 +67,10 @@ import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 // Amounts render through the ported logic Money formatter (single source
 // of truth for grouping/paise rules — no local reimplementation).
@@ -86,6 +102,25 @@ fun LedgerRoute(
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showQuickAdd by rememberSaveable { mutableStateOf(false) }
+    // One softDelete per selected id, off the main thread; every id lands in
+    // exactly one bucket so the batch report can't overstate success.
+    val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
+        withContext(Dispatchers.IO) {
+            var deleted = 0
+            var failed = 0
+            for (id in ids) {
+                try {
+                    repository.softDelete(id)
+                    deleted++
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed++
+                }
+            }
+            BatchDeleteResult(deleted = deleted, failed = failed)
+        }
+    }
     LedgerScreen(
         uiState = uiState,
         onRefresh = viewModel::refresh,
@@ -93,6 +128,7 @@ fun LedgerRoute(
         modifier = modifier,
         stealth = stealth,
         initialFilter = parseInitialLedgerFilter(initialFilter),
+        onDeleteSelected = onDeleteSelected,
     )
     if (showQuickAdd) {
         QuickAddRoute(
@@ -114,12 +150,26 @@ fun LedgerScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     initialFilter: LedgerFilterId = LedgerFilterId.ALL,
+    onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
+        BatchDeleteResult(deleted = 0, failed = ids.size)
+    },
 ) {
     val transactions = uiState.transactions
     var query by rememberSaveable { mutableStateOf("") }
     var activeFilter by rememberSaveable { mutableStateOf(initialFilter) }
     var sortKey by rememberSaveable { mutableStateOf(LedgerSortKey.NEWEST) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    // Selection lives outside the saved state: ids are cheap to re-derive and
+    // must never survive a process restart pointing at rows that changed.
+    var selectionMode by remember { mutableStateOf(false) }
+    var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var confirmBatchDelete by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    var batchResult by remember { mutableStateOf<BatchDeleteResult?>(null) }
+    var shareMessage by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
 
     // Search/chip/sort all go through the ported logic layer; this screen only
     // maps stored rows to its input shape and back to rows by id.
@@ -130,12 +180,28 @@ fun LedgerScreen(
     val sorted = remember(filtered, sortKey) { sortTransactions(filtered, sortKey) }
     val byId = remember(transactions) { transactions.associateBy { it.id } }
     val visible = remember(sorted, byId) { sorted.mapNotNull { byId[it.id] } }
+    // One list path: NEWEST groups by day, every other sort is flat.
+    val rows = remember(sorted, sortKey) { ledgerDayRows(sorted, sortKey) }
+    val totals = remember(filtered) { ledgerFilteredTotals(filtered) }
 
     val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter)
     val clearFilters: () -> Unit = {
         query = ""
         activeFilter = LedgerFilterId.ALL
     }
+    val allFilteredSelected = isAllFilteredSelected(selectedIds, filtered)
+    val exitSelection: () -> Unit = {
+        selectionMode = false
+        selectedIds = emptySet()
+    }
+
+    // JS reconciles the selection whenever the filtered set changes, so a
+    // hidden row can never be batch-deleted by accident.
+    LaunchedEffect(filtered) {
+        selectedIds = reconcileLedgerSelection(selectedIds, filtered)
+        if (selectedIds.isEmpty() && confirmBatchDelete) confirmBatchDelete = false
+    }
+
     val trailingClear: (@Composable () -> Unit)? = if (query.isNotEmpty()) {
         {
             TextButton(onClick = { query = "" }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
@@ -180,8 +246,11 @@ fun LedgerScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (uiState.isLoading && transactions.isEmpty()) "Loading…"
-                    else ledgerCountLabel(visible.size),
+                    text = when {
+                        uiState.isLoading && transactions.isEmpty() -> "Loading…"
+                        selectionMode -> "${selectedIds.size} selected"
+                        else -> ledgerCountLabel(filtered.size)
+                    },
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
@@ -217,6 +286,84 @@ fun LedgerScreen(
                     }
                 }
             }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                TextButton(
+                    enabled = sorted.isNotEmpty(),
+                    onClick = {
+                        if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
+                            shareMessage = "Couldn't open a share sheet for the CSV."
+                        }
+                    },
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Export CSV")
+                }
+                TextButton(
+                    onClick = {
+                        if (selectionMode) exitSelection() else selectionMode = true
+                    },
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = if (selectionMode) "Cancel" else "Select")
+                }
+            }
+            if (hasActiveFilters && filtered.isNotEmpty()) {
+                Text(
+                    text = ledgerTotalsLabel(totals, stealth),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            batchResult?.let { result ->
+                Text(
+                    text = batchDeleteMessage(result),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result.failed > 0) LocalKharchaExtraColors.current.warn
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            shareMessage?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = LocalKharchaExtraColors.current.warn,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            if (selectionMode) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = "${selectedIds.size} selected",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        enabled = filtered.isNotEmpty(),
+                        onClick = {
+                            selectedIds = if (allFilteredSelected) emptySet() else selectAllFiltered(filtered)
+                        },
+                    ) {
+                        Text(text = if (allFilteredSelected) "Clear all" else "Select all")
+                    }
+                    TextButton(
+                        enabled = selectedIds.isNotEmpty() && !deleting,
+                        onClick = { confirmBatchDelete = true },
+                    ) {
+                        Text(text = "Delete")
+                    }
+                }
+            }
             when {
                 uiState.error != null -> ExpressiveEmptyState(
                     title = "Couldn't load transactions",
@@ -248,8 +395,36 @@ fun LedgerScreen(
                     contentPadding = PaddingValues(bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(visible, key = { it.id }) { tx ->
-                        TransactionRow(tx, stealth = stealth)
+                    rows.forEach { row ->
+                        when (row) {
+                            is LedgerDayRow.Header -> stickyHeader(key = row.key) { _ ->
+                                LedgerDayHeader(
+                                    label = ledgerDayDateLabel(row.dateMs),
+                                    daySpendPaise = row.daySpendPaise,
+                                    stealth = stealth,
+                                )
+                            }
+                            is LedgerDayRow.Tx -> {
+                                val stored = byId[row.tx.id] ?: return@forEach
+                                item(key = "tx:${row.tx.id}") {
+                                    TransactionRow(
+                                        tx = stored,
+                                        stealth = stealth,
+                                        selected = stored.id in selectedIds,
+                                        selectionMode = selectionMode,
+                                        onClick = {
+                                            if (selectionMode) {
+                                                selectedIds = toggleLedgerSelection(selectedIds, stored.id)
+                                            }
+                                        },
+                                        onLongClick = {
+                                            selectionMode = true
+                                            selectedIds = selectedIds + stored.id
+                                        },
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -264,10 +439,91 @@ fun LedgerScreen(
             Text(text = "+", style = MaterialTheme.typography.headlineMedium)
         }
     }
+
+    if (confirmBatchDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmBatchDelete = false },
+            title = { Text(text = "Delete transactions?") },
+            text = {
+                Text(
+                    text = "Delete ${selectedIds.size} selected " +
+                        "transaction${if (selectedIds.size == 1) "" else "s"}?",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val ids = selectedIds
+                        confirmBatchDelete = false
+                        scope.launch {
+                            deleting = true
+                            val result = try {
+                                onDeleteSelected(ids)
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {
+                                BatchDeleteResult(deleted = 0, failed = ids.size)
+                            }
+                            deleting = false
+                            batchResult = result
+                            selectedIds = emptySet()
+                            selectionMode = false
+                            onRefresh()
+                        }
+                    },
+                ) {
+                    Text(text = "Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmBatchDelete = false }) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
 }
 
+/** Sticky day header: date label on the left, that day's spend on the right. */
 @Composable
-internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null, stealth: Boolean = false) {
+private fun LedgerDayHeader(label: String, daySpendPaise: Long, stealth: Boolean) {
+    Surface(color = MaterialTheme.colorScheme.background) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+            )
+            MoneyText(
+                paise = daySpendPaise,
+                stealth = stealth,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/**
+ * One ledger row. Selection reuses the row surface (no second row widget):
+ * a checkbox leads the row, the surface tints, and the click toggles instead
+ * of opening anything while selection mode is on.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+internal fun TransactionRow(
+    tx: StoredTransaction,
+    footerText: String? = null,
+    stealth: Boolean = false,
+    selected: Boolean = false,
+    selectionMode: Boolean = false,
+    onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
+) {
     val extra = LocalKharchaExtraColors.current
     val signedPaise = if (tx.isIncome) tx.amountPaise else -tx.amountPaise
     val amount = if (stealth) "•••••" else io.kharcha.logic.Money.formatPaise(signedPaise)
@@ -282,12 +538,29 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null, s
         CornerBadgeKind.CARD -> "paid by card"
         null -> ""
     }
-    val rowDescription = listOf(tx.merchant, tx.category, "$amount $kind", date, badgeLabel, footerText.orEmpty()).filter { it.isNotBlank() }.joinToString(", ")
+    val rowDescription = listOf(
+        if (selected) "selected" else "",
+        tx.merchant,
+        tx.category,
+        "$amount $kind",
+        date,
+        badgeLabel,
+        footerText.orEmpty(),
+    ).filter { it.isNotBlank() }.joinToString(", ")
+    val interaction = if (onClick != null || onLongClick != null) {
+        Modifier.combinedClickable(
+            onClick = { onClick?.invoke() },
+            onLongClick = onLongClick,
+        )
+    } else {
+        Modifier
+    }
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .sizeIn(minHeight = 48.dp)
+            .then(interaction)
             .semantics { contentDescription = rowDescription },
     ) {
         Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
@@ -296,6 +569,12 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null, s
                 verticalAlignment = Alignment.Top,
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
+                if (selectionMode) {
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onClick?.invoke() },
+                    )
+                }
                 MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
                 Column(modifier = Modifier.weight(1f)) {
                     // No maxLines: labels wrap at 200% font scale (Doubt pass).
@@ -325,6 +604,31 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null, s
             }
             HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(top = 8.dp))
         }
+    }
+}
+
+/**
+ * Shares the CSV as EXTRA_TEXT (no FileProvider in this app, so no file URI).
+ * Returns false when no activity could be started.
+ */
+private fun shareLedgerCsv(context: Context, csv: String, rowCount: Int): Boolean {
+    return try {
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "text/csv"
+            putExtra(Intent.EXTRA_SUBJECT, "kharcha-export.csv")
+            putExtra(Intent.EXTRA_TEXT, csv)
+        }
+        val chooser = Intent.createChooser(
+            send,
+            "Export $rowCount transaction${if (rowCount == 1) "" else "s"}",
+        )
+        if (context !is Activity) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        context.startActivity(chooser)
+        true
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }
 
