@@ -1,10 +1,12 @@
 package io.kharcha.nativeapp
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
@@ -12,13 +14,30 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.KharchaAppShell
+import io.kharcha.nativeapp.ui.SharedTextDelivery
 import io.kharcha.nativeapp.ui.THEME_MODE_KEY
+
+private const val KEY_SHARE_TEXT = "share_intake_text"
 
 // Debug builds may use the fake preview repository (badged on-screen);
 // release builds always use the real KharchaDb-backed implementation.
 class MainActivity : ComponentActivity() {
+    // ACTION_SEND delivery for Compose; consumed (null) once the share-intake
+    // screen is done. `sequence` makes an identical re-share a distinct event.
+    private val shareDelivery = mutableStateOf<SharedTextDelivery?>(null)
+    private var shareSequence = 0L
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) {
+            deliverShareIntent(intent)
+        } else {
+            // Activity recreation: the system replays the original intent, so
+            // restore the pending delivery instead of replaying the share.
+            savedInstanceState.getString(KEY_SHARE_TEXT)?.let {
+                shareDelivery.value = SharedTextDelivery(it, ++shareSequence)
+            }
+        }
         val useFakePreview = BuildConfig.DEBUG
         val repository: KharchaRepository =
             if (useFakePreview) FakeKharchaRepository() else KharchaRepositoryImpl(applicationContext)
@@ -34,8 +53,38 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
             KharchaTheme(darkTheme = darkTheme) {
-                KharchaAppShell(repository, settingsStore = settingsStore, isPreviewData = repository is FakeKharchaRepository)
+                KharchaAppShell(
+                    repository,
+                    settingsStore = settingsStore,
+                    isPreviewData = repository is FakeKharchaRepository,
+                    shareDelivery = shareDelivery.value,
+                    onShareConsumed = {
+                        shareDelivery.value = null
+                        // Drop the share intent so a task relaunch cannot
+                        // replay an already-finished share.
+                        setIntent(Intent(Intent.ACTION_MAIN))
+                    },
+                )
             }
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        shareDelivery.value?.let { outState.putString(KEY_SHARE_TEXT, it.text) }
+    }
+
+    // The manifest's singleTask launch mode routes a share while the app is
+    // open here instead of stacking a second MainActivity.
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        deliverShareIntent(intent)
+    }
+
+    private fun deliverShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
+        val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
+        shareDelivery.value = SharedTextDelivery(text, ++shareSequence)
     }
 }

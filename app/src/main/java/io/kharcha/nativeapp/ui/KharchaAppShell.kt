@@ -15,6 +15,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -52,15 +53,28 @@ fun KharchaAppShell(
     settingsStore: SettingsStore? = null,
     modifier: Modifier = Modifier,
     isPreviewData: Boolean = false,
+    shareDelivery: SharedTextDelivery? = null,
+    onShareConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route
 
+    // Each ACTION_SEND delivery opens the intake route exactly once. The
+    // screen's session guard + content hash keep re-delivery of the same
+    // text from drafting twice.
+    LaunchedEffect(shareDelivery) {
+        if (shareDelivery != null) {
+            navController.navigate("share-intake") { launchSingleTop = true }
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
+            // Intake is a stack screen, not a tab: no bottom bar there.
+            if (currentRoute == "share-intake") return@Scaffold
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Tabs.forEach { tab ->
                     val selected = currentRoute == tab.route ||
@@ -265,6 +279,16 @@ fun KharchaAppShell(
                 SettingsSmsCheckupRoute(
                     source = source,
                     onBack = { navController.popBackStack() },
+                )
+            }
+            composable("share-intake") {
+                ShareIntakeRoute(
+                    repository = repository,
+                    sharedText = shareDelivery?.text,
+                    onDone = {
+                        onShareConsumed()
+                        navController.popBackStack()
+                    },
                 )
             }
         }
