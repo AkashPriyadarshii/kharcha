@@ -68,6 +68,20 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 
 ### F. Roadmap features (approved; `docs/ui-ux-roadmap.md`)
 
+Reference parity queue (ranked from the read-only reference analysis, 2026-12-22; clean-room behaviour only):
+- [ ] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M.
+- [ ] Bill reminders: notification channels, actions and scheduling worker - M.
+- [ ] Onboarding flow - S/M.
+- [ ] Home-screen widgets (budget ring, recent 3, next bills, add shortcut) - L.
+- [ ] Reimbursements - M.
+- [ ] Recurring transactions management - M.
+- [ ] Goal detail screen - S.
+- [ ] Budget history drill-down - S/M.
+- [ ] Transaction detail + receipt attach - M.
+- [ ] Balance-history chart, exchange-rates UI - S/M.
+- [ ] Loans + EMIs - L.
+- Considered and rejected as product surface: paywall, cloud AI chat, webhooks (the port is offline-first).
+
 Visual bar goal: every screen should look and feel **better than the upstream reference app** - richer hierarchy, calmer surfaces, purposeful motion, consistent components - while staying clean-room (behavior and information architecture only, never copied code/assets).
 - [ ] Shared design system: section headers, stat cards, money text, pills, progress bars, grouped list rows, empty states, skeletons.
   - Primitives landed in `6af9da6` (`KharchaComponents.kt` + `docs/visual-direction.md`).
