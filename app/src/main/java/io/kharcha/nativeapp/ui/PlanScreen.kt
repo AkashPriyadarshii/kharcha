@@ -55,7 +55,6 @@ import io.kharcha.data.GoalRow
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BillCadence
-import io.kharcha.logic.BillSchedule
 import io.kharcha.logic.TrackedBill
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
@@ -720,13 +719,15 @@ private fun BillEditDialog(
     onSave: (TrackedBill) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var merchant by remember(bill) { mutableStateOf(bill?.merchant ?: "") }
-    var amount by remember(bill) { mutableStateOf(planRupeesText(bill?.amountPaise)) }
-    var cadence by remember(bill) { mutableStateOf(bill?.cadence ?: BillCadence.MONTHLY) }
-    var dueText by remember(bill) { mutableStateOf(dateKeyOfLocal(bill?.nextDueMs ?: nowMs)) }
-    val amountPaise = parseRupeesToPaise(amount)
-    val dueMs = parseDateKeyToMs(dueText)
-    val valid = merchant.isNotBlank() && amountPaise != null && dueMs != null
+    var form by remember(bill, nowMs) { mutableStateOf(seedBillForm(bill, nowMs)) }
+    var dueTouched by remember(bill, nowMs) { mutableStateOf(false) }
+    val amountPaise = parseRupeesToPaise(form.amountText)
+    val dueMs = parseBillDueText(form.dueText, bill?.nextDueMs ?: nowMs)
+    val totalField = parseBillTotalPayments(form.totalPaymentsText)
+    val fundingError = billFundingKeyError(form.fundingAccountKeyText)
+    // Built once per form change: validates every field and preserves the rest.
+    val draft = remember(bill, form, nowMs) { applyBillForm(bill, form, nowMs) }
+    val valid = draft != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -737,18 +738,29 @@ private fun BillEditDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 OutlinedTextField(
-                    value = merchant,
-                    onValueChange = { merchant = it },
+                    value = form.merchant,
+                    onValueChange = { form = form.copy(merchant = it) },
                     label = { Text("Merchant") },
                     singleLine = true,
+                    isError = form.merchant.trim().length > BILL_MERCHANT_MAX_LENGTH,
+                    supportingText = if (form.merchant.trim().length > BILL_MERCHANT_MAX_LENGTH) {
+                        { Text("Keep the merchant under $BILL_MERCHANT_MAX_LENGTH characters") }
+                    } else {
+                        null
+                    },
                 )
                 OutlinedTextField(
-                    value = amount,
-                    onValueChange = { amount = sanitizePlanRupeeInput(it) },
+                    value = form.amountText,
+                    onValueChange = { form = form.copy(amountText = sanitizePlanRupeeInput(it)) },
                     label = { Text("Amount (₹)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
-                    isError = amount.isNotEmpty() && amountPaise == null,
+                    isError = form.amountText.isNotEmpty() && amountPaise == null,
+                    supportingText = if (form.amountText.isNotEmpty() && amountPaise == null) {
+                        { Text("Enter a valid amount above zero") }
+                    } else {
+                        null
+                    },
                 )
                 Text("Repeats", style = MaterialTheme.typography.labelLarge)
                 Row(
@@ -757,46 +769,87 @@ private fun BillEditDialog(
                 ) {
                     BillCadence.entries.forEach { option ->
                         FilterChip(
-                            selected = cadence == option,
-                            onClick = { cadence = option },
+                            selected = form.cadence == option,
+                            onClick = {
+                                form = form.copy(cadence = option)
+                                // JS reseeds a new bill's untouched due date on
+                                // cadence change; an edited date is never stomped.
+                                if (bill == null && !dueTouched) {
+                                    form = form.copy(
+                                        dueText = formatBillDueText(firstBillDueMs(option, nowMs)),
+                                    )
+                                }
+                            },
                             label = { Text(option.wire) },
                         )
                     }
                 }
                 OutlinedTextField(
-                    value = dueText,
-                    onValueChange = { dueText = it },
+                    value = form.dueText,
+                    onValueChange = {
+                        dueTouched = true
+                        form = form.copy(dueText = it)
+                    },
                     label = { Text("Next due (YYYY-MM-DD)") },
                     singleLine = true,
-                    isError = dueText.isNotEmpty() && dueMs == null,
+                    isError = form.dueText.isNotEmpty() && dueMs == null,
+                    supportingText = if (form.dueText.isNotEmpty() && dueMs == null) {
+                        { Text("Enter the due date as YYYY-MM-DD") }
+                    } else {
+                        null
+                    },
                 )
+                OutlinedTextField(
+                    value = form.totalPaymentsText,
+                    onValueChange = {
+                        form = form.copy(
+                            totalPaymentsText = it.filter(Char::isDigit)
+                                .take(BILL_TOTAL_PAYMENTS_MAX_DIGITS),
+                        )
+                    },
+                    label = { Text("Total payments (optional)") },
+                    placeholder = { Text("Leave blank for open-ended") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    singleLine = true,
+                    isError = !totalField.valid,
+                    supportingText = if (!totalField.valid) {
+                        { Text("Enter a whole number above zero, or leave blank") }
+                    } else {
+                        null
+                    },
+                )
+                OutlinedTextField(
+                    value = form.note,
+                    onValueChange = { form = form.copy(note = it.take(BILL_NOTE_MAX_LENGTH)) },
+                    label = { Text("Note (optional)") },
+                    singleLine = true,
+                )
+                OutlinedTextField(
+                    value = form.fundingAccountKeyText,
+                    onValueChange = { form = form.copy(fundingAccountKeyText = it) },
+                    label = { Text("Funding account key (optional)") },
+                    singleLine = true,
+                    isError = fundingError != null,
+                    supportingText = if (fundingError != null) {
+                        { Text(fundingError) }
+                    } else {
+                        null
+                    },
+                )
+                if (bill != null) {
+                    Text(
+                        text = "Last paid: ${billLastPaidLabel(bill.lastPaidMs)} · " +
+                            "${bill.paymentsMade} payment${if (bill.paymentsMade == 1L) "" else "s"} made",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
         },
         confirmButton = {
             TextButton(
                 enabled = valid,
-                onClick = {
-                    val amt = amountPaise ?: return@TextButton
-                    val due = dueMs ?: return@TextButton
-                    val base = bill ?: TrackedBill(
-                        id = planRowId("bill", nowMs),
-                        merchant = "",
-                        amountPaise = 0L,
-                        cadence = BillCadence.MONTHLY,
-                        nextDueMs = due,
-                        paymentsMade = 0,
-                        active = true,
-                    )
-                    onSave(
-                        base.copy(
-                            merchant = merchant.trim(),
-                            amountPaise = amt,
-                            cadence = cadence,
-                            nextDueMs = due,
-                            anchorMs = BillSchedule.reconciledAnchorMs(base, due, cadence),
-                        ),
-                    )
-                },
+                onClick = { draft?.let(onSave) },
             ) { Text("Save") }
         },
         dismissButton = {

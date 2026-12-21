@@ -662,3 +662,186 @@ fun paidDateOptions(bill: TrackedBill, nowMs: Long): List<PaidDateOption> {
     if (bill.nextDueMs > 0L && bill.nextDueMs <= nowMs) offer(dueStartMs, PaidDateKind.DUE)
     return byMs.entries.map { PaidDateOption(it.value, it.key) }.sortedByDescending { it.ms }
 }
+
+// ---- Bill editor form ----
+
+/** Caps mirrored from the JS sheet and the tracked-bill sanitizer. */
+const val BILL_MERCHANT_MAX_LENGTH: Int = 60
+const val BILL_NOTE_MAX_LENGTH: Int = 200
+const val BILL_FUNDING_ACCOUNT_MAX_LENGTH: Int = 120
+const val BILL_TOTAL_PAYMENTS_MAX_DIGITS: Int = 6
+
+private const val BILL_MAX_SAFE_PAYMENTS: Long = 9_007_199_254_740_991L
+
+/** JS Date range bound; mirrors the guard used by the ported date logic. */
+private const val MAX_DATE_MS_PLAN: Long = 8_640_000_000_000_000L
+
+/**
+ * Editable text state of the bill sheet. Only fields the JS sheet (or the
+ * documented funding-key field) can change live here; id, anchor, payments
+ * made, last paid and active stay on the row and are preserved on save.
+ */
+data class BillFormState(
+    val merchant: String = "",
+    val amountText: String = "",
+    val cadence: BillCadence = BillCadence.MONTHLY,
+    val dueText: String = "",
+    val totalPaymentsText: String = "",
+    val note: String = "",
+    val fundingAccountKeyText: String = "",
+)
+
+/** Seeds the sheet for a bill (edit) or a blank one (new), like the JS reset block. */
+fun seedBillForm(bill: TrackedBill?, nowMs: Long): BillFormState = BillFormState(
+    merchant = bill?.merchant ?: "",
+    amountText = planRupeesText(bill?.amountPaise),
+    cadence = bill?.cadence ?: BillCadence.MONTHLY,
+    dueText = formatBillDueText(
+        bill?.nextDueMs ?: firstBillDueMs(BillCadence.MONTHLY, nowMs),
+    ),
+    totalPaymentsText = bill?.totalPayments?.toString() ?: "",
+    note = bill?.note ?: "",
+    fundingAccountKeyText = bill?.fundingAccountKey ?: "",
+)
+
+/** Local DD-MM-YYYY for a timestamp, exactly like the JS `formatDueDate`. */
+fun formatBillDueText(ms: Long): String {
+    if (ms.coerceIn(-MAX_DATE_MS_PLAN, MAX_DATE_MS_PLAN) != ms) return ""
+    val d = try {
+        Instant.ofEpochMilli(ms).atZone(zone)
+    } catch (_: RuntimeException) {
+        return ""
+    }
+    return "%02d-%02d-%04d".format(Locale.ROOT, d.dayOfMonth, d.monthValue, d.year)
+}
+
+/**
+ * First due date for a new bill: one clamped cadence step from creation
+ * (JS `firstDueMs`), delegated to the ported [BillSchedule] occurrence math.
+ */
+fun firstBillDueMs(cadence: BillCadence, fromMs: Long): Long {
+    val seed = TrackedBill(
+        id = "seed",
+        merchant = "seed",
+        amountPaise = 1L,
+        cadence = cadence,
+        nextDueMs = fromMs,
+        anchorMs = fromMs,
+        lastPaidMs = null,
+        paymentsMade = 0L,
+        totalPayments = null,
+        fundingAccountKey = null,
+        active = true,
+        note = null,
+    )
+    return BillSchedule.nextDueAfter(seed, fromMs + 1) ?: fromMs
+}
+
+/**
+ * Parses the DD-MM-YYYY due field keeping the seed's time of day, exactly like
+ * the JS `parseDueDate`: impossible dates (31-02) are rejected, not clamped.
+ */
+fun parseBillDueText(text: String, seedMs: Long): Long? {
+    val m = Regex("^(\\d{1,2})-(\\d{1,2})-(\\d{4})$").find(text.trim()) ?: return null
+    val day = m.groupValues[1].toIntOrNull() ?: return null
+    val month = m.groupValues[2].toIntOrNull() ?: return null
+    val year = m.groupValues[3].toIntOrNull() ?: return null
+    val date = try {
+        LocalDate.of(year, month, day)
+    } catch (_: RuntimeException) {
+        return null
+    }
+    val time = try {
+        Instant.ofEpochMilli(seedMs).atZone(zone).toLocalTime()
+    } catch (_: RuntimeException) {
+        return null
+    }
+    return date.atTime(time).atZone(zone).toInstant().toEpochMilli()
+}
+
+/** Parsed optional total payments: [value] null when blank, [valid] false when malformed. */
+data class BillTotalPaymentsField(val value: Long?, val valid: Boolean)
+
+/**
+ * JS validation: blank is valid (open-ended); otherwise digits only, a safe
+ * integer and greater than zero.
+ */
+fun parseBillTotalPayments(raw: String): BillTotalPaymentsField {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty()) return BillTotalPaymentsField(null, true)
+    if (trimmed.any { it !in '0'..'9' }) return BillTotalPaymentsField(null, false)
+    val value = trimmed.toLongOrNull() ?: return BillTotalPaymentsField(null, false)
+    if (value <= 0L || value > BILL_MAX_SAFE_PAYMENTS) return BillTotalPaymentsField(null, false)
+    return BillTotalPaymentsField(value, true)
+}
+
+/** Trimmed note capped like the sanitizer; blank clears to null. */
+fun sanitizeBillNote(raw: String): String? {
+    val trimmed = raw.trim()
+    return if (trimmed.isEmpty()) null else trimmed.take(BILL_NOTE_MAX_LENGTH)
+}
+
+/**
+ * Trimmed funding account key capped like the sanitizer; blank clears to null.
+ * Plan has no account registry, so this is free text rather than a picker.
+ */
+fun sanitizeBillFundingKey(raw: String): String? {
+    val trimmed = raw.trim()
+    return if (trimmed.isEmpty()) null else trimmed.take(BILL_FUNDING_ACCOUNT_MAX_LENGTH)
+}
+
+/** Blocking error for the funding key field (the sanitizer would silently truncate). */
+fun billFundingKeyError(raw: String): String? =
+    if (raw.trim().length > BILL_FUNDING_ACCOUNT_MAX_LENGTH) {
+        "Keep the account key under $BILL_FUNDING_ACCOUNT_MAX_LENGTH characters"
+    } else {
+        null
+    }
+
+/** Read-only last-paid display; never editable (the store owns it via mark paid). */
+fun billLastPaidLabel(lastPaidMs: Long?): String =
+    lastPaidMs?.let { shortDateLabel(it) } ?: "Never"
+
+/**
+ * Validates the form and applies it to [base], preserving every field the sheet
+ * cannot edit (id, last paid, payments made, active, and the anchor unless the
+ * due date or cadence changed). A null [base] creates a bill with the JS
+ * `addTrackedBill` defaults. Returns null when any field is invalid.
+ */
+fun applyBillForm(base: TrackedBill?, form: BillFormState, nowMs: Long): TrackedBill? {
+    val merchant = form.merchant.trim()
+    if (merchant.isEmpty() || merchant.length > BILL_MERCHANT_MAX_LENGTH) return null
+    val amount = parseRupeesToPaise(form.amountText) ?: return null
+    val due = parseBillDueText(form.dueText, base?.nextDueMs ?: nowMs) ?: return null
+    val total = parseBillTotalPayments(form.totalPaymentsText)
+    if (!total.valid) return null
+    if (billFundingKeyError(form.fundingAccountKeyText) != null) return null
+    val note = sanitizeBillNote(form.note)
+    val funding = sanitizeBillFundingKey(form.fundingAccountKeyText)
+    if (base == null) {
+        return TrackedBill(
+            id = planRowId("bill", nowMs),
+            merchant = merchant,
+            amountPaise = amount,
+            cadence = form.cadence,
+            nextDueMs = due,
+            anchorMs = due,
+            lastPaidMs = null,
+            paymentsMade = 0,
+            totalPayments = total.value,
+            fundingAccountKey = funding,
+            active = true,
+            note = note,
+        )
+    }
+    return base.copy(
+        merchant = merchant,
+        amountPaise = amount,
+        cadence = form.cadence,
+        nextDueMs = due,
+        anchorMs = BillSchedule.reconciledAnchorMs(base, due, form.cadence),
+        totalPayments = total.value,
+        fundingAccountKey = funding,
+        note = note,
+    )
+}

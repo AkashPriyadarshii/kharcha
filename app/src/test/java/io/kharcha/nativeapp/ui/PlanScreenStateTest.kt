@@ -30,9 +30,12 @@ class PlanScreenStateTest {
         cadence: BillCadence = BillCadence.MONTHLY,
         nextDueMs: Long = localMs(2026, 3, 20, 9),
         anchorMs: Long? = null,
+        lastPaidMs: Long? = null,
         paymentsMade: Long = 0,
         totalPayments: Long? = null,
+        fundingAccountKey: String? = null,
         active: Boolean = true,
+        note: String? = null,
     ) = TrackedBill(
         id = id,
         merchant = merchant,
@@ -40,9 +43,12 @@ class PlanScreenStateTest {
         cadence = cadence,
         nextDueMs = nextDueMs,
         anchorMs = anchorMs,
+        lastPaidMs = lastPaidMs,
         paymentsMade = paymentsMade,
         totalPayments = totalPayments,
+        fundingAccountKey = fundingAccountKey,
         active = active,
+        note = note,
     )
 
     private fun goal(
@@ -745,5 +751,186 @@ class PlanScreenStateTest {
         val b = planRowId("bill", 1_000L)
         assertTrue(a.startsWith("bill-1000-"))
         assertFalse(a == b)
+    }
+
+    // ---- Bill editor form ----
+
+    @Test
+    fun seedBillForm_existingBillFillsEveryField() {
+        val due = localMs(2026, 3, 20, 9)
+        val form = seedBillForm(
+            bill(
+                nextDueMs = due,
+                totalPayments = 12L,
+                fundingAccountKey = "acct-1",
+                note = "split with roommate",
+            ),
+            nowMs = localMs(2026, 3, 1),
+        )
+        assertEquals("Electricity", form.merchant)
+        assertEquals("500", form.amountText)
+        assertEquals(BillCadence.MONTHLY, form.cadence)
+        assertEquals(formatBillDueText(due), form.dueText)
+        assertEquals("12", form.totalPaymentsText)
+        assertEquals("split with roommate", form.note)
+        assertEquals("acct-1", form.fundingAccountKeyText)
+    }
+
+    @Test
+    fun seedBillForm_newBillIsBlankWithTodayAndMonthly() {
+        val now = localMs(2026, 3, 15, 9)
+        val form = seedBillForm(null, now)
+        assertEquals("", form.merchant)
+        assertEquals("", form.amountText)
+        assertEquals(BillCadence.MONTHLY, form.cadence)
+        assertEquals(formatBillDueText(firstBillDueMs(BillCadence.MONTHLY, now)), form.dueText)
+        assertEquals("", form.totalPaymentsText)
+        assertEquals("", form.note)
+        assertEquals("", form.fundingAccountKeyText)
+    }
+
+    @Test
+    fun parseBillDueText_roundTripsTheSeedInstant() {
+        val due = localMs(2026, 3, 20, 9, 30)
+        assertEquals(due, parseBillDueText(formatBillDueText(due), due))
+        assertNull(parseBillDueText("30-02-2026", due))
+        assertNull(parseBillDueText("nope", due))
+    }
+
+    @Test
+    fun parseBillTotalPayments_blankIsValidAndPositiveIntsParse() {
+        assertEquals(BillTotalPaymentsField(null, true), parseBillTotalPayments(""))
+        assertEquals(BillTotalPaymentsField(null, true), parseBillTotalPayments("   "))
+        assertEquals(BillTotalPaymentsField(3L, true), parseBillTotalPayments(" 3 "))
+        assertEquals(BillTotalPaymentsField(999_999L, true), parseBillTotalPayments("999999"))
+    }
+
+    @Test
+    fun parseBillTotalPayments_rejectsZeroNonNumericFractionsAndUnsafe() {
+        assertFalse(parseBillTotalPayments("0").valid)
+        assertFalse(parseBillTotalPayments("abc").valid)
+        assertFalse(parseBillTotalPayments("1.5").valid)
+        assertFalse(parseBillTotalPayments("-2").valid)
+        assertFalse(parseBillTotalPayments("9007199254740992").valid) // 2^53, past safe integer
+        // The 6-digit cap is only the input field's maxLength, not validation.
+        assertTrue(parseBillTotalPayments("1234567").valid)
+    }
+
+    @Test
+    fun sanitizeBillNote_trimsCapsAndClearsBlank() {
+        assertNull(sanitizeBillNote("   "))
+        assertEquals("hello", sanitizeBillNote("  hello  "))
+        assertEquals(BILL_NOTE_MAX_LENGTH, sanitizeBillNote("x".repeat(250))!!.length)
+    }
+
+    @Test
+    fun sanitizeBillFundingKey_trimsCapsAndClearsBlank() {
+        assertNull(sanitizeBillFundingKey("   "))
+        assertEquals("acct-1", sanitizeBillFundingKey(" acct-1 "))
+        assertEquals(BILL_FUNDING_ACCOUNT_MAX_LENGTH, sanitizeBillFundingKey("k".repeat(150))!!.length)
+        assertNull(billFundingKeyError("k".repeat(120)))
+        assertNotNull(billFundingKeyError("k".repeat(121)))
+    }
+
+    @Test
+    fun billLastPaidLabel_isReadOnlyDisplay() {
+        assertEquals("Never", billLastPaidLabel(null))
+        val paid = localMs(2026, 3, 5, 12)
+        assertEquals(shortDateLabel(paid), billLastPaidLabel(paid))
+    }
+
+    @Test
+    fun applyBillForm_seededFormRoundTripsWithoutResettingHiddenFields() {
+        val base = bill(
+            nextDueMs = localMs(2026, 3, 20, 9),
+            anchorMs = localMs(2026, 1, 20, 9),
+            lastPaidMs = localMs(2026, 3, 1, 8),
+            paymentsMade = 2L,
+            totalPayments = 12L,
+            fundingAccountKey = "acct-1",
+            note = "rent share",
+        )
+        assertEquals(base, applyBillForm(base, seedBillForm(base, localMs(2026, 3, 1)), localMs(2026, 3, 1)))
+    }
+
+    @Test
+    fun applyBillForm_blankOptionalFieldsClearToNull() {
+        val base = bill(
+            lastPaidMs = localMs(2026, 3, 1, 8),
+            paymentsMade = 2L,
+            totalPayments = 12L,
+            fundingAccountKey = "acct-1",
+            note = "rent share",
+        )
+        val form = seedBillForm(base, localMs(2026, 3, 1)).copy(
+            totalPaymentsText = "",
+            note = "  ",
+            fundingAccountKeyText = "",
+        )
+        val updated = applyBillForm(base, form, localMs(2026, 3, 1))!!
+        assertNull(updated.totalPayments)
+        assertNull(updated.note)
+        assertNull(updated.fundingAccountKey)
+        assertEquals(base.lastPaidMs, updated.lastPaidMs)
+        assertEquals(2L, updated.paymentsMade)
+        assertTrue(updated.active)
+    }
+
+    @Test
+    fun applyBillForm_dueChangeReanchorsButUntouchedDueKeepsAnchor() {
+        val base = bill(
+            nextDueMs = localMs(2026, 3, 20, 9),
+            anchorMs = localMs(2026, 1, 20, 9),
+        )
+        val seeded = seedBillForm(base, localMs(2026, 3, 1))
+        assertEquals(base.anchorMs, applyBillForm(base, seeded, localMs(2026, 3, 1))!!.anchorMs)
+        val moved = seeded.copy(dueText = formatBillDueText(localMs(2026, 4, 25, 9)))
+        val updated = applyBillForm(base, moved, localMs(2026, 3, 1))!!
+        assertEquals(localMs(2026, 4, 25, 9), updated.nextDueMs)
+        assertEquals(updated.nextDueMs, updated.anchorMs)
+    }
+
+    @Test
+    fun applyBillForm_newBillUsesAddTrackedBillDefaults() {
+        val now = localMs(2026, 3, 15, 9)
+        val form = BillFormState(
+            merchant = "  Water bill ",
+            amountText = "250.50",
+            cadence = BillCadence.WEEKLY,
+            dueText = formatBillDueText(localMs(2026, 3, 18, 9)),
+            totalPaymentsText = "4",
+            note = " quarterly ",
+            fundingAccountKeyText = " acct-2 ",
+        )
+        val created = applyBillForm(null, form, now)!!
+        assertTrue(created.id.startsWith("bill-$now-"))
+        assertEquals("Water bill", created.merchant)
+        assertEquals(25_050L, created.amountPaise)
+        assertEquals(BillCadence.WEEKLY, created.cadence)
+        assertEquals(created.nextDueMs, created.anchorMs)
+        assertNull(created.lastPaidMs)
+        assertEquals(0L, created.paymentsMade)
+        assertEquals(4L, created.totalPayments)
+        assertEquals("acct-2", created.fundingAccountKey)
+        assertEquals("quarterly", created.note)
+        assertTrue(created.active)
+    }
+
+    @Test
+    fun applyBillForm_rejectsEveryInvalidField() {
+        val now = localMs(2026, 3, 15, 9)
+        val valid = BillFormState(
+            merchant = "Electricity",
+            amountText = "500",
+            dueText = formatBillDueText(now),
+        )
+        assertNull(applyBillForm(null, valid.copy(merchant = "  "), now))
+        assertNull(applyBillForm(null, valid.copy(merchant = "m".repeat(61)), now))
+        assertNull(applyBillForm(null, valid.copy(amountText = "0"), now))
+        assertNull(applyBillForm(null, valid.copy(amountText = "abc"), now))
+        assertNull(applyBillForm(null, valid.copy(dueText = "30-02-2026"), now))
+        assertNull(applyBillForm(null, valid.copy(totalPaymentsText = "0"), now))
+        assertNull(applyBillForm(null, valid.copy(fundingAccountKeyText = "k".repeat(121)), now))
+        assertNotNull(applyBillForm(null, valid, now))
     }
 }
