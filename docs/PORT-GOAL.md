@@ -46,8 +46,9 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 
 ### C. M5 interop
 - [x] Backup settings subset + 1 transaction round-trip (`f65297f`).
-- [ ] Budgets, goals, rules, accounts, custom categories, card bills, tracked bills from a real backup.
-- [ ] `envelopeLegacy1000` decrypt path in the interop test.
+- [x] Legacy 1000-iteration envelope decrypt in the interop test (`70f3096`).
+- [x] JS-oracle rich fixture: tracked bills, goals, challenges, budgets, accounts, custom/hidden categories, merchant categories, conscience prefs, insight dismissals, home layout, number/date formats (`37f28a6`).
+- [ ] Rules from a real backup (the rich fixture deliberately omits them).
 - [ ] Export -> import round-trip both directions with identical counts/checksums.
 - [ ] CSV import incl. row-fix queue.
 
