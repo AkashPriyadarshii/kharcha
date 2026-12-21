@@ -1,6 +1,5 @@
 package io.kharcha.nativeapp.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -54,6 +52,10 @@ import io.kharcha.logic.ReviewInboxSource
 import io.kharcha.logic.ReviewInboxSources
 import io.kharcha.logic.ReviewInboxTxLike
 import io.kharcha.logic.ReviewInboxUnrecognizedLike
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -384,23 +386,27 @@ fun ReviewScreen(
             )
         }
         when {
-            uiState.error != null -> Column(modifier = Modifier.fillMaxWidth()) {
-                ExpressiveEmptyState(title = "Couldn’t load your inbox", message = uiState.error)
-                Button(
-                    onClick = onRefresh,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = "Retry")
-                }
-            }
-            uiState.isLoading && uiState.mergedItems.isEmpty() -> Text(
-                text = "Loading inbox…",
-                style = MaterialTheme.typography.bodyMedium,
-                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+            uiState.error != null -> KharchaEmptyState(
+                title = "Couldn’t load your inbox",
+                subtitle = uiState.error.orEmpty(),
+                actionLabel = "Retry",
+                onAction = onRefresh,
+                modifier = Modifier.fillMaxWidth(),
             )
-            uiState.mergedItems.isEmpty() -> ExpressiveEmptyState(
+            uiState.isLoading && uiState.mergedItems.isEmpty() -> Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                repeat(3) { KharchaSkeleton(height = 56.dp) }
+                Text(
+                    text = "Loading inbox…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            uiState.mergedItems.isEmpty() -> KharchaEmptyState(
                 title = if (uiState.hasTransactions) "Inbox zero" else "Nothing captured yet",
-                message = if (uiState.hasTransactions) {
+                subtitle = if (uiState.hasTransactions) {
                     "Balance mismatches, unsure transactions, and unrecognized messages will appear here."
                 } else {
                     "Scan your SMS inbox to pull in transactions to review."
@@ -421,7 +427,7 @@ fun ReviewScreen(
                 }
                 for (section in reviewSections(uiState.mergedItems)) {
                     item(key = "section-${section.source.wire}") {
-                        SectionHeader(title = section.title, count = section.rows.size)
+                        KharchaSectionHeader(title = section.title, count = section.rows.size)
                     }
                     if (section.source == ReviewInboxSource.BALANCE) {
                         items(uiState.balanceGaps, key = { "gap-${it.dismissalKey}" }) { gap ->
@@ -507,43 +513,25 @@ fun ReviewScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String, count: Int) {
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-    ) {
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = "$count",
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
 private fun BalanceGapCardView(
     card: BalanceGapCard,
     nowMs: Long,
     stealth: Boolean,
     onDismiss: () -> Unit,
 ) {
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = balanceGapHeadline(card, stealth), style = MaterialTheme.typography.titleSmall)
-            Text(
-                text = balanceGapMeta(card, nowMs),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
-            ) {
-                Text(text = "Dismiss")
-            }
+    KharchaCard {
+        Text(text = balanceGapHeadline(card, stealth), style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = balanceGapMeta(card, nowMs),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 4.dp),
+        )
+        TextButton(
+            onClick = onDismiss,
+            modifier = Modifier.sizeIn(minHeight = 48.dp),
+        ) {
+            Text(text = "Dismiss")
         }
     }
 }
@@ -558,31 +546,27 @@ private fun MergedInboxRow(
     onOpen: () -> Unit,
 ) {
     val detail = remember(item, stealth) { reviewRowDetail(item, stealth) }
-    OutlinedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .semantics { contentDescription = reviewRowLabel(item, nowMs, stealth) },
+    KharchaCard(
+        modifier = Modifier.semantics { contentDescription = reviewRowLabel(item, nowMs, stealth) },
+        onClick = onOpen,
     ) {
-        Column(modifier = Modifier.padding(16.dp)) {
+        Text(
+            text = item.title,
+            style = MaterialTheme.typography.titleSmall,
+        )
+        Text(
+            text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        if (detail != null) {
             Text(
-                text = item.title,
-                style = MaterialTheme.typography.titleSmall,
-            )
-            Text(
-                text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+                text = detail,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = MaterialTheme.colorScheme.onSurface,
                 modifier = Modifier.padding(top = 2.dp),
             )
-            if (detail != null) {
-                Text(
-                    text = detail,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
         }
     }
 }
@@ -597,35 +581,29 @@ private fun UnparsedInboxRow(
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    OutlinedCard(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(text = item.title, style = MaterialTheme.typography.titleSmall)
+    KharchaCard(onClick = onOpen) {
+        Text(text = item.title, style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        item.body?.let { body ->
             Text(
-                text = "$reason · ${relativeTime(item.timestampMs, nowMs)}",
+                text = body,
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                modifier = Modifier.padding(top = 8.dp),
             )
-            item.body?.let { body ->
-                Text(
-                    text = body,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-            }
-            OutlinedButton(
-                onClick = onDismiss,
-                enabled = !anyBusy,
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp).padding(top = 8.dp),
-            ) {
-                Text(text = if (busy) "Working…" else "Dismiss")
-            }
+        }
+        OutlinedButton(
+            onClick = onDismiss,
+            enabled = !anyBusy,
+            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp).padding(top = 8.dp),
+        ) {
+            Text(text = if (busy) "Working…" else "Dismiss")
         }
     }
 }
@@ -646,89 +624,87 @@ private fun ReviewItemCard(
     var note by remember(item.tx.id) { mutableStateOf(item.tx.note.orEmpty()) }
     val merchantDescription = item.tx.merchant
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp)
-            .semantics { contentDescription = "Review $merchantDescription" },
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+    KharchaCard(
+        modifier = Modifier.semantics { contentDescription = "Review $merchantDescription" },
     ) {
-        TransactionRow(tx = item.tx, footerText = item.reasonLabel)
-        if (!actionsAvailable) {
-            Text(
-                text = "Approve and Fix aren't available in this build yet.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Button(
-            onClick = onApprove,
-            enabled = actionsAvailable && !anyBusy,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = if (busy) "Working…" else "Approve")
-        }
-        OutlinedButton(
-            onClick = { editing = !editing },
-            enabled = actionsAvailable && !anyBusy,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = if (editing) "Cancel fix" else "Fix")
-        }
-        if (editing) {
-            OutlinedTextField(
-                value = merchant,
-                onValueChange = { merchant = it },
-                label = { Text(text = "Merchant") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Words,
-                    imeAction = ImeAction.Next,
-                ),
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
-                    .semantics { contentDescription = "Merchant for $merchantDescription" },
-            )
-            OutlinedTextField(
-                value = category,
-                onValueChange = { category = it },
-                label = { Text(text = "Category") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Words,
-                    imeAction = ImeAction.Next,
-                ),
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
-                    .semantics { contentDescription = "Category for $merchantDescription" },
-            )
-            OutlinedTextField(
-                value = note,
-                onValueChange = { note = it },
-                label = { Text(text = "Note (optional)") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    capitalization = KeyboardCapitalization.Sentences,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
-                    .semantics { contentDescription = "Note for $merchantDescription" },
-            )
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            TransactionRow(tx = item.tx, footerText = item.reasonLabel)
+            if (!actionsAvailable) {
+                Text(
+                    text = "Approve and Fix aren't available in this build yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Button(
-                onClick = {
-                    onFix(merchant, category, note.ifBlank { null })
-                    editing = false
-                },
-                enabled = !anyBusy && merchant.isNotBlank(),
+                onClick = onApprove,
+                enabled = actionsAvailable && !anyBusy,
                 modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
             ) {
-                Text(text = if (busy) "Saving…" else "Save fix")
+                Text(text = if (busy) "Working…" else "Approve")
             }
-        }
-        TextButton(
-            onClick = onNotATransaction,
-            enabled = !anyBusy,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Not a transaction")
+            OutlinedButton(
+                onClick = { editing = !editing },
+                enabled = actionsAvailable && !anyBusy,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            ) {
+                Text(text = if (editing) "Cancel fix" else "Fix")
+            }
+            if (editing) {
+                OutlinedTextField(
+                    value = merchant,
+                    onValueChange = { merchant = it },
+                    label = { Text(text = "Merchant") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
+                        .semantics { contentDescription = "Merchant for $merchantDescription" },
+                )
+                OutlinedTextField(
+                    value = category,
+                    onValueChange = { category = it },
+                    label = { Text(text = "Category") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Words,
+                        imeAction = ImeAction.Next,
+                    ),
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
+                        .semantics { contentDescription = "Category for $merchantDescription" },
+                )
+                OutlinedTextField(
+                    value = note,
+                    onValueChange = { note = it },
+                    label = { Text(text = "Note (optional)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        capitalization = KeyboardCapitalization.Sentences,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp)
+                        .semantics { contentDescription = "Note for $merchantDescription" },
+                )
+                Button(
+                    onClick = {
+                        onFix(merchant, category, note.ifBlank { null })
+                        editing = false
+                    },
+                    enabled = !anyBusy && merchant.isNotBlank(),
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = if (busy) "Saving…" else "Save fix")
+                }
+            }
+            TextButton(
+                onClick = onNotATransaction,
+                enabled = !anyBusy,
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+            ) {
+                Text(text = "Not a transaction")
+            }
         }
     }
 }

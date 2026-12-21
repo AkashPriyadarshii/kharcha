@@ -9,8 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -24,6 +22,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.SettingsStore
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
 import kotlinx.coroutines.launch
 
@@ -70,15 +70,15 @@ fun LearnedCategoriesScreen(
             }
             Text(
                 text = "Learned categories",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
         }
 
         if (rows.isEmpty()) {
-            ExpressiveEmptyState(
+            KharchaEmptyState(
                 title = "No learned categories yet",
-                message = "When you recategorize a merchant, it is remembered here.",
+                subtitle = "When you recategorize a merchant, it is remembered here.",
             )
         } else {
             LazyColumn(
@@ -99,14 +99,11 @@ private fun LearnedCategoryCard(
     onForget: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
+    KharchaCard(modifier = modifier) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CategoryBadge(category = row.category, size = 40.dp)
             Column(modifier = Modifier.weight(1f)) {

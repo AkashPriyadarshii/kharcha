@@ -12,16 +12,14 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -34,6 +32,11 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.InboxItem
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaSkeleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -210,11 +213,12 @@ fun UnrecognizedScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             InboxFilter.entries.forEach { filter ->
-                FilterChip(
-                    selected = uiState.filter == filter,
+                val isSelected = uiState.filter == filter
+                KharchaPill(
+                    text = "${filter.label} · ${counts[filter] ?: 0}",
+                    selected = isSelected,
+                    selectable = true,
                     onClick = { onSelectFilter(filter) },
-                    label = { Text(text = "${filter.label} · ${counts[filter] ?: 0}") },
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
                 )
             }
         }
@@ -243,30 +247,32 @@ fun UnrecognizedScreen(
             )
         }
         when {
-            uiState.isLoading && uiState.items.isEmpty() -> ExpressiveEmptyState(
-                title = "Loading…",
-                message = "Unrecognized messages will appear here.",
-                modifier = Modifier.fillMaxWidth(),
-            )
-            uiState.loadError != null && uiState.items.isEmpty() -> Column(
-                modifier = Modifier.fillMaxWidth(),
+            uiState.isLoading && uiState.items.isEmpty() -> Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                ExpressiveEmptyState(
-                    title = "Couldn't load the inbox",
-                    message = uiState.loadError,
-                    modifier = Modifier.fillMaxWidth(),
+                repeat(3) { KharchaSkeleton(height = 96.dp) }
+                Text(
+                    text = "Loading…",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
-                Button(
-                    onClick = onRefresh,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = "Retry")
-                }
+                Text(
+                    text = "Unrecognized messages will appear here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
-            uiState.items.isEmpty() -> ExpressiveEmptyState(
+            uiState.loadError != null && uiState.items.isEmpty() -> KharchaEmptyState(
+                title = "Couldn't load the inbox",
+                subtitle = uiState.loadError.orEmpty(),
+                actionLabel = "Retry",
+                onAction = onRefresh,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            uiState.items.isEmpty() -> KharchaEmptyState(
                 title = "Inbox zero",
-                message = "Messages the parser doesn't recognise will appear here instead of vanishing.",
+                subtitle = "Messages the parser doesn't recognise will appear here instead of vanishing.",
                 modifier = Modifier.fillMaxWidth(),
             )
             visibleItems.isEmpty() -> Text(
@@ -309,15 +315,22 @@ private fun UnrecognizedItemCard(
     val actions = inboxActionAvailability(item.status, busy = anyBusy)
     val sender = senderLabel(item.sender)
 
-    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+    KharchaCard(modifier = Modifier.semantics { contentDescription = "Message from $sender" }) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-                .semantics { contentDescription = "Message from $sender" },
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(text = sender, style = MaterialTheme.typography.titleMedium)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                KharchaInitialTile(text = sender)
+                Text(
+                    text = sender,
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f),
+                )
+            }
             Text(
                 text = buildString {
                     append(relativeTime(item.receivedMs, nowMs))

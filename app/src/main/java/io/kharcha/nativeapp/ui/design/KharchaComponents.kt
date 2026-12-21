@@ -20,7 +20,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -33,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -193,26 +196,32 @@ fun KharchaPill(
     text: String,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
+    selectable: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
     val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
     val extra = LocalKharchaExtraColors.current
+    val semantics = when {
+        onClick == null -> Modifier
+        selectable -> Modifier.selectable(
+            selected = selected,
+            interactionSource = interaction,
+            indication = null,
+            role = Role.Tab,
+            onClick = onClick,
+        )
+        else -> Modifier.clickable(interactionSource = interaction, indication = null, onClick = onClick)
+    }
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, if (selected) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
-            .then(
-                if (onClick != null) {
-                    Modifier
-                        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
-                        .pressScale()
-                } else {
-                    Modifier
-                },
-            )
+            .then(semantics)
+            .then(if (onClick != null) Modifier.pressScale() else Modifier)
+            .sizeIn(minHeight = if (onClick != null) 48.dp else 32.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
     ) {

@@ -12,8 +12,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -38,6 +36,9 @@ import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.MerchantCategory
 import io.kharcha.logic.Money
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -285,7 +286,7 @@ fun CategoriesScreen(
             }
             Text(
                 text = "Categories",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
             Button(onClick = onCreate, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
@@ -297,17 +298,16 @@ fun CategoriesScreen(
             modifier = Modifier.fillMaxWidth().weight(1f),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            item { SectionHeader("System") }
+            item { KharchaSectionHeader(title = "System") }
             items(sections.system, key = { it.entry.id }) { row ->
                 CategoryCard(row = row, onRename = onRename, onToggleHidden = onToggleHidden)
             }
-            item { SectionHeader("Custom") }
+            item { KharchaSectionHeader(title = "Custom") }
             if (sections.custom.isEmpty()) {
                 item {
-                    Text(
-                        text = "No custom categories yet. Tap New category to add one.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    KharchaEmptyState(
+                        title = "No custom categories yet.",
+                        subtitle = "Tap New category to add one.",
                     )
                 }
             } else {
@@ -320,16 +320,6 @@ fun CategoriesScreen(
 }
 
 @Composable
-private fun SectionHeader(text: String, modifier: Modifier = Modifier) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = modifier.padding(top = 8.dp),
-    )
-}
-
-@Composable
 private fun CategoryCard(
     row: CategoryRow,
     onRename: (CategoryEntry) -> Unit,
@@ -337,16 +327,13 @@ private fun CategoryCard(
     modifier: Modifier = Modifier,
 ) {
     val entry = row.entry
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (entry.hidden) Modifier.alpha(0.55f) else Modifier),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    KharchaCard(
+        modifier = modifier.then(if (entry.hidden) Modifier.alpha(0.55f) else Modifier),
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             CategoryBadge(category = entry.name, size = 40.dp)
             Column(modifier = Modifier.weight(1f)) {
