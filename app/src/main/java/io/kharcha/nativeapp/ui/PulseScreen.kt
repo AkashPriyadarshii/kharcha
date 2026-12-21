@@ -25,6 +25,11 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.MoneyText
+
+/** Single masking boundary for Pulse's inline money sentences. */
+private fun pulseMoney(paise: Long, stealth: Boolean): String =
+    if (stealth) "•••••" else Money.formatPaise(paise)
 
 @Composable
 fun PulseRoute(
@@ -33,6 +38,7 @@ fun PulseRoute(
     onOpenProfile: () -> Unit,
     onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -42,6 +48,7 @@ fun PulseRoute(
         onOpenReview = onOpenReview,
         onRefresh = viewModel::refresh,
         modifier = modifier,
+        stealth = stealth,
     )
 }
 
@@ -52,6 +59,7 @@ fun PulseScreen(
     onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit = {},
+    stealth: Boolean = false,
 ) {
     val extra = LocalKharchaExtraColors.current
     val count = uiState.transactionCount
@@ -62,9 +70,10 @@ fun PulseScreen(
         overLimit -> "Above monthly target"
         else -> "Remaining this month"
     }
+    val heroPaise = if (overLimit) -uiState.remainingPaise else uiState.remainingPaise
     val heroText = when {
         !uiState.hasSnapshot -> "₹—"
-        else -> Money.formatPaise(if (overLimit) -uiState.remainingPaise else uiState.remainingPaise)
+        else -> pulseMoney(heroPaise, stealth)
     }
     val paceText = when {
         uiState.isLoading && !uiState.hasSnapshot -> "Loading your monthly pace…"
@@ -89,11 +98,11 @@ fun PulseScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .semantics {
-                    contentDescription = if (uiState.hasSnapshot) {
-                        "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} " +
+                    contentDescription = when {
+                        !uiState.hasSnapshot -> "Remaining this month, unavailable"
+                        stealth -> "$heroLabel, amount hidden"
+                        else -> "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} " +
                             "of ${Money.formatPaise(uiState.monthlyLimitPaise)} limit this month"
-                    } else {
-                        "Remaining this month, unavailable"
                     }
                 },
         ) {
@@ -105,12 +114,22 @@ fun PulseScreen(
                 )
                 // Hero size is reserved in every state (loading/unset/real):
                 // displayLarge always renders, so landing values never shift layout.
-                Text(
-                    text = heroText,
-                    style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                    color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(top = 8.dp),
-                )
+                if (uiState.hasSnapshot) {
+                    MoneyText(
+                        paise = heroPaise,
+                        stealth = stealth,
+                        style = MaterialTheme.typography.displayLarge,
+                        color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                } else {
+                    Text(
+                        text = heroText,
+                        style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
                 if (uiState.hasSnapshot) {
                     LinearProgressIndicator(
                         progress = { uiState.spentPct / 100f },
@@ -121,15 +140,15 @@ fun PulseScreen(
                         color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                     )
                     Text(
-                        text = "Spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} of " +
-                            "${Money.formatPaise(uiState.monthlyLimitPaise)} limit",
+                        text = "Spent ${pulseMoney(uiState.monthSpendPaise ?: 0L, stealth)} of " +
+                            "${pulseMoney(uiState.monthlyLimitPaise, stealth)} limit",
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 8.dp),
                     )
                     if (!overLimit) {
                         Text(
-                            text = "${Money.formatPaise(uiState.dailySafePaise)} a day to stay on pace",
+                            text = "${pulseMoney(uiState.dailySafePaise, stealth)} a day to stay on pace",
                             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 4.dp),

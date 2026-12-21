@@ -73,6 +73,7 @@ fun ImportStatementRoute(
     repository: KharchaRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: ImportStatementViewModel = viewModel(factory = importStatementViewModelFactory(repository))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
@@ -100,6 +101,7 @@ fun ImportStatementRoute(
         onCommit = viewModel::commit,
         onBack = onBack,
         modifier = modifier,
+        stealth = stealth,
     )
 }
 
@@ -117,6 +119,7 @@ fun ImportStatementScreen(
     onCommit: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val parsed = state.parsed
     val preview = state.preview
@@ -428,6 +431,7 @@ fun ImportStatementScreen(
                             row = row,
                             ticked = row.entry.rowIndex !in state.unticked,
                             onToggle = { onToggleRow(row.entry.rowIndex) },
+                            stealth = stealth,
                         )
                     }
                     if (displayRows.size > MAX_RENDERED_ROWS) {
@@ -486,6 +490,7 @@ private fun StatementRow(
     row: StatementDisplayRow,
     ticked: Boolean,
     onToggle: () -> Unit,
+    stealth: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val entry = row.entry
@@ -528,14 +533,14 @@ private fun StatementRow(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            StatementAmount(row = row, isNew = isNew)
+            StatementAmount(row = row, isNew = isNew, stealth = stealth)
         }
     }
 }
 
 /** Amount through [MoneyText] whenever a paise value exists, else the "—" placeholder. */
 @Composable
-private fun StatementAmount(row: StatementDisplayRow, isNew: Boolean) {
+private fun StatementAmount(row: StatementDisplayRow, isNew: Boolean, stealth: Boolean) {
     val color = if (isNew) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
     val draft = row.entry.draft
     val paise = draft?.let { if (it.isIncome) it.amountPaise else -it.amountPaise }
@@ -543,6 +548,7 @@ private fun StatementAmount(row: StatementDisplayRow, isNew: Boolean) {
     if (paise != null && (draft != null || paise != 0L)) {
         MoneyText(
             paise = paise,
+            stealth = stealth,
             showPlus = true,
             style = MaterialTheme.typography.bodyLarge,
             color = color,

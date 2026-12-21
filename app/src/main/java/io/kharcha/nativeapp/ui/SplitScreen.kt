@@ -51,6 +51,7 @@ import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
+import io.kharcha.nativeapp.ui.design.MoneyText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -340,6 +341,10 @@ private data class SettlementComputation(
 fun splitViewModelFactory(repository: KharchaRepository?): androidx.lifecycle.ViewModelProvider.Factory =
     kharchaViewModelFactory { SplitViewModel(repository) }
 
+/** Single masking boundary for Split's inline money figures. */
+private fun splitMoney(paise: Long, stealth: Boolean): String =
+    if (stealth) "•••••" else Money.formatPaise(paise)
+
 /** Callbacks the stateless screen raises; the route wires them to the ViewModel. */
 data class SplitActions(
     val onModeChange: (SplitMode) -> Unit,
@@ -363,6 +368,7 @@ data class SplitActions(
 fun SplitRoute(
     repository: KharchaRepository?,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: SplitViewModel = viewModel(factory = splitViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -401,7 +407,7 @@ fun SplitRoute(
             onLogSettlement = viewModel::onLogSettlement,
         )
     }
-    SplitScreen(uiState = uiState, actions = actions, modifier = modifier)
+    SplitScreen(uiState = uiState, actions = actions, modifier = modifier, stealth = stealth)
 }
 
 @Composable
@@ -409,6 +415,7 @@ fun SplitScreen(
     uiState: SplitUiState,
     actions: SplitActions,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     Column(
         modifier = modifier
@@ -432,14 +439,14 @@ fun SplitScreen(
             )
         }
         when (uiState.mode) {
-            SplitMode.SPLIT -> SplitBillCard(uiState, actions)
-            SplitMode.SETTLE -> SettleUpCard(uiState, actions)
+            SplitMode.SPLIT -> SplitBillCard(uiState, actions, stealth)
+            SplitMode.SETTLE -> SettleUpCard(uiState, actions, stealth)
         }
     }
 }
 
 @Composable
-private fun SplitBillCard(state: SplitUiState, actions: SplitActions) {
+private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: Boolean) {
     val billPaise = Money.parseRupeesToPaise(state.billRupees) ?: 0L
     val people = SplitScreenState.peopleCount(state.peopleInput)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -516,7 +523,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions) {
                         onClick = { actions.onUseRecent(expense) },
                         label = {
                             Text(
-                                text = "${expense.merchant} ${Money.formatPaise(expense.amountPaise)}",
+                                text = "${expense.merchant} ${splitMoney(expense.amountPaise, stealth)}",
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -540,7 +547,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions) {
                             color = MaterialTheme.colorScheme.surfaceVariant,
                         ) {
                             Text(
-                                text = "P${indexed.index + 1}: ${Money.formatPaise(indexed.value)}",
+                                text = "P${indexed.index + 1}: ${splitMoney(indexed.value, stealth)}",
                                 style = MaterialTheme.typography.labelMedium.copy(
                                     fontFeatureSettings = "tnum",
                                 ),
@@ -555,7 +562,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions) {
 }
 
 @Composable
-private fun SettleUpCard(state: SplitUiState, actions: SplitActions) {
+private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Boolean) {
     val prepared = state.prepared
     val busy = state.loggingKeys.isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -655,7 +662,7 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions) {
                     "amounts must be numbers like 100 or -50. Settlements are blocked until then.",
             )
             state.sumBlocked && prepared != null -> WarningPill(
-                text = "Off by ${Money.formatPaise(kotlin.math.abs(prepared.sumPaise))} — " +
+                text = "Off by ${splitMoney(kotlin.math.abs(prepared.sumPaise), stealth)} — " +
                     "net balances must sum to ₹0.",
             )
             state.settlements.isEmpty() -> Text(
@@ -669,7 +676,7 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions) {
             )
             else -> state.settlements.forEach { line ->
                 key(SplitScreenState.settlementRowKey(line)) {
-                    SettlementRow(line = line, state = state, actions = actions)
+                    SettlementRow(line = line, state = state, actions = actions, stealth = stealth)
                 }
             }
         }
@@ -683,6 +690,7 @@ private fun SettlementRow(
     line: SettlementLine,
     state: SplitUiState,
     actions: SplitActions,
+    stealth: Boolean,
 ) {
     val rowKey = SplitScreenState.settlementRowKey(line)
     val isLogged = rowKey in state.loggedKeys
@@ -700,9 +708,10 @@ private fun SettlementRow(
                 text = "${line.debtorName} pays ${line.creditorName}",
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Text(
-                text = Money.formatPaise(line.amountPaise),
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            MoneyText(
+                paise = line.amountPaise,
+                stealth = stealth,
+                style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.primary,
             )
             OutlinedTextField(

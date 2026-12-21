@@ -142,11 +142,12 @@ fun KharchaAppShell(
                     settingsStore = settingsStore,
                     onOpenProfile = { navController.navigate("profile") },
                     onOpenReview = { navController.navigate("review") },
+                    stealth = stealth,
                 )
             }
-            composable("ledger") { LedgerRoute(repository) }
+            composable("ledger") { LedgerRoute(repository, stealth = stealth) }
             composable("insights") { InsightsRoute(repository, stealth = stealth) }
-            composable("split") { SplitRoute(repository) }
+            composable("split") { SplitRoute(repository, stealth = stealth) }
             composable("profile") {
                 ProfileRoute(
                     repository = repository,
@@ -174,6 +175,7 @@ fun KharchaAppShell(
                 ImportStatementRoute(
                     repository = repository,
                     onBack = { navController.popBackStack() },
+                    stealth = stealth,
                 )
             }
             composable("net-worth") {
@@ -197,6 +199,7 @@ fun KharchaAppShell(
                     repository = repository,
                     onOpenAccount = { key -> navController.navigate("account/${Uri.encode(key)}") },
                     onBack = { navController.popBackStack() },
+                    stealth = stealth,
                 )
             }
             composable(
@@ -207,6 +210,7 @@ fun KharchaAppShell(
                     repository = repository,
                     rawKey = entry.arguments?.getString("key"),
                     onBack = { navController.popBackStack() },
+                    stealth = stealth,
                 )
             }
             composable("rules") {
@@ -312,6 +316,7 @@ fun KharchaAppShell(
                 ShareIntakeRoute(
                     repository = repository,
                     sharedText = shareDelivery?.text,
+                    stealth = stealth,
                     onDone = {
                         onShareConsumed()
                         navController.popBackStack()

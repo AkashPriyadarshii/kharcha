@@ -56,6 +56,7 @@ fun ShareIntakeRoute(
     repository: KharchaRepository,
     sharedText: String?,
     onDone: () -> Unit,
+    stealth: Boolean = false,
 ) {
     var stage by remember { mutableStateOf<ShareIntakeStage>(ShareIntakeStage.Loading) }
     var processedHash by remember { mutableStateOf<String?>(null) }
@@ -122,6 +123,7 @@ fun ShareIntakeRoute(
             showQuickAdd = true
         },
         onDone = onDone,
+        stealth = stealth,
     )
 
     if (showQuickAdd) {
@@ -143,6 +145,7 @@ fun ShareIntakeScreen(
     stage: ShareIntakeStage,
     onReview: () -> Unit,
     onDone: () -> Unit,
+    stealth: Boolean = false,
 ) {
     Column(
         modifier = Modifier
@@ -161,6 +164,7 @@ fun ShareIntakeScreen(
                     valueContent = {
                         MoneyText(
                             paise = prefill.amountPaise,
+                            stealth = stealth,
                             isIncome = prefill.isIncome,
                             style = MaterialTheme.typography.headlineMedium,
                         )

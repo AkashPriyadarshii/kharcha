@@ -104,6 +104,7 @@ fun AccountsRoute(
     onOpenAccount: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: AccountsViewModel = viewModel(factory = accountsViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -114,6 +115,7 @@ fun AccountsRoute(
         onAddAccount = { showAdd = true },
         onBack = onBack,
         modifier = modifier,
+        stealth = stealth,
     )
     if (showAdd) {
         AccountAddSheet(
@@ -133,6 +135,7 @@ fun AccountsScreen(
     onAddAccount: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -184,10 +187,10 @@ fun AccountsScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     item {
-                        TotalBalanceCard(rows = uiState.rows)
+                        TotalBalanceCard(rows = uiState.rows, stealth = stealth)
                     }
                     items(uiState.rows, key = { it.key }) { row ->
-                        AccountRowItem(row = row, onClick = { onOpenAccount(row.key) })
+                        AccountRowItem(row = row, onClick = { onOpenAccount(row.key) }, stealth = stealth)
                     }
                 }
             }
@@ -205,7 +208,7 @@ fun AccountsScreen(
 }
 
 @Composable
-private fun TotalBalanceCard(rows: List<AccountListRow>, modifier: Modifier = Modifier) {
+private fun TotalBalanceCard(rows: List<AccountListRow>, stealth: Boolean, modifier: Modifier = Modifier) {
     val extra = LocalKharchaExtraColors.current
     val hasBalance = rows.any { it.balancePaise != null }
     val total = totalBalancePaise(rows)
@@ -213,12 +216,13 @@ private fun TotalBalanceCard(rows: List<AccountListRow>, modifier: Modifier = Mo
     if (hasBalance) {
         KharchaStatTile(
             label = "In your accounts",
-            value = formatAccountBalance(total),
+            value = formatAccountBalance(total, stealth),
             modifier = tileModifier,
             accent = extra.income,
             valueContent = {
                 MoneyText(
                     paise = total,
+                    stealth = stealth,
                     style = MaterialTheme.typography.headlineMedium,
                     color = extra.income,
                 )
@@ -239,6 +243,7 @@ internal fun AccountRowItem(
     row: AccountListRow,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val kind = if (row.isCard) AccountKind.CARD else AccountKind.BANK
     val subtitle = buildList {
@@ -249,7 +254,7 @@ internal fun AccountRowItem(
         onClick = onClick,
         modifier = modifier.semantics(mergeDescendants = true) {
             contentDescription = "${row.label}${if (row.mask.isNotEmpty()) " ending ${row.mask}" else ""}, " +
-                "balance ${formatAccountBalance(row.balancePaise)}, ${row.currency}. Tap for details."
+                "balance ${formatAccountBalance(row.balancePaise, stealth)}, ${row.currency}. Tap for details."
         },
     ) {
         Row(
@@ -298,6 +303,7 @@ internal fun AccountRowItem(
                 } else {
                     MoneyText(
                         paise = balance,
+                        stealth = stealth,
                         color = if (balance < 0L) {
                             LocalKharchaExtraColors.current.spendOver
                         } else {

@@ -128,12 +128,13 @@ fun AccountDetailRoute(
     rawKey: String?,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: AccountDetailViewModel = viewModel(
         factory = accountDetailViewModelFactory(repository, rawKey),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    AccountDetailScreen(uiState = uiState, onBack = onBack, modifier = modifier)
+    AccountDetailScreen(uiState = uiState, onBack = onBack, modifier = modifier, stealth = stealth)
 }
 
 @Composable
@@ -141,6 +142,7 @@ fun AccountDetailScreen(
     uiState: AccountDetailUiState,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
@@ -179,7 +181,7 @@ fun AccountDetailScreen(
                     AccountIdentityCard(uiState = uiState)
                 }
                 item {
-                    AccountBalanceTiles(uiState = uiState)
+                    AccountBalanceTiles(uiState = uiState, stealth = stealth)
                 }
 
                 if (uiState.cardBills.isNotEmpty()) {
@@ -187,7 +189,7 @@ fun AccountDetailScreen(
                         KharchaSectionHeader(title = "Card bills")
                     }
                     items(uiState.cardBills, key = { "bill-${it.id}" }) { bill ->
-                        CardBillRow(bill = bill)
+                        CardBillRow(bill = bill, stealth = stealth)
                     }
                 }
 
@@ -208,7 +210,7 @@ fun AccountDetailScreen(
                         KharchaSectionHeader(title = group.dayLabel)
                     }
                     items(group.rows, key = { it.id }) { row ->
-                        AccountHistoryRowItem(row = row)
+                        AccountHistoryRowItem(row = row, stealth = stealth)
                     }
                 }
 
@@ -273,7 +275,7 @@ private fun AccountIdentityCard(uiState: AccountDetailUiState) {
 }
 
 @Composable
-private fun AccountBalanceTiles(uiState: AccountDetailUiState) {
+private fun AccountBalanceTiles(uiState: AccountDetailUiState, stealth: Boolean) {
     val extra = LocalKharchaExtraColors.current
     val balance = uiState.balancePaise
     val cardDue = uiState.cardBills.mapNotNull { it.totalDuePaise }.takeIf { it.isNotEmpty() }?.sum()
@@ -291,13 +293,14 @@ private fun AccountBalanceTiles(uiState: AccountDetailUiState) {
         } else {
             KharchaStatTile(
                 label = "Balance",
-                value = formatAccountBalance(balance),
+                value = formatAccountBalance(balance, stealth),
                 modifier = Modifier.weight(1f),
                 footnote = "INR · derived from your latest balance snapshot",
                 accent = if (balance < 0L) extra.spendOver else MaterialTheme.colorScheme.primary,
                 valueContent = {
                     MoneyText(
                         paise = balance,
+                        stealth = stealth,
                         style = MaterialTheme.typography.headlineMedium,
                         color = if (balance < 0L) extra.spendOver else MaterialTheme.colorScheme.onSurface,
                     )
@@ -307,12 +310,13 @@ private fun AccountBalanceTiles(uiState: AccountDetailUiState) {
         if (cardDue != null) {
             KharchaStatTile(
                 label = "Card due",
-                value = Money.formatPaise(cardDue),
+                value = if (stealth) "•••••" else Money.formatPaise(cardDue),
                 modifier = Modifier.weight(1f),
                 accent = extra.warn,
                 valueContent = {
                     MoneyText(
                         paise = cardDue,
+                        stealth = stealth,
                         style = MaterialTheme.typography.headlineMedium,
                         color = extra.warn,
                     )
@@ -323,7 +327,7 @@ private fun AccountBalanceTiles(uiState: AccountDetailUiState) {
 }
 
 @Composable
-private fun CardBillRow(bill: StoredCardBill, modifier: Modifier = Modifier) {
+private fun CardBillRow(bill: StoredCardBill, stealth: Boolean, modifier: Modifier = Modifier) {
     val extra = LocalKharchaExtraColors.current
     val dueText = bill.dueMs?.let { " · due ${shortDate(it)}" }.orEmpty()
     KharchaCard(modifier = modifier) {
@@ -343,7 +347,7 @@ private fun CardBillRow(bill: StoredCardBill, modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Text(
-                    text = "Min due ${bill.minDuePaise?.let { Money.formatPaise(it) } ?: "—"}$dueText",
+                    text = "Min due ${bill.minDuePaise?.let { if (stealth) "•••••" else Money.formatPaise(it) } ?: "—"}$dueText",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -356,16 +360,16 @@ private fun CardBillRow(bill: StoredCardBill, modifier: Modifier = Modifier) {
                     color = extra.warn,
                 )
             } else {
-                MoneyText(paise = total, color = extra.warn)
+                MoneyText(paise = total, stealth = stealth, color = extra.warn)
             }
         }
     }
 }
 
 @Composable
-private fun AccountHistoryRowItem(row: AccountHistoryRow, modifier: Modifier = Modifier) {
+private fun AccountHistoryRowItem(row: AccountHistoryRow, stealth: Boolean, modifier: Modifier = Modifier) {
     val extra = LocalKharchaExtraColors.current
-    val amount = historyAmountText(row)
+    val amount = historyAmountText(row, stealth)
     val merchantLabel = row.merchant.ifBlank { if (row.isTransfer) "Transfer" else "Transaction" }
     KharchaCard(modifier = modifier) {
         Row(
@@ -397,6 +401,7 @@ private fun AccountHistoryRowItem(row: AccountHistoryRow, modifier: Modifier = M
                     row.isTransfer || row.isIncome -> row.amountPaise
                     else -> -row.amountPaise
                 },
+                stealth = stealth,
                 isIncome = row.isIncome && !row.isTransfer,
                 color = when {
                     row.isTransfer -> MaterialTheme.colorScheme.onSurfaceVariant

@@ -36,6 +36,7 @@ import io.kharcha.logic.CornerBadgeInput
 import io.kharcha.logic.CornerBadgeKind
 import io.kharcha.logic.MerchantDisplay
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -48,7 +49,11 @@ private fun formatDate(timestampMs: Long): String =
     SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
 
 @Composable
-fun LedgerRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
+fun LedgerRoute(
+    repository: KharchaRepository,
+    modifier: Modifier = Modifier,
+    stealth: Boolean = false,
+) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     var showQuickAdd by rememberSaveable { mutableStateOf(false) }
@@ -57,6 +62,7 @@ fun LedgerRoute(repository: KharchaRepository, modifier: Modifier = Modifier) {
         onRefresh = viewModel::refresh,
         onAddClick = { showQuickAdd = true },
         modifier = modifier,
+        stealth = stealth,
     )
     if (showQuickAdd) {
         QuickAddRoute(
@@ -76,6 +82,7 @@ fun LedgerScreen(
     onRefresh: () -> Unit = {},
     onAddClick: () -> Unit = {},
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val transactions = uiState.transactions
     Box(modifier = modifier.fillMaxSize()) {
@@ -122,7 +129,7 @@ fun LedgerScreen(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     items(transactions, key = { it.id }) { tx ->
-                        TransactionRow(tx)
+                        TransactionRow(tx, stealth = stealth)
                     }
                 }
             }
@@ -140,9 +147,10 @@ fun LedgerScreen(
 }
 
 @Composable
-internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
+internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null, stealth: Boolean = false) {
     val extra = LocalKharchaExtraColors.current
-    val amount = io.kharcha.logic.Money.formatPaise(if (tx.isIncome) tx.amountPaise else -tx.amountPaise)
+    val signedPaise = if (tx.isIncome) tx.amountPaise else -tx.amountPaise
+    val amount = if (stealth) "•••••" else io.kharcha.logic.Money.formatPaise(signedPaise)
     val kind = if (tx.isIncome) "income" else "expense"
     val date = formatDate(tx.timestampMs)
     val cornerBadge = MerchantDisplay.resolveCornerBadgeKind(
@@ -179,10 +187,11 @@ internal fun TransactionRow(tx: StoredTransaction, footerText: String? = null) {
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Text(
-                    text = amount,
+                MoneyText(
+                    paise = signedPaise,
+                    stealth = stealth,
                     // tnum: tabular figures on all money (Emil rule 6).
-                    style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                    style = MaterialTheme.typography.titleMedium,
                     color = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface,
                 )
             }
