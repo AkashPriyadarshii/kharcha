@@ -4,6 +4,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import io.kharcha.logic.BackupCrypto
 
 /**
  * M5 backup interop: `backup-fixture.json` was produced by the JS oracle
@@ -87,6 +88,21 @@ class BackupInteropFixtureTest {
         assertEquals("aes-256-gcm", envelope["cipher"])
         assertEquals("pbkdf2-sha256", envelope["kdf"])
         assertTrue((envelope["iterations"] as Number).toLong() > 0L)
+    }
+
+    @Test
+    fun legacyEnvelopeDecryptsToTheSamePlaintext() {
+        // Old installs wrote 1000 PBKDF2 iterations; decryptBackup reads the
+        // iteration count from the envelope, so both envelopes must yield the
+        // exact fixture plaintext (not just the modern one).
+        val f = fixture()
+        val plaintext = f["plaintext"] as String
+        val modern = BackupCrypto.decryptBackup(f["envelope"] as String, f["passphrase"] as String)
+        val legacy = BackupCrypto.decryptBackup(f["envelopeLegacy1000"] as String, f["passphrase"] as String)
+        assertTrue(modern is BackupCrypto.DecryptResult.Ok)
+        assertTrue(legacy is BackupCrypto.DecryptResult.Ok)
+        assertEquals(plaintext, (modern as BackupCrypto.DecryptResult.Ok).plaintext)
+        assertEquals(plaintext, (legacy as BackupCrypto.DecryptResult.Ok).plaintext)
     }
 
     @Test
