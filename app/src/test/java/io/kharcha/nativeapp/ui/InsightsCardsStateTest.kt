@@ -321,6 +321,11 @@ class InsightsCardsStateTest {
     }
 
     @Test
+    fun budgetDraftFallsBackToTheShownLimitForLegacyRows() {
+        assertEquals("1234.50", budgetEditDraft("Food", null, fallbackPaise = 123_450).amountText)
+    }
+
+    @Test
     fun budgetDraftRejectsAnInvalidAmount() {
         val draft = BudgetEditDraft("Food", BudgetKind.LIMIT, "abc", "1", false)
         assertNull(budgetDraftToRow(draft, null, 1_000L, newId = "new"))

@@ -636,10 +636,14 @@ data class BudgetEditDraft(
     val rolloverEnabled: Boolean,
 )
 
-fun budgetEditDraft(category: String, existing: BudgetRow?): BudgetEditDraft = BudgetEditDraft(
+fun budgetEditDraft(
+    category: String,
+    existing: BudgetRow?,
+    fallbackPaise: Long? = null,
+): BudgetEditDraft = BudgetEditDraft(
     category = category,
     kind = existing?.kind ?: BudgetKind.LIMIT,
-    amountText = planRupeesText(existing?.basePaise),
+    amountText = planRupeesText(existing?.basePaise ?: fallbackPaise),
     cycleStartDayText = (existing?.cycleStartDay ?: 1L).toString(),
     rolloverEnabled = existing?.rolloverEnabled ?: false,
 )

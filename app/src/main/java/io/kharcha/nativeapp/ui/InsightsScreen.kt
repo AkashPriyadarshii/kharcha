@@ -703,6 +703,7 @@ fun InsightsScreen(
         InsightsBudgetEditDialog(
             category = category,
             existing = existing,
+            seedPaise = budgetCard.rows.firstOrNull { it.category == category }?.limitPaise,
             stealth = stealth,
             nowMs = nowMs,
             onDismiss = { editingBudgetCategory = null },
@@ -730,16 +731,18 @@ fun InsightsScreen(
 private fun InsightsBudgetEditDialog(
     category: String,
     existing: BudgetRow?,
+    seedPaise: Long?,
     stealth: Boolean,
     nowMs: Long,
     onDismiss: () -> Unit,
     onSave: (BudgetRow) -> Unit,
     onDelete: (() -> Unit)?,
 ) {
-    var kind by remember(existing) { mutableStateOf(existing?.kind ?: BudgetKind.LIMIT) }
-    var amount by remember(existing) { mutableStateOf(planRupeesText(existing?.basePaise)) }
-    var cycleText by remember(existing) { mutableStateOf((existing?.cycleStartDay ?: 1L).toString()) }
-    var rollover by remember(existing) { mutableStateOf(existing?.rolloverEnabled ?: false) }
+    val seed = remember(category, existing, seedPaise) { budgetEditDraft(category, existing, seedPaise) }
+    var kind by remember(seed) { mutableStateOf(seed.kind) }
+    var amount by remember(seed) { mutableStateOf(seed.amountText) }
+    var cycleText by remember(seed) { mutableStateOf(seed.cycleStartDayText) }
+    var rollover by remember(seed) { mutableStateOf(seed.rolloverEnabled) }
 
     val draft = BudgetEditDraft(
         category = category,
