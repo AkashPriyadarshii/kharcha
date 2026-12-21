@@ -3,9 +3,11 @@ package io.kharcha.nativeapp.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
@@ -16,9 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -31,7 +31,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +47,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.TrackedBill
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.pressScale
 import java.time.LocalDate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -190,35 +197,30 @@ fun CalendarScreen(
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            TextButton(
+            CalendarArrowButton(
+                glyph = "‹",
+                label = "Previous month",
                 onClick = {
                     cursor = shiftMonth(cursor, -1)
                     selectedDay = null
                 },
-                modifier = Modifier
-                    .sizeIn(minHeight = 48.dp)
-                    .semantics { contentDescription = "Previous month" },
-            ) {
-                Text("‹", style = MaterialTheme.typography.headlineSmall)
-            }
+            )
             Text(
                 text = monthLabel(cursor),
                 style = MaterialTheme.typography.titleMedium,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(
+            CalendarArrowButton(
+                glyph = "›",
+                label = "Next month",
                 onClick = {
                     cursor = shiftMonth(cursor, 1)
                     selectedDay = null
                 },
-                modifier = Modifier
-                    .sizeIn(minHeight = 48.dp)
-                    .semantics { contentDescription = "Next month" },
-            ) {
-                Text("›", style = MaterialTheme.typography.headlineSmall)
-            }
+            )
         }
 
         val loadError = uiState.error
@@ -232,74 +234,70 @@ fun CalendarScreen(
         }
 
         when {
-            uiState.isLoading && uiState.transactions.isEmpty() -> ExpressiveEmptyState(
+            uiState.isLoading && uiState.transactions.isEmpty() -> KharchaEmptyState(
                 title = "Loading…",
-                message = "Your spending calendar will appear here.",
+                subtitle = "Your spending calendar will appear here.",
                 modifier = Modifier.fillMaxWidth(),
             )
 
-            loadError != null && uiState.transactions.isEmpty() -> Column(
+            loadError != null && uiState.transactions.isEmpty() -> KharchaEmptyState(
+                title = "Couldn't load the calendar",
+                subtitle = loadError,
+                actionLabel = "Retry",
+                onAction = onRetry,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ExpressiveEmptyState(
-                    title = "Couldn't load the calendar",
-                    message = loadError,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = onRetry,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text("Retry")
-                }
-            }
+            )
 
             else -> {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    WEEKDAY_LABELS.forEach { label ->
-                        Text(
-                            text = label,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.padding(top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                KharchaCard(
+                    modifier = Modifier.padding(top = 8.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 12.dp),
                 ) {
-                    weeks.forEach { week ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            week.forEach { cell ->
-                                if (cell == null) {
-                                    Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
-                                } else {
-                                    val date = dateOf(cursor, cell.day)
-                                    if (date == null) {
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        WEEKDAY_LABELS.forEach { label ->
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+
+                    Column(
+                        modifier = Modifier.padding(top = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        weeks.forEach { week ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                week.forEach { cell ->
+                                    if (cell == null) {
                                         Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
                                     } else {
-                                        val isToday = isToday(date, today)
-                                        val isSelected = selectedDay == cell.day
-                                        val isDue = dateKey(date) in dueKeys
-                                        CalendarDayBox(
-                                            modifier = Modifier.weight(1f),
-                                            cell = cell,
-                                            date = date,
-                                            isToday = isToday,
-                                            isSelected = isSelected,
-                                            isDue = isDue,
-                                            stealth = stealth,
-                                            onClick = {
-                                                selectedDay = if (selectedDay == cell.day) null else cell.day
-                                            },
-                                        )
+                                        val date = dateOf(cursor, cell.day)
+                                        if (date == null) {
+                                            Spacer(modifier = Modifier.weight(1f).aspectRatio(1f))
+                                        } else {
+                                            val isToday = isToday(date, today)
+                                            val isSelected = selectedDay == cell.day
+                                            val isDue = dateKey(date) in dueKeys
+                                            CalendarDayBox(
+                                                modifier = Modifier.weight(1f),
+                                                cell = cell,
+                                                date = date,
+                                                isToday = isToday,
+                                                isSelected = isSelected,
+                                                isDue = isDue,
+                                                stealth = stealth,
+                                                onClick = {
+                                                    selectedDay = if (selectedDay == cell.day) null else cell.day
+                                                },
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -318,24 +316,28 @@ fun CalendarScreen(
 
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (selectedDate != null && selectedCell != null) {
                         val selectedIsDue = dateKey(selectedDate) in dueKeys
-                        Text(
-                            text = dayDetailLabel(
-                                date = selectedDate,
-                                spentPaise = selectedCell.spentPaise,
-                                stealth = stealth,
-                                isDue = selectedIsDue,
-                            ),
-                            style = MaterialTheme.typography.bodyLarge,
-                        )
-                        TextButton(
-                            onClick = { onOpenDay(dateKey(selectedDate)) },
-                            modifier = Modifier.sizeIn(minHeight = 48.dp),
-                        ) {
-                            Text("View in Ledger")
+                        KharchaCard {
+                            Text(
+                                text = dayDetailLabel(
+                                    date = selectedDate,
+                                    spentPaise = selectedCell.spentPaise,
+                                    stealth = stealth,
+                                    isDue = selectedIsDue,
+                                ),
+                                style = MaterialTheme.typography.bodyLarge,
+                            )
+                            KharchaPill(
+                                text = "View in Ledger",
+                                selected = true,
+                                onClick = { onOpenDay(dateKey(selectedDate)) },
+                                modifier = Modifier
+                                    .padding(top = 8.dp)
+                                    .semantics { role = Role.Button },
+                            )
                         }
                         if (selectedTransactions.isEmpty()) {
                             Text(
@@ -353,12 +355,11 @@ fun CalendarScreen(
                             }
                             val hiddenCount = selectedTransactions.size - 8
                             if (hiddenCount > 0) {
-                                TextButton(
+                                KharchaPill(
+                                    text = "+$hiddenCount more",
                                     onClick = { onOpenDay(dateKey(selectedDate)) },
-                                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                                ) {
-                                    Text("+$hiddenCount more")
-                                }
+                                    modifier = Modifier.semantics { role = Role.Button },
+                                )
                             }
                         }
                     } else {
@@ -410,28 +411,40 @@ private fun CalendarDayBox(
     stealth: Boolean,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(8.dp)
-    val background = levelBackgroundColor(cell.level)
-    // JS: today's accent border wins over the selected ink border.
-    val borderColor = when {
-        isToday -> MaterialTheme.colorScheme.primary
-        isSelected -> MaterialTheme.colorScheme.onSurface
-        else -> Color.Transparent
-    }
-    val borderWidth = if (isToday || isSelected) 2.dp else 0.dp
-    val textColor = if (cell.level == 3) {
-        MaterialTheme.colorScheme.onPrimary
+    val shape = MaterialTheme.shapes.extraSmall
+    val background = if (isSelected) {
+        MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.onSurface
+        levelBackgroundColor(cell.level)
     }
+    // Today keeps a ring in both states: primary on the intensity ramp,
+    // onPrimary once the selected fill takes over.
+    val borderColor = when {
+        !isToday -> Color.Transparent
+        isSelected -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.primary
+    }
+    val borderWidth = if (isToday) 2.dp else 0.dp
+    val textColor = when {
+        isSelected -> MaterialTheme.colorScheme.onPrimary
+        cell.level == 3 -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSurface
+    }
+    val interaction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .aspectRatio(1f)
+            .sizeIn(minHeight = 48.dp)
             .clip(shape)
             .background(background)
             .border(borderWidth, borderColor, shape)
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                onClick = onClick,
+            )
+            .pressScale(interactionSource = interaction)
             .semantics {
                 contentDescription = dayCellDescription(date, cell.spentPaise, stealth, isToday, isDue)
                 selected = isSelected
@@ -456,37 +469,68 @@ private fun CalendarDayBox(
     }
 }
 
+/** 48dp icon target with press feedback; the glyph stays text so it scales with the font. */
+@Composable
+private fun CalendarArrowButton(
+    glyph: String,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, LocalKharchaExtraColors.current.hairline, MaterialTheme.shapes.extraLarge)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .pressScale(interactionSource = interaction)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = glyph,
+            style = MaterialTheme.typography.headlineSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+    }
+}
+
 @Composable
 private fun CalendarTransactionRow(
     tx: CalendarTx,
     stealth: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
+    KharchaCard(onClick = onClick) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = merchantLabel(tx),
+                    style = MaterialTheme.typography.bodyLarge,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = tx.category,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                text = merchantLabel(tx),
-                style = MaterialTheme.typography.bodyLarge,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = tx.category,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                text = amountLabel(tx.amountPaise, stealth),
+                style = MaterialTheme.typography.bodyLarge.copy(fontFeatureSettings = "tnum"),
             )
         }
-        Text(
-            text = amountLabel(tx.amountPaise, stealth),
-            style = MaterialTheme.typography.bodyLarge,
-        )
     }
 }
 

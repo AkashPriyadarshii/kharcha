@@ -4,12 +4,11 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -19,12 +18,9 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,13 +31,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -50,6 +46,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -229,7 +230,9 @@ fun ShareCardScreen(
                     stealth = stealth,
                     modifier = Modifier.align(Alignment.CenterHorizontally),
                 )
-                Button(
+                KharchaPill(
+                    text = "Share",
+                    selected = true,
                     onClick = {
                         shareError = if (shareSummaryText(context, model.shareText)) {
                             null
@@ -237,10 +240,10 @@ fun ShareCardScreen(
                             SHARE_ERROR_COPY
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = "Share")
-                }
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .semantics { role = Role.Button },
+                )
                 Text(
                     text = shareCardFootnote(stealth),
                     style = MaterialTheme.typography.bodySmall,
@@ -259,35 +262,28 @@ fun ShareCardScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    TextButton(onClick = onRetry, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                        Text(text = "Retry")
-                    }
+                    KharchaPill(
+                        text = "Retry",
+                        onClick = onRetry,
+                        modifier = Modifier.semantics { role = Role.Button },
+                    )
                 }
             }
-            uiState.isLoading -> ExpressiveEmptyState(
+            uiState.isLoading -> KharchaEmptyState(
                 title = "Loading…",
-                message = "Your share card will appear here.",
+                subtitle = "Your share card will appear here.",
                 modifier = Modifier.fillMaxWidth(),
             )
-            loadError != null -> Column(
+            loadError != null -> KharchaEmptyState(
+                title = "Couldn't load the share card",
+                subtitle = loadError,
+                actionLabel = "Retry",
+                onAction = onRetry,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ExpressiveEmptyState(
-                    title = "Couldn't load the share card",
-                    message = loadError,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = onRetry,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = "Retry")
-                }
-            }
-            else -> ExpressiveEmptyState(
+            )
+            else -> KharchaEmptyState(
                 title = "Not enough for a share card yet",
-                message = shareCardEmptyCopy(stealth),
+                subtitle = shareCardEmptyCopy(stealth),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -300,42 +296,17 @@ private fun SharePeriodTabs(
     onSelect: (ShareCardPeriod) -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                shape = MaterialTheme.shapes.small,
-            )
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         ShareCardPeriod.entries.forEach { period ->
-            val active = period == selected
-            Surface(
-                shape = MaterialTheme.shapes.extraSmall,
-                color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
-                border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                modifier = Modifier
-                    .weight(1f)
-                    .selectable(
-                        selected = active,
-                        role = Role.Tab,
-                        onClick = { onSelect(period) },
-                    ),
-            ) {
-                Text(
-                    text = period.label,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (active) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(vertical = 10.dp),
-                )
-            }
+            KharchaPill(
+                text = period.label,
+                selected = period == selected,
+                selectable = true,
+                onClick = { onSelect(period) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -354,16 +325,11 @@ private fun ShareCardPreview(
     val extra = LocalKharchaExtraColors.current
     val money = { paise: Long -> formatShareMoney(paise, stealth) }
 
-    Surface(
-        modifier = modifier.fillMaxWidth().widthIn(max = 420.dp),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extra.hairline),
+    KharchaCard(
+        modifier = modifier.widthIn(max = 420.dp),
+        contentPadding = PaddingValues(24.dp),
     ) {
-        Column(
-            modifier = Modifier.padding(24.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
-        ) {
+        Column(verticalArrangement = Arrangement.spacedBy(20.dp)) {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = model.appName,
@@ -378,84 +344,74 @@ private fun ShareCardPreview(
                 )
             }
 
-            Surface(
-                shape = MaterialTheme.shapes.small,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, extra.hairline),
+            KharchaCard(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                contentPadding = PaddingValues(16.dp),
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                Text(
+                    text = "SPENT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = money(model.spentPaise),
+                    style = MaterialTheme.typography.displayMedium.copy(fontFeatureSettings = "tnum"),
+                )
+                Row(
+                    modifier = Modifier.padding(top = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = "SPENT",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    ShareStat(
+                        value = money(model.incomePaise),
+                        label = "Income recorded",
+                        modifier = Modifier.weight(1f),
                     )
-                    Text(
-                        text = money(model.spentPaise),
-                        style = MaterialTheme.typography.displayMedium.copy(
-                            fontSize = 40.sp,
-                            fontFeatureSettings = "tnum",
-                        ),
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp)
+                            .width(1.dp)
+                            .height(30.dp)
+                            .background(extra.hairline),
                     )
-                    Row(
-                        modifier = Modifier.padding(top = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        ShareStat(
-                            value = money(model.incomePaise),
-                            label = "Income recorded",
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 12.dp)
-                                .width(1.dp)
-                                .height(30.dp)
-                                .background(extra.hairline),
-                        )
-                        ShareStat(
-                            value = model.txCount.toString(),
-                            label = "Transactions",
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                    ShareStat(
+                        value = model.txCount.toString(),
+                        label = "Transactions",
+                        modifier = Modifier.weight(1f),
+                    )
                 }
             }
 
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "TOP CATEGORIES",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                KharchaSectionHeader(title = "Top categories")
                 model.topCategories.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        Text(
-                            text = row.category,
-                            style = MaterialTheme.typography.titleSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Text(
-                            text = "${row.sharePctFloored}%",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(min = 40.dp),
-                        )
-                        Text(
-                            text = money(row.spentPaise),
-                            style = MaterialTheme.typography.titleSmall,
-                            textAlign = TextAlign.End,
-                            modifier = Modifier.widthIn(min = 72.dp),
-                        )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            Text(
+                                text = row.category,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "${row.sharePctFloored}%",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(min = 40.dp),
+                            )
+                            Text(
+                                text = money(row.spentPaise),
+                                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.widthIn(min = 72.dp),
+                            )
+                        }
+                        KharchaProgressBar(fraction = row.sharePctFloored / 100f)
                     }
                 }
             }

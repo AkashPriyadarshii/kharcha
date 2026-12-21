@@ -16,7 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -36,6 +35,10 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -150,31 +153,25 @@ fun AchievementsScreen(
         }
 
         when {
-            uiState.rows.isEmpty() && uiState.error != null -> Column(
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ExpressiveEmptyState(
-                    title = "Couldn't load achievements",
-                    message = uiState.error,
-                )
-                TextButton(onClick = onRetry, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Retry")
-                }
-            }
-            uiState.rows.isEmpty() && uiState.isLoading -> ExpressiveEmptyState(
-                title = "Loading achievements…",
-                message = "Your badges will appear once your history is read.",
+            uiState.rows.isEmpty() && uiState.error != null -> KharchaEmptyState(
+                title = "Couldn't load achievements",
+                subtitle = uiState.error,
+                actionLabel = "Retry",
+                onAction = onRetry,
             )
-            uiState.rows.isEmpty() -> ExpressiveEmptyState(
+            uiState.rows.isEmpty() && uiState.isLoading -> KharchaEmptyState(
+                title = "Loading achievements…",
+                subtitle = "Your badges will appear once your history is read.",
+            )
+            uiState.rows.isEmpty() -> KharchaEmptyState(
                 title = "No achievements yet",
-                message = "Log a transaction to start earning badges.",
+                subtitle = "Log a transaction to start earning badges.",
             )
             else -> {
                 SummaryCard(unlockedCount = unlockedCount, total = total)
-                Text(
-                    text = "ACHIEVEMENTS",
-                    style = MaterialTheme.typography.labelLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                KharchaSectionHeader(
+                    title = "Achievements",
+                    count = unlockedCount,
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -187,33 +184,32 @@ fun AchievementsScreen(
 
 @Composable
 private fun SummaryCard(unlockedCount: Int, total: Int) {
-    OutlinedCard(
+    KharchaCard(
         modifier = Modifier
             .fillMaxWidth()
             .semantics(mergeDescendants = true) {
                 contentDescription = "$unlockedCount of $total achievements unlocked"
             },
     ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = "$unlockedCount of $total unlocked",
-                style = MaterialTheme.typography.titleMedium,
-            )
-            Text(
-                text = "Earned from your real history. Locked achievements show what is left to do.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
+        Text(
+            text = "$unlockedCount of $total unlocked",
+            style = MaterialTheme.typography.titleMedium,
+        )
+        Text(
+            text = "Earned from your real history. Locked achievements show what is left to do.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        KharchaProgressBar(
+            fraction = if (total > 0) unlockedCount.toFloat() / total else 0f,
+            modifier = Modifier.padding(top = 12.dp),
+        )
     }
 }
 
 @Composable
 private fun AchievementCard(row: AchievementRow) {
-    OutlinedCard(
+    KharchaCard(
         modifier = Modifier
             .fillMaxWidth()
             .alpha(if (row.unlocked) 1f else 0.75f)
@@ -222,7 +218,7 @@ private fun AchievementCard(row: AchievementRow) {
             },
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {

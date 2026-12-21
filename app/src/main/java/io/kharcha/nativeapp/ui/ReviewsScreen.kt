@@ -1,33 +1,28 @@
 package io.kharcha.nativeapp.ui
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -47,7 +42,13 @@ import io.kharcha.logic.PeriodReviewResult
 import io.kharcha.logic.PeriodReviewTx
 import io.kharcha.logic.PeriodReviews
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
-import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.pressScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -238,38 +239,24 @@ fun ReviewsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                     )
-                    Button(
-                        onClick = onRetry,
-                        modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(text = "Retry")
-                    }
+                    KharchaPill(text = "Retry", onClick = onRetry)
                 }
             }
-            uiState.isLoading -> ExpressiveEmptyState(
+            uiState.isLoading -> KharchaEmptyState(
                 title = "Loading…",
-                message = "Your period review will appear here.",
+                subtitle = "Your period review will appear here.",
                 modifier = Modifier.fillMaxWidth(),
             )
-            uiState.error != null -> Column(
+            uiState.error != null -> KharchaEmptyState(
+                title = "Couldn't load reviews",
+                subtitle = uiState.error,
+                actionLabel = "Retry",
+                onAction = onRetry,
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                ExpressiveEmptyState(
-                    title = "Couldn't load reviews",
-                    message = uiState.error,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Button(
-                    onClick = onRetry,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = "Retry")
-                }
-            }
-            else -> ExpressiveEmptyState(
+            )
+            else -> KharchaEmptyState(
                 title = "No review yet",
-                message = "Record a transaction to see a period review.",
+                subtitle = "Record a transaction to see a period review.",
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -287,44 +274,17 @@ private fun PeriodKind.tabLabel(): String = when (this) {
 @Composable
 private fun ReviewPeriodTabs(selected: PeriodKind, onSelect: (PeriodKind) -> Unit) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.outlineVariant,
-                shape = MaterialTheme.shapes.extraLarge,
-            )
-            .padding(3.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         REVIEW_PERIODS.forEach { period ->
-            val active = period == selected
-            Surface(
-                shape = MaterialTheme.shapes.extraLarge,
-                color = if (active) MaterialTheme.colorScheme.surfaceContainerHigh else Color.Transparent,
-                border = if (active) BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant) else null,
-                modifier = Modifier
-                    .weight(1f)
-                    .sizeIn(minHeight = 48.dp)
-                    .selectable(
-                        selected = active,
-                        role = Role.Tab,
-                        onClick = { onSelect(period) },
-                    ),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Text(
-                        text = period.tabLabel(),
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (active) {
-                            MaterialTheme.colorScheme.onSurface
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        textAlign = TextAlign.Center,
-                    )
-                }
-            }
+            KharchaPill(
+                text = period.tabLabel(),
+                selected = period == selected,
+                selectable = true,
+                onClick = { onSelect(period) },
+                modifier = Modifier.weight(1f),
+            )
         }
     }
 }
@@ -341,31 +301,52 @@ private fun ReviewNavRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedButton(
-            onClick = onPrevious,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier
-                .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-                .semantics { contentDescription = "Previous period" },
-        ) {
-            Text(text = "‹", style = MaterialTheme.typography.titleLarge)
-        }
+        ReviewArrowButton(glyph = "‹", label = "Previous period", onClick = onPrevious)
         Text(
             text = label,
             style = MaterialTheme.typography.titleMedium,
             textAlign = TextAlign.Center,
             modifier = Modifier.weight(1f),
         )
-        OutlinedButton(
-            onClick = onNext,
-            enabled = canGoNext,
-            contentPadding = PaddingValues(horizontal = 12.dp),
-            modifier = Modifier
-                .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-                .semantics { contentDescription = "Next period" },
-        ) {
-            Text(text = "›", style = MaterialTheme.typography.titleLarge)
-        }
+        ReviewArrowButton(glyph = "›", label = "Next period", enabled = canGoNext, onClick = onNext)
+    }
+}
+
+/** 48dp icon target with press feedback; the glyph stays text so it scales with the font. */
+@Composable
+private fun ReviewArrowButton(
+    glyph: String,
+    label: String,
+    onClick: () -> Unit,
+    enabled: Boolean = true,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .clip(MaterialTheme.shapes.extraLarge)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, LocalKharchaExtraColors.current.hairline, MaterialTheme.shapes.extraLarge)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClick = onClick,
+            )
+            .pressScale(enabled = enabled, interactionSource = interaction)
+            .semantics { contentDescription = label },
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = glyph,
+            style = MaterialTheme.typography.titleLarge,
+            color = if (enabled) {
+                MaterialTheme.colorScheme.onSurface
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+            },
+        )
     }
 }
 
@@ -381,24 +362,17 @@ private fun ReviewSummaryCard(
         ReviewDeltaTone.OVER -> extra.spendOver
         else -> MaterialTheme.colorScheme.primary
     }
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extra.hairline),
+    KharchaStatTile(
+        label = "Spent",
+        value = "",
         modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "Spent",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        valueContent = {
             Text(
                 text = reviewAmountLabel(review.spentPaise, stealth),
                 style = MaterialTheme.typography.displayLarge.copy(fontFeatureSettings = "tnum"),
-                modifier = Modifier
-                    .padding(top = 4.dp)
-                    .semantics { contentDescription = reviewSpentAccessibilityLabel(review.spentPaise, stealth) },
+                modifier = Modifier.semantics {
+                    contentDescription = reviewSpentAccessibilityLabel(review.spentPaise, stealth)
+                },
             )
             Text(
                 text = deltaText,
@@ -406,71 +380,40 @@ private fun ReviewSummaryCard(
                 color = deltaColor,
                 modifier = Modifier.padding(top = 6.dp),
             )
-            HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(top = 16.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(16.dp),
-            ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Income recorded",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = reviewAmountLabel(review.incomePaise, stealth),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                        color = extra.income,
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "Transactions",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Text(
-                        text = review.count.toString(),
-                        style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                    )
-                }
-            }
-        }
+        },
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KharchaStatTile(
+            label = "Income recorded",
+            value = reviewAmountLabel(review.incomePaise, stealth),
+            modifier = Modifier.weight(1f),
+            accent = extra.income,
+        )
+        KharchaStatTile(
+            label = "Transactions",
+            value = review.count.toString(),
+            modifier = Modifier.weight(1f),
+            accent = MaterialTheme.colorScheme.onSurface,
+        )
     }
 }
 
 @Composable
 private fun ReviewChangesCard(entries: List<PeriodReviewEntry>, stealth: Boolean) {
-    val extra = LocalKharchaExtraColors.current
-    Surface(
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, extra.hairline),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = "What changed most",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
-            )
-            if (entries.isEmpty()) {
-                ExpressiveEmptyState(
-                    title = "No spending changes",
-                    message = "Nothing shifted in this period. Try another period.",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else {
-                reviewEntryRows(entries, stealth).forEach { row ->
-                    ReviewEntryRowView(row)
-                }
+    KharchaSectionHeader(title = "What changed most")
+    if (entries.isEmpty()) {
+        KharchaEmptyState(
+            title = "No spending changes",
+            subtitle = "Nothing shifted in this period. Try another period.",
+            modifier = Modifier.fillMaxWidth(),
+        )
+    } else {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            reviewEntryRows(entries, stealth).forEach { row ->
+                ReviewEntryRowView(row)
             }
         }
     }
@@ -479,55 +422,37 @@ private fun ReviewChangesCard(entries: List<PeriodReviewEntry>, stealth: Boolean
 @Composable
 private fun ReviewEntryRowView(row: ReviewEntryRow) {
     val extra = LocalKharchaExtraColors.current
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .sizeIn(minHeight = 52.dp)
-            .padding(vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .background(ringColor(row.tileColorIndex), MaterialTheme.shapes.extraSmall),
-            contentAlignment = Alignment.Center,
+    KharchaCard {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            KharchaInitialTile(text = row.tileLetter)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = row.category,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = row.spentLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Text(
-                text = row.tileLetter,
-                style = MaterialTheme.typography.titleSmall,
-                color = Color.White,
+                text = row.deltaLabel,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                color = when (row.tone) {
+                    ReviewDeltaTone.OVER -> extra.spendOver
+                    ReviewDeltaTone.ACCENT -> MaterialTheme.colorScheme.primary
+                    ReviewDeltaTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                },
             )
         }
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = row.category,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = row.spentLabel,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-        Text(
-            text = row.deltaLabel,
-            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-            color = when (row.tone) {
-                ReviewDeltaTone.OVER -> extra.spendOver
-                ReviewDeltaTone.ACCENT -> MaterialTheme.colorScheme.primary
-                ReviewDeltaTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
     }
-}
-
-/** Solid tile from the shared ring palette, by row index like the JS screen. */
-private fun ringColor(index: Int): Color {
-    val hex = CategoryRingPalette[index % CategoryRingPalette.size].removePrefix("#")
-    return Color(("FF$hex").toLong(16))
 }
