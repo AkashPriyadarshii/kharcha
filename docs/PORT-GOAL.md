@@ -72,7 +72,7 @@ Visual bar goal: every screen should look and feel **better than the upstream re
   - Primitives landed in `6af9da6` (`KharchaComponents.kt` + `docs/visual-direction.md`).
   - Migrated so far: review, unrecognized, categories, learned categories (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`). Remaining screens follow in batches 4-5.
 - [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
-- [ ] Privacy mode (hide amounts), biometric lock.
+- [ ] Privacy mode: store + Profile toggle + stealth wired to insights, plan, calendar, reviews, share card, net worth, review (`225dc5f`). Remaining: ledger/home/split/accounts/account detail/import/share intake masking, and biometric lock.
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
 - [ ] Interactive charts, analytics breakdown.
 - [ ] Widgets, voice quick-add, share studio, achievements + celebration, PDF report, spending calendar screen.

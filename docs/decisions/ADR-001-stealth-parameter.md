@@ -1,6 +1,6 @@
 # ADR-001: Stealth is a screen parameter until a privacy store exists
 
-Status: accepted (provisional)
+Status: implemented (`225dc5f`)
 Date: 2026-12-21
 
 ## Context
