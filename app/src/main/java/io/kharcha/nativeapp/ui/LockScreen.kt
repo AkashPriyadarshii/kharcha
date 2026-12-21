@@ -169,9 +169,11 @@ fun AppLockGate(
 
     // While the lock is armed, keep the app out of the recents thumbnail and
     // out of screenshots: the last frame before ON_STOP can show real amounts.
+    // FLAG_SECURE stays set after unlocking while the lock is enabled, which
+    // is the intended stronger-privacy behaviour.
     val view = LocalView.current
     LaunchedEffect(enabled) {
-        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        val window = view.context.findActivity()?.window ?: return@LaunchedEffect
         if (enabled == true) {
             window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } else {
@@ -183,7 +185,8 @@ fun AppLockGate(
         content()
     } else {
         // The app content is not composed at all while locked, so TalkBack and
-        // automation cannot read masked-behind-the-overlay semantics.
+        // automation cannot read masked-behind-the-overlay semantics. Nav state
+        // is saveable, so the back stack survives unlocking.
         LockScreen(
             mode = mode,
             verifying = verifying,
@@ -194,6 +197,16 @@ fun AppLockGate(
             modifier = modifier.fillMaxSize(),
         )
     }
+}
+
+/**
+ * Unwraps the activity through any ContextWrapper chain, so window flags are
+ * set even when the Compose context is a themed wrapper.
+ */
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is android.content.ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 /**
