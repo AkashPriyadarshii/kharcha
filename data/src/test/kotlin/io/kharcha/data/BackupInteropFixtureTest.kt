@@ -183,6 +183,14 @@ class BackupInteropFixtureTest {
 
         assertEquals(ConsciencePrefs(burst = false, lateNight = true, weeklySpike = true), patch.consciencePrefs)
         assertTrue(patch.insightDismissals!!.containsKey("spike:Food:2.5"))
+        val rules = patch.rules!!
+        assertEquals(2, rules.size)
+        assertEquals("rule-interop-1", rules[0].rule.id)
+        assertEquals(true, rules[0].rule.enabled)
+        assertEquals(5L, rules[0].rule.priority)
+        assertEquals(0L, rules[0].usageCount)
+        assertEquals("rule-interop-2", rules[1].rule.id)
+        assertEquals(false, rules[1].rule.enabled)
         assertEquals(8, patch.homeSectionOrder!!.size)
         assertEquals("hero", patch.homeSectionOrder!!.first())
         assertEquals(listOf("budgets"), patch.homeHiddenSections)
@@ -221,6 +229,7 @@ class BackupInteropFixtureTest {
                 accounts = patch.accounts,
                 consciencePrefs = patch.consciencePrefs,
                 insightDismissals = patch.insightDismissals,
+                rules = patch.rules,
                 homeSectionOrder = patch.homeSectionOrder,
                 homeHiddenSections = patch.homeHiddenSections,
             ),
@@ -237,6 +246,7 @@ class BackupInteropFixtureTest {
         assertEquals(patch.merchantCategories, rebuilt["merchantCategories"])
         assertEquals(patch.insightDismissals, rebuilt["insightDismissals"])
         assertEquals(patch.consciencePrefs, rebuilt["consciencePrefs"])
+        assertEquals(patch.rules, rebuilt["rules"])
         assertEquals(patch.homeSectionOrder, rebuilt["homeSectionOrder"])
         assertEquals(patch.homeHiddenSections, rebuilt["homeHiddenSections"])
         assertEquals(patch.homeBannerDismissedForPeriod, rebuilt["homeBannerDismissedForPeriod"])
