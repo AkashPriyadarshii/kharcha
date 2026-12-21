@@ -42,6 +42,21 @@ class BalanceDiscrepancyTest {
         assertEquals(-101L, BalanceDiscrepancies.findBalanceDiscrepancies(mk(9899L))[0].deltaPaise)
     }
 
+    @Test fun missingSmsThenLaterBalanceFlagsTheGap() {
+        // Owner scenario: balance 100021 parsed after an expense, then some
+        // SMS/notifications never arrive, days later an expense reports 81289.
+        val out = BalanceDiscrepancies.findBalanceDiscrepancies(listOf(
+            t(id = "a1", timestampMs = 1000L, balancePaise = 100021L, amountPaise = 0L),
+            // the missing messages would sit here; nothing is recorded
+            t(id = "a9", timestampMs = 9000L, amountPaise = 2000L, balancePaise = 81289L),
+        ))
+        assertEquals(1, out.size)
+        assertEquals("a9", out[0].txId)
+        assertEquals(100_021L, out[0].expectedPaise)
+        assertEquals(81_289L, out[0].reportedPaise)
+        assertEquals(-18_732L, out[0].deltaPaise)
+    }
+
     @Test fun customTolerance() {
         val txs = listOf(
             t(timestampMs = 1000L, balancePaise = 10000L, amountPaise = 0L),
