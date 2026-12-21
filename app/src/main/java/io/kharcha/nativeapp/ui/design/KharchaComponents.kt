@@ -36,6 +36,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.disabled
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -52,11 +54,20 @@ import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
  * paddings/colours so the whole port feels like one product.
  */
 
-/** Subtle press feedback (0.97 scale) for tappable cards and pills. */
+/**
+ * Subtle press feedback (0.97 scale) for tappable cards and pills.
+ *
+ * Pass the same [interactionSource] the component's clickable uses, otherwise
+ * the press state is never observed and nothing animates.
+ */
 @Composable
-fun Modifier.pressScale(enabled: Boolean = true): Modifier {
+fun Modifier.pressScale(
+    enabled: Boolean = true,
+    interactionSource: MutableInteractionSource? = null,
+): Modifier {
     if (!enabled) return this
-    val interaction = remember { MutableInteractionSource() }
+    val fallback = remember { MutableInteractionSource() }
+    val interaction = interactionSource ?: fallback
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
@@ -91,7 +102,7 @@ fun KharchaCard(
                             indication = null,
                             onClick = onClick,
                         )
-                        .pressScale()
+                        .pressScale(interactionSource = interaction)
                 } else {
                     Modifier
                 },
@@ -198,13 +209,24 @@ fun KharchaPill(
     selected: Boolean = false,
     selectable: Boolean = false,
     onClick: (() -> Unit)? = null,
+    enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
-    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
-    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val active = enabled && onClick != null
+    val bg = when {
+        !enabled -> MaterialTheme.colorScheme.surfaceVariant
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val fg = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+        selected -> MaterialTheme.colorScheme.onPrimary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     val extra = LocalKharchaExtraColors.current
     val semantics = when {
         onClick == null -> Modifier
+        !enabled -> Modifier.semantics { disabled() }
         selectable -> Modifier.selectable(
             selected = selected,
             interactionSource = interaction,
@@ -218,9 +240,9 @@ fun KharchaPill(
         modifier = modifier
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
-            .border(1.dp, if (selected) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected && enabled) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
             .then(semantics)
-            .then(if (onClick != null) Modifier.pressScale() else Modifier)
+            .then(if (active) Modifier.pressScale(interactionSource = interaction) else Modifier)
             .sizeIn(minHeight = if (onClick != null) 48.dp else 32.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,

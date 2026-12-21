@@ -1,37 +1,46 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.Money
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
+import io.kharcha.nativeapp.ui.design.MoneyText
+import io.kharcha.nativeapp.ui.design.pressScale
 
 /** Hosts the quick-add sheet; closes and refreshes the ledger after a saved insert. */
 @Composable
@@ -83,116 +92,163 @@ fun QuickAddSheet(
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text(text = "Add transaction", style = MaterialTheme.typography.headlineSmall)
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = !state.isIncome,
-                    onClick = { onKindChange(false) },
-                    label = { Text("Expense") },
-                )
-                FilterChip(
-                    selected = state.isIncome,
-                    onClick = { onKindChange(true) },
-                    label = { Text("Income") },
-                )
-            }
+            Text(text = "Add transaction", style = MaterialTheme.typography.headlineMedium)
 
             val paise = state.amountPaise
-            OutlinedTextField(
-                value = state.amountText,
-                onValueChange = onAmountChange,
-                label = { Text("Amount (₹)") },
-                placeholder = { Text("0.00") },
-                singleLine = true,
-                isError = state.error != null,
-                supportingText = {
-                    Text(
-                        text = when {
-                            state.error != null -> state.error
-                            paise != null -> "${Money.formatPaise(paise)} = $paise paise"
-                            else -> "Use the keypad or type rupees, then tap ="
-                        },
-                    )
+            val amountColor = if (state.error != null) {
+                MaterialTheme.colorScheme.error
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
+            KharchaStatTile(
+                label = "Amount",
+                value = "",
+                accent = amountColor,
+                valueContent = {
+                    if (paise != null) {
+                        MoneyText(
+                            paise = paise,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = amountColor,
+                        )
+                    } else {
+                        Text(
+                            text = state.amountText.ifBlank { "₹0" },
+                            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                            color = amountColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.fillMaxWidth(),
             )
 
-            Keypad(onKey = onKey)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                KharchaPill(
+                    text = "Expense",
+                    selected = !state.isIncome,
+                    selectable = true,
+                    onClick = { onKindChange(false) },
+                )
+                KharchaPill(
+                    text = "Income",
+                    selected = state.isIncome,
+                    selectable = true,
+                    onClick = { onKindChange(true) },
+                )
+            }
 
-            OutlinedTextField(
-                value = state.merchant,
-                onValueChange = onMerchantChange,
-                label = { Text("Merchant") },
-                placeholder = { Text("Optional") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            KharchaCard {
+                OutlinedTextField(
+                    value = state.amountText,
+                    onValueChange = onAmountChange,
+                    label = { Text("Amount (₹)") },
+                    placeholder = { Text("0.00") },
+                    singleLine = true,
+                    isError = state.error != null,
+                    supportingText = {
+                        Text(
+                            text = when {
+                                state.error != null -> state.error
+                                paise != null -> "${Money.formatPaise(paise)} = $paise paise"
+                                else -> "Use the keypad or type rupees, then tap ="
+                            },
+                        )
+                    },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Keypad(onKey = onKey, modifier = Modifier.padding(top = 8.dp))
+            }
 
-            Text(text = "Category", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                CategoryRegistry.BUILTIN_CATEGORIES.forEach { entry ->
-                    FilterChip(
-                        selected = state.category == entry.name,
-                        onClick = { onCategoryChange(entry.name) },
-                        label = { Text(entry.name) },
-                    )
+            KharchaCard {
+                OutlinedTextField(
+                    value = state.merchant,
+                    onValueChange = onMerchantChange,
+                    label = { Text("Merchant") },
+                    placeholder = { Text("Optional") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+
+            KharchaCard {
+                Text(text = "Category", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    CategoryRegistry.BUILTIN_CATEGORIES.forEach { entry ->
+                        KharchaPill(
+                            text = entry.name,
+                            selected = state.category == entry.name,
+                            selectable = true,
+                            onClick = { onCategoryChange(entry.name) },
+                        )
+                    }
                 }
             }
 
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
             ) {
-                TextButton(onClick = onDismiss, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Cancel")
-                }
-                Button(
-                    onClick = onSave,
+                KharchaPill(text = "Cancel", onClick = onDismiss)
+                KharchaPill(
+                    text = if (state.isSaving) "Saving…" else "Save",
+                    selected = true,
                     enabled = state.canSave,
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(if (state.isSaving) "Saving…" else "Save")
-                }
+                    onClick = onSave,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun Keypad(onKey: (String) -> Unit) {
+private fun Keypad(onKey: (String) -> Unit, modifier: Modifier = Modifier) {
     val rows = listOf(
         listOf("7", "8", "9", "÷"),
         listOf("4", "5", "6", "×"),
         listOf("1", "2", "3", "-"),
         listOf(".", "0", "⌫", "+"),
     )
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         rows.forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { key ->
-                    Button(
-                        onClick = { onKey(key) },
-                        contentPadding = PaddingValues(0.dp),
-                        modifier = Modifier.weight(1f).height(48.dp),
-                    ) {
-                        Text(text = key, style = MaterialTheme.typography.titleMedium)
-                    }
+                    KeypadKey(label = key, onKey = onKey, modifier = Modifier.weight(1f))
                 }
             }
         }
-        Button(
-            onClick = { onKey("=") },
-            contentPadding = PaddingValues(0.dp),
-            modifier = Modifier.fillMaxWidth().height(48.dp),
-        ) {
-            Text(text = "=", style = MaterialTheme.typography.titleMedium)
-        }
+        KeypadKey(label = "=", onKey = onKey, modifier = Modifier.fillMaxWidth(), primary = true)
+    }
+}
+
+@Composable
+private fun KeypadKey(
+    label: String,
+    onKey: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    primary: Boolean = false,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    Box(
+        modifier = modifier
+            .sizeIn(minHeight = 48.dp)
+            .clip(MaterialTheme.shapes.small)
+            .background(if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+            .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onKey(label) }
+            .pressScale(interactionSource = interaction)
+            .padding(vertical = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            color = if (primary) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface,
+        )
     }
 }

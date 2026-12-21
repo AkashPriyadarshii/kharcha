@@ -11,13 +11,8 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,6 +35,10 @@ import io.kharcha.logic.RuleConnector
 import io.kharcha.logic.RuleEngine
 import io.kharcha.logic.RuleField
 import io.kharcha.logic.RuleValueKind
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.KharchaStatTile
 import kotlinx.coroutines.launch
 
 @Composable
@@ -124,8 +123,8 @@ fun RuleEditScreen(
     val canSave = errors.isEmpty() && !isSystem
 
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -137,7 +136,7 @@ fun RuleEditScreen(
             }
             Text(
                 text = if (draft.id == null) "New rule" else "Edit rule",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
             if (!isSystem) {
@@ -148,96 +147,99 @@ fun RuleEditScreen(
         }
 
         if (isSystem) {
-            Surface(color = MaterialTheme.colorScheme.secondaryContainer, shape = MaterialTheme.shapes.small) {
+            KharchaCard {
                 Text(
                     text = "System rule. Use the switch on the rules list to enable or disable it.",
                     style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(8.dp),
                 )
             }
         }
 
-        OutlinedTextField(
-            value = draft.name,
-            onValueChange = { onDraftChange(draft.copy(name = it)) },
-            label = { Text("Name") },
-            enabled = !isSystem,
-            isError = fieldErrors.name != null,
-            supportingText = fieldErrors.name?.let { message -> { Text(message) } },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        KharchaSectionHeader(title = "Basics")
+        KharchaCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = draft.name,
+                    onValueChange = { onDraftChange(draft.copy(name = it)) },
+                    label = { Text("Name") },
+                    enabled = !isSystem,
+                    isError = fieldErrors.name != null,
+                    supportingText = fieldErrors.name?.let { message -> { Text(message) } },
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
-        OutlinedTextField(
-            value = draft.priorityText,
-            onValueChange = { onDraftChange(draft.copy(priorityText = it)) },
-            label = { Text("Priority") },
-            enabled = !isSystem,
-            isError = fieldErrors.priority != null,
-            supportingText = fieldErrors.priority?.let { message -> { Text(message) } },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-            modifier = Modifier.fillMaxWidth(),
-        )
+                OutlinedTextField(
+                    value = draft.priorityText,
+                    onValueChange = { onDraftChange(draft.copy(priorityText = it)) },
+                    label = { Text("Priority") },
+                    enabled = !isSystem,
+                    isError = fieldErrors.priority != null,
+                    supportingText = fieldErrors.priority?.let { message -> { Text(message) } },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
 
-        Row(
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text("Enabled", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-            Switch(
-                checked = draft.enabled,
-                onCheckedChange = { onDraftChange(draft.copy(enabled = it)) },
-                enabled = !isSystem,
-            )
+                Row(
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text("Enabled", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = draft.enabled,
+                        onCheckedChange = { onDraftChange(draft.copy(enabled = it)) },
+                        enabled = !isSystem,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp),
+                    )
+                }
+            }
         }
 
-        HorizontalDivider()
-
-        Text("Conditions", style = MaterialTheme.typography.titleMedium)
+        KharchaSectionHeader(title = "Conditions", count = draft.conditions.size)
         fieldErrors.conditionsCount?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         draft.conditions.forEachIndexed { index, condition ->
-            ConditionEditor(
-                index = index,
-                condition = condition,
-                error = fieldErrors.conditionByIndex[index],
-                enabled = !isSystem,
-                onChange = { next -> onDraftChange(draft.updateCondition(index) { next }) },
-                onRemove = { onDraftChange(draft.removeCondition(index)) },
-            )
+            KharchaCard {
+                ConditionEditor(
+                    index = index,
+                    condition = condition,
+                    error = fieldErrors.conditionByIndex[index],
+                    enabled = !isSystem,
+                    onChange = { next -> onDraftChange(draft.updateCondition(index) { next }) },
+                    onRemove = { onDraftChange(draft.removeCondition(index)) },
+                )
+            }
         }
-        OutlinedButton(
+        KharchaPill(
+            text = "Add condition",
             onClick = { onDraftChange(draft.addCondition()) },
             enabled = !isSystem && draft.conditions.size < 10,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text("Add condition")
-        }
+            modifier = Modifier.fillMaxWidth(),
+        )
 
-        HorizontalDivider()
-
-        Text("Actions", style = MaterialTheme.typography.titleMedium)
+        KharchaSectionHeader(title = "Actions", count = draft.actions.size)
         fieldErrors.actionsCount?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         draft.actions.forEachIndexed { index, action ->
-            ActionEditor(
-                index = index,
-                action = action,
-                error = fieldErrors.actionByIndex[index],
-                enabled = !isSystem,
-                onChange = { next -> onDraftChange(draft.updateAction(index) { next }) },
-                onRemove = { onDraftChange(draft.removeAction(index)) },
-            )
+            KharchaCard {
+                ActionEditor(
+                    index = index,
+                    action = action,
+                    error = fieldErrors.actionByIndex[index],
+                    enabled = !isSystem,
+                    onChange = { next -> onDraftChange(draft.updateAction(index) { next }) },
+                    onRemove = { onDraftChange(draft.removeAction(index)) },
+                )
+            }
         }
-        OutlinedButton(
+        KharchaPill(
+            text = "Add action",
             onClick = { onDraftChange(draft.addAction()) },
             enabled = !isSystem && draft.actions.size < 5,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text("Add action")
-        }
+            modifier = Modifier.fillMaxWidth(),
+        )
 
         if (fieldErrors.summary.isNotEmpty()) {
             Text(
@@ -247,14 +249,43 @@ fun RuleEditScreen(
             )
         }
 
+        KharchaSectionHeader(title = "Preview")
+        val previewColor = when {
+            isSystem -> MaterialTheme.colorScheme.onSurfaceVariant
+            canSave -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.error
+        }
+        KharchaStatTile(
+            label = "Rule",
+            value = "",
+            accent = previewColor,
+            footnote = if (errors.isEmpty()) {
+                "${draft.conditions.size} condition${if (draft.conditions.size == 1) "" else "s"} · " +
+                    "${draft.actions.size} action${if (draft.actions.size == 1) "" else "s"}"
+            } else {
+                "${errors.size} issue${if (errors.size == 1) "" else "s"} to fix before saving."
+            },
+            valueContent = {
+                Text(
+                    text = when {
+                        isSystem -> "System rule"
+                        canSave -> "Ready to save"
+                        else -> "Not ready"
+                    },
+                    style = MaterialTheme.typography.titleLarge,
+                    color = previewColor,
+                )
+            },
+        )
+
         if (!isSystem) {
-            Button(
-                onClick = onSave,
+            KharchaPill(
+                text = "Save rule",
+                selected = true,
                 enabled = canSave,
-                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-            ) {
-                Text("Save rule")
-            }
+                onClick = onSave,
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
@@ -286,11 +317,12 @@ private fun ConditionEditor(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("Join", style = MaterialTheme.typography.bodySmall)
                 RuleConnector.entries.forEach { connector ->
-                    FilterChip(
+                    KharchaPill(
+                        text = connector.wire,
                         selected = (condition.connector ?: RuleConnector.AND) == connector,
-                        onClick = { onChange(condition.copy(connector = connector)) },
-                        label = { Text(connector.wire) },
+                        selectable = true,
                         enabled = enabled,
+                        onClick = { onChange(condition.copy(connector = connector)) },
                     )
                 }
             }
@@ -298,8 +330,11 @@ private fun ConditionEditor(
 
         ChipRow {
             RuleField.entries.forEach { field ->
-                FilterChip(
+                KharchaPill(
+                    text = fieldLabel(field),
                     selected = condition.field == field,
+                    selectable = true,
+                    enabled = enabled,
                     onClick = {
                         val fieldSpec = RuleEngine.FIELD_SPECS.getValue(field)
                         onChange(
@@ -310,16 +345,17 @@ private fun ConditionEditor(
                             ),
                         )
                     },
-                    label = { Text(fieldLabel(field)) },
-                    enabled = enabled,
                 )
             }
         }
 
         ChipRow {
             spec.ops.forEach { op ->
-                FilterChip(
+                KharchaPill(
+                    text = opLabel(op),
                     selected = condition.op == op,
+                    selectable = true,
+                    enabled = enabled,
                     onClick = {
                         onChange(
                             condition.copy(
@@ -328,8 +364,6 @@ private fun ConditionEditor(
                             ),
                         )
                     },
-                    label = { Text(opLabel(op)) },
-                    enabled = enabled,
                 )
             }
         }
@@ -357,17 +391,19 @@ private fun ConditionEditor(
             }
             RuleValueKind.BOOLEAN -> {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
+                    KharchaPill(
+                        text = "Yes",
                         selected = condition.booleanValue,
+                        selectable = true,
+                        enabled = enabled,
                         onClick = { onChange(condition.copy(booleanValue = true)) },
-                        label = { Text("Yes") },
-                        enabled = enabled,
                     )
-                    FilterChip(
+                    KharchaPill(
+                        text = "No",
                         selected = !condition.booleanValue,
-                        onClick = { onChange(condition.copy(booleanValue = false)) },
-                        label = { Text("No") },
+                        selectable = true,
                         enabled = enabled,
+                        onClick = { onChange(condition.copy(booleanValue = false)) },
                     )
                 }
             }
@@ -412,8 +448,11 @@ private fun ActionEditor(
 
         ChipRow {
             RuleActionType.entries.forEach { type ->
-                FilterChip(
+                KharchaPill(
+                    text = actionLabel(type),
                     selected = action.type == type,
+                    selectable = true,
+                    enabled = enabled,
                     onClick = {
                         onChange(
                             action.copy(
@@ -422,8 +461,6 @@ private fun ActionEditor(
                             ),
                         )
                     },
-                    label = { Text(actionLabel(type)) },
-                    enabled = enabled,
                 )
             }
         }

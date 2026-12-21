@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -10,12 +11,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -28,9 +25,11 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.SettingsStore
@@ -42,8 +41,13 @@ import io.kharcha.logic.RuleEngine
 import io.kharcha.logic.RuleField
 import io.kharcha.logic.RuleValueKind
 import io.kharcha.logic.SmartRule
-import io.kharcha.nativeapp.ui.icons.CategoryBadge
-import io.kharcha.nativeapp.ui.icons.MerchantAvatar
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
+import io.kharcha.nativeapp.ui.design.KharchaPill
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.pressScale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -147,33 +151,27 @@ fun RulesScreen(
             }
             Text(
                 text = "Smart rules",
-                style = MaterialTheme.typography.headlineSmall,
+                style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
-            Button(onClick = onAdd, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("New rule")
-            }
+            KharchaPill(text = "New rule", selected = true, onClick = onAdd)
         }
 
         if (sortedRules.isEmpty()) {
-            ExpressiveEmptyState(
+            KharchaEmptyState(
                 title = "No smart rules yet",
-                message = "Rules you create will automatically categorise, rename or block matching transactions.",
+                subtitle = "Rules you create will automatically categorise, rename or block matching transactions.",
             )
-            Text(
-                text = "Start from a template:",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            STARTER_TEMPLATES.forEach { (key, label) ->
-                OutlinedButton(
-                    onClick = { onTemplate(key) },
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(label)
+            KharchaSectionHeader(title = "Start from a template:")
+            KharchaCard {
+                val extra = LocalKharchaExtraColors.current
+                STARTER_TEMPLATES.forEachIndexed { index, (key, label) ->
+                    if (index > 0) HorizontalDivider(color = extra.hairline)
+                    RulesActionRow(label = label, onClick = { onTemplate(key) })
                 }
             }
         } else {
+            KharchaSectionHeader(title = "Your rules", count = sortedRules.size)
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -195,6 +193,28 @@ fun RulesScreen(
 }
 
 @Composable
+private fun RulesActionRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .pressScale(interactionSource = interaction)
+            .sizeIn(minHeight = 48.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
 private fun RuleCard(
     rule: SmartRule,
     usageCount: Long,
@@ -206,68 +226,62 @@ private fun RuleCard(
     modifier: Modifier = Modifier,
 ) {
     val category = rule.actions.firstOrNull { it.type == RuleActionType.SET_CATEGORY }?.value
-    Card(
-        modifier = modifier.fillMaxWidth().clickable(onClick = onOpen),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
+    KharchaCard(modifier = modifier, onClick = onOpen) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            modifier = Modifier.fillMaxWidth(),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                if (!category.isNullOrBlank()) {
-                    CategoryBadge(category = category, size = 32.dp)
-                } else {
-                    MerchantAvatar(name = rule.name, size = 32.dp)
-                }
-                Text(
-                    text = rule.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.weight(1f),
-                )
-                if (rule.system == true) {
-                    Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                    ) {
-                        Text(
-                            text = "System",
-                            style = MaterialTheme.typography.labelSmall,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Switch(
-                    checked = rule.enabled,
-                    onCheckedChange = onToggle,
-                    modifier = Modifier
-                        .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-                        .semantics { contentDescription = "${rule.name} rule" },
-                )
+            KharchaInitialTile(text = category?.takeIf { it.isNotBlank() } ?: rule.name)
+            Text(
+                text = rule.name,
+                style = MaterialTheme.typography.titleMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Switch(
+                checked = rule.enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier
+                    .sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                    .semantics { contentDescription = "${rule.name} rule" },
+            )
+        }
+        Text(
+            text = "When ${conditionsSummary(rule)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 8.dp),
+        )
+        Text(
+            text = "Then ${actionsSummary(rule)}",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            KharchaPill(text = if (rule.enabled) "On" else "Off", selected = rule.enabled)
+            if (rule.system == true) {
+                KharchaPill(text = "System")
             }
-            Text(
-                text = "When ${conditionsSummary(rule)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = "Then ${actionsSummary(rule)}",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
             Text(
                 text = "Priority ${rule.priority} · ${usageLabel(usageCount)}",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
             )
-            if (RuleEngine.canDeleteRule(rule)) {
-                TextButton(onClick = { if (armed) onDelete() else onArmDelete() }) {
-                    Text(if (armed) "Tap again to delete" else "Delete")
-                }
+        }
+        if (RuleEngine.canDeleteRule(rule)) {
+            TextButton(
+                onClick = { if (armed) onDelete() else onArmDelete() },
+                modifier = Modifier.align(Alignment.End),
+            ) {
+                Text(if (armed) "Tap again to delete" else "Delete")
             }
         }
     }

@@ -1,5 +1,7 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,14 +13,17 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -32,6 +37,10 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.pressScale
 import io.kharcha.nativeapp.ui.icons.AccountBadge
 import io.kharcha.nativeapp.ui.icons.AccountChip
 import io.kharcha.nativeapp.ui.icons.AccountKind
@@ -235,177 +244,141 @@ fun ProfileScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 16.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
             Text(text = "Back")
         }
-        Text(text = "Profile", style = MaterialTheme.typography.headlineMedium)
+        Text(
+            text = "Profile",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.padding(bottom = 4.dp),
+        )
 
         if (uiState.accounts.isNotEmpty()) {
-            Text(
-                text = "Accounts",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            uiState.accounts.forEach { account -> AccountRow(account = account) }
-            HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(vertical = 8.dp))
+            KharchaSectionHeader(title = "Accounts", count = uiState.accounts.size)
+            KharchaCard {
+                uiState.accounts.forEachIndexed { index, account ->
+                    if (index > 0) HorizontalDivider(color = extra.hairline)
+                    AccountRow(account = account)
+                }
+            }
         }
 
-        ProfileLine(
-            label = "Notification listener",
-            value = if (uiState.listenerBound) "Active" else "Reconnecting…",
-        )
-        ProfileLine(
-            label = "Transactions",
-            value = "${uiState.transactionCount}",
-            tnum = true,
-        )
-        OutlinedButton(
-            onClick = onOpenReview,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(
-                text = "Review inbox (${uiState.needsReviewCount})",
-                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+        KharchaSectionHeader(title = "Status")
+        KharchaCard {
+            ProfileLine(
+                label = "Notification listener",
+                value = if (uiState.listenerBound) "Active" else "Reconnecting…",
+                valueColor = if (uiState.listenerBound) extra.income else extra.warn,
+            )
+            HorizontalDivider(color = extra.hairline)
+            ProfileLine(
+                label = "Transactions",
+                value = "${uiState.transactionCount}",
+                tnum = true,
             )
         }
-        OutlinedButton(
-            onClick = onOpenUnrecognized,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Unrecognized messages", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenCaptureStatus,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Capture status", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenSmsCheckup,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "SMS check-up", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenRules,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Smart rules", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenCategories,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Categories", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenLearnedCategories,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Learned categories", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenPlan,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Plan", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenAchievements,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Achievements", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenCalendar,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Spending calendar", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenReviews,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Reviews", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenAccounts,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Accounts", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenNetWorth,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Net worth", style = MaterialTheme.typography.labelLarge)
-        }
-        OutlinedButton(
-            onClick = onOpenImportStatement,
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Import statement", style = MaterialTheme.typography.labelLarge)
+
+        KharchaSectionHeader(title = "Money")
+        KharchaCard {
+            ProfileActionRow(label = "Review inbox (${uiState.needsReviewCount})", onClick = onOpenReview)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Plan", onClick = onOpenPlan)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Spending calendar", onClick = onOpenCalendar)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Achievements", onClick = onOpenAchievements)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Reviews", onClick = onOpenReviews)
         }
 
-        uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }?.let { counters ->
-            Text(
-                text = "Correction counters",
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            if (counters.approveAsIs > 0) ProfileLine(label = "Approved as-is", value = "${counters.approveAsIs}", tnum = true)
-            if (counters.fixFields > 0) ProfileLine(label = "Fixed fields", value = "${counters.fixFields}", tnum = true)
-            if (counters.editNeverReviewed > 0) ProfileLine(label = "Edited, never reviewed", value = "${counters.editNeverReviewed}", tnum = true)
-            val fixRate = correctionFixRate(counters)
-            val rate = fixRate.rate
-            if (fixRate.reviewedEvents >= 5 && rate != null) Text(
-                text = if (true) {
-                    // JS Math.round is half-up; Kotlin roundToInt is ties-to-even.
-                    "${kotlin.math.floor(rate * 100 + 0.5).toInt()}% of reviewed transactions were fixed."
-                } else {
-                    "No reviewed transactions yet."
-                },
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        } ?: Text(
-            // Honest placeholder only on the no-store path; app path wires SettingsStore.
-            text = "Correction counters aren't available yet.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
+        KharchaSectionHeader(title = "Data")
+        KharchaCard {
+            ProfileActionRow(label = "Categories", onClick = onOpenCategories)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Learned categories", onClick = onOpenLearnedCategories)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Accounts", onClick = onOpenAccounts)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Net worth", onClick = onOpenNetWorth)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Import statement", onClick = onOpenImportStatement)
+        }
 
-        HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(vertical = 8.dp))
+        KharchaSectionHeader(title = "Capture")
+        KharchaCard {
+            ProfileActionRow(label = "Unrecognized messages", onClick = onOpenUnrecognized)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Capture status", onClick = onOpenCaptureStatus)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "SMS check-up", onClick = onOpenSmsCheckup)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Smart rules", onClick = onOpenRules)
+        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "Dark theme", style = MaterialTheme.typography.titleMedium)
+        KharchaSectionHeader(title = "Appearance")
+        KharchaCard {
+            Row(
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Dark theme", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (uiState.themePersisted) "Saved on this device." else "Kept for this session only.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.darkResolved,
+                    onCheckedChange = onDarkThemeChange,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                        .semantics { contentDescription = "Dark theme" },
+                )
+            }
+        }
+
+        KharchaSectionHeader(title = "Corrections")
+        val counters = uiState.counters?.takeIf { it.approveAsIs > 0 || it.fixFields > 0 || it.editNeverReviewed > 0 }
+        if (counters == null) {
+            KharchaCard {
                 Text(
-                    text = if (uiState.themePersisted) "Saved on this device." else "Kept for this session only.",
+                    // Honest placeholder only on the no-store path; app path wires SettingsStore.
+                    text = "Correction counters aren't available yet.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            Switch(
-                checked = uiState.darkResolved,
-                onCheckedChange = onDarkThemeChange,
-                modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
-                    .semantics { contentDescription = "Dark theme" },
-            )
+        } else {
+            KharchaCard {
+                if (counters.approveAsIs > 0) ProfileLine(label = "Approved as-is", value = "${counters.approveAsIs}", tnum = true)
+                if (counters.fixFields > 0) ProfileLine(label = "Fixed fields", value = "${counters.fixFields}", tnum = true)
+                if (counters.editNeverReviewed > 0) ProfileLine(label = "Edited, never reviewed", value = "${counters.editNeverReviewed}", tnum = true)
+                val fixRate = correctionFixRate(counters)
+                val rate = fixRate.rate
+                if (fixRate.reviewedEvents >= 5 && rate != null) {
+                    KharchaProgressBar(fraction = rate.toFloat(), modifier = Modifier.padding(top = 8.dp))
+                    Text(
+                        // JS Math.round is half-up; Kotlin roundToInt is ties-to-even.
+                        text = "${kotlin.math.floor(rate * 100 + 0.5).toInt()}% of reviewed transactions were fixed.",
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+            }
         }
+
         if (uiState.error != null) {
             Text(
                 text = uiState.error,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
             )
         }
     }
@@ -436,7 +409,41 @@ private fun AccountRow(account: AccountChip, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun ProfileLine(label: String, value: String, tnum: Boolean = false, modifier: Modifier = Modifier) {
+private fun ProfileActionRow(label: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.small)
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .pressScale(interactionSource = interaction)
+            .sizeIn(minHeight = 48.dp)
+            .padding(vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.titleMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.clearAndSetSemantics { },
+        )
+    }
+}
+
+@Composable
+private fun ProfileLine(
+    label: String,
+    value: String,
+    tnum: Boolean = false,
+    modifier: Modifier = Modifier,
+    valueColor: Color = Color.Unspecified,
+) {
     Row(
         modifier = modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -453,6 +460,7 @@ private fun ProfileLine(label: String, value: String, tnum: Boolean = false, mod
             style = MaterialTheme.typography.titleMedium.copy(
                 fontFeatureSettings = if (tnum) "tnum" else null,
             ),
+            color = valueColor,
         )
     }
 }
