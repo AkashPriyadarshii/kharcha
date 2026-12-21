@@ -15,7 +15,7 @@ class ProfileSearchStateTest {
     fun catalogueHasUniqueIds() {
         val ids = PROFILE_SEARCH_ENTRIES.map { it.id }
         assertEquals(ids.size, ids.distinct().size)
-        assertEquals(20, ids.size)
+        assertEquals(27, ids.size)
     }
 
     @Test
@@ -35,7 +35,7 @@ class ProfileSearchStateTest {
     @Test
     fun appearanceEntriesOpenTheAppearanceSection() {
         val toggles = PROFILE_SEARCH_ENTRIES.filter {
-            it.action is SettingsAction.OpenSettingsSection
+            it.action is SettingsAction.OpenSettingsSection && it.section == APPEARANCE_SECTION_LABEL
         }
         assertEquals(5, toggles.size)
         toggles.forEach { entry ->
@@ -43,7 +43,29 @@ class ProfileSearchStateTest {
                 SettingsAction.OpenSettingsSection(APPEARANCE_SECTION_ID),
                 entry.action,
             )
-            assertEquals(APPEARANCE_SECTION_LABEL, entry.section)
+            assertNull(profileDestinationFor(entry))
+        }
+    }
+
+    @Test
+    fun aboutEntriesOpenTheAboutSection() {
+        val about = PROFILE_SEARCH_ENTRIES.filter {
+            it.action is SettingsAction.OpenSettingsSection && it.section == ABOUT_SECTION_LABEL
+        }
+        assertEquals(
+            setOf(
+                "copy-diagnostics",
+                "built-by",
+                "report-an-issue",
+                "email-the-developer",
+                "support-this-project",
+                "website",
+                "source-code",
+            ),
+            about.map { it.id }.toSet(),
+        )
+        about.forEach { entry ->
+            assertEquals(SettingsAction.OpenSettingsSection(ABOUT_SECTION_ID), entry.action)
             assertNull(profileDestinationFor(entry))
         }
     }
@@ -68,6 +90,13 @@ class ProfileSearchStateTest {
         assertTrue("share-card" in ids("export"))
         assertTrue("sms-checkup" in ids("sms"))
         assertTrue("categories" in ids("custom category"))
+        assertTrue("report-an-issue" in ids("bug"))
+        assertTrue("email-the-developer" in ids("mail"))
+        assertTrue("support-this-project" in ids("donate"))
+        assertTrue("website" in ids("web"))
+        assertTrue("source-code" in ids("github"))
+        assertTrue("copy-diagnostics" in ids("diagnostics"))
+        assertTrue("built-by" in ids("akash"))
     }
 
     @Test

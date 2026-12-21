@@ -1,5 +1,15 @@
 package io.kharcha.nativeapp.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -33,11 +43,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -47,8 +59,12 @@ import io.kharcha.data.CorrectionEventCounters
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.correctionFixRate
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.Diagnostics
+import io.kharcha.logic.DiagnosticsInput
 import io.kharcha.logic.SettingsAction
 import io.kharcha.logic.SettingsEntry
+import io.kharcha.logic.SupportLinks
+import io.kharcha.nativeapp.BuildConfig
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
@@ -63,6 +79,7 @@ import io.kharcha.nativeapp.ui.icons.AccountKind
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,6 +101,8 @@ data class ProfileUiState(
     val listenerBound: Boolean = false,
     val transactionCount: Int = 0,
     val needsReviewCount: Int = 0,
+    /** Capped at the inbox listing limit; feeds the diagnostics report only. */
+    val unrecognizedCount: Int = 0,
     // null counters = unavailable (no store wired) or not yet emitted first value.
     val counters: CorrectionEventCounters? = null,
     val themePersisted: Boolean = false,
@@ -100,6 +119,7 @@ data class ProfileUiState(
 private data class ProfileSnapshot(
     val transactionCount: Int,
     val needsReviewCount: Int,
+    val unrecognizedCount: Int,
     val listenerBound: Boolean,
     val accounts: List<AccountChip>,
 )
@@ -169,6 +189,9 @@ class ProfileViewModel(
                     ProfileSnapshot(
                         transactionCount = repository.transactionCount(),
                         needsReviewCount = repository.needsReviewCount(),
+                        // No exact unrecognized count on the repository API;
+                        // the inbox listing is capped at 200 rows.
+                        unrecognizedCount = repository.unrecognizedInbox(limit = 200).size,
                         listenerBound = repository.isNotificationListenerBound(),
                         // Card bills are the only account-shaped rows the repository exposes today.
                         accounts = repository.cardBills(limit = 8).map { bill ->
@@ -184,6 +207,7 @@ class ProfileViewModel(
                     it.copy(
                         transactionCount = snapshot.transactionCount,
                         needsReviewCount = snapshot.needsReviewCount,
+                        unrecognizedCount = snapshot.unrecognizedCount,
                         listenerBound = snapshot.listenerBound,
                         accounts = snapshot.accounts,
                         error = null,
@@ -336,16 +360,71 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
+    val context = LocalContext.current
+    val clipboard = context.getSystemService(ClipboardManager::class.java)
     val deviceSecure = rememberDeviceSecure()
     var query by rememberSaveable { mutableStateOf("") }
     var pendingSection by remember { mutableStateOf<String?>(null) }
+    var diagnosticsCopied by remember { mutableStateOf(false) }
     val appearanceRequester = remember { BringIntoViewRequester() }
+    val aboutRequester = remember { BringIntoViewRequester() }
 
-    // A toggle hit has nowhere to navigate: clear the search, then scroll the
-    // Appearance card into view once the grouped screen is composed again.
+    val versionLabel = "Kharcha ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
+
+    // Built on press only, like the JS section: permission state and inbox
+    // counts are read at that moment, never during render.
+    fun buildDiagnostics(): String = Diagnostics.formatDiagnostics(
+        DiagnosticsInput(
+            version = BuildConfig.VERSION_NAME,
+            build = BuildConfig.VERSION_CODE.toString(),
+            os = "Android ${Build.VERSION.RELEASE ?: "unknown"}",
+            arch = Build.SUPPORTED_ABIS.firstOrNull() ?: "unknown",
+            deviceModel = Build.MODEL?.takeIf { it.isNotBlank() },
+            // Native profile state exposes the bound flag only.
+            listenerEnabled = uiState.listenerBound,
+            listenerBound = uiState.listenerBound,
+            smsAccess = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.READ_SMS,
+            ) == PackageManager.PERMISSION_GRANTED,
+            smsRealtimeAccess = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECEIVE_SMS,
+            ) == PackageManager.PERMISSION_GRANTED,
+            transactionCount = uiState.transactionCount.toLong(),
+            unrecognizedCount = uiState.unrecognizedCount.toLong(),
+        ),
+    )
+
+    fun openExternal(buildUrl: () -> String) {
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(buildUrl()))
+            if (context !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        } catch (_: ActivityNotFoundException) {
+            Toast.makeText(context, "No app on this device can open that link.", Toast.LENGTH_SHORT).show()
+        } catch (_: Exception) {
+            Toast.makeText(context, "No app on this device can open that link.", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    LaunchedEffect(diagnosticsCopied) {
+        if (diagnosticsCopied) {
+            delay(3000)
+            diagnosticsCopied = false
+        }
+    }
+
+    // A toggle or About hit has nowhere to navigate: clear the search, then
+    // scroll the matching card into view once the grouped screen is composed
+    // again.
     LaunchedEffect(pendingSection, query) {
-        if (pendingSection != null && query.isBlank()) {
-            appearanceRequester.bringIntoView()
+        val section = pendingSection
+        if (section != null && query.isBlank()) {
+            when (section) {
+                APPEARANCE_SECTION_ID -> appearanceRequester.bringIntoView()
+                ABOUT_SECTION_ID -> aboutRequester.bringIntoView()
+            }
             pendingSection = null
         }
     }
@@ -655,6 +734,65 @@ fun ProfileScreen(
                     )
                 }
             }
+        }
+
+        KharchaSectionHeader(title = "About")
+        KharchaCard(modifier = Modifier.bringIntoViewRequester(aboutRequester)) {
+            Column(modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
+                Text(text = "Kharcha", style = MaterialTheme.typography.titleLarge)
+                Text(
+                    text = versionLabel,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Text(
+                    text = "Private, on-device expense tracking for SMS and notifications.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(
+                label = "Copy diagnostics",
+                subtitle = "v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
+                onClick = {
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText("Kharcha diagnostics", buildDiagnostics()),
+                    )
+                    diagnosticsCopied = true
+                },
+            )
+            if (diagnosticsCopied) {
+                Text(
+                    text = "Copied",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
+            HorizontalDivider(color = extra.hairline)
+            ProfileLine(label = "Built by", value = "Akash Priyadarshi")
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Report an issue", onClick = {
+                openExternal { SupportLinks.buildIssueUrl(versionLabel, buildDiagnostics()) }
+            })
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Email the developer", onClick = {
+                openExternal { SupportLinks.buildMailto(versionLabel, buildDiagnostics()) }
+            })
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Support this project", onClick = {
+                openExternal { SupportLinks.SUPPORT_PROJECT_URL }
+            })
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Website", onClick = {
+                openExternal { SupportLinks.WEBSITE_URL }
+            })
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Source code", onClick = {
+                openExternal { SupportLinks.REPO_URL }
+            })
         }
 
         if (uiState.error != null) {

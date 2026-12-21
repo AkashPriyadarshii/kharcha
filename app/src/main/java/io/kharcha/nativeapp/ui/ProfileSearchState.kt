@@ -12,12 +12,12 @@ import io.kharcha.logic.searchSettings
  * native navigation route names, so [profileDestinationForRoute] is the single
  * place that turns a search hit back into the callback its row would run.
  *
- * Appearance toggles (dark theme, AMOLED, accent, hide amounts, app lock) are
- * searchable too, but carry [SettingsAction.OpenSettingsSection] instead of a
+ * Appearance toggles (dark theme, AMOLED, accent, hide amounts, app lock) and
+ * the About rows carry [SettingsAction.OpenSettingsSection] instead of a
  * route. Documented choice for those hits: clear the query and scroll the
- * Appearance card into view, because a switch has no destination to navigate
- * to and duplicating it inside the results list would give two live controls
- * for one setting.
+ * matching card (Appearance or About) into view, because a toggle or an
+ * external link has no in-app destination and duplicating it inside the
+ * results list would give two live controls for one row.
  */
 
 /** Native destination behind one navigable Profile row. */
@@ -67,6 +67,8 @@ fun profileDestinationFor(entry: SettingsEntry): ProfileDestination? =
 
 const val APPEARANCE_SECTION_ID = "appearance"
 const val APPEARANCE_SECTION_LABEL = "Appearance"
+const val ABOUT_SECTION_ID = "about"
+const val ABOUT_SECTION_LABEL = "About"
 
 private fun routeEntry(
     id: String,
@@ -91,9 +93,19 @@ private fun appearanceEntry(id: String, title: String, keywords: List<String>): 
         action = SettingsAction.OpenSettingsSection(APPEARANCE_SECTION_ID),
     )
 
+private fun aboutEntry(id: String, title: String, keywords: List<String>): SettingsEntry =
+    SettingsEntry(
+        id = id,
+        title = title,
+        keywords = keywords,
+        section = ABOUT_SECTION_LABEL,
+        action = SettingsAction.OpenSettingsSection(ABOUT_SECTION_ID),
+    )
+
 /**
- * Ordered like the screen: Money, then Data, then Capture, then Appearance.
- * Blank-query results keep this order; ranked queries reorder by match quality.
+ * Ordered like the screen: Money, then Data, then Capture, then Appearance,
+ * then About. Blank-query results keep this order; ranked queries reorder by
+ * match quality.
  */
 val PROFILE_SEARCH_ENTRIES: List<SettingsEntry> = listOf(
     routeEntry(
@@ -225,6 +237,41 @@ val PROFILE_SEARCH_ENTRIES: List<SettingsEntry> = listOf(
         id = "app-lock",
         title = "App lock",
         keywords = listOf("app lock", "lock", "security", "fingerprint", "face", "pin", "unlock"),
+    ),
+    aboutEntry(
+        id = "copy-diagnostics",
+        title = "Copy diagnostics",
+        keywords = listOf("diagnostics", "debug", "version", "device info", "copied"),
+    ),
+    aboutEntry(
+        id = "built-by",
+        title = "Built by",
+        keywords = listOf("developer", "author", "about", "akash"),
+    ),
+    aboutEntry(
+        id = "report-an-issue",
+        title = "Report an issue",
+        keywords = listOf("bug", "issue", "problem", "support", "github"),
+    ),
+    aboutEntry(
+        id = "email-the-developer",
+        title = "Email the developer",
+        keywords = listOf("email", "contact", "developer", "mail"),
+    ),
+    aboutEntry(
+        id = "support-this-project",
+        title = "Support this project",
+        keywords = listOf("support", "donate", "help", "contribute", "coffee"),
+    ),
+    aboutEntry(
+        id = "website",
+        title = "Website",
+        keywords = listOf("web", "site", "online", "link"),
+    ),
+    aboutEntry(
+        id = "source-code",
+        title = "Source code",
+        keywords = listOf("code", "github", "repository", "open source"),
     ),
 )
 
