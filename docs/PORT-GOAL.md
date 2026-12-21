@@ -28,7 +28,7 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [x] `settings-sms-checkup` (`585eef3`)
 - [x] `settings-tracking` (`585eef3`)
 - [x] `share-card` (`563c930`)
-- [ ] `share-intake`
+- [x] `share-intake` (`360b558`)
 - [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
   - Review parity: JS `review-inbox.tsx` merges three sources (balance mismatch, needs-review, unparsed) with a count line, correction-event stats and dismissible balance-gap cards; native `ReviewScreen` today lists needs-review + unrecognized only (no balance section, no gap cards, no section caps/footers). JS `reviews.tsx` (period review with Week/Month/Year tabs and deltas, `PeriodReview.kt` logic already ported) has no native screen yet.
   - Split: UPI QR generation/scan not ported.
