@@ -36,7 +36,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (set
   - Unsorted walk: ported (`7d41ad5`) - queue selection mirrors the JS tests, save/skip/not-an-expense, ledger refreshes on return.
   - About/Support: ported (`4247991`) - `SupportLinks` with mirrored tests, About card with version and link intents, catalogue entries.
   - Test depth: `PulseScreen`, `SettingsSmsCheckupScreen` and the learned-categories screen still have no screen-level tests (their math helpers do).
-  - `+not-found` route: no native destination and no documented skip.
+  - `+not-found` route: web-only in JS (next to `+html`); Android deep links cannot reach an unknown route, so there is no native destination to port.
   - Revisit the RN-only skips that are actually pure logic: `anchorScroll`, `groupedList`, `dialogDismissOrder` (parity matrix, 2026-12-22).
   - Split: full JS parity ported (`4c7bc05`) including per-creditor UPI pay links, settlement logging and split-bill modes.
   - Insights: analytics (`fcfe23d`), month outlook/consistency/worth-noting/category budgets (`ca866de`), payday/heatmap/recurring/reminders (`2103467`) all ported. Remaining: donut share + scan actions, budget-edit dialog, recurring-row navigation, native notification scheduler for reminders.
