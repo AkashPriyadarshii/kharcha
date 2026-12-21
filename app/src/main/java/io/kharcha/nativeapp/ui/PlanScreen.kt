@@ -184,6 +184,7 @@ fun PlanScreen(
 ) {
     var tab by remember { mutableStateOf(PlanTab.BILLS) }
     var dialog by remember { mutableStateOf<PlanDialog?>(null) }
+    var detailGoalId by remember { mutableStateOf<String?>(null) }
 
     val groups = remember(data.trackedBills, nowMs) { billGroups(data.trackedBills, nowMs) }
     val goals = remember(data.goals) { sortedGoals(data.goals) }
@@ -192,8 +193,28 @@ fun PlanScreen(
         budgetGroups(data.budgets, categoryLimitsPaise)
     }
     val txById = remember(transactions) { transactions.associateBy { it.id } }
+    val detailGoal = detailGoalId?.let { id -> goals.firstOrNull { it.id == id } }
 
-    Column(modifier = modifier.fillMaxSize()) {
+    if (detailGoal != null) {
+        val goal = detailGoal
+        GoalDetailScreen(
+            goal = goal,
+            txById = txById,
+            nowMs = nowMs,
+            stealth = stealth,
+            onBack = { detailGoalId = null },
+            onEdit = { dialog = PlanDialog.Goal(goal) },
+            onDelete = {
+                actions.deleteGoal(goal.id)
+                detailGoalId = null
+            },
+            onAddContribution = { dialog = PlanDialog.GoalLink(goal) },
+            onRemoveContribution = { txId ->
+                goalWithoutContribution(goal, txId)?.let(actions.saveGoal)
+            },
+            modifier = modifier,
+        )
+    } else Column(modifier = modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -262,7 +283,7 @@ fun PlanScreen(
                     txById = txById,
                     nowMs = nowMs,
                     stealth = stealth,
-                    onEdit = { dialog = PlanDialog.Goal(it) },
+                    onOpen = { detailGoalId = it.id },
                     onLink = { dialog = PlanDialog.GoalLink(it) },
                 )
                 PlanTab.CHALLENGES -> ChallengesTab(
@@ -294,7 +315,11 @@ fun PlanScreen(
             onDismiss = { dialog = null },
             onSave = { actions.saveGoal(it); dialog = null },
             onDelete = current.goal?.let { goal ->
-                { actions.deleteGoal(goal.id); dialog = null }
+                {
+                    actions.deleteGoal(goal.id)
+                    if (detailGoalId == goal.id) detailGoalId = null
+                    dialog = null
+                }
             },
         )
         is PlanDialog.Challenge -> ChallengeEditDialog(
@@ -416,7 +441,7 @@ private fun GoalsTab(
     txById: Map<String, PlanTx>,
     nowMs: Long,
     stealth: Boolean,
-    onEdit: (GoalRow) -> Unit,
+    onOpen: (GoalRow) -> Unit,
     onLink: (GoalRow) -> Unit,
 ) {
     if (goals.isEmpty()) {
@@ -433,7 +458,7 @@ private fun GoalsTab(
                 txById = txById,
                 nowMs = nowMs,
                 stealth = stealth,
-                onEdit = { onEdit(goal) },
+                onOpen = { onOpen(goal) },
                 onLink = { onLink(goal) },
             )
         }
@@ -518,11 +543,11 @@ private fun GoalCard(
     txById: Map<String, PlanTx>,
     nowMs: Long,
     stealth: Boolean,
-    onEdit: () -> Unit,
+    onOpen: () -> Unit,
     onLink: () -> Unit,
 ) {
     val view = remember(goal, txById, nowMs, stealth) { goalView(goal, txById, nowMs, stealth) }
-    KharchaCard(onClick = onEdit) {
+    KharchaCard(onClick = onOpen) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
