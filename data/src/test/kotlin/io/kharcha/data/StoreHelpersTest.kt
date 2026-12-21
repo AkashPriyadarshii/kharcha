@@ -1719,6 +1719,20 @@ class StoreHelpersTest {
     }
 
     @Test
+    fun trackedBills_paymentCountersAboveIntRangeAccepted() {
+        // Counters are Long: values past Int.MAX_VALUE are valid JS safe
+        // integers and must no longer be rejected at the sanitizer boundary.
+        val big = Int.MAX_VALUE.toLong() + 5
+        val out = sanitizeTrackedBills(
+            listOf(bill(mapOf("paymentsMade" to big, "totalPayments" to big + 1))),
+        )
+        assertEquals(1, out.size)
+        assertEquals(big, out[0].paymentsMade)
+        assertEquals(big + 1, out[0].totalPayments)
+        assertEquals(true, out[0].active)
+    }
+
+    @Test
     fun trackedBills_absentAnchorMigratesOnceFromNextDue() {
         val legacyNext = now + 28 * dayMs
         val first = sanitizeTrackedBills(listOf(bill()))

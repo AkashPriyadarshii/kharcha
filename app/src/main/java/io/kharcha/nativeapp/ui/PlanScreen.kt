@@ -76,9 +76,8 @@ data class PlanActions(
 
 /**
  * Plan route: wires the settings-backed [PlanStore], category limits and live
- * transactions into [PlanScreen]. There is no stealth setting in the native
- * app yet, so [stealth] is an explicit parameter (default false) rather than a
- * made-up store key; a future appearance setting can pass it in.
+ * transactions into [PlanScreen]. [stealth] comes from the shell's PrivacyStore
+ * (ADR-001), so masking stays a parameter rather than a global read.
  */
 @Composable
 fun PlanRoute(

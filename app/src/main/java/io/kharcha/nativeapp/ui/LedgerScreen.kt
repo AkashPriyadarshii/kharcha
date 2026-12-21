@@ -309,7 +309,9 @@ fun LedgerScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 TextButton(
-                    enabled = sorted.isNotEmpty(),
+                    // A CSV of real amounts defeats privacy mode, so the
+                    // export is off while amounts are hidden.
+                    enabled = sorted.isNotEmpty() && !stealth,
                     onClick = {
                         if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
                             shareMessage = "Couldn't open a share sheet for the CSV."
@@ -317,7 +319,7 @@ fun LedgerScreen(
                     },
                     modifier = Modifier.sizeIn(minHeight = 48.dp),
                 ) {
-                    Text(text = "Export CSV")
+                    Text(text = if (stealth) "Export CSV (hidden)" else "Export CSV")
                 }
                 TextButton(
                     onClick = {

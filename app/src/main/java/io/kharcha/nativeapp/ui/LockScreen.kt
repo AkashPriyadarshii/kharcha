@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -29,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +41,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -164,19 +167,32 @@ fun AppLockGate(
     )
     BackHandler(enabled = mode != null) { /* the gate owns back while it is up */ }
 
-    Box(modifier = modifier.fillMaxSize()) {
-        content()
-        if (mode != null) {
-            LockScreen(
-                mode = mode,
-                verifying = verifying,
-                message = authMessage,
-                onUnlock = requestUnlock,
-                onOpenSecuritySettings = { openSecuritySettings(context) },
-                onContinueWithoutLock = { unlockedForSession = true },
-                modifier = Modifier.fillMaxSize(),
-            )
+    // While the lock is armed, keep the app out of the recents thumbnail and
+    // out of screenshots: the last frame before ON_STOP can show real amounts.
+    val view = LocalView.current
+    LaunchedEffect(enabled) {
+        val window = (view.context as? Activity)?.window ?: return@LaunchedEffect
+        if (enabled == true) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }
+    }
+
+    if (mode == null) {
+        content()
+    } else {
+        // The app content is not composed at all while locked, so TalkBack and
+        // automation cannot read masked-behind-the-overlay semantics.
+        LockScreen(
+            mode = mode,
+            verifying = verifying,
+            message = authMessage,
+            onUnlock = requestUnlock,
+            onOpenSecuritySettings = { openSecuritySettings(context) },
+            onContinueWithoutLock = { unlockedForSession = true },
+            modifier = modifier.fillMaxSize(),
+        )
     }
 }
 
