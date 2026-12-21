@@ -18,7 +18,7 @@ device proof open. Branch `port`, local-only, no remote.
 ## Open gaps
 
 ### A. UI screens (M4) - 29-route checklist
-Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; review inbox; period reviews; quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized; plan; achievements; calendar; share-card; settings-tracking; settings-sms-checkup.
+Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (settings hub with search and About); review inbox; period reviews; quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized; plan; achievements; calendar; share-card; share-intake; settings-tracking; settings-sms-checkup; unsorted walk.
 - [x] `achievements` (`4fd5312`)
 - [x] `calendar` (spending calendar, `4fd5312`)
 - [x] `import-statement` (`b1720f3`)
@@ -33,10 +33,11 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
   - Review parity: unified native `ReviewScreen` (`32cae22`) matches JS `review-inbox.tsx` (three merged sources, count line, correction stats, gap cards, section caps). Stealth masking and the `filter=review` ledger deep link are wired (`225dc5f`, `44ed045`). Period reviews are ported (`712e9d5`).
   - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` supports it (`44ed045`).
   - Ledger editor: merchant/category/note/income edit + delete (`14df56d`); amount is editable since `1ed06f4`; the category list is builtin-only until the merged registry is passed into `LedgerRoute`.
-  - Unsorted walk: `selectUnsortedQueue` and the JS `UnsortedWalk` have no native screen yet (only `isUnsortedTx` survives privately in `LedgerFilter.kt`). No documented reason - next parity gap.
-  - About/Support: JS `ProfileAboutSection` and `supportLinks` string builders are not ported; `ProfileScreen` has no About section.
-  - Test depth: `PulseScreen`, `SettingsSmsCheckupScreen` and the learned-categories screen have no screen-level tests (their math helpers do).
+  - Unsorted walk: ported (`7d41ad5`) - queue selection mirrors the JS tests, save/skip/not-an-expense, ledger refreshes on return.
+  - About/Support: ported (`4247991`) - `SupportLinks` with mirrored tests, About card with version and link intents, catalogue entries.
+  - Test depth: `PulseScreen`, `SettingsSmsCheckupScreen` and the learned-categories screen still have no screen-level tests (their math helpers do).
   - `+not-found` route: no native destination and no documented skip.
+  - Revisit the RN-only skips that are actually pure logic: `anchorScroll`, `groupedList`, `dialogDismissOrder` (parity matrix, 2026-12-22).
   - Split: full JS parity ported (`4c7bc05`) including per-creditor UPI pay links, settlement logging and split-bill modes.
   - Insights: analytics (`fcfe23d`), month outlook/consistency/worth-noting/category budgets (`ca866de`), payday/heatmap/recurring/reminders (`2103467`) all ported. Remaining: donut share + scan actions, budget-edit dialog, recurring-row navigation, native notification scheduler for reminders.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
@@ -82,7 +83,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 Reference parity queue (ranked from the read-only reference analysis, 2026-12-22; clean-room behaviour only):
 - [ ] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M.
 - [ ] Bill reminders: notification channels, actions and scheduling worker - M.
-- [ ] Onboarding flow - S/M.
+- [x] Onboarding flow (`1bf9774`; page 3 cannot scan SMS - no inbox reader seam).
 - [ ] Home-screen widgets (budget ring, recent 3, next bills, add shortcut) - L.
 - [ ] Reimbursements - M.
 - [ ] Recurring transactions management - M.
@@ -98,7 +99,7 @@ Visual bar goal: every screen should look and feel **better than the upstream re
   - Primitives landed in `6af9da6` (`KharchaComponents.kt` + `docs/visual-direction.md`).
   - All screens migrated: review, unrecognized, categories, learned (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`); settings capture, SMS check-up, import, share intake (`5d0d9fa`); share card, reviews, achievements, calendar (`e8161be`).
   - Remaining visual work: rendered screenshot/200%-font proof on a device (blocked with M6), and the motion/haptics taxonomy.
-- [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
+- [ ] Icons: monograms, account badges, 149-merchant dictionary and payment-method glyphs done (`51596b9`); user icon picker remains.
 - [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`); app lock (device credential, persisted timeout, insecure-device fallback) in `d8e9e16`. Remaining: biometric-only prompt (needs `androidx.biometric`).
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
 - [ ] Interactive charts, analytics breakdown.
