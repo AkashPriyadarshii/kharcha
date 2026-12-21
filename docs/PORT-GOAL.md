@@ -18,7 +18,7 @@ device proof open. Branch `port`, local-only, no remote.
 ## Open gaps
 
 ### A. UI screens (M4) - 29-route checklist
-Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized; plan; achievements; calendar; share-card; settings-tracking; settings-sms-checkup.
+Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; review inbox; period reviews; quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized; plan; achievements; calendar; share-card; settings-tracking; settings-sms-checkup.
 - [x] `achievements` (`4fd5312`)
 - [x] `calendar` (spending calendar, `4fd5312`)
 - [x] `import-statement` (`b1720f3`)
@@ -29,11 +29,11 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [x] `settings-tracking` (`585eef3`)
 - [x] `share-card` (`563c930`)
 - [x] `share-intake` (`360b558`)
-- [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
-  - Review parity: JS `review-inbox.tsx` is now matched by the unified native `ReviewScreen` (`32cae22`: three merged sources, count line, correction stats, dismissible balance-gap cards, section caps). Remaining: no native stealth UI, and the ledger deep-link lacks the JS `filter=review` parameter. JS `reviews.tsx` (period review) is ported (`712e9d5`).
-  - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` has no filter parameter yet, so the review inbox opens the unfiltered ledger.
-  - Split: UPI QR generation/scan not ported.
-  - Insights: analytics breakdown not ported.
+- [ ] Finish partial screens: ledger deep-link filter, Insights remaining cards, stealth UI.
+  - Review parity: unified native `ReviewScreen` (`32cae22`) matches JS `review-inbox.tsx` (three merged sources, count line, correction stats, gap cards, section caps). Remaining: no native stealth UI, and the ledger deep-link lacks the JS `filter=review` parameter. Period reviews are ported (`712e9d5`).
+  - Ledger filter: JS review rows deep-link to the ledger with `filter=review`; native `LedgerRoute` has no filter parameter yet.
+  - Split: full JS parity ported (`4c7bc05`) including per-creditor UPI pay links, settlement logging and split-bill modes.
+  - Insights: donut, where-it-went and category detail ported (`fcfe23d`). Remaining JS cards: category budgets, month outlook, worth noting, consistency, payday, spending heatmap, reminders, recurring subscriptions, budget/limit dialogs, donut share action.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
 
 ### B. Repository seam gaps (engine/)
