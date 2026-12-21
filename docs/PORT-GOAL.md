@@ -82,16 +82,16 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (set
 ### F. Roadmap features (approved; `docs/ui-ux-roadmap.md`)
 
 Reference parity queue (ranked from the read-only reference analysis, 2026-12-22; clean-room behaviour only):
-- [ ] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M.
-- [ ] Bill reminders: notification channels, actions and scheduling worker - M.
+- [x] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M (`9b5cbbf`, `c786125`).
+- [x] Bill reminders: notification channels, actions and scheduling worker - M (`95d14cd`).
 - [x] Onboarding flow (`1bf9774`; page 3 cannot scan SMS - no inbox reader seam).
-- [ ] Home-screen widgets (budget ring, recent 3, next bills, add shortcut) - L.
+- [ ] Home-screen widgets (budget ring, recent 3, next bills, add shortcut) - L. Glance is not in the offline Gradle cache: use platform RemoteViews.
 - [ ] Reimbursements - M.
-- [ ] Recurring transactions management - M.
-- [ ] Goal detail screen - S.
-- [ ] Budget history drill-down - S/M.
-- [ ] Transaction detail + receipt attach - M.
-- [ ] Balance-history chart, exchange-rates UI - S/M.
+- [ ] Recurring transactions management - M. (wave running)
+- [x] Goal detail screen - S (`daf539a`).
+- [x] Budget history drill-down - S/M (`ae1a0dc`, entry `31d0044`).
+- [x] Transaction receipt attach - M (`4193ebe`; transactional attach/revert). Transaction detail screen still open.
+- [ ] Balance-history chart, exchange-rates UI - S/M. (wave running)
 - [ ] Loans + EMIs - L.
 - Considered and rejected as product surface: paywall, cloud AI chat, webhooks (the port is offline-first).
 
