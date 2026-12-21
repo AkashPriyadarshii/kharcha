@@ -12,6 +12,7 @@ import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.KharchaTheme
+import io.kharcha.nativeapp.ui.AppLockGate
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.KharchaAppShell
 import io.kharcha.nativeapp.ui.SharedTextDelivery
@@ -53,18 +54,23 @@ class MainActivity : ComponentActivity() {
                 else -> systemDark
             }
             KharchaTheme(darkTheme = darkTheme) {
-                KharchaAppShell(
-                    repository,
-                    settingsStore = settingsStore,
-                    isPreviewData = repository is FakeKharchaRepository,
-                    shareDelivery = shareDelivery.value,
-                    onShareConsumed = {
-                        shareDelivery.value = null
-                        // Drop the share intent so a task relaunch cannot
-                        // replay an already-finished share.
-                        setIntent(Intent(Intent.ACTION_MAIN))
-                    },
-                )
+                // App-lock gate sits above the shell (chrome included) and
+                // owns the device-credential activity result. It no-ops while
+                // the lock preference is off.
+                AppLockGate(settingsStore = settingsStore) {
+                    KharchaAppShell(
+                        repository,
+                        settingsStore = settingsStore,
+                        isPreviewData = repository is FakeKharchaRepository,
+                        shareDelivery = shareDelivery.value,
+                        onShareConsumed = {
+                            shareDelivery.value = null
+                            // Drop the share intent so a task relaunch cannot
+                            // replay an already-finished share.
+                            setIntent(Intent(Intent.ACTION_MAIN))
+                        },
+                    )
+                }
             }
         }
     }

@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -73,6 +76,8 @@ data class ProfileUiState(
     val themePersisted: Boolean = false,
     val darkResolved: Boolean = false,
     val stealth: Boolean = false,
+    val appLockEnabled: Boolean = false,
+    val appLockTimeoutMs: Long = DEFAULT_LOCK_TIMEOUT_MS,
     val accounts: List<AccountChip> = emptyList(),
     val error: String? = null,
 )
@@ -95,11 +100,23 @@ class ProfileViewModel(
     )
     val uiState: StateFlow<ProfileUiState> = _uiState.asStateFlow()
 
+    private val appLockStore = AppLockStore(settingsStore)
+
     // In-memory fallback only when no SettingsStore is wired (not the app path).
     private var inMemoryDark: Boolean? = null
 
     init {
         refreshRepoCounts()
+        viewModelScope.launch {
+            appLockStore.enabledFlow().collect { enabled ->
+                _uiState.update { it.copy(appLockEnabled = enabled) }
+            }
+        }
+        viewModelScope.launch {
+            appLockStore.timeoutFlow().collect { timeoutMs ->
+                _uiState.update { it.copy(appLockTimeoutMs = timeoutMs) }
+            }
+        }
         if (settingsStore != null) {
             viewModelScope.launch {
                 settingsStore.correctionEventCounters.collect { counters ->
@@ -179,6 +196,15 @@ class ProfileViewModel(
             store.setBoolean(STEALTH_SETTINGS_KEY, hideAmounts)
         }
     }
+
+    /** App lock: persisted gate flag, read by AppLockGate at the activity root. */
+    fun onAppLockChange(enabled: Boolean) {
+        viewModelScope.launch { appLockStore.setEnabled(enabled) }
+    }
+
+    fun onAppLockTimeoutChange(timeoutMs: Long) {
+        viewModelScope.launch { appLockStore.setTimeout(timeoutMs) }
+    }
 }
 
 fun profileViewModelFactory(
@@ -219,6 +245,8 @@ fun ProfileRoute(
         uiState = uiState,
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onStealthChange = viewModel::onStealthChange,
+        onAppLockChange = viewModel::onAppLockChange,
+        onAppLockTimeoutChange = viewModel::onAppLockTimeoutChange,
         onOpenReview = onOpenReview,
         onOpenUnrecognized = onOpenUnrecognized,
         onOpenCaptureStatus = onOpenCaptureStatus,
@@ -244,6 +272,8 @@ fun ProfileScreen(
     uiState: ProfileUiState,
     onDarkThemeChange: (Boolean) -> Unit,
     onStealthChange: (Boolean) -> Unit,
+    onAppLockChange: (Boolean) -> Unit,
+    onAppLockTimeoutChange: (Long) -> Unit,
     onOpenReview: () -> Unit,
     onOpenUnrecognized: () -> Unit,
     onOpenCaptureStatus: () -> Unit,
@@ -263,6 +293,7 @@ fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
+    val deviceSecure = rememberDeviceSecure()
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -385,6 +416,62 @@ fun ProfileScreen(
                     modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics { contentDescription = "Hide amounts" },
                 )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Row(
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "App lock", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = if (deviceSecure) {
+                            "Locks Kharcha with your device PIN, pattern, or password."
+                        } else {
+                            "Add a device PIN, pattern, or password to use app lock."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.appLockEnabled,
+                    onCheckedChange = onAppLockChange,
+                    enabled = deviceSecure,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                        .semantics { contentDescription = "App lock" },
+                )
+            }
+            if (uiState.appLockEnabled) {
+                HorizontalDivider(color = extra.hairline)
+                Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                    Text(
+                        text = "App lock timeout",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    val selectedIndex = nearestLockPresetIndex(uiState.appLockTimeoutMs)
+                    LOCK_TIMEOUT_PRESETS.forEachIndexed { index, preset ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .selectable(
+                                    selected = index == selectedIndex,
+                                    role = Role.RadioButton,
+                                    onClick = { onAppLockTimeoutChange(preset.ms) },
+                                )
+                                .sizeIn(minHeight = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(
+                                selected = index == selectedIndex,
+                                onClick = null,
+                                modifier = Modifier.padding(end = 8.dp),
+                            )
+                            Text(text = preset.label, style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
             }
         }
 
