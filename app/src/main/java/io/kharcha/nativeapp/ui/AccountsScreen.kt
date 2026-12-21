@@ -126,6 +126,8 @@ fun AccountsRoute(
     val scope = rememberCoroutineScope()
     var showAdd by rememberSaveable { mutableStateOf(false) }
     var mergeSource by rememberSaveable { mutableStateOf<String?>(null) }
+    var mergeNotice by remember { mutableStateOf<String?>(null) }
+    var mergeNoticeIsError by remember { mutableStateOf(false) }
 
     AccountsScreen(
         uiState = uiState,
@@ -139,6 +141,8 @@ fun AccountsRoute(
         onBack = onBack,
         modifier = modifier,
         stealth = stealth,
+        mergeNotice = mergeNotice,
+        mergeNoticeIsError = mergeNoticeIsError,
     )
     if (showAdd) {
         AccountAddSheet(
@@ -171,22 +175,50 @@ fun AccountsRoute(
             onSourceChange = { mergeSource = it },
             onDismiss = { mergeSource = null },
             onMerge = { from, to ->
-                scope.launch {
-                    store.merge(
-                        fromKey = from.key,
-                        to = AccountMergeTarget(bankName = to.bankName, accountMask = to.accountMask),
-                    )
-                }
                 mergeSource = null
+                mergeNotice = null
+                mergeNoticeIsError = false
+                scope.launch {
+                    try {
+                        val rowsChanged = store.merge(
+                            fromKey = from.key,
+                            to = AccountMergeTarget(bankName = to.bankName, accountMask = to.accountMask),
+                        )
+                        try {
+                            val moved = withContext(Dispatchers.IO) {
+                                repository.rekeyAccount(from.key, to.key)
+                            }
+                            mergeNotice = if (rowsChanged == 0 && moved == 0) {
+                                "Nothing to merge."
+                            } else {
+                                "Merged account details and moved $moved " +
+                                    "transaction${if (moved == 1) "" else "s"}."
+                            }
+                            mergeNoticeIsError = false
+                            viewModel.refresh()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            mergeNotice = "Merged saved account details, but couldn't move " +
+                                "transactions. ${e.message ?: "Try again."}"
+                            mergeNoticeIsError = true
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        mergeNotice = "Couldn't merge accounts. ${e.message ?: "Try again."}"
+                        mergeNoticeIsError = true
+                    }
+                }
             },
         )
     }
 }
 
 /**
- * Merge picker over the persisted rows. Merging combines saved account
- * details only: the repository cannot re-key transactions, so ledger rows stay
- * under their original account and the source reappears as a transaction row.
+ * Merge picker over the persisted rows. Confirming a merge calls the route,
+ * which combines the saved account details and re-keys the source account's
+ * transactions (soft-deleted rows included) onto the target identity.
  */
 @Composable
 fun MergeAccountsDialog(
@@ -228,8 +260,8 @@ fun MergeAccountsDialog(
                     )
                 }
                 Text(
-                    text = "Saved account details are combined. Transactions stay in your " +
-                        "ledger under their original account.",
+                    text = "Saved account details are combined and this account's " +
+                        "transactions move to the account you pick.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -265,6 +297,8 @@ fun AccountsScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     onMergeAccounts: (() -> Unit)? = null,
+    mergeNotice: String? = null,
+    mergeNoticeIsError: Boolean = false,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -280,6 +314,18 @@ fun AccountsScreen(
                     text = "Accounts",
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f),
+                )
+            }
+            mergeNotice?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (mergeNoticeIsError) {
+                        LocalKharchaExtraColors.current.warn
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                    modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
             when {

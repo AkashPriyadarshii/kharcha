@@ -50,6 +50,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.engine.api.isValidAmountPaise
+import io.kharcha.logic.AccountIdentityInput
+import io.kharcha.logic.AccountKey
 import io.kharcha.logic.CornerBadgeInput
 import io.kharcha.logic.CornerBadgeKind
 import io.kharcha.logic.FilterableTransaction
@@ -106,22 +109,46 @@ fun LedgerRoute(
     // selected for editing (same conditional-mount rule as quick add).
     var editTx by remember { mutableStateOf<StoredTransaction?>(null) }
     // One softDelete per selected id, off the main thread; every id lands in
-    // exactly one bucket so the batch report can't overstate success.
-    val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
+    // exactly one bucket so the batch report can't overstate success. The ids
+    // that went through are kept for the single-level Undo action.
+    val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteOutcome = { ids ->
         withContext(Dispatchers.IO) {
             var deleted = 0
             var failed = 0
+            val deletedIds = mutableListOf<Long>()
             for (id in ids) {
                 try {
                     repository.softDelete(id)
                     deleted++
+                    deletedIds += id
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     failed++
                 }
             }
-            BatchDeleteResult(deleted = deleted, failed = failed)
+            BatchDeleteOutcome(
+                result = BatchDeleteResult(deleted = deleted, failed = failed),
+                deletedIds = deletedIds,
+            )
+        }
+    }
+    // Undo runs restoreTransaction per id; a false return means that id was not
+    // a soft-deleted row, so it is reported as failed instead of retried blindly.
+    val onRestoreDeleted: suspend (List<Long>) -> BatchRestoreResult = { ids ->
+        withContext(Dispatchers.IO) {
+            val restored = mutableListOf<Long>()
+            val failed = mutableListOf<Long>()
+            for (id in ids) {
+                try {
+                    if (repository.restoreTransaction(id)) restored += id else failed += id
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    failed += id
+                }
+            }
+            BatchRestoreResult(restoredIds = restored, failedIds = failed)
         }
     }
     LedgerScreen(
@@ -133,6 +160,7 @@ fun LedgerRoute(
         stealth = stealth,
         initialFilter = parseInitialLedgerFilter(initialFilter),
         onDeleteSelected = onDeleteSelected,
+        onRestoreDeleted = onRestoreDeleted,
     )
     editTx?.let { tx ->
         LedgerEditSheet(
@@ -167,8 +195,11 @@ fun LedgerScreen(
     stealth: Boolean = false,
     initialFilter: LedgerFilterId = LedgerFilterId.ALL,
     onEditClick: (StoredTransaction) -> Unit = {},
-    onDeleteSelected: suspend (Set<Long>) -> BatchDeleteResult = { ids ->
-        BatchDeleteResult(deleted = 0, failed = ids.size)
+    onDeleteSelected: suspend (Set<Long>) -> BatchDeleteOutcome = { ids ->
+        BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = ids.size))
+    },
+    onRestoreDeleted: suspend (List<Long>) -> BatchRestoreResult = { ids ->
+        BatchRestoreResult(failedIds = ids)
     },
 ) {
     val transactions = uiState.transactions
@@ -183,7 +214,12 @@ fun LedgerScreen(
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    var batchResult by remember { mutableStateOf<BatchDeleteResult?>(null) }
+    var batchResult by remember { mutableStateOf<BatchDeleteOutcome?>(null) }
+    // Single-level undo for the last batch: ids still restorable, plus the
+    // reported outcome of the last attempt (never a silent success).
+    var lastDeletedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
+    var restoring by remember { mutableStateOf(false) }
+    var restoreResult by remember { mutableStateOf<BatchRestoreResult?>(null) }
     var shareMessage by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
@@ -338,11 +374,51 @@ fun LedgerScreen(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            batchResult?.let { result ->
+            batchResult?.let { outcome ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = batchDeleteMessage(outcome.result),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (outcome.result.failed > 0) LocalKharchaExtraColors.current.warn
+                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (lastDeletedIds.isNotEmpty()) {
+                        TextButton(
+                            enabled = !restoring,
+                            onClick = {
+                                val ids = lastDeletedIds
+                                scope.launch {
+                                    restoring = true
+                                    val restored = try {
+                                        onRestoreDeleted(ids)
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (_: Exception) {
+                                        BatchRestoreResult(failedIds = ids)
+                                    }
+                                    restoring = false
+                                    restoreResult = restored
+                                    lastDeletedIds = restored.failedIds
+                                    if (restored.failedIds.isEmpty()) batchResult = null
+                                    onRefresh()
+                                }
+                            },
+                        ) {
+                            Text(text = if (restoring) "Restoring…" else "Undo")
+                        }
+                    }
+                }
+            }
+            restoreResult?.let { result ->
                 Text(
-                    text = batchDeleteMessage(result),
+                    text = batchRestoreMessage(result),
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (result.failed > 0) LocalKharchaExtraColors.current.warn
+                    color = if (result.failedIds.isNotEmpty()) LocalKharchaExtraColors.current.warn
                     else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
@@ -480,15 +556,17 @@ fun LedgerScreen(
                         confirmBatchDelete = false
                         scope.launch {
                             deleting = true
-                            val result = try {
+                            val outcome = try {
                                 onDeleteSelected(ids)
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (_: Exception) {
-                                BatchDeleteResult(deleted = 0, failed = ids.size)
+                                BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = ids.size))
                             }
                             deleting = false
-                            batchResult = result
+                            batchResult = outcome
+                            lastDeletedIds = outcome.deletedIds
+                            restoreResult = null
                             selectedIds = emptySet()
                             selectionMode = false
                             onRefresh()
@@ -719,6 +797,36 @@ class FakeKharchaRepository : KharchaRepository {
     override fun softDelete(id: Long) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) rows[index] = rows[index].copy(isDeleted = true)
+    }
+    override fun restoreTransaction(id: Long): Boolean {
+        val index = rows.indexOfFirst { it.id == id && it.isDeleted }
+        if (index < 0) return false
+        rows[index] = rows[index].copy(isDeleted = false)
+        return true
+    }
+    override fun updateTransactionAmount(id: Long, amountPaise: Long): Boolean {
+        if (!isValidAmountPaise(amountPaise)) return false
+        val index = rows.indexOfFirst { it.id == id && !it.isDeleted }
+        if (index < 0) return false
+        rows[index] = rows[index].copy(amountPaise = amountPaise)
+        return true
+    }
+    override fun rekeyAccount(oldKey: String, newKey: String): Int {
+        val from = AccountKey.parseAccountKey(oldKey) ?: return 0
+        val to = AccountKey.parseAccountKey(newKey) ?: return 0
+        val source = AccountKey.accountKeyFor(AccountIdentityInput(from.bank, from.mask)) ?: return 0
+        val target = AccountKey.accountKeyFor(AccountIdentityInput(to.bank, to.mask)) ?: return 0
+        if (source == target) return 0
+        var changed = 0
+        for (i in rows.indices) {
+            val row = rows[i]
+            val key = AccountKey.accountKeyFor(AccountIdentityInput(row.bankName, row.accountMask))
+            if (key == source) {
+                rows[i] = row.copy(bankName = to.bank, accountMask = to.mask)
+                changed++
+            }
+        }
+        return changed
     }
     override fun wipeAll() {
         rows.clear()

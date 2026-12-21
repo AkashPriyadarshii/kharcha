@@ -8,6 +8,8 @@ import io.kharcha.engine.KharchaNotificationListenerService
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.AccountIdentityInput
+import io.kharcha.logic.AccountKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +90,26 @@ class KharchaRepositoryImpl(
         isIncome: Boolean?,
     ): Boolean = db.updateTransactionPreservingReview(id, merchant, category, note, isIncome)
 
+    override fun updateTransactionAmount(id: Long, amountPaise: Long): Boolean =
+        db.updateTransactionAmount(id, amountPaise)
+
+    override fun restoreTransaction(id: Long): Boolean = db.restoreTransaction(id)
+
+    /**
+     * Parses both keys with the ported [AccountKey] canonicalizer, then asks
+     * [KharchaDb.rekeyAccount] to rewrite every matching row (deleted ones
+     * included). Invalid keys and canonical self-merges are no-ops, exactly
+     * like JS `mergeAccountTxs`.
+     */
+    override fun rekeyAccount(oldKey: String, newKey: String): Int {
+        val from = rekeyIdentity(oldKey) ?: return 0
+        val to = rekeyIdentity(newKey) ?: return 0
+        if (from.canonicalKey == to.canonicalKey) return 0
+        return db.rekeyAccount(newBank = to.bank, newMask = to.mask) { bank, mask ->
+            transactionBelongsToAccount(bank, mask, from.canonicalKey)
+        }
+    }
+
     override fun unrecognizedInbox(limit: Int): List<InboxItem> =
         InboxQueue.listUnrecognized(db.readableDatabase, limit)
 
@@ -119,3 +141,24 @@ class KharchaRepositoryImpl(
     override fun isNotificationListenerBound(): Boolean =
         KharchaNotificationListenerService.isBound()
 }
+
+/** Canonical identity of an account key, plus the normalized bank/mask to write. */
+internal data class RekeyIdentity(val canonicalKey: String, val bank: String, val mask: String)
+
+/**
+ * Canonicalizes a user-supplied `bank|mask` key with the ported [AccountKey]
+ * helpers. Null for unparseable keys (and for an empty identity), so callers
+ * can treat invalid input as a no-op instead of writing junk.
+ */
+internal fun rekeyIdentity(key: String?): RekeyIdentity? {
+    val parsed = AccountKey.parseAccountKey(key) ?: return null
+    val canonical = AccountKey.accountKeyFor(AccountIdentityInput(parsed.bank, parsed.mask)) ?: return null
+    return RekeyIdentity(canonicalKey = canonical, bank = parsed.bank, mask = parsed.mask)
+}
+
+/** True when a stored row's bank/mask identity is exactly [sourceCanonicalKey]. */
+internal fun transactionBelongsToAccount(
+    bank: String?,
+    mask: String?,
+    sourceCanonicalKey: String,
+): Boolean = AccountKey.accountKeyFor(AccountIdentityInput(bank, mask)) == sourceCanonicalKey

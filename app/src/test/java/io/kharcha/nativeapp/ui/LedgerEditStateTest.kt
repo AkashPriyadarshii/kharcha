@@ -5,6 +5,7 @@ import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -15,9 +16,10 @@ class LedgerEditStateTest {
         category: String = "Food",
         note: String? = null,
         isIncome: Boolean = false,
+        amountPaise: Long = 45_000L,
     ) = StoredTransaction(
         id = 1L,
-        amountPaise = 45_000L,
+        amountPaise = amountPaise,
         merchant = merchant,
         category = category,
         isIncome = isIncome,
@@ -43,16 +45,26 @@ class LedgerEditStateTest {
         sortOrder = order,
     )
 
+    private fun form(
+        merchant: String = "Swiggy",
+        category: String = "Food",
+        note: String = "",
+        isIncome: Boolean = false,
+        amount: String = "450",
+    ) = LedgerEditForm(merchant, category, note, isIncome, amount)
+
     @Test
     fun `seed copies the stored fields and falls back for blanks`() {
         assertEquals(
-            LedgerEditForm("Swiggy", "Food", "lunch", isIncome = false),
+            LedgerEditForm("Swiggy", "Food", "lunch", isIncome = false, amountText = "450"),
             ledgerEditSeed(tx(note = "lunch")),
         )
         assertEquals(
-            LedgerEditForm("Swiggy", "Other", "", isIncome = true),
+            LedgerEditForm("Swiggy", "Other", "", isIncome = true, amountText = "450"),
             ledgerEditSeed(tx(category = "  ", note = null, isIncome = true)),
         )
+        // A zero-amount legacy row seeds an empty (invalid) amount instead of "0".
+        assertEquals("", ledgerEditSeed(tx(amountPaise = 0L)).amountText)
     }
 
     @Test
@@ -77,45 +89,59 @@ class LedgerEditStateTest {
     @Test
     fun `validation requires a merchant and a known category`() {
         val options = listOf("Food", "Other")
-        assertTrue(validateLedgerEdit(LedgerEditForm("Swiggy", "Food", "", false), options).isValid)
+        assertTrue(validateLedgerEdit(form(), options).isValid)
 
-        val blankMerchant = validateLedgerEdit(LedgerEditForm("   ", "Food", "", false), options)
+        val blankMerchant = validateLedgerEdit(form(merchant = "   "), options)
         assertEquals("Enter a merchant name.", blankMerchant.merchantError)
         assertFalse(blankMerchant.isValid)
 
-        val blankCategory = validateLedgerEdit(LedgerEditForm("Swiggy", "  ", "", false), options)
+        val blankCategory = validateLedgerEdit(form(category = "  "), options)
         assertEquals("Pick a category.", blankCategory.categoryError)
         assertFalse(blankCategory.isValid)
 
-        val unknown = validateLedgerEdit(LedgerEditForm("Swiggy", "Crypto", "", false), options)
+        val unknown = validateLedgerEdit(form(category = "Crypto"), options)
         assertEquals("Unknown category: Crypto", unknown.categoryError)
         assertFalse(unknown.isValid)
     }
 
     @Test
     fun `validation trims the category before matching options`() {
-        val result = validateLedgerEdit(
-            LedgerEditForm("Swiggy", "  Food  ", "", false),
-            listOf("Food", "Other"),
-        )
+        val result = validateLedgerEdit(form(category = "  Food  "), listOf("Food", "Other"))
         assertTrue(result.isValid)
     }
 
     @Test
+    fun `amount validation is the js positive safe-integer gate`() {
+        val options = listOf("Food")
+        assertEquals("Enter a positive amount.", validateLedgerEdit(form(amount = ""), options).amountError)
+        assertEquals("Enter a positive amount.", validateLedgerEdit(form(amount = "0"), options).amountError)
+        assertEquals("Enter a positive amount.", validateLedgerEdit(form(amount = "-5"), options).amountError)
+        assertEquals("Enter a positive amount.", validateLedgerEdit(form(amount = "abc"), options).amountError)
+        // Number.MAX_SAFE_INTEGER paise = 90,071,992,547,409.91 rupees.
+        assertEquals(
+            "Enter a positive amount.",
+            validateLedgerEdit(form(amount = "90071992547409.92"), options).amountError,
+        )
+        assertNull(validateLedgerEdit(form(amount = "90071992547409.91"), options).amountError)
+        assertTrue(validateLedgerEdit(form(amount = "420.50"), options).isValid)
+    }
+
+    @Test
     fun `dirty ignores whitespace-only edits`() {
-        val seed = LedgerEditForm("Swiggy", "Food", "lunch", false)
+        val seed = form(note = "lunch")
         assertFalse(isLedgerEditDirty(seed, seed))
         assertFalse(isLedgerEditDirty(seed, seed.copy(merchant = " Swiggy ", note = "lunch ")))
     }
 
     @Test
     fun `dirty tracks every editable field`() {
-        val seed = LedgerEditForm("Swiggy", "Food", "lunch", false)
+        val seed = form(note = "lunch")
         assertTrue(isLedgerEditDirty(seed, seed.copy(merchant = "Zomato")))
         assertTrue(isLedgerEditDirty(seed, seed.copy(category = "Shopping")))
         assertTrue(isLedgerEditDirty(seed, seed.copy(note = "dinner")))
         assertTrue(isLedgerEditDirty(seed, seed.copy(note = "")))
         assertTrue(isLedgerEditDirty(seed, seed.copy(isIncome = true)))
+        assertTrue(isLedgerEditDirty(seed, seed.copy(amountText = "451")))
     }
 
     @Test
@@ -127,5 +153,26 @@ class LedgerEditStateTest {
         // Loan leaves the flag untouched.
         assertTrue(ledgerEditIncomeForCategory("Loan", current = true))
         assertFalse(ledgerEditIncomeForCategory("Loan", current = false))
+    }
+
+    @Test
+    fun `restore message reports restored and failed honestly`() {
+        assertEquals(
+            "Restored 2 transactions.",
+            batchRestoreMessage(BatchRestoreResult(restoredIds = listOf(1L, 2L))),
+        )
+        assertEquals(
+            "Restored 1 transaction.",
+            batchRestoreMessage(BatchRestoreResult(restoredIds = listOf(1L))),
+        )
+        assertEquals(
+            "Restored 1 · 2 failed.",
+            batchRestoreMessage(BatchRestoreResult(restoredIds = listOf(1L), failedIds = listOf(2L, 3L))),
+        )
+        assertEquals(
+            "Couldn't restore 3 transactions.",
+            batchRestoreMessage(BatchRestoreResult(failedIds = listOf(1L, 2L, 3L))),
+        )
+        assertEquals("Nothing to restore.", batchRestoreMessage(BatchRestoreResult()))
     }
 }

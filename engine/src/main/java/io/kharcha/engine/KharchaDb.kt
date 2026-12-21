@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.kharcha.engine.api.isValidAmountPaise
 import uniffi.kharcha_core.ExistingRow
 
 data class StoredRuleFieldPatch(
@@ -774,6 +775,24 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString())) > 0
     }
 
+    /**
+     * Amount-only editor save. The amount must pass [isValidAmountPaise]
+     * (positive, JS-safe); invalid input writes nothing. Targets a live row
+     * only. `needs_review` is deliberately left untouched (see the
+     * KharchaRepository KDoc: JS `updateTx` clears it, this port's editor
+     * treats a correction as non-review). Returns true iff a row updated.
+     */
+    fun updateTransactionAmount(id: Long, amountPaise: Long): Boolean = synchronized(writeLock) {
+        if (!isValidAmountPaise(amountPaise)) {
+            false
+        } else {
+            val cv = ContentValues().apply { put("amount_paise", amountPaise) }
+            writableDatabase.update(
+                "transactions", cv, "id = ? AND is_deleted = 0", arrayOf(id.toString())
+            ) > 0
+        }
+    }
+
     fun wipeAllTransactions() = synchronized(writeLock) {
         val db = writableDatabase
         // K6/MEDIUM-3: the three DELETEs are one transaction so process death
@@ -801,9 +820,55 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    fun restoreTransaction(id: Long) = synchronized(writeLock) {
+    /**
+     * Undo of [softDelete]: only a currently soft-deleted row flips back.
+     * Returns true iff a row was restored, so a repeated undo cannot claim
+     * success for an already-live id.
+     */
+    fun restoreTransaction(id: Long): Boolean = synchronized(writeLock) {
         val cv = ContentValues().apply { put("is_deleted", 0) }
-        writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
+        writableDatabase.update(
+            "transactions", cv, "id = ? AND is_deleted = 1", arrayOf(id.toString())
+        ) > 0
+    }
+
+    /**
+     * Identity re-key for an account merge. Every row (live or soft-deleted)
+     * whose stored bank/mask satisfies [matches] is rewritten to
+     * [newBank]/[newMask] with parameterized updates inside one transaction.
+     * The caller supplies the canonical match predicate because account-key
+     * normalization lives in the logic module, which the engine cannot
+     * depend on. Returns rows changed; any failure rolls the whole batch back.
+     */
+    fun rekeyAccount(
+        newBank: String?,
+        newMask: String?,
+        matches: (bank: String?, mask: String?) -> Boolean,
+    ): Int = synchronized(writeLock) {
+        val db = writableDatabase
+        var changed = 0
+        db.beginTransaction()
+        try {
+            val ids = mutableListOf<Long>()
+            db.rawQuery("SELECT id, bank_name, account_mask FROM transactions", null).use { c ->
+                while (c.moveToNext()) {
+                    val bank = if (c.isNull(1)) null else c.getString(1)
+                    val mask = if (c.isNull(2)) null else c.getString(2)
+                    if (matches(bank, mask)) ids += c.getLong(0)
+                }
+            }
+            val cv = ContentValues().apply {
+                if (newBank == null) putNull("bank_name") else put("bank_name", newBank)
+                if (newMask == null) putNull("account_mask") else put("account_mask", newMask)
+            }
+            for (id in ids) {
+                changed += db.update("transactions", cv, "id = ?", arrayOf(id.toString()))
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        changed
     }
 
     /**

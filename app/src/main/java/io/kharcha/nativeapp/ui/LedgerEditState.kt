@@ -3,30 +3,34 @@ package io.kharcha.nativeapp.ui
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
+import io.kharcha.logic.formatEditAmountPaise
+import io.kharcha.logic.parseEditAmountPaise
 
 /**
- * Pure rules for the ledger edit sheet (clean-room port of JS
- * `TransactionEditModal`).
+ * Pure rules for the ledger edit sheet and the ledger's undo affordance
+ * (clean-room port of JS `TransactionEditModal` / `undoDelete`).
  *
- * The amount is deliberately absent from the form: the KharchaRepository seam
- * has no amount-carrying update, so the sheet shows it read-only instead of
- * pretending to edit it.
+ * The amount is part of the form as rupees text; [parseEditAmountPaise] is the
+ * single gate (positive, JS-safe paise) shared with the store.
  */
 
-/** Editable fields of one transaction; the amount is not part of the form. */
+/** Editable fields of one transaction. */
 data class LedgerEditForm(
     val merchant: String,
     val category: String,
     val note: String,
     val isIncome: Boolean,
+    val amountText: String,
 )
 
 /** Field-level messages; null means that field is valid. */
 data class LedgerEditValidation(
     val merchantError: String? = null,
     val categoryError: String? = null,
+    val amountError: String? = null,
 ) {
-    val isValid: Boolean get() = merchantError == null && categoryError == null
+    val isValid: Boolean
+        get() = merchantError == null && categoryError == null && amountError == null
 }
 
 /** The JS edit modal falls back to "Other" when a row has no category. */
@@ -38,6 +42,7 @@ fun ledgerEditSeed(tx: StoredTransaction): LedgerEditForm = LedgerEditForm(
     category = tx.category.ifBlank { LedgerEditFallbackCategory },
     note = tx.note.orEmpty(),
     isIncome = tx.isIncome,
+    amountText = formatEditAmountPaise(tx.amountPaise),
 )
 
 /**
@@ -52,7 +57,10 @@ fun ledgerEditCategoryOptions(entries: List<CategoryEntry>, current: String): Li
     return names
 }
 
-/** Merchant is required (trimmed); category must be one of [categoryOptions]. */
+/**
+ * Merchant is required (trimmed), category must be one of [categoryOptions],
+ * and the amount must be a positive, JS-safe number of paise.
+ */
 fun validateLedgerEdit(form: LedgerEditForm, categoryOptions: List<String>): LedgerEditValidation {
     val merchantError = if (form.merchant.trim().isEmpty()) "Enter a merchant name." else null
     val category = form.category.trim()
@@ -61,7 +69,13 @@ fun validateLedgerEdit(form: LedgerEditForm, categoryOptions: List<String>): Led
         categoryOptions.none { it.trim() == category } -> "Unknown category: $category"
         else -> null
     }
-    return LedgerEditValidation(merchantError = merchantError, categoryError = categoryError)
+    val amountError =
+        if (parseEditAmountPaise(form.amountText) == null) "Enter a positive amount." else null
+    return LedgerEditValidation(
+        merchantError = merchantError,
+        categoryError = categoryError,
+        amountError = amountError,
+    )
 }
 
 /** True when the form differs from the seed; whitespace-only edits don't count. */
@@ -69,7 +83,8 @@ fun isLedgerEditDirty(seed: LedgerEditForm, form: LedgerEditForm): Boolean =
     seed.merchant.trim() != form.merchant.trim() ||
         seed.category.trim() != form.category.trim() ||
         seed.note.trim() != form.note.trim() ||
-        seed.isIncome != form.isIncome
+        seed.isIncome != form.isIncome ||
+        seed.amountText.trim() != form.amountText.trim()
 
 /**
  * JS category-pill side effect: Income/Refund imply income, Loan keeps the
@@ -81,3 +96,31 @@ fun ledgerEditIncomeForCategory(category: String, current: Boolean): Boolean =
         "Loan" -> current
         else -> false
     }
+
+// ---- Batch delete / undo outcomes ----------------------------------------
+
+/** Batch delete counts plus the ids that actually went through, so Undo is exact. */
+data class BatchDeleteOutcome(
+    val result: BatchDeleteResult,
+    val deletedIds: List<Long> = emptyList(),
+)
+
+/** Honest per-id outcome of undoing a batch delete. */
+data class BatchRestoreResult(
+    val restoredIds: List<Long> = emptyList(),
+    val failedIds: List<Long> = emptyList(),
+) {
+    val restored: Int get() = restoredIds.size
+    val failed: Int get() = failedIds.size
+}
+
+/** Human summary of an undo, singular-aware and never rounded up. */
+fun batchRestoreMessage(result: BatchRestoreResult): String {
+    fun count(n: Int) = "$n transaction${if (n == 1) "" else "s"}"
+    return when {
+        result.restored == 0 && result.failed == 0 -> "Nothing to restore."
+        result.failed == 0 -> "Restored ${count(result.restored)}."
+        result.restored == 0 -> "Couldn't restore ${count(result.failed)}."
+        else -> "Restored ${result.restored} · ${result.failed} failed."
+    }
+}
