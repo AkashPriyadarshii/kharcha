@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -10,17 +11,29 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -28,9 +41,13 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.AccountRow
+import io.kharcha.data.AccountType
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.AccountBalance
+import io.kharcha.logic.AccountMergeTarget
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
@@ -67,9 +84,9 @@ data class AccountDetailUiState(
 )
 
 /**
- * Detail state for one canonical account key. Read-only: the repository
- * exposes no account row writes, so type/rename/merge/remove are reported
- * as gaps in the UI instead of being faked.
+ * Detail state for one canonical account key. Read-only repository data
+ * (balance, history, card bills); typed metadata and row writes come from
+ * [AccountStore] in the route.
  */
 class AccountDetailViewModel(
     private val repository: KharchaRepository,
@@ -129,12 +146,70 @@ fun AccountDetailRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    settingsStore: SettingsStore? = null,
 ) {
     val viewModel: AccountDetailViewModel = viewModel(
         factory = accountDetailViewModelFactory(repository, rawKey),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    AccountDetailScreen(uiState = uiState, onBack = onBack, modifier = modifier, stealth = stealth)
+    val store = remember(settingsStore) { AccountStore(settingsStore) }
+    val storedAccounts by remember(store) { store.accountsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val accountRow = storedAccounts.firstOrNull { it.key == uiState.key }
+    val scope = rememberCoroutineScope()
+    val key = uiState.key
+    AccountDetailScreen(
+        uiState = uiState,
+        onBack = onBack,
+        modifier = modifier,
+        stealth = stealth,
+        accountRow = accountRow,
+        mergeTargets = storedAccounts.filter { it.key != key },
+        onTypeChange = { type ->
+            if (key != null) scope.launch { store.upsert(AccountUpsert(key = key, type = type)) }
+        },
+        onActiveChange = { active ->
+            if (key != null) scope.launch { store.setActive(key, active) }
+        },
+        onSaveCard = { creditLimitPaise, statementDay ->
+            if (key != null) {
+                scope.launch {
+                    store.upsert(
+                        AccountUpsert(
+                            key = key,
+                            creditLimitPaise = creditLimitPaise,
+                            statementDay = statementDay,
+                            setCreditLimit = true,
+                            setStatementDay = true,
+                        ),
+                    )
+                }
+            }
+        },
+        onRemove = {
+            if (key != null) {
+                // Navigate only after the write completes: the route's scope is
+                // cancelled when the screen leaves composition.
+                scope.launch {
+                    store.remove(key)
+                    onBack()
+                }
+            } else {
+                onBack()
+            }
+        },
+        onMerge = { targetKey ->
+            val target = storedAccounts.firstOrNull { it.key == targetKey }
+            if (key != null && target != null) {
+                scope.launch {
+                    store.merge(
+                        fromKey = key,
+                        to = AccountMergeTarget(bankName = target.bankName, accountMask = target.accountMask),
+                    )
+                }
+            }
+        },
+    )
 }
 
 @Composable
@@ -143,7 +218,17 @@ fun AccountDetailScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    accountRow: AccountRow? = null,
+    mergeTargets: List<AccountRow> = emptyList(),
+    onTypeChange: (AccountType) -> Unit = {},
+    onActiveChange: (Boolean) -> Unit = {},
+    onSaveCard: (creditLimitPaise: Long?, statementDay: Long?) -> Unit = { _, _ -> },
+    onRemove: () -> Unit = {},
+    onMerge: (String) -> Unit = {},
 ) {
+    val selectedType = accountRow?.type ?: AccountType.UNKNOWN
+    var confirmRemove by rememberSaveable(accountRow?.key) { mutableStateOf(false) }
+    var mergeVisible by rememberSaveable { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
@@ -178,10 +263,43 @@ fun AccountDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 item {
-                    AccountIdentityCard(uiState = uiState)
+                    AccountIdentityCard(uiState = uiState, accountRow = accountRow)
                 }
                 item {
                     AccountBalanceTiles(uiState = uiState, stealth = stealth)
+                }
+
+                item {
+                    KharchaSectionHeader(title = "Account type")
+                    KharchaCard {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            ) {
+                                AccountType.entries.forEach { option ->
+                                    FilterChip(
+                                        selected = selectedType == option,
+                                        onClick = { onTypeChange(option) },
+                                        label = { Text(typeBadgeLabel(option)) },
+                                    )
+                                }
+                            }
+                            if (accountRow?.inferred == true && selectedType == AccountType.UNKNOWN) {
+                                Text(
+                                    text = "Detected from your transactions. Choose a type - we won't guess it.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (selectedType == AccountType.CARD || selectedType == AccountType.LOAN) {
+                    item {
+                        CardLoanEditor(accountRow = accountRow, onSave = onSaveCard)
+                    }
                 }
 
                 if (uiState.cardBills.isNotEmpty()) {
@@ -217,22 +335,41 @@ fun AccountDetailScreen(
                 item {
                     KharchaSectionHeader(title = "Account actions")
                     KharchaCard {
-                        Text(
-                            text = "Not available yet: the repository has no account write methods (rename, merge, remove, type changes).",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        Column(
-                            modifier = Modifier.padding(top = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            listOf("Rename account", "Merge into another account", "Remove account").forEach { label ->
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            if (accountRow != null) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = "Active",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Switch(
+                                        checked = accountRow.active,
+                                        onCheckedChange = onActiveChange,
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "Removing this account removes only its saved details. Its transactions stay in your ledger.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                            if (accountRow != null) {
                                 OutlinedButton(
-                                    onClick = {},
-                                    enabled = false,
+                                    onClick = {
+                                        if (confirmRemove) onRemove() else confirmRemove = true
+                                    },
                                     modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
                                 ) {
-                                    Text(label)
+                                    Text(if (confirmRemove) "Tap again to remove" else "Remove account")
+                                }
+                            }
+                            if (accountRow != null && mergeTargets.isNotEmpty()) {
+                                OutlinedButton(
+                                    onClick = { mergeVisible = true },
+                                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text("Merge into another account")
                                 }
                             }
                         }
@@ -241,17 +378,35 @@ fun AccountDetailScreen(
             }
         }
     }
+
+    if (mergeVisible && accountRow != null) {
+        MergeAccountsDialog(
+            accounts = listOf(accountRow) + mergeTargets,
+            sourceKey = accountRow.key,
+            onSourceChange = null,
+            onDismiss = { mergeVisible = false },
+            onMerge = { _, to ->
+                onMerge(to.key)
+                mergeVisible = false
+            },
+        )
+    }
 }
 
 @Composable
-private fun AccountIdentityCard(uiState: AccountDetailUiState) {
+private fun AccountIdentityCard(uiState: AccountDetailUiState, accountRow: AccountRow?) {
+    val kind = when (accountRow?.type) {
+        AccountType.CARD -> AccountKind.CARD
+        AccountType.LOAN -> AccountKind.LOAN
+        else -> if (uiState.cardBills.isNotEmpty()) AccountKind.CARD else AccountKind.BANK
+    }
     KharchaCard {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             AccountBadge(
-                kind = if (uiState.cardBills.isNotEmpty()) AccountKind.CARD else AccountKind.BANK,
+                kind = kind,
                 label = uiState.label,
                 size = 48.dp,
             )
@@ -268,6 +423,89 @@ private fun AccountIdentityCard(uiState: AccountDetailUiState) {
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                }
+            }
+        }
+    }
+}
+
+/** Rs text seed for a card field: "1000" or "1000.50", empty when absent. */
+private fun rupeesInput(paise: Long?): String {
+    if (paise == null || paise <= 0L) return ""
+    val rupees = paise / 100
+    val rem = (paise % 100).toInt()
+    return if (rem == 0) "$rupees" else "$rupees.${rem.toString().padStart(2, '0').trimEnd('0')}"
+}
+
+/** Credit-limit + statement-day editor for card/loan rows (writes through the store). */
+@Composable
+private fun CardLoanEditor(accountRow: AccountRow?, onSave: (Long?, Long?) -> Unit) {
+    var creditLimitText by rememberSaveable(accountRow?.key, accountRow?.creditLimitPaise) {
+        mutableStateOf(rupeesInput(accountRow?.creditLimitPaise))
+    }
+    var statementDayText by rememberSaveable(accountRow?.key, accountRow?.statementDay) {
+        mutableStateOf(accountRow?.statementDay?.toString().orEmpty())
+    }
+    var error by rememberSaveable { mutableStateOf<String?>(null) }
+
+    fun save() {
+        var creditLimitPaise: Long? = null
+        if (creditLimitText.isNotBlank()) {
+            val parsed = Money.parseRupeesToPaise(creditLimitText)
+            if (parsed == null || parsed <= 0L) {
+                error = "Enter a valid credit limit"
+                return
+            }
+            creditLimitPaise = parsed
+        }
+        when (val parsedDay = parseStatementDayInput(statementDayText)) {
+            StatementDayParse.Invalid -> error = "Enter a day from 1 to 28"
+            is StatementDayParse.Ok -> {
+                error = null
+                onSave(creditLimitPaise, parsedDay.value?.toLong())
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        KharchaSectionHeader(title = "Card details")
+        KharchaCard {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = creditLimitText,
+                    onValueChange = { text ->
+                        creditLimitText = text.filter { it.isDigit() || it == '.' }
+                        error = null
+                    },
+                    label = { Text("Credit limit (₹)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = statementDayText,
+                    onValueChange = { text ->
+                        statementDayText = text.filter { it in '0'..'9' }.take(2)
+                        error = null
+                    },
+                    label = { Text("Statement day") },
+                    supportingText = { Text("Day of the month, 1 to 28.") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                error?.let {
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Button(
+                    onClick = { save() },
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text("Save")
                 }
             }
         }

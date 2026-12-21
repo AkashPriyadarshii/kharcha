@@ -181,6 +181,7 @@ fun KharchaAppShell(
             composable("net-worth") {
                 NetWorthRoute(
                     repository = repository,
+                    settingsStore = settingsStore,
                     stealth = stealth,
                     onOpenAccounts = { navController.navigate("accounts") },
                     onBack = { navController.popBackStack() },
@@ -197,6 +198,7 @@ fun KharchaAppShell(
             composable("accounts") {
                 AccountsRoute(
                     repository = repository,
+                    settingsStore = settingsStore,
                     onOpenAccount = { key -> navController.navigate("account/${Uri.encode(key)}") },
                     onBack = { navController.popBackStack() },
                     stealth = stealth,
@@ -209,6 +211,7 @@ fun KharchaAppShell(
                 AccountDetailRoute(
                     repository = repository,
                     rawKey = entry.arguments?.getString("key"),
+                    settingsStore = settingsStore,
                     onBack = { navController.popBackStack() },
                     stealth = stealth,
                 )

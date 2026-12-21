@@ -13,13 +13,17 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -34,7 +38,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.AccountRow
+import io.kharcha.data.AccountType
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.AccountMergeTarget
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
@@ -101,18 +109,33 @@ fun accountsViewModelFactory(repository: KharchaRepository): ViewModelProvider.F
 @Composable
 fun AccountsRoute(
     repository: KharchaRepository,
+    settingsStore: SettingsStore? = null,
     onOpenAccount: (String) -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
 ) {
     val viewModel: AccountsViewModel = viewModel(factory = accountsViewModelFactory(repository))
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val rawState by viewModel.uiState.collectAsStateWithLifecycle()
+    val store = remember(settingsStore) { AccountStore(settingsStore) }
+    val storedAccounts by remember(store) { store.accountsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val uiState = remember(rawState, storedAccounts) {
+        rawState.copy(rows = mergeStoredAccountRows(storedAccounts, rawState.rows))
+    }
+    val scope = rememberCoroutineScope()
     var showAdd by rememberSaveable { mutableStateOf(false) }
+    var mergeSource by rememberSaveable { mutableStateOf<String?>(null) }
+
     AccountsScreen(
         uiState = uiState,
         onOpenAccount = onOpenAccount,
         onAddAccount = { showAdd = true },
+        onMergeAccounts = if (storedAccounts.size >= 2) {
+            { mergeSource = storedAccounts.first().key }
+        } else {
+            null
+        },
         onBack = onBack,
         modifier = modifier,
         stealth = stealth,
@@ -121,10 +144,115 @@ fun AccountsRoute(
         AccountAddSheet(
             existingKeys = uiState.rows.map { it.key }.toSet(),
             onDismiss = { showAdd = false },
-            // No account insert method on KharchaRepository yet, so the
-            // sheet stays open with an honest message instead of faking a save.
-            onSave = { _ -> "Can't save yet: account storage isn't in this build." },
+            onSave = { draft ->
+                val isCardLoan =
+                    draft.type == AccountFormType.CARD || draft.type == AccountFormType.LOAN
+                scope.launch {
+                    store.upsert(
+                        AccountUpsert(
+                            key = draft.key,
+                            type = draft.type.toAccountType(),
+                            creditLimitPaise = draft.creditLimitPaise,
+                            statementDay = draft.statementDay?.toLong(),
+                            setCreditLimit = isCardLoan,
+                            setStatementDay = isCardLoan,
+                        ),
+                    )
+                }
+                null
+            },
         )
+    }
+    val source = mergeSource
+    if (source != null) {
+        MergeAccountsDialog(
+            accounts = storedAccounts,
+            sourceKey = source,
+            onSourceChange = { mergeSource = it },
+            onDismiss = { mergeSource = null },
+            onMerge = { from, to ->
+                scope.launch {
+                    store.merge(
+                        fromKey = from.key,
+                        to = AccountMergeTarget(bankName = to.bankName, accountMask = to.accountMask),
+                    )
+                }
+                mergeSource = null
+            },
+        )
+    }
+}
+
+/**
+ * Merge picker over the persisted rows. Merging combines saved account
+ * details only: the repository cannot re-key transactions, so ledger rows stay
+ * under their original account and the source reappears as a transaction row.
+ */
+@Composable
+fun MergeAccountsDialog(
+    accounts: List<AccountRow>,
+    sourceKey: String,
+    onSourceChange: ((String) -> Unit)? = null,
+    onDismiss: () -> Unit,
+    onMerge: (from: AccountRow, to: AccountRow) -> Unit,
+) {
+    var targetKey by rememberSaveable(sourceKey) { mutableStateOf<String?>(null) }
+    val source = accounts.firstOrNull { it.key == sourceKey }
+    val target = accounts.firstOrNull { it.key == targetKey }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Merge accounts") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("From", style = MaterialTheme.typography.labelLarge)
+                if (onSourceChange == null) {
+                    Text(
+                        text = resolveAccountDisplay(sourceKey, source).label,
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                } else {
+                    accounts.forEach { row ->
+                        MergeChoice(
+                            label = resolveAccountDisplay(row.key, row).label,
+                            selected = row.key == sourceKey,
+                            onClick = { onSourceChange(row.key); targetKey = null },
+                        )
+                    }
+                }
+                Text("Into", style = MaterialTheme.typography.labelLarge)
+                accounts.filter { it.key != sourceKey }.forEach { row ->
+                    MergeChoice(
+                        label = resolveAccountDisplay(row.key, row).label,
+                        selected = row.key == targetKey,
+                        onClick = { targetKey = row.key },
+                    )
+                }
+                Text(
+                    text = "Saved account details are combined. Transactions stay in your " +
+                        "ledger under their original account.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                onClick = { if (source != null && target != null) onMerge(source, target) },
+                enabled = source != null && target != null,
+            ) { Text("Merge") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun MergeChoice(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
@@ -136,6 +264,7 @@ fun AccountsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    onMergeAccounts: (() -> Unit)? = null,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -188,6 +317,23 @@ fun AccountsScreen(
                 ) {
                     item {
                         TotalBalanceCard(rows = uiState.rows, stealth = stealth)
+                    }
+                    if (onMergeAccounts != null) {
+                        item {
+                            KharchaCard(onClick = onMergeAccounts) {
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "Merge accounts",
+                                        style = MaterialTheme.typography.titleMedium,
+                                    )
+                                    Text(
+                                        text = "Move saved details from one account to another",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
                     }
                     items(uiState.rows, key = { it.key }) { row ->
                         AccountRowItem(row = row, onClick = { onOpenAccount(row.key) }, stealth = stealth)
@@ -245,10 +391,21 @@ internal fun AccountRowItem(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
 ) {
-    val kind = if (row.isCard) AccountKind.CARD else AccountKind.BANK
+    val kind = when (row.type) {
+        AccountType.CARD -> AccountKind.CARD
+        AccountType.LOAN -> AccountKind.LOAN
+        else -> if (row.isCard) AccountKind.CARD else AccountKind.BANK
+    }
     val subtitle = buildList {
         if (row.mask.isNotEmpty()) add("••${row.mask}")
-        add(if (row.txCount == 1) "1 transaction" else "${row.txCount} transactions")
+        add(
+            when (row.txCount) {
+                0 -> "No activity yet"
+                1 -> "1 transaction"
+                else -> "${row.txCount} transactions"
+            },
+        )
+        if (!row.active) add("Inactive")
     }.joinToString(" · ")
     KharchaCard(
         onClick = onClick,
@@ -282,7 +439,7 @@ internal fun AccountRowItem(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
-                    AccountTypeBadge(kind = kind)
+                    AccountTypeBadge(kind = kind, label = accountBadgeLabel(row))
                 }
                 Text(
                     text = subtitle,
@@ -321,23 +478,21 @@ internal fun AccountRowItem(
     }
 }
 
-/** Tiny rail badge ("Bank"/"Card") that rides next to an account title. */
+/** Tiny rail badge ("Bank"/"Card"/type label) that rides next to an account title. */
 @Composable
-private fun AccountTypeBadge(kind: AccountKind) {
+private fun AccountTypeBadge(kind: AccountKind, label: String) {
     val container = when (kind) {
         AccountKind.CARD -> MaterialTheme.colorScheme.secondaryContainer
+        AccountKind.LOAN -> MaterialTheme.colorScheme.tertiaryContainer
         else -> MaterialTheme.colorScheme.primaryContainer
     }
     val content = when (kind) {
         AccountKind.CARD -> MaterialTheme.colorScheme.onSecondaryContainer
+        AccountKind.LOAN -> MaterialTheme.colorScheme.onTertiaryContainer
         else -> MaterialTheme.colorScheme.onPrimaryContainer
     }
     Text(
-        text = when (kind) {
-            AccountKind.CARD -> "Card"
-            AccountKind.LOAN -> "Loan"
-            AccountKind.BANK -> "Bank"
-        },
+        text = label,
         style = MaterialTheme.typography.labelSmall,
         color = content,
         maxLines = 1,

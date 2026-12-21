@@ -27,6 +27,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
@@ -47,15 +48,15 @@ import kotlinx.coroutines.withContext
 
 data class NetWorthUiState(
     val isLoading: Boolean = true,
-    val accounts: List<NetWorthAccount> = emptyList(),
+    val accounts: List<AccountListRow> = emptyList(),
     val error: String? = null,
 )
 
 /**
  * Net-worth state. The repository has no account listing method, so the
- * account rows are the same derived rows the Accounts screen uses
- * ([accountListRows]: live transactions + card bills), then fed through the
- * ported net-worth partition.
+ * account rows are the same rows the Accounts screen uses
+ * ([accountListRows]: live transactions + card bills), optionally joined with
+ * the persisted account slice, then fed through the ported net-worth partition.
  */
 class NetWorthViewModel(
     private val repository: KharchaRepository,
@@ -76,7 +77,7 @@ class NetWorthViewModel(
                         txs = repository.liveTransactions(),
                         cardBills = repository.cardBills(),
                         nowMs = nowMs(),
-                    ).map(::netWorthAccountOf)
+                    )
                 }
                 _uiState.value = NetWorthUiState(isLoading = false, accounts = accounts)
             } catch (e: CancellationException) {
@@ -98,9 +99,16 @@ fun NetWorthRoute(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    settingsStore: SettingsStore? = null,
 ) {
     val viewModel: NetWorthViewModel = viewModel(factory = netWorthViewModelFactory(repository))
-    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val rawState by viewModel.uiState.collectAsStateWithLifecycle()
+    val store = remember(settingsStore) { AccountStore(settingsStore) }
+    val storedAccounts by remember(store) { store.accountsFlow() }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val uiState = remember(rawState, storedAccounts) {
+        rawState.copy(accounts = mergeStoredAccountRows(storedAccounts, rawState.accounts))
+    }
     NetWorthScreen(
         uiState = uiState,
         onOpenAccounts = onOpenAccounts,
@@ -118,8 +126,8 @@ fun NetWorthScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
 ) {
-    val summaries = remember(uiState.accounts) { netWorthSummariesByCurrency(uiState.accounts) }
-    val headline = remember(uiState.accounts) { headlineNetWorth(uiState.accounts) }
+    val summaries = remember(uiState.accounts) { netWorthSummariesFor(uiState.accounts) }
+    val headline = remember(summaries) { summaries.singleOrNull() }
 
     Column(
         modifier = modifier

@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import io.kharcha.data.AccountType
 import io.kharcha.logic.Money
 
 enum class AccountFormType(val label: String) {
@@ -33,6 +34,14 @@ enum class AccountFormType(val label: String) {
     CARD("Card"),
     LOAN("Loan"),
     WALLET("Wallet"),
+}
+
+/** UI chip -> persisted account type (the store's enum). */
+fun AccountFormType.toAccountType(): AccountType = when (this) {
+    AccountFormType.BANK -> AccountType.BANK
+    AccountFormType.CARD -> AccountType.CARD
+    AccountFormType.LOAN -> AccountType.LOAN
+    AccountFormType.WALLET -> AccountType.WALLET
 }
 
 data class AccountDraft(
@@ -47,10 +56,9 @@ private val STATEMENT_PRESETS = listOf(1 to "1st", 15 to "15th")
 /**
  * Add-account sheet. Validation and the canonical key preview are the same
  * pure rules as the JS screen ([accountKeyPreview], [validateAccountInput],
- * [parseStatementDayInput]). [onSave] returns an error message to display,
- * or null when the draft was accepted (the sheet then dismisses). The
- * repository currently has no account insert method, so the route's
- * [onSave] reports that instead of pretending to persist.
+ * [parseStatementDayInput]). [onSave] persists the draft through
+ * [AccountStore] and returns an error message to display, or null when the
+ * draft was accepted (the sheet then dismisses).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -215,13 +223,6 @@ fun AccountAddSheet(
                 modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
             ) {
                 Text("Add account")
-            }
-            if (liveValidation == null) {
-                Text(
-                    text = "Account details are read-only in this build: the repository has no account insert method.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }
