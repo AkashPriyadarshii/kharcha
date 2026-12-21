@@ -13,21 +13,21 @@ device proof open. Branch `port`, local-only, no remote.
 - [ ] Every one of the 29 JS routes has a Compose screen (see below).
 - [ ] M5 interop proven against real v1.0.7 backup fixtures (both directions).
 - [ ] M6 device proof on a real phone (install, SMS scan, notification capture, TalkBack, cold start/jank).
-- [ ] `:app:assembleRelease` green.
+- [x] `:app:assembleRelease` green (2026-12-21, after lint-gradle fetch).
 
 ## Open gaps
 
 ### A. UI screens (M4) - 29-route checklist
-Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized.
-- [ ] `achievements` (screen written, awaiting gate)
-- [ ] `calendar` (spending calendar)
+Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews (partial); quick-add sheet; rules/rule-edit; accounts/account detail/account add; net worth; categories/learned-categories; import-statement; unrecognized; plan; achievements; calendar; share-card; settings-tracking; settings-sms-checkup.
+- [x] `achievements` (`4fd5312`)
+- [x] `calendar` (spending calendar, `4fd5312`)
 - [x] `import-statement` (`b1720f3`)
-- [ ] `plan` (in progress)
+- [x] `plan` (`4fd5312`)
 - [x] `unrecognized` (`6ae148c`)
-- [ ] `settings` (JS redirect shim to `/profile`; native Profile is the settings hub, nothing to port)
-- [ ] `settings-sms-checkup` (Compose screen + nav from Profile; awaiting gate)
-- [ ] `settings-tracking` (Compose screen + nav from Profile; awaiting gate)
-- [ ] `share-card`
+- [x] `settings` (JS redirect shim to `/profile`; native Profile is the settings hub, documented in `SettingsCaptureState` KDoc)
+- [x] `settings-sms-checkup` (`585eef3`)
+- [x] `settings-tracking` (`585eef3`)
+- [x] `share-card` (`563c930`)
 - [ ] `share-intake`
 - [ ] Finish partial screens: review inbox/reviews parity, Split UPI QR, Insights analytics breakdown.
 - [ ] On-device visual/a11y pass: screenshots at 320dp + 200% font, TalkBack walk.
