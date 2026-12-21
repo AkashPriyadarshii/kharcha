@@ -43,6 +43,7 @@ import io.kharcha.data.ThemeMode
 import io.kharcha.data.buildBackupPayload
 import io.kharcha.data.extractBackupSettingsPatch
 import io.kharcha.data.sanitizeThemeMode
+import io.kharcha.data.storedTransactionFromBackup
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BackupCrypto
 import io.kharcha.logic.BackupPreview
@@ -501,12 +502,19 @@ fun BackupRoute(
                                     appLockStore = appLockStore,
                                     snapshot = snapshotInput(),
                                 )
+                                val (restoredRows, droppedRows) =
+                                    restoreBackupTransactions(repository, parsed)
                                 pending = null
                                 clearSecrets()
-                                status = if (applied.isEmpty()) {
-                                    "No matching settings in this backup."
-                                } else {
-                                    "Restored: ${applied.joinToString(", ")}."
+                                status = buildString {
+                                    if (applied.isEmpty()) {
+                                        append("No matching settings in this backup.")
+                                    } else {
+                                        append("Restored: ${applied.joinToString(", ")}.")
+                                    }
+                                    append(" Ledger: $restoredRows restored")
+                                    if (droppedRows > 0) append(", $droppedRows invalid rows dropped")
+                                    append(".")
                                 }
                             } catch (e: CancellationException) {
                                 throw e
@@ -604,6 +612,23 @@ private suspend fun buildEncryptedBackup(
 }
 
 /* ---------------- restore ---------------- */
+
+/**
+ * Replaces the ledger with the backup rows. Invalid rows are dropped by
+ * [storedTransactionFromBackup] and reported; the engine replace is one
+ * SQLite transaction, so a constraint failure rolls everything back.
+ * Returns restored rows to dropped rows.
+ */
+private suspend fun restoreBackupTransactions(
+    repository: KharchaRepository,
+    parsed: Map<String, Any?>,
+): Pair<Int, Int> = withContext(Dispatchers.IO) {
+    val rawAny = parsed["transactions"] ?: return@withContext 0 to 0
+    val raw = rawAny as? List<*> ?: emptyList<Any?>()
+    val rows = raw.mapNotNull { storedTransactionFromBackup(it) }
+    repository.replaceTransactions(rows)
+    rows.size to (raw.size - rows.size)
+}
 
 private suspend fun applyBackupSettings(
     parsed: Map<String, Any?>,

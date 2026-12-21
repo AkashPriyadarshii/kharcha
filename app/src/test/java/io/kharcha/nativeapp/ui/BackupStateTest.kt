@@ -104,15 +104,15 @@ class BackupStateTest {
     }
 
     @Test
-    fun restoreConfirmCopyIsHonestAboutKeepingTheLedger() {
+    fun restoreConfirmCopyIsHonestAboutReplacingTheLedger() {
         assertEquals(
-            "This backup contains 1 transaction entry. Matching settings replace this device's " +
-                "settings; your ledger (1 transaction) is kept.",
+            "This backup contains 1 transaction entry. Restoring replaces this device's matching " +
+                "settings and its ledger (1 transaction) with the backup's rows.",
             restoreConfirmMessage(backupTransactionCount = 1, currentTransactionCount = 1),
         )
         assertEquals(
-            "This backup contains 5 transaction entries. Matching settings replace this device's " +
-                "settings; your ledger (42 transactions) is kept.",
+            "This backup contains 5 transaction entries. Restoring replaces this device's matching " +
+                "settings and its ledger (42 transactions) with the backup's rows.",
             restoreConfirmMessage(backupTransactionCount = 5, currentTransactionCount = 42),
         )
     }

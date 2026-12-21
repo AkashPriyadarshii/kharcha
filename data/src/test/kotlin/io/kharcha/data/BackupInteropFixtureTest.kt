@@ -267,6 +267,39 @@ class BackupInteropFixtureTest {
     }
 
     @Test
+    fun backupTransactionDecodesWithKeptIdAndOutcomeFields() {
+        val source = backup()
+        val rows = (source["transactions"] as List<*>).mapNotNull { storedTransactionFromBackup(it) }
+        assertEquals(1, rows.size)
+        val tx = rows[0]
+        // Positive ids are kept so goal linkedTxIds survive a restore.
+        assertEquals(1L, tx.id)
+        assertEquals(34_050L, tx.amountPaise)
+        assertEquals("Café ₹ — “chai”", tx.merchant)
+        assertEquals("Food", tx.category)
+        assertEquals(1_700_000_000_000L, tx.timestampMs)
+        assertEquals("abc123", tx.contentHash)
+        assertEquals("HDFC", tx.bankName)
+        assertEquals("XX1234", tx.accountMask)
+        assertEquals(100_000L, tx.balancePaise)
+        assertEquals("UPI", tx.paymentMethod)
+        assertEquals("emoji 🔐 ünïcode", tx.note)
+    }
+
+    @Test
+    fun invalidBackupTransactionsAreDropped() {
+        val bad = listOf<Any?>(
+            emptyMap<String, Any?>(),
+            linkedMapOf("amountPaise" to 0L, "merchant" to "X", "timestampMs" to 1L),
+            linkedMapOf("amountPaise" to 100L, "merchant" to "", "timestampMs" to 1L),
+            linkedMapOf("amountPaise" to 100L, "merchant" to "X"),
+            linkedMapOf("amountPaise" to 100L, "merchant" to "X", "timestampMs" to -1L),
+            "not a map",
+        )
+        assertTrue(bad.mapNotNull { storedTransactionFromBackup(it) }.isEmpty())
+    }
+
+    @Test
     fun malformedFixtureSectionFailsWithClearMessage() {
         val brokenSections = listOf(
             "{\"monthlyLimitPaise\":500000,\"transactions\":[}",

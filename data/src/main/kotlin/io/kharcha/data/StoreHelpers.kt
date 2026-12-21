@@ -1,5 +1,6 @@
 package io.kharcha.data
 
+import io.kharcha.engine.StoredTransaction
 import io.kharcha.logic.AccountIdentityInput
 import io.kharcha.logic.AccountKey
 import io.kharcha.logic.BillCadence
@@ -1316,4 +1317,53 @@ fun extractBackupSettingsPatch(parsed: Map<String, Any?>, current: BackupSetting
         patch = patch.copy(homeSectionOrder = cleanHome.order, homeHiddenSections = cleanHome.hidden)
     }
     return patch
+}
+
+/** Optional backup string: absent, non-string or empty -> null. */
+private fun nullableBackupString(raw: Any?): String? =
+    jsString(raw)?.takeIf { it.isNotEmpty() }
+
+/**
+ * One backup transaction row -> [StoredTransaction] for a restore.
+ *
+ * The export shape is [StoredTransaction.toMap] plus the outcome fields.
+ * Positive ids are kept so goal `linkedTxIds` stay valid (the table is
+ * replaced wholesale). Invalid rows return null and are dropped by the
+ * caller, mirroring the JS boundary sanitizers; a row without a content hash
+ * becomes the manual-entry placeholder "0", which the unique hash index
+ * excludes.
+ */
+fun storedTransactionFromBackup(raw: Any?): StoredTransaction? {
+    val m = asObj(raw) ?: return null
+    val amount = jsSafeInteger(m["amountPaise"]) ?: return null
+    if (amount <= 0L) return null
+    val merchant = trimJs(jsString(m["merchant"]) ?: "")
+    if (merchant.isEmpty()) return null
+    val timestampMs = jsRound(jsFinite(m["timestampMs"]) ?: return null)
+    if (timestampMs < 0L) return null
+    val idRaw = jsSafeInteger(m["id"])
+    val category = trimJs(jsString(m["category"]) ?: "")
+    return StoredTransaction(
+        id = if (idRaw != null && idRaw > 0L) idRaw else 0L,
+        amountPaise = amount,
+        merchant = merchant,
+        category = category.ifEmpty { "Other" },
+        isIncome = jsBool(m["isIncome"]) ?: false,
+        upiRef = nullableBackupString(m["upiRef"]),
+        balancePaise = jsSafeInteger(m["balancePaise"]),
+        accountMask = nullableBackupString(m["accountMask"]),
+        bankName = nullableBackupString(m["bankName"]),
+        needsReview = jsBool(m["needsReview"]) ?: false,
+        paymentMethod = nullableBackupString(m["paymentMethod"]),
+        note = nullableBackupString(m["note"]),
+        sender = nullableBackupString(m["sender"]) ?: "",
+        timestampMs = timestampMs,
+        contentHash = nullableBackupString(m["contentHash"]) ?: "0",
+        isDeleted = jsBool(m["isDeleted"]) ?: false,
+        evidenceSnippet = nullableBackupString(m["evidenceSnippet"]),
+        outcomeKind = nullableBackupString(m["outcomeKind"]),
+        confidence = jsFinite(m["confidence"]),
+        reviewReason = nullableBackupString(m["reviewReason"]),
+        groupId = nullableBackupString(m["groupId"]),
+    )
 }

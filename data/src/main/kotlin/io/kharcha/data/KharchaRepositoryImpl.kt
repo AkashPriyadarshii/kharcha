@@ -50,6 +50,13 @@ class KharchaRepositoryImpl(
         db.insertTransactionsBatch(rows.map { it.normalizedForInsert() })
 
     /**
+     * Backup restore: rows already carry the ids the backup recorded, so they
+     * are not renormalized (the table is emptied first, and keeping ids keeps
+     * goal links valid). The engine call is one SQLite transaction.
+     */
+    override fun replaceTransactions(rows: List<StoredTransaction>) = db.replaceTransactions(rows)
+
+    /**
      * JS `updateTx` classification site: `wasNeedsReview`/`fieldChanged`
      * come from a pre-read of the live row (JS `prev.find(...)`), the kind
      * from [correctionKindForUpdate], and the persisted counter increments

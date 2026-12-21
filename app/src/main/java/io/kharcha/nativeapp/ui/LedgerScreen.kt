@@ -775,6 +775,11 @@ class FakeKharchaRepository : KharchaRepository {
             this.rows.add(0, stored)
             stored.id
         }
+    override fun replaceTransactions(rows: List<StoredTransaction>) {
+        this.rows.clear()
+        this.rows.addAll(rows)
+        nextId = (rows.maxOfOrNull { it.id } ?: 0L) + 1
+    }
     override fun softDelete(id: Long) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) rows[index] = rows[index].copy(isDeleted = true)

@@ -139,9 +139,9 @@ fun summarizeBackup(parsed: Map<String, Any?>): BackupPreviewSummary {
 }
 
 /**
- * Confirm-card copy. The transaction count is shown for context, but this
- * build's restore path applies settings only (the repository seam has no
- * wholesale ledger replace), so the copy never claims to replace transactions.
+ * Confirm-card copy. Restore replaces matching settings AND the ledger
+ * (the seam has a wholesale replace), so the copy says so plainly before
+ * the destructive confirm.
  */
 fun restoreConfirmMessage(backupTransactionCount: Int, currentTransactionCount: Int): String {
     val entries = if (backupTransactionCount == 1) {
@@ -154,8 +154,8 @@ fun restoreConfirmMessage(backupTransactionCount: Int, currentTransactionCount: 
     } else {
         "$currentTransactionCount transactions"
     }
-    return "This backup contains $entries. Matching settings replace this device's " +
-        "settings; your ledger ($current) is kept."
+    return "This backup contains $entries. Restoring replaces this device's matching " +
+        "settings and its ledger ($current) with the backup's rows."
 }
 
 fun decryptErrorCopy(kind: BackupCrypto.DecryptResult.ErrorKind): String = when (kind) {

@@ -29,6 +29,14 @@ interface KharchaRepository {
     fun insertTransactions(rows: List<StoredTransaction>): List<Long>
 
     /**
+     * Wholesale replace of the transactions table (backup restore): deletes
+     * every row, then inserts [rows] in one SQLite transaction. Ids are kept
+     * so goal `linkedTxIds` and other id references survive a restore. A
+     * constraint failure rolls the whole replace back and throws.
+     */
+    fun replaceTransactions(rows: List<StoredTransaction>)
+
+    /**
      * Editor save (JS `updateTx`): writes merchant/category/note/isIncome
      * and clears `needs_review`. `isIncome == null` leaves the stored flag
      * untouched. Returns true iff a row was updated.
