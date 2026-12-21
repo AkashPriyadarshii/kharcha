@@ -73,7 +73,7 @@ Visual bar goal: every screen should look and feel **better than the upstream re
   - All screens migrated: review, unrecognized, categories, learned (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`); settings capture, SMS check-up, import, share intake (`5d0d9fa`); share card, reviews, achievements, calendar (`e8161be`).
   - Remaining visual work: rendered screenshot/200%-font proof on a device (blocked with M6), and the motion/haptics taxonomy.
 - [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
-- [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`). Remaining: biometric lock.
+- [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`); app lock (device credential, persisted timeout, insecure-device fallback) in `d8e9e16`. Remaining: biometric-only prompt (needs `androidx.biometric`).
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
 - [ ] Interactive charts, analytics breakdown.
 - [ ] Widgets, voice quick-add, share studio, achievements + celebration, PDF report, spending calendar screen.
