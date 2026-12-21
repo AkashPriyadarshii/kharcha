@@ -5,8 +5,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
@@ -16,6 +18,7 @@ import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.KharchaAppShell
+import io.kharcha.nativeapp.ui.OnboardingGate
 import io.kharcha.nativeapp.ui.SharedTextDelivery
 import io.kharcha.nativeapp.ui.THEME_MODE_KEY
 import io.kharcha.nativeapp.ui.ThemeVariantStore
@@ -67,18 +70,20 @@ class MainActivity : ComponentActivity() {
                 // owns the device-credential activity result. It no-ops while
                 // the lock preference is off.
                 AppLockGate(settingsStore = settingsStore) {
-                    KharchaAppShell(
-                        repository,
-                        settingsStore = settingsStore,
-                        isPreviewData = repository is FakeKharchaRepository,
-                        shareDelivery = shareDelivery.value,
-                        onShareConsumed = {
-                            shareDelivery.value = null
-                            // Drop the share intent so a task relaunch cannot
-                            // replay an already-finished share.
-                            setIntent(Intent(Intent.ACTION_MAIN))
-                        },
-                    )
+                    OnboardingGate(settingsStore = settingsStore) {
+                        KharchaAppShell(
+                            repository,
+                            settingsStore = settingsStore,
+                            isPreviewData = repository is FakeKharchaRepository,
+                            shareDelivery = shareDelivery.value,
+                            onShareConsumed = {
+                                shareDelivery.value = null
+                                // Drop the share intent so a task relaunch cannot
+                                // replay an already-finished share.
+                                setIntent(Intent(Intent.ACTION_MAIN))
+                            },
+                        )
+                    }
                 }
             }
         }
