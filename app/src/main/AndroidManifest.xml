@@ -48,5 +48,11 @@
             </intent-filter>
         </activity>
 
+        <!-- Bill-reminder "Mark paid" action. Not exported: only our own
+             PendingIntent broadcasts target it. -->
+        <receiver
+            android:name=".notifications.BillReminderReceiver"
+            android:exported="false" />
+
     </application>
 </manifest>
