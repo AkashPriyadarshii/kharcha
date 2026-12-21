@@ -82,7 +82,9 @@ fun KharchaAppShell(
             if (currentRoute == "share-intake") return@Scaffold
             NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
                 Tabs.forEach { tab ->
-                    val selected = currentRoute == tab.route ||
+                    // Compare the base route: destinations with optional query
+                    // args (ledger?filter=…) still belong to their tab.
+                    val selected = currentRoute?.substringBefore('?') == tab.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
                     NavigationBarItem(
                         selected = selected,
@@ -145,7 +147,18 @@ fun KharchaAppShell(
                     stealth = stealth,
                 )
             }
-            composable("ledger") { LedgerRoute(repository, stealth = stealth) }
+            composable(
+                route = "ledger?filter={filter}",
+                arguments = listOf(
+                    navArgument("filter") { type = NavType.StringType; defaultValue = "" },
+                ),
+            ) { entry ->
+                LedgerRoute(
+                    repository = repository,
+                    stealth = stealth,
+                    initialFilter = entry.arguments?.getString("filter")?.takeIf { it.isNotBlank() },
+                )
+            }
             composable("insights") { InsightsRoute(repository, stealth = stealth) }
             composable("split") { SplitRoute(repository, stealth = stealth) }
             composable("profile") {
@@ -287,7 +300,9 @@ fun KharchaAppShell(
                 ReviewRoute(
                     repository = repository,
                     settingsStore = settingsStore,
-                    onOpenLedger = { navController.navigate("ledger") },
+                    onOpenLedger = { reviewOnly ->
+                        navController.navigate(if (reviewOnly) "ledger?filter=review" else "ledger")
+                    },
                     onOpenUnrecognized = { navController.navigate("unrecognized") },
                     onBack = { navController.popBackStack() },
                 )

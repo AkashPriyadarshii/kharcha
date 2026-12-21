@@ -10,32 +10,46 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.CornerBadgeInput
 import io.kharcha.logic.CornerBadgeKind
+import io.kharcha.logic.FilterableTransaction
+import io.kharcha.logic.LedgerFilterId
+import io.kharcha.logic.LedgerSortKey
 import io.kharcha.logic.MerchantDisplay
+import io.kharcha.logic.filterTransactions
+import io.kharcha.logic.sortTransactions
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.text.SimpleDateFormat
@@ -48,11 +62,26 @@ import java.util.Locale
 private fun formatDate(timestampMs: Long): String =
     SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
 
+private fun StoredTransaction.toFilterable(): FilterableTransaction = FilterableTransaction(
+    id = id,
+    merchant = merchant,
+    category = category,
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    paymentMethod = paymentMethod,
+    needsReview = needsReview,
+    isDeleted = isDeleted,
+    timestampMs = timestampMs,
+    note = note,
+    upiRef = upiRef,
+)
+
 @Composable
 fun LedgerRoute(
     repository: KharchaRepository,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    initialFilter: String? = null,
 ) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -63,6 +92,7 @@ fun LedgerRoute(
         onAddClick = { showQuickAdd = true },
         modifier = modifier,
         stealth = stealth,
+        initialFilter = parseInitialLedgerFilter(initialFilter),
     )
     if (showQuickAdd) {
         QuickAddRoute(
@@ -83,8 +113,39 @@ fun LedgerScreen(
     onAddClick: () -> Unit = {},
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    initialFilter: LedgerFilterId = LedgerFilterId.ALL,
 ) {
     val transactions = uiState.transactions
+    var query by rememberSaveable { mutableStateOf("") }
+    var activeFilter by rememberSaveable { mutableStateOf(initialFilter) }
+    var sortKey by rememberSaveable { mutableStateOf(LedgerSortKey.NEWEST) }
+    var sortMenuExpanded by remember { mutableStateOf(false) }
+
+    // Search/chip/sort all go through the ported logic layer; this screen only
+    // maps stored rows to its input shape and back to rows by id.
+    val filterable = remember(transactions) { transactions.map { it.toFilterable() } }
+    val filtered = remember(filterable, query, activeFilter) {
+        filterTransactions(filterable, query, activeFilter)
+    }
+    val sorted = remember(filtered, sortKey) { sortTransactions(filtered, sortKey) }
+    val byId = remember(transactions) { transactions.associateBy { it.id } }
+    val visible = remember(sorted, byId) { sorted.mapNotNull { byId[it.id] } }
+
+    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter)
+    val clearFilters: () -> Unit = {
+        query = ""
+        activeFilter = LedgerFilterId.ALL
+    }
+    val trailingClear: (@Composable () -> Unit)? = if (query.isNotEmpty()) {
+        {
+            TextButton(onClick = { query = "" }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                Text(text = "Clear")
+            }
+        }
+    } else {
+        null
+    }
+
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Text(
@@ -92,43 +153,102 @@ fun LedgerScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
             )
-            TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text(text = "Refresh")
-            }
-            Text(
-                text = if (transactions.isEmpty()) "No transactions yet"
-                else "${transactions.size} transactions",
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 12.dp),
+            OutlinedTextField(
+                value = query,
+                onValueChange = { query = it },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                placeholder = { Text(text = "Search merchant, #tag, UPI ref, or amount") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                trailingIcon = trailingClear,
             )
-            if (uiState.error != null) {
-                ExpressiveEmptyState(
+            LazyRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                contentPadding = PaddingValues(vertical = 4.dp),
+            ) {
+                items(LedgerFilterChips, key = { it.id.name }) { chip ->
+                    KharchaPill(
+                        text = chip.label,
+                        selected = activeFilter == chip.id,
+                        selectable = true,
+                        onClick = { activeFilter = chip.id },
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (uiState.isLoading && transactions.isEmpty()) "Loading…"
+                    else ledgerCountLabel(visible.size),
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                    Text(text = "Refresh")
+                }
+                Box {
+                    TextButton(
+                        onClick = { sortMenuExpanded = true },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                    }
+                    DropdownMenu(
+                        expanded = sortMenuExpanded,
+                        onDismissRequest = { sortMenuExpanded = false },
+                    ) {
+                        LedgerSortOrder.forEach { key ->
+                            DropdownMenuItem(
+                                text = { Text(text = ledgerSortLabel(key)) },
+                                onClick = {
+                                    sortKey = key
+                                    sortMenuExpanded = false
+                                },
+                                trailingIcon = if (key == sortKey) {
+                                    { Text(text = "✓") }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            when {
+                uiState.error != null -> ExpressiveEmptyState(
                     title = "Couldn't load transactions",
                     message = uiState.error,
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else if (uiState.isLoading && transactions.isEmpty()) {
-                // Loading reserves the empty-state footprint: no jump when rows land.
-                ExpressiveEmptyState(
-                    title = "Loading transactions…",
-                    message = "Transactions will appear here.",
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            } else if (transactions.isEmpty()) {
-                ExpressiveEmptyState(
+                uiState.isLoading && transactions.isEmpty() ->
+                    // Loading reserves the empty-state footprint: no jump when rows land.
+                    ExpressiveEmptyState(
+                        title = "Loading transactions…",
+                        message = "Transactions will appear here.",
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                transactions.isEmpty() -> ExpressiveEmptyState(
                     title = "No transactions yet",
                     message = "Transactions will appear here.",
                     modifier = Modifier.fillMaxWidth(),
                 )
-            } else {
-                LazyColumn(
+                visible.isEmpty() -> KharchaEmptyState(
+                    title = "No matching transactions",
+                    subtitle = "Try adjusting your search or clearing active filters.",
+                    actionLabel = if (hasActiveFilters) "Clear filters" else null,
+                    onAction = if (hasActiveFilters) clearFilters else null,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                else -> LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                     // Bottom inset clears the FAB so the last row stays tappable.
                     contentPadding = PaddingValues(bottom = 88.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    items(transactions, key = { it.id }) { tx ->
+                    items(visible, key = { it.id }) { tx ->
                         TransactionRow(tx, stealth = stealth)
                     }
                 }
