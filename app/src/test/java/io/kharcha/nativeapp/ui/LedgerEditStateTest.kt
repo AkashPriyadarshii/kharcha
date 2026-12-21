@@ -87,6 +87,17 @@ class LedgerEditStateTest {
     }
 
     @Test
+    fun `category options follow the merged registry and drop hidden entries`() {
+        val merged = mergeCategoryRegistry(listOf(entry("Pets", order = 100)))
+        val options = ledgerEditCategoryOptions(merged, current = "Pets")
+        assertTrue("Pets" in options)
+        assertEquals(options.size, options.distinct().size)
+        // Hidden builtins leave the picker; the merged registry applies the flag.
+        val hiddenFood = mergeCategoryRegistry(emptyList(), setOf("food"))
+        assertFalse("Food" in ledgerEditCategoryOptions(hiddenFood, current = "Other"))
+    }
+
+    @Test
     fun `validation requires a merchant and a known category`() {
         val options = listOf("Food", "Other")
         assertTrue(validateLedgerEdit(form(), options).isValid)

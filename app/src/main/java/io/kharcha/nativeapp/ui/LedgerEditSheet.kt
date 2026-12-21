@@ -37,6 +37,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.parseEditAmountPaise
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -68,10 +69,11 @@ fun LedgerEditSheet(
     stealth: Boolean = false,
     onDismiss: () -> Unit,
     onFinished: () -> Unit,
+    categoryEntries: List<CategoryEntry> = CategoryRegistry.BUILTIN_CATEGORIES,
 ) {
     val seed = remember(tx.id) { ledgerEditSeed(tx) }
-    val categoryOptions = remember(seed.category) {
-        ledgerEditCategoryOptions(CategoryRegistry.BUILTIN_CATEGORIES, seed.category)
+    val categoryOptions = remember(seed.category, categoryEntries) {
+        ledgerEditCategoryOptions(categoryEntries, seed.category)
     }
     var form by remember(tx.id) { mutableStateOf(seed) }
     var attemptedSave by remember(tx.id) { mutableStateOf(false) }

@@ -49,6 +49,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
@@ -103,9 +104,18 @@ fun LedgerRoute(
     stealth: Boolean = false,
     initialFilter: String? = null,
     onOpenUnsortedWalk: () -> Unit = {},
+    settingsStore: SettingsStore? = null,
 ) {
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    // The edit sheet offers the same merged registry as the Categories screen:
+    // builtins with hidden flags applied plus accepted customs.
+    val categoryStore = remember(settingsStore) { CategoriesStore(settingsStore) }
+    val registry by remember(categoryStore) { categoryStore.registryFlow() }
+        .collectAsStateWithLifecycle(initialValue = CategoryRegistryState())
+    val categoryEntries = remember(registry) {
+        mergeCategoryRegistry(registry.custom, registry.hiddenIds)
+    }
     // Coming back from the unsorted walk (or any stack screen) re-reads the
     // table; the ViewModel already refreshes once in init, so skip the first
     // resume instead of loading twice on entry.
@@ -177,6 +187,7 @@ fun LedgerRoute(
             tx = tx,
             repository = repository,
             stealth = stealth,
+            categoryEntries = categoryEntries,
             onDismiss = { editTx = null },
             onFinished = {
                 editTx = null
