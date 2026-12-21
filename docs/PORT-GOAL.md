@@ -60,6 +60,12 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [ ] TalkBack walk; cold-start and jank vs v1.0.7 baselines.
 - [ ] Merged-manifest permission audit on device (`aapt dump permissions`).
 
+### D2. M7 hardening (no device needed)
+- [ ] Security review of the whole surface: secrets, exported components, intent handling, SQL parameters.
+- [ ] Coverage-guided fuzzing of every parser: SMS parse, CSV/XLSX statement, backup JSON.
+- [ ] Post-merge regression ledger closed: each regression has a failing test + rule/check.
+- [ ] Rulebook stress test re-run (3 files translated twice, diffed into rules, translations discarded).
+
 ### E. Module-level quirks (documented, not yet closed)
 - [ ] `statementXlsx`: exotic number/date formats, General >11 significant digits, serial 60, time-only serials, 1904 date system.
 - [ ] `billNotifications`: 4 PORT-LATER (async adapter) + 4 RN source-scan skips.

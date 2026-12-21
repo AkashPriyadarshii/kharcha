@@ -75,3 +75,39 @@ Per wave: `:logic:test :data:testDebugUnitTest :app:assembleDebug` (+ release at
 mutation check red-then-revert · merged-manifest permission audit · `git diff --check` ·
 doubt-review PASS/FAIL per claim with file:line. Record in PORT_PLAN §9b + memorable procedure.
 **Local-only until owner says otherwise — no remote, no push, at any gate.**
+
+## 8. 2026 field method (dated 2026-12-22, applied)
+
+Sources: Bun Zig→Rust postmortem and Anthropic's six-step migration guide (2026-07-16),
+GitHub Copilot runtime TS→Rust (2026-09-17), Appwrite PHP→Rust (2026-11-22),
+GitGuardian engine→Rust (2026-06-01), Pragmatic Engineer / InfoQ / TT Lab write-ups.
+Only the deltas not already covered above are listed; one rule, one place.
+
+- **Stress-test this rulebook before trusting it.** Port 3 files twice (one agent following
+  these rules, one acting like a senior Kotlin engineer), have a third agent diff both
+  translations into new rules, then throw the translations away. The goal is better rules,
+  not progress. Repeat whenever a section changes.
+- **Confirm the judge fails before fan-out.** Run one deliberate mutation first and watch the
+  suite go red; a judge that cannot fail is not a judge. (§1 already requires this per wave -
+  this makes it step 0.)
+- **Fix the loop, not the code.** After each error wave, classify the cause (rule gap, missing
+  check, model ceiling) and amend this file or a test before touching instances. Same failure
+  3× = regenerate the slice under the new rule.
+- **Triage compiler errors by module, never per file.** Group the error list, fix crate/module
+  by crate/module, re-run. Do not chase individual diagnostics across the tree.
+- **Translate first, redesign second.** Keep the JS shape and quirks until the port is green;
+  refactors happen afterwards against a stable baseline. Every deviation from this rule costs
+  regressions.
+- **Passing tests prove parity, not correctness.** Bun shipped 19 regressions despite a
+  million-assertion suite. Keep a **post-merge regression ledger**: every regression found
+  after a wave gets a failing test, then a rule/check, then a fix - never just a patch.
+- **Replay real cases at every cross-language boundary.** Record inputs/outputs from the
+  oracle (our `backup-fixture-rich.json` + `data/tools/crosscheck-export.js`) and diff the
+  port against them; fuzzed inputs included where the parser is hand-written.
+- **Keep the old path compiling until the new one is green** (in-place replacement). For seam
+  changes: add the new method beside the old, gate it, then delete the old call site.
+- **Final hardening pass:** security review of the whole surface (secrets, exported
+  components, intent handling, SQL parameters) and coverage-guided fuzzing of every parser
+  (SMS parse, CSV/XLSX statement, backup JSON) before declaring the port complete.
+- Not applicable here: the runtime kill switch and shadow traffic from production migrations -
+  this is a separate local app with no live traffic to shift.

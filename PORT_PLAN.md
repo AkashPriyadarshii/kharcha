@@ -82,6 +82,12 @@ Toolchain reality check (2026-12-19): Android SDK present (`~/Android/Sdk`, plat
 - **M4 — UI:** Compose shell (tab bar, theme) + screens in order: Ledger (needs M2+M3 dedupe/CSV), Pulse (safe-to-spend), Insights, Split, review inbox, profile/settings sheets last. Each screen: screenshot parity check vs v1.0.7 at 320dp + 200% font. Proof: 29-screen parity checklist signed off in this repo.
 - **M5 — Interop:** backup export→restore round-trip JS↔Kotlin both directions; encrypted backup decrypt; CSV import incl. row-fix queue. Proof: fixture backups from v1.0.7 restore here with identical tx counts/checksums.
 - **M6 — Device loop:** fresh-install SMS scan, notification capture, bill reminders, TalkBack walk, cold-start/jank numbers vs v1.0.7 baselines (cold median 510ms, Ledger jank 1.3–1.8%). Then — and only then — a push/PR decision for a remote repo.
+- **M7 - Hardening (after M5, before M6 sign-off):** security review of the whole surface (secrets, exported components, intent handling, SQL parameters) and coverage-guided fuzzing of every parser (SMS parse, CSV/XLSX statement, backup JSON); post-merge regression ledger closed (each regression has a failing test + rule/check). Proof: fuzz corpus runs clean, ledger empty or every entry has a test.
+
+Method notes (2026-12-22, applied from the Bun Zig→Rust port and the 2026 migrations):
+the rulebook is stress-tested on 3 files before fan-out, the judge is forced to fail once
+before trusting it, error waves are triaged by module, and translation stays separate from
+redesign. Details in `PORTING_RULES.md` §8.
 
 ## 8. Risks / unknowns
 
