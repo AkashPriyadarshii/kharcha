@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -29,6 +31,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -41,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -64,15 +68,21 @@ import io.kharcha.data.DEFAULT_CONSCIENCE_PREFS
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.BalanceTxLike
+import io.kharcha.logic.BillCadence
+import io.kharcha.logic.CardBillRow
 import io.kharcha.logic.Money
 import io.kharcha.logic.PeriodSeries
 import io.kharcha.logic.PeriodSeriesEntry
 import io.kharcha.logic.PeriodSeriesTx
+import io.kharcha.logic.PriceChangeTxLike
+import io.kharcha.logic.RhythmTx
 import io.kharcha.logic.TrackedBill
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
 import io.kharcha.nativeapp.ui.icons.IconMath
 import kotlin.math.atan2
@@ -86,6 +96,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import uniffi.kharcha_core.Cadence
+import uniffi.kharcha_core.RecurringInput
+import uniffi.kharcha_core.detectRecurringSubscriptions
 
 /** Everything the first analytics slice renders, rebuilt whenever data or the period tab changes. */
 data class InsightsAnalytics(
@@ -108,6 +121,10 @@ data class InsightsUiState(
     val analytics: InsightsAnalytics? = null,
     /** Same live rows with account/balance fields kept for the parity cards. */
     val cardTxs: List<InsightsCardTx> = emptyList(),
+    /** Detected recurring subscriptions over live non-income rows. */
+    val recurring: List<InsightsRecurring> = emptyList(),
+    /** Latest card-statement rows for the payday timeline. */
+    val cardBills: List<CardBillRow> = emptyList(),
     val error: String? = null,
 )
 
@@ -140,7 +157,44 @@ class InsightsViewModel(
                 val loaded = withContext(ioDispatcher) { repository.liveTransactions() }
                 txs = loaded.map { it.toInsightsTx() }
                 cardTxs = loaded.map { it.toInsightsCardTx() }
-                rebuild(_uiState.value.analytics?.period ?: InsightsPeriod.MONTH)
+                val (recurring, cardBills) = withContext(ioDispatcher) {
+                    val subs = detectRecurringSubscriptions(
+                        loaded
+                            .filter { !it.isIncome }
+                            .map { RecurringInput(it.merchant, it.amountPaise, it.timestampMs) },
+                    ).map { sub ->
+                        InsightsRecurring(
+                            merchant = sub.merchant,
+                            amountPaise = sub.amountPaise,
+                            cadence = when (sub.cadence) {
+                                Cadence.WEEKLY -> BillCadence.WEEKLY
+                                Cadence.MONTHLY -> BillCadence.MONTHLY
+                                Cadence.YEARLY -> BillCadence.YEARLY
+                            },
+                            occurrences = sub.occurrences.toLong(),
+                            lastTimestampMs = sub.lastTimestampMs,
+                            nextExpectedMs = sub.nextExpectedMs,
+                        )
+                    }
+                    val bills = repository.cardBills().map { bill ->
+                        CardBillRow(
+                            id = bill.id,
+                            sender = bill.sender,
+                            bankName = bill.bankName,
+                            accountMask = bill.accountMask,
+                            totalDuePaise = bill.totalDuePaise,
+                            minDuePaise = bill.minDuePaise,
+                            dueMs = bill.dueMs,
+                            receivedMs = bill.receivedMs,
+                        )
+                    }
+                    subs to bills
+                }
+                rebuild(
+                    _uiState.value.analytics?.period ?: InsightsPeriod.MONTH,
+                    recurring = recurring,
+                    cardBills = cardBills,
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -161,7 +215,11 @@ class InsightsViewModel(
         rebuild(period)
     }
 
-    private fun rebuild(period: InsightsPeriod) {
+    private fun rebuild(
+        period: InsightsPeriod,
+        recurring: List<InsightsRecurring> = _uiState.value.recurring,
+        cardBills: List<CardBillRow> = _uiState.value.cardBills,
+    ) {
         val now = anchorMs
         val series = PeriodSeries.buildMonthlySeries(
             txs = txs.map { tx ->
@@ -204,6 +262,8 @@ class InsightsViewModel(
                 txsByCategory = insightsDetailMap(txs, monthWindow),
             ),
             cardTxs = cardTxs,
+            recurring = recurring,
+            cardBills = cardBills,
         )
     }
 }
@@ -265,6 +325,15 @@ fun InsightsRoute(
     // stale persisted record before the first write round-trips.
     var pendingDismissals by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     val mergedDismissals = remember(dismissals, pendingDismissals) { dismissals + pendingDismissals }
+    val billRemindersOptIn by remember(store) {
+        store.booleanFlow(BILL_REMINDERS_SETTINGS_KEY, false)
+    }.collectAsStateWithLifecycle(initialValue = false)
+    val dismissedRecurringRaw by remember(store) {
+        store.stringFlow(RECURRING_DISMISSALS_SETTINGS_KEY)
+    }.collectAsStateWithLifecycle(initialValue = null)
+    val dismissedRecurring = remember(dismissedRecurringRaw) {
+        decodeRecurringDismissals(dismissedRecurringRaw)
+    }
     val consciencePrefs by store.consciencePrefs
         .collectAsStateWithLifecycle(initialValue = DEFAULT_CONSCIENCE_PREFS)
     val scope = rememberCoroutineScope()
@@ -281,6 +350,19 @@ fun InsightsRoute(
         dismissals = mergedDismissals,
         consciencePrefs = consciencePrefs,
         trackedBills = planData.trackedBills,
+        billRemindersOptIn = billRemindersOptIn,
+        dismissedRecurring = dismissedRecurring,
+        onToggleBillReminders = { enabled ->
+            scope.launch { store.setBoolean(BILL_REMINDERS_SETTINGS_KEY, enabled) }
+        },
+        onDismissRecurring = { key ->
+            scope.launch {
+                store.setString(
+                    RECURRING_DISMISSALS_SETTINGS_KEY,
+                    encodeRecurringDismissals(dismissedRecurring + key),
+                )
+            }
+        },
         onDismissFact = { dismissKey ->
             val now = System.currentTimeMillis()
             val next = dismissInsight(mergedDismissals, dismissKey, now)
@@ -330,8 +412,12 @@ fun InsightsScreen(
     dismissals: Map<String, Long> = emptyMap(),
     consciencePrefs: ConsciencePrefs = DEFAULT_CONSCIENCE_PREFS,
     trackedBills: List<TrackedBill> = emptyList(),
+    billRemindersOptIn: Boolean = false,
+    dismissedRecurring: Set<String> = emptySet(),
     onDismissFact: (String) -> Unit = {},
     onApplyBudgetTemplate: ((String, Long) -> Unit)? = null,
+    onToggleBillReminders: (Boolean) -> Unit = {},
+    onDismissRecurring: (String) -> Unit = {},
 ) {
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
@@ -356,6 +442,39 @@ fun InsightsScreen(
         )
     }
     val consistencyCard = remember(cardTxs, nowMs) { buildConsistencyCard(cardTxs, nowMs) }
+
+    val paydayFeeds = remember(uiState.recurring, trackedBills) {
+        paydayObligations(uiState.recurring, trackedBills)
+    }
+    val paydayDerived = remember(cardTxs, nowMs) {
+        paydayDerivedTotal(cardTxs.map { it.toBalanceTxLike() }, nowMs)
+    }
+    val paydayCard = remember(paydayDerived, paydayFeeds, uiState.cardBills, nowMs, stealth) {
+        buildPaydayCard(
+            derivedTotalPaise = paydayDerived,
+            obligations = paydayFeeds,
+            cardBills = uiState.cardBills,
+            nowMs = nowMs,
+            stealth = stealth,
+        )
+    }
+    val heatmapCard = remember(cardTxs, nowMs) {
+        buildHeatmapCard(
+            cardTxs.map { RhythmTx(it.timestampMs, it.amountPaise, it.isIncome) },
+            nowMs,
+        )
+    }
+    val recurringSection = remember(uiState.recurring, cardTxs, nowMs, dismissedRecurring, stealth) {
+        buildRecurringSection(
+            subs = uiState.recurring,
+            nowMs = nowMs,
+            txs = cardTxs.map {
+                PriceChangeTxLike(it.merchant, it.amountPaise, it.isIncome, it.timestampMs, it.isDeleted)
+            },
+            dismissedKeys = dismissedRecurring,
+            stealth = stealth,
+        )
+    }
 
     Column(
         modifier = modifier
@@ -458,9 +577,31 @@ fun InsightsScreen(
                     }
                 }
 
+                RemindersCardView(
+                    optIn = billRemindersOptIn,
+                    onToggle = onToggleBillReminders,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                paydayCard?.let { card ->
+                    PaydayCardView(card = card, modifier = Modifier.fillMaxWidth())
+                }
+
+                HeatmapCardView(
+                    card = heatmapCard,
+                    stealth = stealth,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
                 ConsistencyCardView(
                     card = consistencyCard,
                     modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                )
+
+                RecurringSectionView(
+                    section = recurringSection,
+                    onDismiss = onDismissRecurring,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
         }
@@ -1205,6 +1346,337 @@ private fun CategoryBudgetsCardView(
             ) {
                 card.unbudgetedCategories.forEach { category ->
                     KharchaPill(text = "+ $category")
+                }
+            }
+        }
+    }
+}
+
+private fun InsightsCardTx.toBalanceTxLike(): BalanceTxLike = BalanceTxLike(
+    id = id,
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    category = category,
+    timestampMs = timestampMs,
+    isDeleted = isDeleted,
+    bankName = bankName,
+    accountMask = accountMask,
+    balancePaise = balancePaise,
+    paymentMethod = paymentMethod,
+)
+
+/** Heatmap opacities by intensity level, matching the JS `INTENSITY_OPACITY`. */
+private val HEATMAP_OPACITY: List<Float> = listOf(0.08f, 0.25f, 0.48f, 0.72f, 1f)
+
+@Composable
+private fun RemindersCardView(
+    optIn: Boolean,
+    onToggle: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Reminders", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = billReminderStatusLabel(optIn = optIn, denied = false),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Switch(checked = optIn, onCheckedChange = onToggle)
+        }
+    }
+}
+
+@Composable
+private fun PaydayCardView(card: PaydayCardState, modifier: Modifier = Modifier) {
+    val extra = LocalKharchaExtraColors.current
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Text(text = card.title, style = MaterialTheme.typography.titleMedium)
+        card.projectedLabel?.let { projected ->
+            Text(
+                text = projected,
+                style = MaterialTheme.typography.headlineSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                ),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        }
+        card.subline?.let { subline ->
+            Text(
+                text = subline,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (card.rows.isNotEmpty()) {
+            HorizontalDivider(
+                color = extra.hairline,
+                modifier = Modifier.padding(vertical = 10.dp),
+            )
+            card.rows.forEach { row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top,
+                ) {
+                    Text(
+                        text = row.dateLabel,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.width(48.dp),
+                    )
+                    Text(
+                        text = row.label,
+                        style = MaterialTheme.typography.bodySmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    val amountLabel = row.amountLabel
+                    if (amountLabel != null) {
+                        Text(
+                            text = amountLabel,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            textAlign = TextAlign.End,
+                        )
+                    } else {
+                        Text(
+                            text = "Statement closes",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+            if (card.overflow > 0) {
+                Text(
+                    text = "+${card.overflow} more in next 45 days",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HeatmapCardView(
+    card: HeatmapCard,
+    stealth: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    var selectedDateKey by remember { mutableStateOf<String?>(null) }
+    val accent = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.surfaceVariant
+    val selectedDay = remember(card, selectedDateKey) {
+        card.rows.flatMap { it.cells }.filterNotNull().firstOrNull { it.dateKey == selectedDateKey }
+    }
+    val trendColor = when (card.trend) {
+        io.kharcha.logic.RhythmTrend.UP -> LocalKharchaExtraColors.current.warn
+        io.kharcha.logic.RhythmTrend.DOWN -> accent
+        io.kharcha.logic.RhythmTrend.STABLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = card.title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = card.trendLabel,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = trendColor,
+            )
+        }
+        if (card.weekCount == 0) {
+            Text(
+                text = "No rhythm data yet.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        } else {
+            Column(
+                modifier = Modifier.padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                card.rows.forEach { row ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = row.weekdayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.width(28.dp),
+                        )
+                        row.cells.forEach { day ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(
+                                        if (day == null || day.level == 0) {
+                                            track
+                                        } else {
+                                            accent.copy(alpha = HEATMAP_OPACITY[day.level])
+                                        },
+                                    )
+                                    .then(
+                                        if (day != null) {
+                                            Modifier.clickable(role = Role.Button) {
+                                                selectedDateKey =
+                                                    if (selectedDateKey == day.dateKey) null else day.dateKey
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        selectedDay?.let { day ->
+            Box(
+                modifier = Modifier
+                    .padding(top = 10.dp)
+                    .sizeIn(minHeight = 44.dp)
+                    .clickable(role = Role.Button) { selectedDateKey = null },
+                contentAlignment = Alignment.CenterStart,
+            ) {
+                Text(
+                    text = "${day.dateKey} · ${formatInsightsMoney(day.totalPaise, stealth)} spent",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                )
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = card.footerLabel,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Less",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                HEATMAP_LEVELS.forEach { level ->
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(if (level == 0) track else accent.copy(alpha = HEATMAP_OPACITY[level])),
+                    )
+                }
+                Text(
+                    text = "More",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun RecurringSectionView(
+    section: RecurringSection,
+    onDismiss: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.padding(top = 8.dp)) {
+        KharchaSectionHeader(
+            title = "Recurring",
+            trailing = {
+                Text(
+                    text = section.countLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+        if (section.rows.isEmpty()) {
+            KharchaCard {
+                Text(text = "No recurring subscriptions yet", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    text = "Repeated charges from the same merchant will appear here automatically.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+            }
+        } else {
+            section.rows.forEach { row ->
+                KharchaCard(modifier = Modifier.padding(bottom = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = row.merchant,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = row.detail,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            row.priceChangeLabel?.let { priceChange ->
+                                Text(
+                                    text = priceChange,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = LocalKharchaExtraColors.current.warn,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Text(
+                            text = row.amountLabel,
+                            style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .clickable(role = Role.Button) { onDismiss(row.dismissKey) },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                text = "✕",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
