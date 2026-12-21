@@ -72,6 +72,7 @@ data class ProfileUiState(
     val counters: CorrectionEventCounters? = null,
     val themePersisted: Boolean = false,
     val darkResolved: Boolean = false,
+    val stealth: Boolean = false,
     val accounts: List<AccountChip> = emptyList(),
     val error: String? = null,
 )
@@ -108,6 +109,11 @@ class ProfileViewModel(
             viewModelScope.launch {
                 settingsStore.stringFlow(THEME_MODE_KEY).collect { mode ->
                     _uiState.update { it.copy(darkResolved = resolveDarkTheme(mode, systemDark)) }
+                }
+            }
+            viewModelScope.launch {
+                settingsStore.booleanFlow(STEALTH_SETTINGS_KEY, false).collect { hide ->
+                    _uiState.update { it.copy(stealth = hide) }
                 }
             }
         }
@@ -161,6 +167,18 @@ class ProfileViewModel(
             store.setString(THEME_MODE_KEY, if (dark) "dark" else "light")
         }
     }
+
+    /** Privacy mode: masks every amount routed through the stealth boundary. */
+    fun onStealthChange(hideAmounts: Boolean) {
+        val store = settingsStore
+        if (store == null) {
+            _uiState.update { it.copy(stealth = hideAmounts) }
+            return
+        }
+        viewModelScope.launch {
+            store.setBoolean(STEALTH_SETTINGS_KEY, hideAmounts)
+        }
+    }
 }
 
 fun profileViewModelFactory(
@@ -186,6 +204,7 @@ fun ProfileRoute(
     onOpenAchievements: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenReviews: () -> Unit,
+    onOpenShareCard: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -199,6 +218,7 @@ fun ProfileRoute(
     ProfileScreen(
         uiState = uiState,
         onDarkThemeChange = viewModel::onDarkThemeChange,
+        onStealthChange = viewModel::onStealthChange,
         onOpenReview = onOpenReview,
         onOpenUnrecognized = onOpenUnrecognized,
         onOpenCaptureStatus = onOpenCaptureStatus,
@@ -210,6 +230,7 @@ fun ProfileRoute(
         onOpenAchievements = onOpenAchievements,
         onOpenCalendar = onOpenCalendar,
         onOpenReviews = onOpenReviews,
+        onOpenShareCard = onOpenShareCard,
         onOpenAccounts = onOpenAccounts,
         onOpenNetWorth = onOpenNetWorth,
         onOpenImportStatement = onOpenImportStatement,
@@ -222,6 +243,7 @@ fun ProfileRoute(
 fun ProfileScreen(
     uiState: ProfileUiState,
     onDarkThemeChange: (Boolean) -> Unit,
+    onStealthChange: (Boolean) -> Unit,
     onOpenReview: () -> Unit,
     onOpenUnrecognized: () -> Unit,
     onOpenCaptureStatus: () -> Unit,
@@ -233,6 +255,7 @@ fun ProfileScreen(
     onOpenAchievements: () -> Unit,
     onOpenCalendar: () -> Unit,
     onOpenReviews: () -> Unit,
+    onOpenShareCard: () -> Unit,
     onOpenAccounts: () -> Unit,
     onOpenNetWorth: () -> Unit,
     onOpenImportStatement: () -> Unit,
@@ -292,6 +315,8 @@ fun ProfileScreen(
             ProfileActionRow(label = "Achievements", onClick = onOpenAchievements)
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(label = "Reviews", onClick = onOpenReviews)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(label = "Share card", onClick = onOpenShareCard)
         }
 
         KharchaSectionHeader(title = "Data")
@@ -338,6 +363,27 @@ fun ProfileScreen(
                     onCheckedChange = onDarkThemeChange,
                     modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics { contentDescription = "Dark theme" },
+                )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Row(
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Hide amounts", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Masks money figures across screens.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.stealth,
+                    onCheckedChange = onStealthChange,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                        .semantics { contentDescription = "Hide amounts" },
                 )
             }
         }

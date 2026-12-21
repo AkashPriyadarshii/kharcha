@@ -16,6 +16,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
@@ -58,6 +59,10 @@ fun KharchaAppShell(
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
+    // One collection point for privacy mode; screens receive it as a parameter.
+    val privacyStore = remember(settingsStore) { PrivacyStore(settingsStore) }
+    val stealthFlow = remember(privacyStore) { privacyStore.stealthFlow() }
+    val stealth by stealthFlow.collectAsState(initial = false)
     val currentRoute = backStackEntry?.destination?.route
 
     // Each ACTION_SEND delivery opens the intake route exactly once. The
@@ -140,7 +145,7 @@ fun KharchaAppShell(
                 )
             }
             composable("ledger") { LedgerRoute(repository) }
-            composable("insights") { InsightsRoute(repository) }
+            composable("insights") { InsightsRoute(repository, stealth = stealth) }
             composable("split") { SplitRoute(repository) }
             composable("profile") {
                 ProfileRoute(
@@ -158,6 +163,7 @@ fun KharchaAppShell(
                     onOpenAchievements = { navController.navigate("achievements") },
                     onOpenCalendar = { navController.navigate("calendar") },
                     onOpenReviews = { navController.navigate("reviews") },
+                    onOpenShareCard = { navController.navigate("share-card") },
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenNetWorth = { navController.navigate("net-worth") },
                     onOpenImportStatement = { navController.navigate("import-statement") },
@@ -173,7 +179,16 @@ fun KharchaAppShell(
             composable("net-worth") {
                 NetWorthRoute(
                     repository = repository,
+                    stealth = stealth,
                     onOpenAccounts = { navController.navigate("accounts") },
+                    onBack = { navController.popBackStack() },
+                )
+            }
+            composable("share-card") {
+                ShareCardRoute(
+                    repository = repository,
+                    initialPeriod = null,
+                    stealth = stealth,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -222,6 +237,7 @@ fun KharchaAppShell(
                 PlanRoute(
                     settingsStore = settingsStore,
                     repository = repository,
+                    stealth = stealth,
                     onBack = { navController.popBackStack() },
                 )
             }
@@ -235,12 +251,14 @@ fun KharchaAppShell(
             composable("calendar") {
                 CalendarRoute(
                     repository = repository,
+                    stealth = stealth,
                     onBack = { navController.popBackStack() },
                 )
             }
             composable("reviews") {
                 ReviewsRoute(
                     repository = repository,
+                    stealth = stealth,
                     onBack = { navController.popBackStack() },
                 )
             }

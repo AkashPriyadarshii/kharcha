@@ -97,6 +97,7 @@ fun NetWorthRoute(
     onOpenAccounts: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val viewModel: NetWorthViewModel = viewModel(factory = netWorthViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -105,6 +106,7 @@ fun NetWorthRoute(
         onOpenAccounts = onOpenAccounts,
         onBack = onBack,
         modifier = modifier,
+        stealth = stealth,
     )
 }
 

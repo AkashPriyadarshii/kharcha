@@ -165,7 +165,7 @@ class ReviewViewModel(
             viewModelScope.launch {
                 // There is no native stealth setting screen yet; the generic
                 // DataStore flag is honoured when present, defaulting to off.
-                settingsStore.booleanFlow("stealth", false).collect { stealth ->
+                settingsStore.booleanFlow(STEALTH_SETTINGS_KEY, false).collect { stealth ->
                     _uiState.update { it.copy(stealth = stealth) }
                 }
             }
