@@ -65,6 +65,9 @@ Ported: tabs Home/Pulse, Insights, Ledger, Split; profile; review inbox/reviews 
 - [ ] `safeToSpend`: nullable `nowMs` variant.
 
 ### F. Roadmap features (approved; `docs/ui-ux-roadmap.md`)
+
+Visual bar goal: every screen should look and feel **better than the upstream reference app** - richer hierarchy, calmer surfaces, purposeful motion, consistent components - while staying clean-room (behavior and information architecture only, never copied code/assets).
+- [ ] Shared design system: section headers, stat cards, money text, pills, progress bars, grouped list rows, empty states, skeletons.
 - [ ] Icons: monograms/account badges done; merchant dictionary, icon picker, payment-method glyphs.
 - [ ] Privacy mode (hide amounts), biometric lock.
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.

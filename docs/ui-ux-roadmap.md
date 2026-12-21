@@ -1,7 +1,7 @@
 # UI/UX, icon & notification roadmap
 
 Consolidated from read-only analysis of an upstream Android expense-tracker reference
-(cloned at `/root/workspace/the reference clone`, AGPL-3.0). **Clean-room rule:** the
+app (read-only local clone, AGPL-3.0). **Clean-room rule:** the
 reference is inspected for behavior and information architecture only. No AGPL code,
 strings, or bundled assets are copied into this repo. Brand logos are third-party
 trademarks of their owners; any logo set we ship must be legally cleared separately.
