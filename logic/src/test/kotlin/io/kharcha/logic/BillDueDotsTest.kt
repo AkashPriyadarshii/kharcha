@@ -14,8 +14,8 @@ class BillDueDotsTest {
 
     private fun bill(
         id: String = "b1", cadence: BillCadence = BillCadence.MONTHLY,
-        nextDueMs: Long = d(2026, 0, 31), paymentsMade: Int = 0,
-        totalPayments: Int? = null, active: Boolean = true,
+        nextDueMs: Long = d(2026, 0, 31), paymentsMade: Long = 0L,
+        totalPayments: Long? = null, active: Boolean = true,
     ) = TrackedBill(
         id, "Rent", 100000L, cadence, nextDueMs,
         lastPaidMs = null, paymentsMade = paymentsMade, totalPayments = totalPayments,
@@ -54,8 +54,8 @@ class BillDueDotsTest {
 
     @Test fun inactiveAndEndedNeverDot() {
         assertEquals(0, BillDueDots.dueDateKeysForMonth(listOf(bill(active = false)), 2026, 0).size)
-        assertEquals(0, BillDueDots.dueDateKeysForMonth(listOf(bill(totalPayments = 2, paymentsMade = 2)), 2026, 0).size)
-        assertEquals(0, BillDueDots.dueDateKeysForMonth(listOf(bill(totalPayments = 2, paymentsMade = 3)), 2026, 0).size)
+        assertEquals(0, BillDueDots.dueDateKeysForMonth(listOf(bill(totalPayments = 2L, paymentsMade = 2L)), 2026, 0).size)
+        assertEquals(0, BillDueDots.dueDateKeysForMonth(listOf(bill(totalPayments = 2L, paymentsMade = 3L)), 2026, 0).size)
         val mixed = BillDueDots.dueDateKeysForMonth(
             listOf(bill(id = "off", active = false), bill(id = "on", nextDueMs = d(2026, 0, 15))),
             2026, 0,

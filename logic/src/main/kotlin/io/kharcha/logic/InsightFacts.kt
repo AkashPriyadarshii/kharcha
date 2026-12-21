@@ -60,8 +60,8 @@ data class TrackedBillLike(
     val cadence: BillCadence,
     val nextDueMs: Long,
     val lastPaidMs: Long? = null,
-    val paymentsMade: Int,
-    val totalPayments: Int? = null,
+    val paymentsMade: Long,
+    val totalPayments: Long? = null,
     val active: Boolean,
 )
 

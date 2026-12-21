@@ -49,8 +49,8 @@ class PaydayProjectionTest {
         cadence: BillCadence? = BillCadence.MONTHLY,
         nextDueMs: Long? = at(2026, 1, 20),
         lastPaidMs: Long? = null,
-        paymentsMade: Int? = 0,
-        totalPayments: Int? = null,
+        paymentsMade: Long? = 0,
+        totalPayments: Long? = null,
     ): PaydayCommitmentLike = PaydayCommitmentLike(
         amountPaise = amountPaise,
         cadence = cadence,
@@ -193,7 +193,7 @@ class PaydayProjectionTest {
     fun `ended commitment contributes zero and is not partial`() {
         val result = projectMonthEndBalance(
             derivedTotalPaise = derived,
-            commitments = listOf(commitment(paymentsMade = 3, totalPayments = 3)),
+            commitments = listOf(commitment(paymentsMade = 3L, totalPayments = 3L)),
             nowMs = now,
         )
         assertEquals(

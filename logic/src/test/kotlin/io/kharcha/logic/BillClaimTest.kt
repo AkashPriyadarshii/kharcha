@@ -18,7 +18,7 @@ class BillClaimTest {
     private fun bill(
         id: String = "b1", merchant: String = "Netflix", amountPaise: Long = 64900L,
         cadence: BillCadence = BillCadence.MONTHLY, nextDueMs: Long = due,
-        paymentsMade: Int = 0, totalPayments: Int? = null,
+        paymentsMade: Long = 0L, totalPayments: Long? = null,
     ) = TrackedBill(
         id, merchant, amountPaise, cadence, nextDueMs,
         lastPaidMs = null, paymentsMade = paymentsMade, totalPayments = totalPayments,
@@ -117,7 +117,7 @@ class BillClaimTest {
     }
 
     @Test fun endedBillNoClaim() {
-        val b = bill(totalPayments = 1, paymentsMade = 1)
+        val b = bill(totalPayments = 1L, paymentsMade = 1L)
         assertNull(BillClaims.findBillClaim(b, listOf(tx()), due))
         assertEquals(0, BillClaims.claimChargesForBills(listOf(b), listOf(tx()), due).size)
     }

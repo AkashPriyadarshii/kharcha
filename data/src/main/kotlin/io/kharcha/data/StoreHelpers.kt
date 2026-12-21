@@ -923,14 +923,10 @@ fun sanitizeTrackedBills(raw: Any?): List<TrackedBill> {
         if (nextDueRaw <= 0.0) continue
         seenIds.add(id)
 
-        // Documented deviation: the shared TrackedBill model stores these as
-        // Int. JS accepts any safe integer; values above Int.MAX_VALUE cannot
-        // be represented here, so the row is rejected instead of wrapping
-        // (coordinator follow-up: widen TrackedBill to Long).
+        // Documented widening (PORT-GOAL): JS accepts any safe integer; the
+        // model is Long, so no value is rejected here.
         val paymentsMadeRaw = jsSafeInteger(b["paymentsMade"])
         val totalRaw = jsSafeInteger(b["totalPayments"])
-        if (paymentsMadeRaw != null && paymentsMadeRaw > Int.MAX_VALUE.toLong()) continue
-        if (totalRaw != null && totalRaw > Int.MAX_VALUE.toLong()) continue
         val paymentsMade = if (paymentsMadeRaw != null && paymentsMadeRaw >= 0L) paymentsMadeRaw else 0L
         val totalPayments = if (totalRaw != null && totalRaw > 0L) totalRaw else null
         val ended = totalPayments != null && paymentsMade >= totalPayments
@@ -954,8 +950,8 @@ fun sanitizeTrackedBills(raw: Any?): List<TrackedBill> {
                 nextDueMs = nextDueRounded,
                 anchorMs = anchorMs,
                 lastPaidMs = if (lastPaidRaw != null && lastPaidRaw > 0.0) jsRound(lastPaidRaw) else null,
-                paymentsMade = paymentsMade.toInt(),
-                totalPayments = totalPayments?.toInt(),
+                paymentsMade = paymentsMade,
+                totalPayments = totalPayments,
                 fundingAccountKey = if (fundingRaw.isNotEmpty()) fundingRaw.take(120) else null,
                 active = if (ended) false else jsBool(b["active"]) ?: true,
                 note = if (noteRaw.isNotEmpty()) noteRaw.take(200) else null,

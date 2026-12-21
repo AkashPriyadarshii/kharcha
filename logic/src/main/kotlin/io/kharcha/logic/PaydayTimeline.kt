@@ -24,8 +24,8 @@ data class PaydayTimelineBillLike(
     val cadence: BillCadence? = null,
     val nextDueMs: Long? = null,
     val lastPaidMs: Long? = null,
-    val paymentsMade: Int? = null,
-    val totalPayments: Int? = null,
+    val paymentsMade: Long? = null,
+    val totalPayments: Long? = null,
     val active: Boolean? = null,
 )
 
@@ -177,7 +177,7 @@ object PaydayTimeline {
                 // stands for JS's non-finite normalisation to null.
                 lastPaidMs = b.lastPaidMs,
                 paymentsMade = paymentsMade!!,
-                totalPayments = b.totalPayments,
+                totalPayments = b.totalPayments?.toLong(),
                 fundingAccountKey = null,
                 active = true,
                 note = null,

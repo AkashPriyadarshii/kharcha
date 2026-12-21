@@ -59,8 +59,8 @@ class InsightFactsTest {
         cadence: BillCadence = BillCadence.MONTHLY,
         nextDueMs: Long = now + dayMs,
         lastPaidMs: Long? = null,
-        paymentsMade: Int = 0,
-        totalPayments: Int? = null,
+        paymentsMade: Long = 0,
+        totalPayments: Long? = null,
         active: Boolean = true,
     ): TrackedBillLike = TrackedBillLike(
         id = id,
@@ -443,13 +443,13 @@ class InsightFactsTest {
         assertEquals(emptyList<BillDueFact>(), InsightFacts.detectBillsDueFacts(listOf(bill(active = false)), now))
         assertEquals(
             emptyList<BillDueFact>(),
-            InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 2, totalPayments = 2)), now),
+            InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 2L, totalPayments = 2L)), now),
         )
         assertEquals(
             emptyList<BillDueFact>(),
-            InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 3, totalPayments = 2)), now),
+            InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 3L, totalPayments = 2L)), now),
         )
-        assertEquals(1, InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 1, totalPayments = 2)), now).size)
+        assertEquals(1, InsightFacts.detectBillsDueFacts(listOf(bill(paymentsMade = 1L, totalPayments = 2L)), now).size)
     }
 
     @Test
@@ -460,7 +460,7 @@ class InsightFactsTest {
             bill(id = "bad-merchant", merchant = "   "),
             bill(id = "bad-due-zero", nextDueMs = 0L),
             bill(id = ""),
-            bill(id = "bad-payments", paymentsMade = -1),
+            bill(id = "bad-payments", paymentsMade = -1L),
         )
         assertEquals(emptyList<BillDueFact>(), InsightFacts.detectBillsDueFacts(invalid, now))
         assertEquals(

@@ -39,8 +39,8 @@ data class PaydayCommitmentLike(
     val cadence: BillCadence?,
     val nextDueMs: Long?,
     val lastPaidMs: Long? = null,
-    val paymentsMade: Int?,
-    val totalPayments: Int? = null,
+    val paymentsMade: Long?,
+    val totalPayments: Long? = null,
 )
 
 data class PaydayIncomeEvent(
@@ -150,7 +150,7 @@ fun projectMonthEndBalance(
             nextDueMs = anchorValue,
             lastPaidMs = commitment.lastPaidMs,
             paymentsMade = paymentsMade!!,
-            totalPayments = totalPayments,
+            totalPayments = totalPayments?.toLong(),
             fundingAccountKey = null,
             active = true,
             note = null,

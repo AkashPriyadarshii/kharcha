@@ -28,8 +28,8 @@ class MarkPaidSummaryTest {
         cadence: BillCadence = BillCadence.MONTHLY,
         nextDueMs: Long = due,
         lastPaidMs: Long? = null,
-        paymentsMade: Int = 0,
-        totalPayments: Int? = null,
+        paymentsMade: Long = 0,
+        totalPayments: Long? = null,
         fundingAccountKey: String? = null,
         active: Boolean = true,
         note: String? = null,
@@ -75,15 +75,15 @@ class MarkPaidSummaryTest {
 
     @Test fun completesBillTrueOnlyAtTheFinalPaymentOfAFiniteBill() {
         val final = MarkPaidSummaries.buildMarkPaidSummary(
-            bill(totalPayments = 3, paymentsMade = 2), emptyList(), due,
+            bill(totalPayments = 3L, paymentsMade = 2L), emptyList(), due,
         )
         assertEquals(true, final.completesBill)
         val openEnded = MarkPaidSummaries.buildMarkPaidSummary(
-            bill(totalPayments = null, paymentsMade = 2), emptyList(), due,
+            bill(totalPayments = null, paymentsMade = 2L), emptyList(), due,
         )
         assertEquals(false, openEnded.completesBill)
         val midFinite = MarkPaidSummaries.buildMarkPaidSummary(
-            bill(totalPayments = 5, paymentsMade = 1), emptyList(), due,
+            bill(totalPayments = 5L, paymentsMade = 1L), emptyList(), due,
         )
         assertEquals(false, midFinite.completesBill)
     }
@@ -132,7 +132,7 @@ class MarkPaidSummaryTest {
 
     @Test fun endedBillYieldsClaimNullEvenWithAnExactCharge() {
         val s = MarkPaidSummaries.buildMarkPaidSummary(
-            bill(totalPayments = 1, paymentsMade = 1), listOf(tx()), due,
+            bill(totalPayments = 1L, paymentsMade = 1L), listOf(tx()), due,
         )
         assertNull(s.claim)
     }

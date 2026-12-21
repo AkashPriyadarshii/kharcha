@@ -58,7 +58,7 @@ class InsightsMoreStateTest {
         nextDueMs = nextDueMs,
         anchorMs = nextDueMs,
         lastPaidMs = null,
-        paymentsMade = 0,
+        paymentsMade = 0L,
         totalPayments = null,
         fundingAccountKey = null,
         active = active,

@@ -127,7 +127,7 @@ fun paydayObligations(
             cadence = sub.cadence,
             nextDueMs = sub.nextExpectedMs,
             lastPaidMs = sub.lastTimestampMs,
-            paymentsMade = sub.occurrences.coerceAtMost(Int.MAX_VALUE.toLong()).toInt(),
+            paymentsMade = sub.occurrences,
             totalPayments = null,
             active = true,
         )

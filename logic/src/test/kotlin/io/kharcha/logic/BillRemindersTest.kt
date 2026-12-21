@@ -18,7 +18,7 @@ class BillRemindersTest {
     private fun trackedBill(
         id: String = "b1", merchant: String = "Netflix", amountPaise: Long = 64900L,
         cadence: BillCadence = BillCadence.MONTHLY, nextDueMs: Long = due,
-        paymentsMade: Int = 0, totalPayments: Int? = null, active: Boolean = true,
+        paymentsMade: Long = 0L, totalPayments: Long? = null, active: Boolean = true,
     ) = TrackedBill(
         id, merchant, amountPaise, cadence, nextDueMs,
         lastPaidMs = null, paymentsMade = paymentsMade, totalPayments = totalPayments,
@@ -268,7 +268,7 @@ class BillRemindersTest {
         // JS 'Daily' cadence and NaN nextDueMs rows excluded: unrepresentable in typed API.
         val bads = listOf(
             trackedBill(id = "x1", active = false),
-            trackedBill(id = "x2", totalPayments = 2, paymentsMade = 2),
+            trackedBill(id = "x2", totalPayments = 2L, paymentsMade = 2L),
             trackedBill(id = "x3", amountPaise = 0),
             trackedBill(id = "x4", amountPaise = -5),
             trackedBill(id = "x5", merchant = "   "),

@@ -30,8 +30,8 @@ import java.util.TimeZone
  *    (omitted/default 45 is still covered; unsafe Longs are covered).
  *
  * Documented collapses: JS `totalPayments` null and undefined both map to
- * Kotlin null. `paymentsMade`/`totalPayments` are Int (JS accepts safe
- * integers up to 2^53-1; values above Int range are unrepresentable).
+ * Kotlin null. `paymentsMade`/`totalPayments` are Long (JS accepts safe
+ * integers up to 2^53-1).
  * Frozen-input assertions are tautological in Kotlin: data classes are
  * immutable, so they are kept only to mirror the JS assertions.
  */
@@ -72,8 +72,8 @@ class PaydayTimelineTest {
         cadence: BillCadence? = BillCadence.MONTHLY,
         nextDueMs: Long? = d(2026, 1, 20),
         lastPaidMs: Long? = null,
-        paymentsMade: Int? = 0,
-        totalPayments: Int? = null,
+        paymentsMade: Long? = 0,
+        totalPayments: Long? = null,
         active: Boolean? = true,
     ) = PaydayTimelineBillLike(
         id = id, merchant = merchant, amountPaise = amountPaise, cadence = cadence,
@@ -162,7 +162,7 @@ class PaydayTimelineTest {
 
     @Test fun endedInactiveAndInvalidBillRowsSkippedValidSiblingKept() {
         val bad = listOf(
-            bill(id = "ended", merchant = "BadEnded", paymentsMade = 3, totalPayments = 3),
+            bill(id = "ended", merchant = "BadEnded", paymentsMade = 3L, totalPayments = 3L),
             bill(id = "inactive", merchant = "BadInactive", active = false),
             bill(id = "zero-amt", merchant = "BadZeroAmount", amountPaise = 0),
             bill(id = "neg-amt", merchant = "BadNegativeAmount", amountPaise = -5),
@@ -171,9 +171,9 @@ class PaydayTimelineTest {
             // JS daily cadence: excluded, BillCadence has no Daily.
             // JS nan-due / inf-due: excluded, Long is always finite.
             bill(id = "zero-due", merchant = "BadZeroDue", nextDueMs = 0),
-            bill(id = "neg-made", merchant = "BadPaymentsMade", paymentsMade = -1),
+            bill(id = "neg-made", merchant = "BadPaymentsMade", paymentsMade = -1L),
             // JS frac-made (1.5): excluded, Int is integral.
-            bill(id = "neg-total", merchant = "BadTotalPayments", totalPayments = -1),
+            bill(id = "neg-total", merchant = "BadTotalPayments", totalPayments = -1L),
             // JS frac-total (2.5): excluded, Int is integral.
             bill(id = 42, merchant = "BadIdType"),
             bill(id = "bad-merchant", merchant = null),

@@ -30,8 +30,8 @@ class PlanScreenStateTest {
         cadence: BillCadence = BillCadence.MONTHLY,
         nextDueMs: Long = localMs(2026, 3, 20, 9),
         anchorMs: Long? = null,
-        paymentsMade: Int = 0,
-        totalPayments: Int? = null,
+        paymentsMade: Long = 0,
+        totalPayments: Long? = null,
         active: Boolean = true,
     ) = TrackedBill(
         id = id,
@@ -307,7 +307,7 @@ class PlanScreenStateTest {
         val paid = localMs(2026, 3, 20, 12)
         val updated = markBillPaidUpdate(bill(nextDueMs = due), paid)
         assertNotNull(updated)
-        assertEquals(1, updated!!.paymentsMade)
+        assertEquals(1L, updated!!.paymentsMade)
         assertEquals(paid, updated.lastPaidMs)
         assertEquals("2026-04-20", dateKeyOfLocal(updated.nextDueMs))
         assertTrue(updated.active)
@@ -334,10 +334,10 @@ class PlanScreenStateTest {
     @Test
     fun markBillPaid_finalInstallmentDeactivates() {
         val updated = markBillPaidUpdate(
-            bill(nextDueMs = localMs(2026, 3, 20, 9), paymentsMade = 1, totalPayments = 2),
+            bill(nextDueMs = localMs(2026, 3, 20, 9), paymentsMade = 1L, totalPayments = 2L),
             localMs(2026, 3, 20, 12),
         )!!
-        assertEquals(2, updated.paymentsMade)
+        assertEquals(2L, updated.paymentsMade)
         assertFalse(updated.active)
     }
 
@@ -347,7 +347,7 @@ class PlanScreenStateTest {
         assertNull(markBillPaidUpdate(bill(), -5L))
         assertNull(markBillPaidUpdate(bill(active = false), localMs(2026, 3, 20)))
         assertNull(
-            markBillPaidUpdate(bill(paymentsMade = 2, totalPayments = 2), localMs(2026, 3, 20)),
+            markBillPaidUpdate(bill(paymentsMade = 2L, totalPayments = 2L), localMs(2026, 3, 20)),
         )
     }
 
@@ -355,10 +355,10 @@ class PlanScreenStateTest {
     fun skipOccurrence_advancesWithoutPaymentBookkeeping() {
         val updated = skipBillOccurrenceUpdate(bill(nextDueMs = localMs(2026, 3, 20, 9)))!!
         assertEquals("2026-04-20", dateKeyOfLocal(updated.nextDueMs))
-        assertEquals(0, updated.paymentsMade)
+        assertEquals(0L, updated.paymentsMade)
         assertNull(updated.lastPaidMs)
         assertNull(skipBillOccurrenceUpdate(bill(active = false)))
-        assertNull(skipBillOccurrenceUpdate(bill(paymentsMade = 1, totalPayments = 1)))
+        assertNull(skipBillOccurrenceUpdate(bill(paymentsMade = 1L, totalPayments = 1L)))
     }
 
     @Test

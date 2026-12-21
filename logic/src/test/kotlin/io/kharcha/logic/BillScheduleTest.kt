@@ -17,7 +17,7 @@ class BillScheduleTest {
     private fun bill(
         id: String = "b1", merchant: String = "Netflix", amountPaise: Long = 64900L,
         cadence: BillCadence = BillCadence.MONTHLY, nextDueMs: Long = d(2026, 0, 31),
-        anchorMs: Long? = null, paymentsMade: Int = 0, totalPayments: Int? = null,
+        anchorMs: Long? = null, paymentsMade: Long = 0L, totalPayments: Long? = null,
         active: Boolean = true,
     ) = TrackedBill(
         id, merchant, amountPaise, cadence, nextDueMs, anchorMs = anchorMs,
@@ -96,7 +96,7 @@ class BillScheduleTest {
     }
 
     @Test fun occurrencesBetweenStopsAtFinalInstallment() {
-        val b = bill(totalPayments = 5, paymentsMade = 3)
+        val b = bill(totalPayments = 5L, paymentsMade = 3L)
         val firstDue = d(2026, 0, 31)
         val finalDue = d(2026, 1, 28)
         val afterSchedule = d(2026, 3, 30)
@@ -106,7 +106,7 @@ class BillScheduleTest {
     }
 
     @Test fun storedAnchorFiniteStopsAtFinal() {
-        val b = bill(anchorMs = d(2026, 0, 31), nextDueMs = d(2026, 1, 28), totalPayments = 3, paymentsMade = 1)
+        val b = bill(anchorMs = d(2026, 0, 31), nextDueMs = d(2026, 1, 28), totalPayments = 3L, paymentsMade = 1L)
         assertEquals(
             listOf(d(2026, 1, 28), d(2026, 2, 31)),
             BillSchedule.occurrencesBetween(b, d(2026, 1, 1), d(2026, 5, 30)),
@@ -124,15 +124,15 @@ class BillScheduleTest {
     }
 
     @Test fun isBillEndedOnlyAtTotal() {
-        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 3, paymentsMade = 3)))
-        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 3, paymentsMade = 4)))
-        assertEquals(false, BillSchedule.isBillEnded(bill(totalPayments = 3, paymentsMade = 2)))
-        assertEquals(false, BillSchedule.isBillEnded(bill(totalPayments = null, paymentsMade = 99)))
-        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 0, paymentsMade = 0)))
+        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 3L, paymentsMade = 3L)))
+        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 3L, paymentsMade = 4L)))
+        assertEquals(false, BillSchedule.isBillEnded(bill(totalPayments = 3L, paymentsMade = 2L)))
+        assertEquals(false, BillSchedule.isBillEnded(bill(totalPayments = null, paymentsMade = 99L)))
+        assertTrue(BillSchedule.isBillEnded(bill(totalPayments = 0L, paymentsMade = 0L)))
     }
 
     @Test fun endedBillHasNoOccurrences() {
-        val b = bill(totalPayments = 2, paymentsMade = 2)
+        val b = bill(totalPayments = 2L, paymentsMade = 2L)
         assertNull(BillSchedule.nextDueAfter(b, d(2025, 0, 1)))
         assertEquals(emptyList<Long>(), BillSchedule.occurrencesBetween(b, d(2026, 0, 1), d(2026, 11, 31)))
     }
