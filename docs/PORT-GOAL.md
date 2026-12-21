@@ -42,7 +42,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile; rev
 - [ ] Category store (currently SettingsStore keys; not in backup blob).
 - [ ] `stealth`/privacy setting exposure.
 - [ ] Category rename propagation to transactions/budgets/aliases.
-- [ ] Widen `TrackedBill.paymentsMade/totalPayments` to `Long`.
+- [x] Widen `TrackedBill.paymentsMade/totalPayments` to `Long` (and the payday/insight Like models).
 
 ### C. M5 interop
 - [x] Backup settings subset + 1 transaction round-trip (`f65297f`).
