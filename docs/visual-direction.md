@@ -74,3 +74,30 @@ architecture only, never copied code, strings or assets.
 - Fixed-height containers around text.
 - Showing raw machine codes (`uncorroborated`, `TRANSFER`) to the user.
 - Masking amounts in one branch but not another (use `MoneyText`).
+
+## Polish chain (applied per batch)
+
+Each visual batch runs this order before it reports:
+
+1. **Break the UI** with worst-case data: 80-char merchant names, 9-digit amounts,
+   empty / loading / error states, 200% font scale. Fix what breaks.
+2. **Fix layout shift**: skeletons must match the size of the content they stand
+   in for; numbers use tabular figures; rows never jump when data arrives.
+3. **Mobile-native pass**: 48dp targets, no hover-only affordances, safe-area
+   padding, back gesture handled, dialog fields not hidden by the keyboard.
+4. **Motion review**: 100-150ms micro-feedback, 125-200ms popovers, 200-300ms
+   sheets; ease-out or spring, never ease-in for entrances; no `scale(0)`;
+   interruptible; no motion on readable content; respect reduced motion.
+5. **Subtract**: remove taglines/helper text that only exist to explain a bad
+   layout; one card language; fewer colours.
+
+## Verification (maker never grades itself)
+
+- Every batch returns: files table, per-screen component usage, XML test counts.
+- A fresh-context verifier then checks the diff against this document and the
+  reference behaviour: `PASS` / `FAIL` per file, with `file:line` evidence.
+- Without a device, the verifier checks compile + unit tests + a11y semantics +
+  200%-font structure; screenshot checks stay `Not verified` until M6.
+- The delusional pass for this axis: tame = "each screen looks a bit nicer";
+  lever = "one component system plus a checklist every screen must pass";
+  invariant = behaviour and 262+ tests unchanged; proof = the audit verdict.
