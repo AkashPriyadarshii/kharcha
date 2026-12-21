@@ -1,0 +1,328 @@
+package io.kharcha.nativeapp.ui.design
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.kharcha.logic.Money
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+
+/**
+ * Shared visual primitives for every screen.
+ *
+ * The goal is a calmer, more expressive hierarchy than the upstream reference
+ * app: one card language, one money style, one section header, one empty state,
+ * one press feedback. Screens should compose these instead of re-inventing
+ * paddings/colours so the whole port feels like one product.
+ */
+
+/** Subtle press feedback (0.97 scale) for tappable cards and pills. */
+@Composable
+fun Modifier.pressScale(enabled: Boolean = true): Modifier {
+    if (!enabled) return this
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(
+        targetValue = if (pressed) 0.97f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "pressScale",
+    )
+    return this
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/** Surface card: 22dp radius, hairline border, 16dp padding. */
+@Composable
+fun KharchaCard(
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    contentPadding: androidx.compose.foundation.layout.PaddingValues =
+        androidx.compose.foundation.layout.PaddingValues(16.dp),
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = null,
+                            onClick = onClick,
+                        )
+                        .pressScale()
+                } else {
+                    Modifier
+                },
+            ),
+        shape = MaterialTheme.shapes.medium,
+        color = containerColor,
+        border = androidx.compose.foundation.BorderStroke(1.dp, extra.hairline),
+    ) {
+        Column(modifier = Modifier.padding(contentPadding), content = content)
+    }
+}
+
+/** Uppercase section label with an optional count and trailing action. */
+@Composable
+fun KharchaSectionHeader(
+    title: String,
+    count: Int? = null,
+    modifier: Modifier = Modifier,
+    trailing: (@Composable () -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title.uppercase(),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        if (count != null) {
+            Text(
+                text = "$count",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.width(8.dp))
+        }
+        trailing?.invoke()
+    }
+}
+
+/**
+ * Money text with one masking boundary: stealth hides every figure here, so a
+ * screen can never leak an amount through a forgotten branch. Negative values
+ * are signed; income can be shown with a leading plus.
+ */
+@Composable
+fun MoneyText(
+    paise: Long,
+    modifier: Modifier = Modifier,
+    stealth: Boolean = false,
+    showPlus: Boolean = false,
+    style: TextStyle = MaterialTheme.typography.titleMedium,
+    color: Color = Color.Unspecified,
+    isIncome: Boolean = false,
+) {
+    val text = when {
+        stealth -> "•••••"
+        else -> Money.formatPaise(paise, showPlus || isIncome)
+    }
+    Text(
+        text = text,
+        modifier = modifier,
+        style = style.copy(fontFeatureSettings = "tnum"),
+        color = if (isIncome) LocalKharchaExtraColors.current.income else color,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+/** Thin rounded progress track used by goals, challenges and budgets. */
+@Composable
+fun KharchaProgressBar(
+    fraction: Float,
+    modifier: Modifier = Modifier,
+    color: Color = MaterialTheme.colorScheme.primary,
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    val animated by animateFloatAsState(targetValue = clamped, animationSpec = tween(400), label = "progress")
+    val extra = LocalKharchaExtraColors.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(8.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(animated)
+                .height(8.dp)
+                .clip(RoundedCornerShape(999.dp))
+                .background(color),
+        )
+    }
+}
+
+/** Pill chip, selectable or action. */
+@Composable
+fun KharchaPill(
+    text: String,
+    modifier: Modifier = Modifier,
+    selected: Boolean = false,
+    onClick: (() -> Unit)? = null,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val bg = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface
+    val fg = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+    val extra = LocalKharchaExtraColors.current
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(bg)
+            .border(1.dp, if (selected) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+                        .pressScale()
+                } else {
+                    Modifier
+                },
+            )
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(text = text, style = MaterialTheme.typography.labelMedium, color = fg, maxLines = 1)
+    }
+}
+
+/** Centered empty state with an optional action. */
+@Composable
+fun KharchaEmptyState(
+    title: String,
+    subtitle: String,
+    modifier: Modifier = Modifier,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        if (actionLabel != null && onAction != null) {
+            Spacer(Modifier.height(8.dp))
+            KharchaPill(text = actionLabel, selected = true, onClick = onAction)
+        }
+    }
+}
+
+/** Shimmering placeholder block for loading lists. */
+@Composable
+fun KharchaSkeleton(
+    modifier: Modifier = Modifier,
+    height: androidx.compose.ui.unit.Dp = 16.dp,
+) {
+    val transition = rememberInfiniteTransition(label = "skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 0.75f,
+        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        label = "skeletonAlpha",
+    )
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(height)
+            .clip(RoundedCornerShape(8.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
+    )
+}
+
+/** Big-number stat tile: caption above, value below, optional footnote. */
+@Composable
+fun KharchaStatTile(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier,
+    footnote: String? = null,
+    accent: Color = MaterialTheme.colorScheme.primary,
+) {
+    KharchaCard(modifier = modifier) {
+        Text(
+            text = label.uppercase(),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = value,
+            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+            color = accent,
+        )
+        if (footnote != null) {
+            Text(
+                text = footnote,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+/** Circular initial tile used for bills, goals and categories. */
+@Composable
+fun KharchaInitialTile(
+    text: String,
+    modifier: Modifier = Modifier,
+    size: androidx.compose.ui.unit.Dp = 44.dp,
+    tint: Color = MaterialTheme.colorScheme.primary,
+) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = text.trim().take(1).uppercase().ifEmpty { "?" },
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = tint,
+        )
+    }
+}
