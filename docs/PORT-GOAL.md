@@ -14,7 +14,7 @@ logic 1047 · data 215 · app 772, 0 failures.
 - [ ] Every one of the 29 JS routes has a Compose screen (see below).
 - [ ] M5 interop proven against real v1.0.7 backup fixtures (both directions).
 - [ ] M6 device proof on a real phone (install, SMS scan, notification capture, TalkBack, cold start/jank).
-- [x] `:app:assembleRelease` green (2026-12-21, after lint-gradle fetch; re-verified 2026-12-22 at final HEAD `2533b07`, `BUILD SUCCESSFUL in 1m 14s`).
+- [x] `:app:assembleRelease` green (2026-12-21, after lint-gradle fetch; re-verified 2026-12-22 at final HEAD `2f0d940`, `BUILD SUCCESSFUL in 1m 30s`).
 
 ## Open gaps
 
