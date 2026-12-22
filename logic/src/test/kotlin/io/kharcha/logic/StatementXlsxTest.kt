@@ -296,6 +296,52 @@ class StatementXlsxTest {
         return out.toByteArray()
     }
 
+    /** In-memory zip package with the given entries, for package-shape tests. */
+    private fun zipOf(vararg entries: Pair<String, ByteArray>): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipOutputStream(out).use { zip ->
+            for ((name, bytes) in entries) {
+                zip.putNextEntry(java.util.zip.ZipEntry(name))
+                zip.write(bytes)
+                zip.closeEntry()
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test fun oversizedWorkbookPartIsUnreadableInsteadOfHeldWhole() {
+        // 8 MB + 1 in a single workbook.xml: past the per-entry cap, so the
+        // dimension pass refuses it and the import contract says unreadable.
+        val oversized = zipOf("xl/workbook.xml" to ByteArray(8 * 1024 * 1024 + 1) { 'a'.code.toByte() })
+        assertEquals(XlsxToCsvResult.Failure(XlsxError.UNREADABLE), StatementXlsx.xlsxArrayBufferToCsvText(oversized))
+        try {
+            StatementXlsx.workbookSheetCsvTexts(oversized)
+            org.junit.Assert.fail("expected IOException for an oversized zip entry")
+        } catch (_: java.io.IOException) {
+            // Same contract as any other unreadable package.
+        }
+    }
+
+    @Test fun workbookPartAtTheEntryCapIsStillRead() {
+        // Exactly 8 MB must pass the cap (it is a limit, not a heuristic):
+        // pad workbook.xml with an XML comment and keep the workbook readable.
+        val cap = 8 * 1024 * 1024
+        val padded = patchZipEntry(resourceBytes("statement-xlsx/multi-sheet.xlsx"), "xl/workbook.xml") { xml ->
+            val pad = cap - xml.length - "<!--".length - "-->".length
+            check(pad > 0) { "workbook.xml is unexpectedly large" }
+            val at = xml.indexOf("<sheets")
+            check(at > 0) { "sheets element missing from workbook.xml" }
+            xml.substring(0, at) + "<!--" + "a".repeat(pad) + "-->" + xml.substring(at)
+        }
+        assertEquals(
+            listOf(
+                "First" to "Date,Description,Debit\n01/02/2026,From first,10.00",
+                "Second" to "Date,Description,Debit\n02/02/2026,From second,99.00",
+            ),
+            StatementXlsx.workbookSheetCsvTexts(padded),
+        )
+    }
+
     @Test fun workbookDate1904ShiftsDateSerialsLikeOracle() {
         // numeric-dates.xlsx patched to declare date1904, as a 1904 workbook
         // does. SheetJS (and this port) shift every date serial by 1462 days;

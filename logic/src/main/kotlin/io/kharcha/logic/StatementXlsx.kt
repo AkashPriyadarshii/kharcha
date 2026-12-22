@@ -6,6 +6,7 @@ import org.dhatim.fastexcel.reader.ReadingOptions
 import org.dhatim.fastexcel.reader.Sheet
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.math.BigDecimal
 import java.math.MathContext
 import java.math.RoundingMode
@@ -126,20 +127,30 @@ object StatementXlsx {
      */
     private fun readSheetDimensions(buf: ByteArray): List<UsedRange?> {
         val parts = HashMap<String, String>()
+        var readTotal = 0
         try {
             ZipInputStream(ByteArrayInputStream(buf)).use { zip ->
                 while (true) {
                     val entry = zip.nextEntry ?: break
                     val name = entry.name
-                    when {
+                    val bytes: ByteArray? = when {
                         name == "xl/workbook.xml" || name == "xl/_rels/workbook.xml.rels" ->
-                            parts[name] = zip.readBytes().toString(Charsets.UTF_8)
+                            zip.readCapped(MAX_ZIP_ENTRY_BYTES) ?: throw ZipEntryTooLargeException(name)
                         name.startsWith("xl/worksheets/") && name.endsWith(".xml") ->
                             // The dimension element is near the top; do not hold whole sheets.
-                            parts[name] = zip.readPrefix(64 * 1024).toString(Charsets.UTF_8)
+                            zip.readPrefix(DIMENSION_PREFIX_BYTES)
+                        else -> null
+                    }
+                    if (bytes != null) {
+                        readTotal += bytes.size
+                        if (readTotal > MAX_ZIP_TOTAL_BYTES) throw ZipEntryTooLargeException(name)
+                        parts[name] = bytes.toString(Charsets.UTF_8)
                     }
                 }
             }
+        } catch (e: ZipEntryTooLargeException) {
+            // Oversized parts are reported as unreadable, never truncated.
+            throw e
         } catch (_: Exception) {
             // A broken package is reported by the real reader as unreadable.
             return emptyList()
@@ -178,6 +189,26 @@ object StatementXlsx {
             out.write(chunk, 0, n)
         }
         return out.toByteArray()
+    }
+
+    /**
+     * Untrusted zip entries: cap what one part and the whole package may make
+     * this reader hold. Worksheet XML is only ever read as a
+     * [DIMENSION_PREFIX_BYTES] prefix, so the per-entry cap effectively guards
+     * workbook.xml and its rels.
+     */
+    private const val MAX_ZIP_ENTRY_BYTES = 8 * 1024 * 1024
+    private const val MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024
+    private const val DIMENSION_PREFIX_BYTES = 64 * 1024
+
+    /** An untrusted zip part past the read caps; callers map it to `unreadable`. */
+    private class ZipEntryTooLargeException(entryName: String) :
+        IOException("XLSX zip entry exceeds the read cap: $entryName")
+
+    /** [readPrefix] that refuses an entry larger than [limit] instead of truncating it. */
+    private fun ZipInputStream.readCapped(limit: Int): ByteArray? {
+        val bytes = readPrefix(limit + 1)
+        return if (bytes.size > limit) null else bytes
     }
 
     private fun attr(tag: String, name: String): String? =

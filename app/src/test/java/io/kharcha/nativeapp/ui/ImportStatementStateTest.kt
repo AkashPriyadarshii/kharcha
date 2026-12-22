@@ -19,7 +19,9 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
+import java.io.ByteArrayInputStream
 
 class ImportStatementStateTest {
 
@@ -444,5 +446,68 @@ class ImportStatementStateTest {
         assertEquals(0, after.rejectedCount)
         assertEquals(0, statementFixCounts(fixed, after).needsFixing)
         assertEquals("Repairs", after.entries.first { it.rowIndex == 1 }.draft?.category)
+    }
+
+    @Test
+    fun newlyValidRowsAfterFixQueuesOnlyTheFixedRow() {
+        val csv = "Date,Description,Amount\n12/03/2026,Valid,-50\n,Bad Shop,-99\n"
+        val before = StatementTable.parseStatementCsv(csv)
+
+        val after = applyRowFixes(before, mapOf(1 to StatementRowFix(1, "13/03/2026", "Bad Shop", "100")))
+
+        val newly = newlyValidRowsAfterFix(before, after)
+        assertEquals(1, newly.size)
+        assertEquals("Bad Shop", newly[0].description)
+        assertEquals(10_000L, newly[0].signedPaise)
+    }
+
+    @Test
+    fun newlyValidRowsAfterFixIgnoresStillInvalidFixes() {
+        val csv = "Date,Description,Amount\n12/03/2026,Valid,-50\n,Bad Shop,-99\n"
+        val before = StatementTable.parseStatementCsv(csv)
+        val after = applyRowFixes(before, mapOf(1 to StatementRowFix(1, "not a date", "Bad Shop", "100")))
+        assertEquals(emptyList<StatementRow>(), newlyValidRowsAfterFix(before, after))
+    }
+
+    @Test
+    fun newlyValidRowsAfterFixCountsADuplicateFixOnce() {
+        val csv = "Date,Description,Amount\n12/03/2026,Valid,-50\n,Broken,-99\n"
+        val before = StatementTable.parseStatementCsv(csv)
+        val after = applyRowFixes(before, mapOf(1 to StatementRowFix(1, "12/03/2026", "Valid", "-50")))
+        val newly = newlyValidRowsAfterFix(before, after)
+        assertEquals(1, newly.size)
+        assertEquals("Valid", newly[0].description)
+        assertEquals(-5_000L, newly[0].signedPaise)
+    }
+
+    @Test
+    fun newlyValidRowsAfterFixIsEmptyForIdenticalParses() {
+        val csv = "Date,Description,Amount\n12/03/2026,Valid,-50\n"
+        val before = StatementTable.parseStatementCsv(csv)
+        assertEquals(emptyList<StatementRow>(), newlyValidRowsAfterFix(before, StatementTable.parseStatementCsv(csv)))
+    }
+
+    @Test
+    fun fixNoticePointsAtTheFixedRowQueue() {
+        assertEquals(
+            "Row fixed. 1 fixed row ready — tap Import fixed rows.",
+            statementFixNotice(parsed(), preview(listOf(entry(0))), fixedRowIndex = 0, newlyFixed = 1),
+        )
+        assertEquals(
+            "Row fixed. 2 fixed rows ready — tap Import fixed rows.",
+            statementFixNotice(parsed(), preview(listOf(entry(0))), fixedRowIndex = 0, newlyFixed = 2),
+        )
+    }
+
+    @Test
+    fun readStatementBytesAcceptsTheCapAndRefusesOneByteMore() {
+        assertEquals(1024, readStatementBytes(ByteArrayInputStream(ByteArray(1024)), maxBytes = 1024).size)
+
+        try {
+            readStatementBytes(ByteArrayInputStream(ByteArray(1025)), maxBytes = 1024)
+            fail("expected StatementTooLargeException")
+        } catch (e: StatementTooLargeException) {
+            assertEquals(STATEMENT_TOO_LARGE_MESSAGE, e.message)
+        }
     }
 }

@@ -76,6 +76,15 @@ private fun queryDisplayName(context: Context, uri: Uri): String? = try {
     null
 }
 
+private fun queryFileSize(context: Context, uri: Uri): Long? = try {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { cursor ->
+        val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+        if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) cursor.getLong(index) else null
+    }
+} catch (_: Exception) {
+    null
+}
+
 @Composable
 fun ImportStatementRoute(
     repository: KharchaRepository,
@@ -90,8 +99,14 @@ fun ImportStatementRoute(
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             val name = queryDisplayName(context, uri) ?: uri.lastPathSegment
-            viewModel.pickFile(name) {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+            val size = queryFileSize(context, uri)
+            if (size != null && size > STATEMENT_MAX_BYTES) {
+                viewModel.rejectFileTooLarge(name)
+            } else {
+                viewModel.pickFile(name) {
+                    // Providers that report no size still get a hard read cap.
+                    context.contentResolver.openInputStream(uri)?.use { readStatementBytes(it) } ?: ByteArray(0)
+                }
             }
         }
     }
@@ -110,6 +125,7 @@ fun ImportStatementRoute(
         onFixDraftChange = viewModel::updateFixDraft,
         onSaveFix = viewModel::saveFix,
         onCancelFix = viewModel::cancelFix,
+        onImportFixedRows = viewModel::importFixedRows,
         onCommit = viewModel::commit,
         onBack = onBack,
         modifier = modifier,
@@ -132,6 +148,7 @@ fun ImportStatementScreen(
     onFixDraftChange: (StatementRowFix) -> Unit,
     onSaveFix: () -> Unit,
     onCancelFix: () -> Unit,
+    onImportFixedRows: () -> Unit,
     onCommit: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
@@ -231,7 +248,20 @@ fun ImportStatementScreen(
                     }
                 }
             }
-        } else {
+        }
+        // Post-import parity with the JS row-fix flow: keep the review (and the
+        // "Import fixed rows" queue) reachable while rejected or queued rows remain.
+        state.fixedImportNotice?.let { notice ->
+            item(key = "fixed-import-notice") {
+                Text(
+                    text = notice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+                )
+            }
+        }
+        if (done == null || rejectedRows.isNotEmpty() || state.pendingFixedRows.isNotEmpty()) {
             item(key = "pick") {
                 KharchaCard {
                     KharchaSectionHeader(title = "$fileStep. Statement file")
@@ -498,17 +528,34 @@ fun ImportStatementScreen(
                     KharchaCard {
                         KharchaSectionHeader(title = "$importStep. Import")
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                onClick = onCommit,
-                                enabled = ticked > 0 && !state.committing,
-                                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                            ) {
-                                Text(
-                                    when {
-                                        state.committing -> "Importing…"
-                                        else -> "Import $ticked transaction${if (ticked == 1) "" else "s"}"
-                                    },
-                                )
+                            if (state.pendingFixedRows.isNotEmpty()) {
+                                Button(
+                                    onClick = onImportFixedRows,
+                                    enabled = !state.committing,
+                                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text(
+                                        if (state.committing) {
+                                            "Importing…"
+                                        } else {
+                                            "Import fixed rows (${state.pendingFixedRows.size})"
+                                        },
+                                    )
+                                }
+                            }
+                            if (done == null) {
+                                Button(
+                                    onClick = onCommit,
+                                    enabled = ticked > 0 && !state.committing,
+                                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text(
+                                        when {
+                                            state.committing -> "Importing…"
+                                            else -> "Import $ticked transaction${if (ticked == 1) "" else "s"}"
+                                        },
+                                    )
+                                }
                             }
                             state.commitNotice?.let {
                                 Text(

@@ -34,6 +34,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -73,6 +75,33 @@ fun sniffStatementFileKind(fileName: String?, bytes: ByteArray? = null): Stateme
     if (name.endsWith(".pdf")) return StatementFileKind.PDF
     if (name.endsWith(".xlsx") || name.endsWith(".xls")) return StatementFileKind.SPREADSHEET
     return StatementFileKind.CSV
+}
+
+/** Largest statement file the import screen accepts; bigger files are refused, never read. */
+const val STATEMENT_MAX_BYTES: Long = 16L * 1024 * 1024
+
+const val STATEMENT_TOO_LARGE_MESSAGE =
+    "That file is larger than 16 MB. Choose a smaller statement, or export only the rows you need as CSV."
+
+/** Thrown by [readStatementBytes] when a statement stream passes [STATEMENT_MAX_BYTES]. */
+class StatementTooLargeException : Exception(STATEMENT_TOO_LARGE_MESSAGE)
+
+/**
+ * Reads a statement stream with a hard cap. The SAF size query refuses known
+ * oversized files before any read; providers that report no size fall back to
+ * this, so an unbounded file is refused instead of held in memory. The cap is
+ * inclusive: exactly [maxBytes] is accepted.
+ */
+fun readStatementBytes(input: InputStream, maxBytes: Long = STATEMENT_MAX_BYTES): ByteArray {
+    val out = ByteArrayOutputStream()
+    val chunk = ByteArray(64 * 1024)
+    while (true) {
+        val n = input.read(chunk)
+        if (n < 0) break
+        out.write(chunk, 0, n)
+        if (out.size().toLong() > maxBytes) throw StatementTooLargeException()
+    }
+    return out.toByteArray()
 }
 
 /** A preview verdict joined with the parsed source row it came from. */
@@ -164,17 +193,23 @@ fun statementFixCounts(
 /**
  * One-line status after saving a fix, mirroring the JS row-fix flow's
  * announcement. A fixed row that deduped into the ledger is called out
- * instead of silently leaving the queue; otherwise the remaining rejects
- * are counted from the fresh parse.
+ * instead of silently leaving the queue; a fix that made rows newly valid
+ * points at the "Import fixed rows" action (the JS post-import branch);
+ * otherwise the remaining rejects are counted from the fresh parse.
  */
 fun statementFixNotice(
     parsed: ParseStatementResult,
     preview: StatementPreviewResult,
     fixedRowIndex: Int,
+    newlyFixed: Int = 0,
 ): String {
     val entry = preview.entries.firstOrNull { it.rowIndex == fixedRowIndex }
     if (entry != null && entry.verdict != StatementVerdict.NEW && entry.verdict != StatementVerdict.REJECTED) {
         return "Row fixed, but it matches an existing transaction, so it stays excluded."
+    }
+    if (newlyFixed > 0) {
+        val rows = if (newlyFixed == 1) "1 fixed row" else "$newlyFixed fixed rows"
+        return "Row fixed. $rows ready — tap Import fixed rows."
     }
     return when (val remaining = preview.rejectedCount + parsed.rejected.size) {
         0 -> "All rejected rows now parse. Review the list and import."
@@ -285,6 +320,37 @@ fun applyRowFixes(
         .sortedBy { it.rowIndex }
     val rejected = parsed.rejected.filter { it.rowIndex !in applied }
     return parsed.copy(rows = rows, rejected = rejected)
+}
+
+/**
+ * Content key for the fixed-row diff: the fields a CSV fix can change. The
+ * preview-only fields (category, note, bank) are assigned later, and balance
+ * is not part of the JS parsed-row key either.
+ */
+private fun statementRowKey(row: StatementRow): List<Any?> =
+    listOf(row.dateRaw, row.description, row.signedPaise, row.debitPaise, row.creditPaise)
+
+/**
+ * Rows present in [after] beyond the multiset of rows in [before], in [after]
+ * order. Port of the JS `newlyValidRowsAfterFix`: once rows were imported, the
+ * already-valid rows of the fixed source are in the ledger, so re-importing
+ * the whole fixed parse would duplicate them. A multiset diff yields exactly
+ * the rows a fix made valid (a fix that legitimately duplicates an existing
+ * row still counts the new copy once).
+ */
+fun newlyValidRowsAfterFix(before: ParseStatementResult, after: ParseStatementResult): List<StatementRow> {
+    val remaining = HashMap<List<Any?>, Int>()
+    for (row in before.rows) {
+        val key = statementRowKey(row)
+        remaining[key] = (remaining[key] ?: 0) + 1
+    }
+    val newly = mutableListOf<StatementRow>()
+    for (row in after.rows) {
+        val key = statementRowKey(row)
+        val count = remaining[key] ?: 0
+        if (count > 0) remaining[key] = count - 1 else newly.add(row)
+    }
+    return newly
 }
 
 /** Carry the edited category into the preview drafts (counts are unaffected). */
@@ -491,6 +557,9 @@ data class ImportStatementUiState(
     val fixDraft: StatementRowFix? = null,
     val fixError: String? = null,
     val fixNotice: String? = null,
+    /** Rows a saved fix made newly valid: the "Import fixed rows" queue. */
+    val pendingFixedRows: List<StatementRow> = emptyList(),
+    val fixedImportNotice: String? = null,
     val preview: StatementPreviewResult? = null,
     val pickError: String? = null,
     val showPdfGuidance: Boolean = false,
@@ -592,6 +661,16 @@ class ImportStatementViewModel(
         }
     }
 
+    /**
+     * Refuse a file the SAF size query already knows is over the import cap,
+     * without opening or reading it.
+     */
+    fun rejectFileTooLarge(fileName: String?) {
+        _uiState.update {
+            it.clearParsed(fileName.orEmpty()).copy(picking = false, pickError = STATEMENT_TOO_LARGE_MESSAGE)
+        }
+    }
+
     private suspend fun parseWorkbook(fileName: String, bytes: ByteArray) {
         when (val listed = withContext(ioDispatcher) { StatementSheetPick.listXlsxSheetCandidates(bytes) }) {
             is XlsxSheetCandidatesResult.Failure -> _uiState.update {
@@ -638,6 +717,8 @@ class ImportStatementViewModel(
                 fixDraft = null,
                 fixError = null,
                 fixNotice = null,
+                pendingFixedRows = emptyList(),
+                fixedImportNotice = null,
                 fileName = fileName,
                 unticked = emptySet(),
                 done = null,
@@ -700,6 +781,8 @@ class ImportStatementViewModel(
                     fixDraft = null,
                     fixError = null,
                     fixNotice = null,
+                    pendingFixedRows = emptyList(),
+                    fixedImportNotice = null,
                     unticked = emptySet(),
                     done = null,
                     commitError = null,
@@ -729,7 +812,14 @@ class ImportStatementViewModel(
     fun toggleRow(rowIndex: Int) {
         _uiState.update { state ->
             val unticked = if (rowIndex in state.unticked) state.unticked - rowIndex else state.unticked + rowIndex
-            state.copy(unticked = unticked)
+            // Unticking means "do not import": drop the row from the fixed-row
+            // queue so "Import fixed rows" can never bypass the tick state.
+            val pending = if (rowIndex in unticked) {
+                state.pendingFixedRows.filterNot { it.rowIndex == rowIndex }
+            } else {
+                state.pendingFixedRows
+            }
+            state.copy(unticked = unticked, pendingFixedRows = pending)
         }
     }
 
@@ -775,8 +865,12 @@ class ImportStatementViewModel(
                 it.copy(fixError = checked.message, fixNotice = null)
             }
             is RowFixValidation.Valid -> {
+                val beforeParsed = state.fixedParsed ?: parsed
                 val fixes = state.rowFixes + (draft.rowIndex to draft)
                 val fixedParsed = applyRowFixes(parsed, fixes)
+                // Post-import parity: queue exactly the rows this fix made
+                // valid so they import in one action, never a full re-import.
+                val newlyFixed = newlyValidRowsAfterFix(beforeParsed, fixedParsed)
                 val now = nowMs()
                 _uiState.update { current ->
                     val next = current.copy(
@@ -785,14 +879,110 @@ class ImportStatementViewModel(
                         editingRow = null,
                         fixDraft = null,
                         fixError = null,
+                        pendingFixedRows = (current.pendingFixedRows + newlyFixed).distinctBy { it.rowIndex },
+                        fixedImportNotice = null,
                         unticked = current.unticked - draft.rowIndex,
                         nowMs = now,
                     )
                     val preview = previewFor(next, fixedParsed, existingTxs, now)
                     next.copy(
                         preview = preview,
-                        fixNotice = preview?.let { statementFixNotice(fixedParsed, it, draft.rowIndex) },
+                        fixNotice = preview?.let {
+                            statementFixNotice(fixedParsed, it, draft.rowIndex, newlyFixed.size)
+                        },
                     )
+                }
+            }
+        }
+    }
+
+    /**
+     * Import exactly the queued fixed rows ("Import fixed rows"): a fresh
+     * preview over only those rows dedupes against the live ledger, so the
+     * already-imported source can never be re-imported. The queue is cleared
+     * once the rows are in the ledger (or already were).
+     */
+    fun importFixedRows() {
+        val state = _uiState.value
+        val pending = state.pendingFixedRows
+        if (pending.isEmpty() || state.committing) return
+        val parsed = state.fixedParsed ?: state.parsed ?: return
+        _uiState.update { it.copy(committing = true, commitError = null, fixedImportNotice = null) }
+        viewModelScope.launch {
+            try {
+                val existing = loadExisting()
+                existingTxs = existing
+                val now = nowMs()
+                val current = _uiState.value
+                val pendingIndexes = pending.map { it.rowIndex }.toSet()
+                val pendingParsed = parsed.copy(
+                    rows = parsed.rows.filter { it.rowIndex in pendingIndexes },
+                    rejected = emptyList(),
+                )
+                val recomputed = withContext(ioDispatcher) {
+                    applyFixCategories(
+                        StatementPreview.buildStatementPreview(pendingParsed, existing, previewOpts(current, now)),
+                        current.rowFixes,
+                    )
+                }
+                val drafts = recomputed.entries
+                    .filter { it.verdict == StatementVerdict.NEW && it.draft != null }
+                    .mapNotNull { it.draft }
+                if (drafts.isEmpty()) {
+                    _uiState.update {
+                        it.copy(
+                            committing = false,
+                            pendingFixedRows = emptyList(),
+                            fixedImportNotice = "Those fixed rows are already in your ledger — nothing to import.",
+                        )
+                    }
+                    return@launch
+                }
+                val outcome = withContext(ioDispatcher) { insertHonestly(drafts.map(::draftToStoredTransaction)) }
+                // Rebuild the preview against the live ledger so imported rows
+                // stop showing as new; a failed refresh keeps the old preview.
+                val refreshed = try {
+                    val refreshedExisting = loadExisting()
+                    existingTxs = refreshedExisting
+                    withContext(ioDispatcher) {
+                        applyFixCategories(
+                            StatementPreview.buildStatementPreview(
+                                parsed,
+                                refreshedExisting,
+                                previewOpts(current, nowMs()),
+                            ),
+                            current.rowFixes,
+                        )
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    null
+                }
+                _uiState.update {
+                    it.copy(
+                        committing = false,
+                        // Keep the queue only when nothing was written, so a retry cannot double-book.
+                        pendingFixedRows = if (outcome.inserted == 0) it.pendingFixedRows else emptyList(),
+                        fixedImportNotice = if (outcome.inserted > 0) {
+                            "Imported ${outcome.inserted} fixed " + (if (outcome.inserted == 1) "row." else "rows.")
+                        } else {
+                            null
+                        },
+                        preview = refreshed ?: it.preview,
+                        commitError = if (outcome.errors.isEmpty()) {
+                            null
+                        } else {
+                            outcome.errors.take(8).joinToString("\n") +
+                                if (outcome.errors.size > 8) "\n…and ${outcome.errors.size - 8} more." else ""
+                        },
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _uiState.update {
+                    it.copy(committing = false, commitError = e.message ?: "Import failed. Nothing was added.")
                 }
             }
         }
@@ -837,6 +1027,8 @@ class ImportStatementViewModel(
                     it.copy(
                         committing = false,
                         done = if (outcome.inserted > 0) done else null,
+                        pendingFixedRows = if (outcome.inserted > 0) emptyList() else it.pendingFixedRows,
+                        fixedImportNotice = null,
                         commitError = if (outcome.errors.isEmpty()) {
                             null
                         } else {
@@ -891,6 +1083,8 @@ private fun ImportStatementUiState.clearParsed(fileName: String) = copy(
     fixDraft = null,
     fixError = null,
     fixNotice = null,
+    pendingFixedRows = emptyList(),
+    fixedImportNotice = null,
     preview = null,
     fileName = fileName,
     unticked = emptySet(),
