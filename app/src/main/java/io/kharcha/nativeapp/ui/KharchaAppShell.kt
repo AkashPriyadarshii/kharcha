@@ -35,6 +35,9 @@ import androidx.navigation.compose.rememberNavController
 import android.net.Uri
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.ui.design.KharchaHaptic
+import io.kharcha.nativeapp.ui.design.rememberKharchaHaptics
+import kotlinx.coroutines.flow.flowOf
 
 // Icons: verified platform drawables (android.R.drawable.ic_menu_*), tinted by
 // Material3. No material-icons-extended dependency added. Phosphor/Material
@@ -64,6 +67,13 @@ fun KharchaAppShell(
     val stealthFlow = remember(privacyStore) { privacyStore.stealthFlow() }
     val stealth by stealthFlow.collectAsState(initial = false)
     val currentRoute = backStackEntry?.destination?.route
+    // Persisted haptics toggle (owned by the backup settings surface). The shell
+    // reads it for navigation haptics; screens without a SettingsStore fall back
+    // to LocalHapticsEnabled's default of true.
+    val hapticsFlow = remember(settingsStore) {
+        settingsStore?.booleanFlow(HAPTICS_SETTINGS_KEY, true) ?: flowOf(true)
+    }
+    val hapticsEnabled by hapticsFlow.collectAsState(initial = true)
 
     // Each ACTION_SEND delivery opens the intake route exactly once. The
     // screen's session guard + content hash keep re-delivery of the same
@@ -74,6 +84,7 @@ fun KharchaAppShell(
         }
     }
 
+    val haptics = rememberKharchaHaptics(hapticsEnabled)
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
@@ -89,6 +100,7 @@ fun KharchaAppShell(
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
+                            haptics.perform(KharchaHaptic.TabSwitch)
                             navController.navigate(tab.route) {
                                 popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                                 launchSingleTop = true

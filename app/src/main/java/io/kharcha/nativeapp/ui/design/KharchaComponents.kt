@@ -68,9 +68,16 @@ fun Modifier.pressScale(
     val fallback = remember { MutableInteractionSource() }
     val interaction = interactionSource ?: fallback
     val pressed by interaction.collectIsPressedAsState()
+    val reducedMotion = rememberReducedMotion()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = tween(durationMillis = 120),
+        animationSpec = tween(
+            durationMillis = KharchaMotion.durationMillis(
+                KharchaMotion.Duration.Short,
+                reducedMotion,
+            ),
+            easing = KharchaMotion.Easing.Decelerate.composeEasing,
+        ),
         label = "pressScale",
     )
     return this
@@ -89,6 +96,7 @@ fun KharchaCard(
 ) {
     val extra = LocalKharchaExtraColors.current
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberKharchaHaptics()
     Surface(
         modifier = modifier
             .fillMaxWidth()
@@ -99,7 +107,10 @@ fun KharchaCard(
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
-                            onClick = onClick,
+                            onClick = {
+                                haptics.perform(KharchaHaptic.ButtonPress)
+                                onClick()
+                            },
                         )
                         .pressScale(interactionSource = interaction)
                 } else {
@@ -181,7 +192,18 @@ fun KharchaProgressBar(
     color: Color = MaterialTheme.colorScheme.primary,
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
-    val animated by animateFloatAsState(targetValue = clamped, animationSpec = tween(400), label = "progress")
+    val reducedMotion = rememberReducedMotion()
+    val animated by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(
+            durationMillis = KharchaMotion.durationMillis(
+                KharchaMotion.Duration.Long,
+                reducedMotion,
+            ),
+            easing = KharchaMotion.Easing.Standard.composeEasing,
+        ),
+        label = "progress",
+    )
     val extra = LocalKharchaExtraColors.current
     Box(
         modifier = modifier
@@ -211,6 +233,7 @@ fun KharchaPill(
     enabled: Boolean = true,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val haptics = rememberKharchaHaptics()
     val active = enabled && onClick != null
     val bg = when {
         !enabled -> MaterialTheme.colorScheme.surfaceVariant
@@ -231,14 +254,20 @@ fun KharchaPill(
             interactionSource = interaction,
             indication = null,
             role = Role.Tab,
-            onClick = onClick,
+            onClick = {
+                haptics.perform(KharchaHaptic.TabSwitch)
+                onClick?.invoke()
+            },
         )
         // Action pills are buttons; only tab-like filters are announced as tabs.
         else -> Modifier.clickable(
             interactionSource = interaction,
             indication = null,
             role = Role.Button,
-            onClick = onClick,
+            onClick = {
+                haptics.perform(KharchaHaptic.ButtonPress)
+                onClick?.invoke()
+            },
         )
     }
     Box(
@@ -303,7 +332,13 @@ fun KharchaSkeleton(
     val alpha by transition.animateFloat(
         initialValue = 0.35f,
         targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(tween(900), RepeatMode.Reverse),
+        animationSpec = infiniteRepeatable(
+            tween(
+                durationMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Ambient),
+                easing = KharchaMotion.Easing.Standard.composeEasing,
+            ),
+            RepeatMode.Reverse,
+        ),
         label = "skeletonAlpha",
     )
     Box(
