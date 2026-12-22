@@ -5,6 +5,11 @@ import android.app.KeyguardManager
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
+import android.os.Build
+import android.os.CancellationSignal
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.WindowManager
@@ -58,10 +63,12 @@ import io.kharcha.nativeapp.ui.design.KharchaPill
  * `BiometricGate`.
  *
  * It wraps the app content and re-locks on cold start and on return from the
- * background once the configured timeout has elapsed. The credential screen is
- * the platform's own [KeyguardManager.createConfirmDeviceCredentialIntent], so
- * whatever the device offers there (PIN, pattern, password, or biometrics)
- * applies without an extra dependency.
+ * background once the configured timeout has elapsed. Unlock tries the
+ * platform [BiometricPrompt] first when the device has enrolled biometrics
+ * (API 28+), then falls back to the platform's own credential screen
+ * [KeyguardManager.createConfirmDeviceCredentialIntent], so whatever the
+ * device offers there (PIN, pattern, password) applies without an extra
+ * dependency.
  */
 @Composable
 fun AppLockGate(
@@ -78,6 +85,9 @@ fun AppLockGate(
     val timeoutMs by timeoutFlow.collectAsState(initial = DEFAULT_LOCK_TIMEOUT_MS)
 
     val context = LocalContext.current
+    // BiometricPrompt needs an Activity context; null (e.g. a themed wrapper
+    // with no activity) simply skips the biometric attempt.
+    val activity = remember(context) { context.findActivity() }
     val keyguard = remember(context) {
         context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager
     }
@@ -85,6 +95,8 @@ fun AppLockGate(
 
     var unlockedForSession by remember { mutableStateOf(false) }
     var verifying by remember { mutableStateOf(false) }
+    var biometricInFlight by remember { mutableStateOf(false) }
+    var biometricSignal by remember { mutableStateOf<CancellationSignal?>(null) }
     var authMessage by remember { mutableStateOf<String?>(null) }
     var backgroundedAtMs by remember { mutableStateOf<Long?>(null) }
     var lastAuthFinishedMs by remember { mutableStateOf(0L) }
@@ -100,27 +112,122 @@ fun AppLockGate(
         }
     }
 
-    // API 21+ platform credential prompt; BiometricPrompt-specific UX would
-    // need androidx.biometric, which this port deliberately does not add.
+    // API 16+ platform credential prompt, the fallback whenever biometrics are
+    // absent, unenrolled, locked out, or dismissed.
     @Suppress("DEPRECATION")
+    val launchCredential: () -> Unit = {
+        if (!keyguard.isDeviceSecure) {
+            // The overlay already explains this; nothing to launch.
+            authMessage = "Set a device PIN, pattern, or password first."
+        } else {
+            val intent = keyguard.createConfirmDeviceCredentialIntent(
+                "Unlock Kharcha",
+                "Authenticate to view your expenses.",
+            )
+            if (intent == null) {
+                authMessage = "Device authentication isn't available right now."
+            } else {
+                verifying = true
+                launcher.launch(intent)
+            }
+        }
+    }
+
+    fun finishBiometricSuccess() {
+        if (!biometricInFlight) return
+        biometricInFlight = false
+        biometricSignal = null
+        verifying = false
+        lastAuthFinishedMs = SystemClock.elapsedRealtime()
+        unlockedForSession = true
+    }
+
+    fun finishBiometricFallback(errorCode: Int) {
+        if (!biometricInFlight) return
+        biometricInFlight = false
+        biometricSignal = null
+        verifying = false
+        // Torn down by the system (our own cancel on dispose, or the activity
+        // leaving): stay on the lock screen, the Unlock button is still there.
+        if (errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED) return
+        // Every other exit (lockout, no biometrics, negative button, user
+        // cancel) hands over to the credential prompt so the user is never
+        // stuck; the negative button's own click is idempotent with this.
+        authMessage = biometricFallbackMessage(errorCode)
+        launchCredential()
+    }
+
+    // Biometric first (API 28+ when enrolled), credential always. The prompt is
+    // a dialog over this activity, so unlike the credential screen it needs no
+    // activity-result wiring.
     val requestUnlock: () -> Unit = {
         if (!verifying) {
             authMessage = null
-            if (!keyguard.isDeviceSecure) {
-                // The overlay already explains this; nothing to launch.
-                authMessage = "Set a device PIN, pattern, or password first."
-            } else {
-                val intent = keyguard.createConfirmDeviceCredentialIntent(
-                    "Unlock Kharcha",
-                    "Authenticate to view your expenses.",
-                )
-                if (intent == null) {
-                    authMessage = "Device authentication isn't available right now."
-                } else {
-                    verifying = true
-                    launcher.launch(intent)
+            val host = activity
+            if (host != null &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+                shouldUseBiometric(canAuthenticateBiometrics(context), Build.VERSION.SDK_INT)
+            ) {
+                verifying = true
+                biometricInFlight = true
+                val signal = CancellationSignal()
+                biometricSignal = signal
+                val executor = host.mainExecutor
+                try {
+                    BiometricPrompt.Builder(host)
+                        .setTitle("Unlock Kharcha")
+                        .setSubtitle("Authenticate to view your expenses.")
+                        .setNegativeButton("Use PIN", executor) { _, _ ->
+                            // The prompt also reports an error after this; the
+                            // in-flight flag keeps the two paths idempotent.
+                            if (biometricInFlight) {
+                                biometricInFlight = false
+                                biometricSignal = null
+                                verifying = false
+                                launchCredential()
+                            }
+                        }
+                        .build()
+                        .authenticate(
+                            signal,
+                            executor,
+                            object : BiometricPrompt.AuthenticationCallback() {
+                                override fun onAuthenticationSucceeded(
+                                    result: BiometricPrompt.AuthenticationResult,
+                                ) {
+                                    finishBiometricSuccess()
+                                }
+
+                                override fun onAuthenticationError(
+                                    errorCode: Int,
+                                    errString: CharSequence,
+                                ) {
+                                    finishBiometricFallback(errorCode)
+                                }
+
+                                override fun onAuthenticationFailed() {
+                                    // One non-matching sample; the prompt stays up.
+                                }
+                            },
+                        )
+                } catch (_: RuntimeException) {
+                    // Some OEM builds throw while showing the dialog; never
+                    // leave the user without the credential path.
+                    finishBiometricFallback(BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE)
                 }
+            } else {
+                launchCredential()
             }
+        }
+    }
+
+    // Activity teardown must not let a prompt callback start the credential
+    // activity after the gate is gone.
+    DisposableEffect(Unit) {
+        onDispose {
+            biometricInFlight = false
+            biometricSignal?.cancel()
+            biometricSignal = null
         }
     }
 
@@ -128,6 +235,7 @@ fun AppLockGate(
     val enabledNow by rememberUpdatedState(enabled == true)
     val timeoutNow by rememberUpdatedState(timeoutMs)
     val verifyingNow by rememberUpdatedState(verifying)
+    val biometricInFlightNow by rememberUpdatedState(biometricInFlight)
     val lastAuthNow by rememberUpdatedState(lastAuthFinishedMs)
 
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -144,8 +252,10 @@ fun AppLockGate(
                     backgroundedAtMs = null
                     if (since == null) return@LifecycleEventObserver
                     // The credential prompt is our own background trip: never
-                    // re-lock while it is in flight or just finished.
-                    if (verifyingNow) return@LifecycleEventObserver
+                    // re-lock while it is in flight or just finished. The
+                    // biometric prompt is only a dialog, so a real background
+                    // trip during it still counts.
+                    if (verifyingNow && !biometricInFlightNow) return@LifecycleEventObserver
                     val now = SystemClock.elapsedRealtime()
                     if (now - lastAuthNow < LOCK_AUTH_COOLDOWN_MS) return@LifecycleEventObserver
                     if (shouldLock(enabledNow, since, now, timeoutNow)) {
@@ -237,6 +347,34 @@ private fun openSecuritySettings(context: Context) {
         context.startActivity(Intent(Settings.ACTION_SECURITY_SETTINGS))
     } catch (_: ActivityNotFoundException) {
         // Some OEM builds hide the security settings activity; stay put.
+    }
+}
+
+/**
+ * Whether the lock may try the biometric prompt, or
+ * [BIOMETRIC_CAN_AUTHENTICATE_UNKNOWN] below API 29 where the manager
+ * question does not exist (the prompt is attempted and its errors fall back
+ * to credentials).
+ *
+ * The platform BiometricManager has no app-facing instance getter, so the
+ * capability check uses public APIs: biometric hardware present AND a device
+ * credential set. Enrollment is deliberately not checked here - the prompt
+ * reports NO_BIOMETRICS and [biometricFallbackMessage] explains the fallback.
+ */
+@Suppress("DEPRECATION") // FEATURE_IRIS is the only public iris signal.
+private fun canAuthenticateBiometrics(context: Context): Int {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+        return BIOMETRIC_CAN_AUTHENTICATE_UNKNOWN
+    }
+    val pm = context.packageManager
+    val hasHardware = pm.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT) ||
+        pm.hasSystemFeature(PackageManager.FEATURE_FACE) ||
+        pm.hasSystemFeature(PackageManager.FEATURE_IRIS)
+    val keyguard = context.getSystemService(KeyguardManager::class.java)
+    return if (hasHardware && keyguard?.isDeviceSecure == true) {
+        BiometricManager.BIOMETRIC_SUCCESS
+    } else {
+        BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE
     }
 }
 
