@@ -109,14 +109,23 @@ class UnrecognizedViewModel(
     }
 
     fun selectFilter(filter: InboxFilter) {
-        _uiState.update { it.copy(filter = filter, actionError = null) }
+        _uiState.update { it.copy(filter = filter, actionError = null, actionNotice = null) }
     }
 
     /** Record expense/income outcome, then mark the row taught so it leaves Waiting. */
     fun markOutcome(item: InboxItem, kind: String) {
         runAction(item.id, notice = "Saved as $kind.") {
             repository.setInboxOutcome(item.id, kind, MANUAL_INBOX_REASON)
-            repository.setInboxStatus(item.id, "taught")
+            try {
+                repository.setInboxStatus(item.id, "taught")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                throw PartialInboxUpdateException(
+                    "Saved outcome as $kind, but couldn't move it out of Waiting. Please refresh and try again.",
+                    e,
+                )
+            }
         }
     }
 
@@ -141,6 +150,8 @@ class UnrecognizedViewModel(
                 null
             } catch (e: CancellationException) {
                 throw e
+            } catch (e: PartialInboxUpdateException) {
+                e.message ?: "Saved partially. Please refresh and try again."
             } catch (_: Exception) {
                 "Couldn't save that change. Please try again."
             }
@@ -419,3 +430,5 @@ private fun UnrecognizedItemCard(
         }
     }
 }
+
+private class PartialInboxUpdateException(message: String, cause: Throwable) : Exception(message, cause)

@@ -154,6 +154,10 @@ fun KharchaAppShell(
                     )
                 }
             }
+        // Closed route graph: no external URI deep links are registered, and
+        // Navigation Compose has no wildcard composable("*") catch-all. All
+        // navController.navigate(...) calls target declared routes below, with
+        // startDestination = "pulse" as the canonical fallback.
         NavHost(
             navController = navController,
             startDestination = "pulse",

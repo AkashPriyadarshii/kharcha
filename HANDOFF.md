@@ -137,52 +137,30 @@ kharcha-native/
    change add procedure dated file + run `memorable/export.sh` + local commit
    (that repo: local commit only, push only when owner asks).
 
-## 5. Port ledger
+## 5. Port ledger (verified 2026-12-22)
 
-**Ported & tested (logic/, 486-test suite incl. data):**
-Money, MerchantCategory, TxDedupe (+SubmissionDeduper), CsvImport (incl. P2-2 row-fix),
-CsvBuild, ColorLerp, PeriodSeries (+stats/dateFormat embedded), SplitLogic,
-AccountBalance, AccountKey, BalanceDiscrepancy, BalanceGaps, ReviewInbox,
-ReviewOutcomes, CategoryModel (Complement NB), CategorySuggestion, PeriodReview,
-BillSchedule, BillClaim, CardBill, BillDueDots, BillReminders, BackupCrypto
-(AES-256-GCM/PBKDF2 envelope — **byte-identical vs JS golden fixture, node
-cross-decrypt PASS both directions**), BackupPreview, ExportData
-(JSON.stringify replica), StatementTable, StatementDedupe, StatementPreview,
-SavingsRate, BudgetSuggest, CategoryBudgets, BudgetWindows, GoalProgress,
-Achievements, Challenges. Data: repository impl, SettingsStore, sanitizers
-(conscience/correction counters/classify/fix-rate), v7 schema fixture test.
+**Test & build status (`port`, 2046+ tests green, 0 failures):**
+- Full counts: **1050 `:logic` + 215 `:data` + 781 `:app`** unit tests.
+- Builds: `:app:assembleDebug` green (at `728fd5a`); `:app:assembleRelease` green (at `2f0d940`).
+- Security audits: GO (no critical/high) at `346629c` and `61b2fa8`.
+- Merged manifest: no `INTERNET`, no `ACCESS_NETWORK_STATE`, no `FOREGROUND_SERVICE`.
 
-**UI done:** theme tokens (Obsidian Metal/Paper Alabaster), tab shell,
-Ledger (real), Pulse (real safe-to-spend: limit − month spend), Insights
-(monthly bars real), Split (settlement + save), Profile (listener bound,
-counts, persisted theme, counters), Review inbox (approve/fix/dismiss wired).
+**Completed slices (2026-12-22):**
+- **Wave 1–3 core (`logic/` & `data/`):** full core utilities, repository impl, `SettingsStore`,
+  sanitizers, BackupCrypto (AES-256-GCM/PBKDF2 byte-identical vs JS golden fixture),
+  v7 schema fixture tests.
+- **Slice A (`b0dd623`):** committed and green.
+- **Slice B+C (`728fd5a`):** committed and green (781 `:app` tests + `:app:assembleDebug`
+  BUILD SUCCESSFUL); `UnsortedWalk` & `SupportLinks` wired.
+- **On-device fix (`ce07adc`):** replaced OEM `ic_lock_lock` drawable with bundled
+  `res/drawable/ic_lock.xml` after first wireless-ADB launch crash.
 
-**Remaining — 50 of 88 `src/utils/*.ts` unported** (regenerate:
-`ls ~/kharcha/src/utils/*.ts` minus logic/ filenames):
-accountMerge, amountExpr, anchorScroll, backupJsonFileImport, billNotifications,
-biometric, breakdown, budgetRollover, categoryColors, categoryRegistry, conscience,
-consistency, dedupe, diagnostics, dialogDismissOrder, editAmount, forecast,
-groupedList, homeDelta, hydrateCoordinator, insightFacts, ledgerDays, ledgerFilter,
-ledgerTotals, manualEntryMode, markPaidSummary, merchantAlias, merchantDisplay,
-netWorth, paydayProjection, paydayTimeline, pulseMetrics, reclassify,
-recurringCommitments, rhythm, ruleApplyPast, ruleEngine, safeToSpend,
-settingsSearch, shareCard, shareIntake, smsTeach, spendingCalendar,
-statementSheetPick, statementXlsx, storeHelpers, supportLinks, transactionMerge,
-unsorted, wavyMeter.
-(Several are RN/UI-bound source-scans that die with RN — port only the pure core;
-`storeHelpers.ts` (1547 lines) blocks `buildBackupPayload` — its sanitizer chain
-+ `ruleEngine.ts` are the wave-4 unlock.)
-
-**Remaining UI (JS screens not yet ported):** AddExpense/manual entry flow,
-import-statement UI (logic ported, UI not), CSV picker import flow, onboarding,
-rules list/editor screens, accounts screens, calendar, categories/learned-categories,
-achievements screen, plan/networth screens, unrecognized SMS manager full flow,
-share-intent quick-add, SMS checkup/scan UI, settings-tracking, bill reminders
-WorkManager glue (logic decisions ported; scheduling glue not), share-card.
+**In progress:**
+- **Slice D:** D4 refreshes `HANDOFF.md` §§5–6 and documents the closed-route `NavHost`
+  invariant in `KharchaAppShell.kt` (no URI deep links; `startDestination = "pulse"`).
 
 **Known gaps/quirks (do not rediscover):**
-- Seam lacks: amount-edit learning (`userEdited` is TS-only, no DB column),
-  share-intent ingest, SMS scan trigger, backup export/import entry points.
+- Seam lacks: amount-edit learning (`userEdited` is TS-only, no DB column).
 - Counter increment after `updateTransaction` is fire-and-forget IO (process-death
   window) — documented in seam KDoc. Pre-read+update not atomic.
 - `setInboxOutcome` writes kind/reason columns only, NOT status (engine semantics).
@@ -195,29 +173,15 @@ WorkManager glue (logic decisions ported; scheduling glue not), share-card.
 
 ## 6. IMMEDIATE next steps (in order)
 
-1. **Run the wave-3 doubt reviews** — they were launched and died on model quota
-   before reporting (sessions `ses_d7026ad38f…` logic angle, `ses_d7026ad40f…`
-   seam/UI angle; respawn fresh if sessions are gone). Briefs: reviewer #1 =
-   logic parity vs JS oracle (test weakening, NB/FNV/BillClaim spot-checks,
-   traps); reviewer #2 = seam/UI honesty (counter semantics, Pulse math trace,
-   Split payload conventions vs JS `addManual`, Emil greps, fake-data paths).
-   Fix ALL findings before calling wave 3 done. (Wave-1/2 reviews already
-   completed and fixed: `f32be15` and earlier; see PORT_PLAN §9b.)
-2. **Wave 4:** `storeHelpers.ts` sanitizer chain → `buildBackupPayload` port
-   (unblocks full backup interop with the M5 crypto envelope) + `ruleEngine.ts` +
-   `insightFacts.ts` (443 lines, deps ready) + next utils batches from §5 list.
-3. **Wave 5:** remaining screens (AddExpense, import-statement UI, rules,
-   accounts, calendar, categories, onboarding, share-intent, scan UI) +
-   bill-reminder WorkManager glue in `data/` + backup export/import UI entry points.
-4. **M6 device proof** (when owner enables wireless ADB / attaches device):
-   arm64 adb = `~/Android/arm64-tools/extracted/platform-tools/adb` (x86_64 SDK adb
-   cannot execute). `adb devices` was EMPTY on 2026-12-20 — needs owner action.
-   Then: install debug APK (package `io.kharcha.nativeapp` — distinct from shipping
-   kharcha, safe), launch, screencap at 320dp + 200% font, TalkBack walk,
-   capture-pipeline smoke (listener bound state), cold-start/jank vs v1.0.7
-   baselines (cold median 510ms, Ledger jank 1.3–1.8%, PSS 170MB). Record in
-   `docs/verification.md` style: Verified vs Not verified. **Even after M6 proof
-   the repo stays LOCAL until the owner says otherwise.**
+1. **Finish Slice D** — commit remaining Slice D edits after verification (including
+   this `HANDOFF.md` refresh and the `KharchaAppShell.kt` closed-route invariant note).
+2. **Complete M6 device walk** (wireless ADB paired 2026-12-22; onboarding renders):
+   walk every screen at 320dp + 200% font, run TalkBack walk, verify capture-pipeline
+   smoke (listener bound state), and measure cold-start/jank/PSS vs v1.0.7 baselines
+   (cold median 510ms, Ledger jank 1.3–1.8%, PSS 170MB). Record results in
+   `docs/verification.md` style (`Verified` vs `Not verified`).
+3. **Fresh-context review & release gate** — run adversarial review on Slice D diff
+   and re-verify `:app:assembleRelease` before tagging or pushing to private `origin`.
 
 ## 7. Quota / cuts chronology (this session, so you can plan around it)
 

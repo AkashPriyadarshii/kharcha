@@ -1,8 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
+import java.io.IOException
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -28,7 +30,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -95,6 +100,7 @@ fun ImportStatementRoute(
     val viewModel: ImportStatementViewModel = viewModel(factory = importStatementViewModelFactory(repository))
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    var launchError by remember { mutableStateOf<String?>(null) }
 
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
@@ -105,32 +111,48 @@ fun ImportStatementRoute(
             } else {
                 viewModel.pickFile(name) {
                     // Providers that report no size still get a hard read cap.
-                    context.contentResolver.openInputStream(uri)?.use { readStatementBytes(it) } ?: ByteArray(0)
+                    val stream = context.contentResolver.openInputStream(uri)
+                        ?: throw IOException("Could not open the selected file.")
+                    stream.use { readStatementBytes(it) }
                 }
             }
         }
     }
 
-    ImportStatementScreen(
-        state = state,
-        onPick = { launcher.launch(STATEMENT_MIME_TYPES) },
-        onSelectSheet = viewModel::selectSheet,
-        onActiveRoleChange = viewModel::setActiveColumnRole,
-        onAssignColumn = viewModel::assignColumn,
-        onApplyMapping = viewModel::applyColumnMapping,
-        onBankNameChange = viewModel::onBankNameChange,
-        onAccountMaskChange = viewModel::onAccountMaskChange,
-        onToggleRow = viewModel::toggleRow,
-        onStartFix = viewModel::startFix,
-        onFixDraftChange = viewModel::updateFixDraft,
-        onSaveFix = viewModel::saveFix,
-        onCancelFix = viewModel::cancelFix,
-        onImportFixedRows = viewModel::importFixedRows,
-        onCommit = viewModel::commit,
-        onBack = onBack,
-        modifier = modifier,
-        stealth = stealth,
-    )
+    Column(modifier = modifier.fillMaxSize()) {
+        launchError?.let { message ->
+            Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                MessageCard(title = "Could not open file picker", message = message, isError = true)
+            }
+        }
+        ImportStatementScreen(
+            state = state,
+            onPick = {
+                try {
+                    launchError = null
+                    launcher.launch(STATEMENT_MIME_TYPES)
+                } catch (_: ActivityNotFoundException) {
+                    launchError = "No file picker app is available on this device."
+                }
+            },
+            onSelectSheet = viewModel::selectSheet,
+            onActiveRoleChange = viewModel::setActiveColumnRole,
+            onAssignColumn = viewModel::assignColumn,
+            onApplyMapping = viewModel::applyColumnMapping,
+            onBankNameChange = viewModel::onBankNameChange,
+            onAccountMaskChange = viewModel::onAccountMaskChange,
+            onToggleRow = viewModel::toggleRow,
+            onStartFix = viewModel::startFix,
+            onFixDraftChange = viewModel::updateFixDraft,
+            onSaveFix = viewModel::saveFix,
+            onCancelFix = viewModel::cancelFix,
+            onImportFixedRows = viewModel::importFixedRows,
+            onCommit = viewModel::commit,
+            onBack = onBack,
+            modifier = Modifier.weight(1f),
+            stealth = stealth,
+        )
+    }
 }
 
 @Composable
@@ -176,6 +198,14 @@ fun ImportStatementScreen(
     val importableRows = remember(displayRows) {
         displayRows.filter { it.entry.verdict != StatementVerdict.REJECTED }
     }
+    var visibleLimit by remember(state.fileName, state.selectedSheetName, state.parsed) {
+        mutableIntStateOf(MAX_RENDERED_ROWS)
+    }
+    val visibleRejected = rejectedRows.take(visibleLimit)
+    val visibleImportable = importableRows.take(visibleLimit)
+    val hiddenRejected = rejectedRows.size - visibleRejected.size
+    val hiddenImportable = importableRows.size - visibleImportable.size
+    val hiddenTotal = hiddenRejected + hiddenImportable
     val ticked = tickedNewCount(preview, state.unticked)
     val done = state.done
 
@@ -495,7 +525,8 @@ fun ImportStatementScreen(
                     if (rejectedRows.isNotEmpty()) {
                         item(key = "needs-fixing") {
                             NeedsFixingCard(
-                                rows = rejectedRows.take(MAX_RENDERED_ROWS),
+                                rows = visibleRejected,
+                                totalCount = rejectedRows.size,
                                 editingRow = state.editingRow,
                                 fixDraft = state.fixDraft,
                                 fixError = state.fixError,
@@ -506,7 +537,7 @@ fun ImportStatementScreen(
                             )
                         }
                     }
-                    items(importableRows.take(MAX_RENDERED_ROWS), key = { it.entry.rowIndex }) { row ->
+                    items(visibleImportable, key = { it.entry.rowIndex }) { row ->
                         StatementRow(
                             row = row,
                             ticked = row.entry.rowIndex !in state.unticked,
@@ -514,13 +545,52 @@ fun ImportStatementScreen(
                             stealth = stealth,
                         )
                     }
-                    if (displayRows.size > MAX_RENDERED_ROWS) {
+                    if (hiddenTotal > 0) {
                         item(key = "more-rows") {
-                            Text(
-                                text = "Showing first $MAX_RENDERED_ROWS of ${displayRows.size} rows. Counts and import include every row.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text(
+                                    text = "Showing ${visibleRejected.size + visibleImportable.size} of ${displayRows.size} rows ($hiddenTotal more). Counts and import include every row.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val nextShown = minOf(rejectedRows.size, visibleLimit + MAX_RENDERED_ROWS) +
+                                        minOf(importableRows.size, visibleLimit + MAX_RENDERED_ROWS)
+                                    val showMoreCount = nextShown - (visibleRejected.size + visibleImportable.size)
+                                    TextButton(
+                                        onClick = { visibleLimit += MAX_RENDERED_ROWS },
+                                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                                    ) {
+                                        Text("Show $showMoreCount more")
+                                    }
+                                    TextButton(
+                                        onClick = { visibleLimit = maxOf(rejectedRows.size, importableRows.size) },
+                                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                                    ) {
+                                        Text("Show all")
+                                    }
+                                }
+                            }
+                        }
+                    } else if (visibleLimit > MAX_RENDERED_ROWS && maxOf(rejectedRows.size, importableRows.size) > MAX_RENDERED_ROWS) {
+                        item(key = "collapse-rows") {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                            ) {
+                                Text(
+                                    text = "Showing all ${displayRows.size} rows.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                TextButton(
+                                    onClick = { visibleLimit = MAX_RENDERED_ROWS },
+                                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                                ) {
+                                    Text("Show less")
+                                }
+                            }
                         }
                     }
                 }
@@ -597,10 +667,11 @@ private fun NeedsFixingCard(
     onFixDraftChange: (StatementRowFix) -> Unit,
     onSaveFix: () -> Unit,
     onCancelFix: () -> Unit,
+    totalCount: Int = rows.size,
     modifier: Modifier = Modifier,
 ) {
     KharchaCard(modifier = modifier) {
-        KharchaSectionHeader(title = "Needs fixing", count = rows.size)
+        KharchaSectionHeader(title = "Needs fixing", count = totalCount)
         Text(
             text = "These rows couldn't be read. Correct one and it joins the import.",
             style = MaterialTheme.typography.bodySmall,
@@ -626,7 +697,10 @@ private fun NeedsFixingCard(
                         )
                     }
                     if (editingRow != index) {
-                        TextButton(onClick = { onStartFix(index) }) { Text("Fix") }
+                        TextButton(
+                            onClick = { onStartFix(index) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) { Text("Fix") }
                     }
                 }
                 if (editingRow == index && fixDraft != null) {

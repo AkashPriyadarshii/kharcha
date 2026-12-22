@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
@@ -26,10 +27,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.SettingsStore
+import io.kharcha.logic.Money
 import io.kharcha.logic.RuleActionType
 import io.kharcha.logic.RuleConnector
 import io.kharcha.logic.RuleEngine
@@ -38,7 +41,6 @@ import io.kharcha.logic.RuleValueKind
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
-import io.kharcha.nativeapp.ui.design.KharchaStatTile
 import kotlinx.coroutines.launch
 
 @Composable
@@ -121,6 +123,20 @@ fun RuleEditScreen(
     val fieldErrors = remember(errors) { mapFieldErrors(errors) }
     val isSystem = draft.system == true
     val canSave = errors.isEmpty() && !isSystem
+    var submitted by remember(draft.id) { mutableStateOf(false) }
+    var nameTouched by remember(draft.id) { mutableStateOf(false) }
+    var priorityTouched by remember(draft.id) { mutableStateOf(false) }
+    var touchedConditions by remember(draft.id) { mutableStateOf(emptySet<Int>()) }
+    var touchedActions by remember(draft.id) { mutableStateOf(emptySet<Int>()) }
+    val handleSave: () -> Unit = {
+        submitted = true
+        if (canSave) onSave()
+    }
+    val visibleNameError = if (submitted || nameTouched) fieldErrors.name else null
+    val visiblePriorityError = if (submitted || priorityTouched) fieldErrors.priority else null
+    val visibleConditionsCountError = if (submitted || touchedConditions.isNotEmpty()) fieldErrors.conditionsCount else null
+    val visibleActionsCountError = if (submitted || touchedActions.isNotEmpty()) fieldErrors.actionsCount else null
+    val visibleSummary = if (submitted) fieldErrors.summary else emptyList()
 
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -139,11 +155,6 @@ fun RuleEditScreen(
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.weight(1f),
             )
-            if (!isSystem) {
-                TextButton(onClick = onSave, enabled = canSave, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Save")
-                }
-            }
         }
 
         if (isSystem) {
@@ -160,43 +171,56 @@ fun RuleEditScreen(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = draft.name,
-                    onValueChange = { onDraftChange(draft.copy(name = it)) },
+                    onValueChange = {
+                        nameTouched = true
+                        onDraftChange(draft.copy(name = it))
+                    },
                     label = { Text("Name") },
                     enabled = !isSystem,
-                    isError = fieldErrors.name != null,
-                    supportingText = fieldErrors.name?.let { message -> { Text(message) } },
+                    isError = visibleNameError != null,
+                    supportingText = visibleNameError?.let { message -> { Text(message) } },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 OutlinedTextField(
                     value = draft.priorityText,
-                    onValueChange = { onDraftChange(draft.copy(priorityText = it)) },
+                    onValueChange = {
+                        priorityTouched = true
+                        onDraftChange(draft.copy(priorityText = it))
+                    },
                     label = { Text("Priority") },
                     enabled = !isSystem,
-                    isError = fieldErrors.priority != null,
-                    supportingText = fieldErrors.priority?.let { message -> { Text(message) } },
+                    isError = visiblePriorityError != null,
+                    supportingText = visiblePriorityError?.let { message -> { Text(message) } },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 Row(
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minHeight = 48.dp)
+                        .toggleable(
+                            value = draft.enabled,
+                            enabled = !isSystem,
+                            role = Role.Switch,
+                            onValueChange = { onDraftChange(draft.copy(enabled = it)) },
+                        ),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     Text("Enabled", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
                     Switch(
                         checked = draft.enabled,
-                        onCheckedChange = { onDraftChange(draft.copy(enabled = it)) },
+                        onCheckedChange = null,
                         enabled = !isSystem,
-                        modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp),
                     )
                 }
             }
         }
 
         KharchaSectionHeader(title = "Conditions", count = draft.conditions.size)
-        fieldErrors.conditionsCount?.let {
+        visibleConditionsCountError?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         draft.conditions.forEachIndexed { index, condition ->
@@ -204,10 +228,19 @@ fun RuleEditScreen(
                 ConditionEditor(
                     index = index,
                     condition = condition,
-                    error = fieldErrors.conditionByIndex[index],
+                    error = if (submitted || index in touchedConditions) fieldErrors.conditionByIndex[index] else null,
                     enabled = !isSystem,
-                    onChange = { next -> onDraftChange(draft.updateCondition(index) { next }) },
-                    onRemove = { onDraftChange(draft.removeCondition(index)) },
+                    onChange = { next ->
+                        touchedConditions = touchedConditions + index
+                        onDraftChange(draft.updateCondition(index) { next })
+                    },
+                    onRemove = {
+                        touchedConditions = touchedConditions
+                            .filter { it != index }
+                            .map { if (it > index) it - 1 else it }
+                            .toSet()
+                        onDraftChange(draft.removeCondition(index))
+                    },
                 )
             }
         }
@@ -219,7 +252,7 @@ fun RuleEditScreen(
         )
 
         KharchaSectionHeader(title = "Actions", count = draft.actions.size)
-        fieldErrors.actionsCount?.let {
+        visibleActionsCountError?.let {
             Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
         }
         draft.actions.forEachIndexed { index, action ->
@@ -227,10 +260,19 @@ fun RuleEditScreen(
                 ActionEditor(
                     index = index,
                     action = action,
-                    error = fieldErrors.actionByIndex[index],
+                    error = if (submitted || index in touchedActions) fieldErrors.actionByIndex[index] else null,
                     enabled = !isSystem,
-                    onChange = { next -> onDraftChange(draft.updateAction(index) { next }) },
-                    onRemove = { onDraftChange(draft.removeAction(index)) },
+                    onChange = { next ->
+                        touchedActions = touchedActions + index
+                        onDraftChange(draft.updateAction(index) { next })
+                    },
+                    onRemove = {
+                        touchedActions = touchedActions
+                            .filter { it != index }
+                            .map { if (it > index) it - 1 else it }
+                            .toSet()
+                        onDraftChange(draft.removeAction(index))
+                    },
                 )
             }
         }
@@ -241,49 +283,42 @@ fun RuleEditScreen(
             modifier = Modifier.fillMaxWidth(),
         )
 
-        if (fieldErrors.summary.isNotEmpty()) {
+        if (visibleSummary.isNotEmpty()) {
             Text(
-                text = fieldErrors.summary.take(5).joinToString("\n"),
+                text = visibleSummary.take(5).joinToString("\n"),
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
 
         KharchaSectionHeader(title = "Preview")
-        val previewColor = when {
-            isSystem -> MaterialTheme.colorScheme.onSurfaceVariant
-            canSave -> MaterialTheme.colorScheme.primary
-            else -> MaterialTheme.colorScheme.error
-        }
-        KharchaStatTile(
-            label = "Rule",
-            value = "",
-            accent = previewColor,
-            footnote = if (errors.isEmpty()) {
-                "${draft.conditions.size} condition${if (draft.conditions.size == 1) "" else "s"} · " +
-                    "${draft.actions.size} action${if (draft.actions.size == 1) "" else "s"}"
-            } else {
-                "${errors.size} issue${if (errors.size == 1) "" else "s"} to fix before saving."
-            },
-            valueContent = {
+        KharchaCard {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
-                    text = when {
-                        isSystem -> "System rule"
-                        canSave -> "Ready to save"
-                        else -> "Not ready"
-                    },
-                    style = MaterialTheme.typography.titleLarge,
-                    color = previewColor,
+                    text = "If ${draftConditionsSummary(draft.conditions)}",
+                    style = MaterialTheme.typography.bodyMedium,
                 )
-            },
-        )
+                Text(
+                    text = "Then ${draftActionsSummary(draft.actions)}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (submitted && errors.isNotEmpty()) {
+                    Text(
+                        text = "${errors.size} issue${if (errors.size == 1) "" else "s"} to fix before saving.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+            }
+        }
 
         if (!isSystem) {
             KharchaPill(
                 text = "Save rule",
                 selected = true,
-                enabled = canSave,
-                onClick = onSave,
+                enabled = true,
+                onClick = handleSave,
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -370,21 +405,45 @@ private fun ConditionEditor(
 
         when (spec.valueKind) {
             RuleValueKind.PAISE -> {
+                var rupeeText by remember(index, condition.field) {
+                    mutableStateOf(paiseTextToRupeeInput(condition.valueText))
+                }
+                LaunchedEffect(condition.valueText) {
+                    val matches = rupeeText == condition.valueText ||
+                        Money.parseRupeesToPaise(rupeeText)?.toString() == condition.valueText
+                    if (!matches) rupeeText = paiseTextToRupeeInput(condition.valueText)
+                }
                 OutlinedTextField(
-                    value = condition.valueText,
-                    onValueChange = { onChange(condition.copy(valueText = it)) },
-                    label = { Text(if (condition.op == "between") "Min (paise)" else "Amount (paise)") },
+                    value = rupeeText,
+                    onValueChange = { input ->
+                        rupeeText = input
+                        val stored = Money.parseRupeesToPaise(input)?.toString() ?: input
+                        onChange(condition.copy(valueText = stored))
+                    },
+                    label = { Text(if (condition.op == "between") "Min (₹)" else "Amount (₹)") },
                     enabled = enabled,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (condition.op == "between") {
+                    var maxRupeeText by remember(index, condition.field, condition.op) {
+                        mutableStateOf(paiseTextToRupeeInput(condition.secondValueText))
+                    }
+                    LaunchedEffect(condition.secondValueText) {
+                        val matches = maxRupeeText == condition.secondValueText ||
+                            Money.parseRupeesToPaise(maxRupeeText)?.toString() == condition.secondValueText
+                        if (!matches) maxRupeeText = paiseTextToRupeeInput(condition.secondValueText)
+                    }
                     OutlinedTextField(
-                        value = condition.secondValueText,
-                        onValueChange = { onChange(condition.copy(secondValueText = it)) },
-                        label = { Text("Max (paise)") },
+                        value = maxRupeeText,
+                        onValueChange = { input ->
+                            maxRupeeText = input
+                            val stored = Money.parseRupeesToPaise(input)?.toString() ?: input
+                            onChange(condition.copy(secondValueText = stored))
+                        },
+                        label = { Text("Max (₹)") },
                         enabled = enabled,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
@@ -518,4 +577,53 @@ private fun actionLabel(type: RuleActionType): String = when (type) {
     RuleActionType.SET_CATEGORY -> "Set category"
     RuleActionType.RENAME_MERCHANT -> "Rename merchant"
     RuleActionType.BLOCK_SAVE -> "Block save"
+}
+
+private fun paiseTextToRupeeInput(paiseText: String): String {
+    val paise = paiseText.trim().toLongOrNull() ?: return paiseText
+    val abs = kotlin.math.abs(paise)
+    val rupees = abs / 100
+    val rem = (abs % 100).toInt()
+    val sign = if (paise < 0) "-" else ""
+    return when {
+        rem == 0 -> "$sign$rupees"
+        rem % 10 == 0 -> "$sign$rupees.${rem / 10}"
+        else -> "$sign$rupees.${rem.toString().padStart(2, '0')}"
+    }
+}
+
+private fun formatPreviewAmount(paiseText: String): String {
+    val paise = paiseText.trim().toLongOrNull()
+    return if (paise != null) Money.formatPaise(paise) else paiseText.ifBlank { "…" }
+}
+
+private fun draftConditionsSummary(conditions: List<ConditionDraft>): String {
+    if (conditions.isEmpty()) return "no conditions set"
+    return conditions.mapIndexed { index, condition ->
+        val spec = RuleEngine.FIELD_SPECS.getValue(condition.field)
+        val value = when (spec.valueKind) {
+            RuleValueKind.PAISE -> if (condition.op == "between") {
+                "${formatPreviewAmount(condition.valueText)} and ${formatPreviewAmount(condition.secondValueText)}"
+            } else {
+                formatPreviewAmount(condition.valueText)
+            }
+            RuleValueKind.BOOLEAN -> if (condition.booleanValue) "Yes" else "No"
+            RuleValueKind.STRING -> condition.valueText.ifBlank { "…" }
+        }
+        val part = "${fieldLabel(condition.field)} ${opLabel(condition.op)} $value"
+        if (index == 0) part else "${(condition.connector ?: RuleConnector.AND).wire} $part"
+    }.joinToString(" ")
+}
+
+private fun draftActionsSummary(actions: List<ActionDraft>): String {
+    if (actions.isEmpty()) return "no actions set"
+    return actions.joinToString(" · ") { action ->
+        when (action.type) {
+            RuleActionType.SET_CATEGORY ->
+                if (action.valueText.isBlank()) "set category" else "set category to ${action.valueText.trim()}"
+            RuleActionType.RENAME_MERCHANT ->
+                if (action.valueText.isBlank()) "rename merchant" else "rename merchant to ${action.valueText.trim()}"
+            RuleActionType.BLOCK_SAVE -> "block save"
+        }
+    }
 }

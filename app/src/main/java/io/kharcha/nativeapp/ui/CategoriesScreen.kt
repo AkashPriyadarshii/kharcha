@@ -219,7 +219,7 @@ fun CategoriesRoute(
     var renameStatus by remember { mutableStateOf<CategoryRenameFeedback?>(null) }
 
     val entries = remember(registry) { mergeCategoryRegistry(registry.custom, registry.hiddenIds) }
-    val editingEntry = editingId?.let { id -> entries.firstOrNull { it.id == id && !it.system } }
+    val editingEntry = editingId?.let { id -> entries.firstOrNull { it.id == id } }
     val sections = remember(entries, registry.limitsPaise, transactionRows) {
         categorySections(
             entries = entries,
@@ -276,6 +276,22 @@ fun CategoriesRoute(
                         store.persistRegistry(registry.copy(custom = nextCustom, limitsPaise = limits))
                     }
                     createVisible = false
+                } else if (currentEdit.system) {
+                    val limits = LinkedHashMap(registry.limitsPaise)
+                    if (limitPaise != null) limits[currentEdit.id] = limitPaise else limits.remove(currentEdit.id)
+                    scope.launch {
+                        store.persistRegistry(registry.copy(limitsPaise = limits))
+                    }
+                    renameStatus = CategoryRenameFeedback(
+                        message = if (limitPaise != null) {
+                            "Updated limit for ${currentEdit.name}."
+                        } else {
+                            "Cleared limit for ${currentEdit.name}."
+                        },
+                        isError = false,
+                    )
+                    editFeedback = null
+                    editingId = null
                 } else {
                     scope.launch {
                         val result = planCategoryRename(
@@ -481,35 +497,47 @@ private fun CategoryCard(
     KharchaCard(
         modifier = modifier.then(if (entry.hidden) Modifier.alpha(0.55f) else Modifier),
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            CategoryBadge(category = entry.name, size = 40.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = entry.name,
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = categoryRowSubtitle(row),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (!entry.system) {
-                TextButton(onClick = { onRename(entry) }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Rename")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                CategoryBadge(category = entry.name, size = 40.dp)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = entry.name,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = categoryRowSubtitle(row),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
-            TextButton(
-                onClick = { onToggleHidden(entry) },
-                modifier = Modifier.sizeIn(minHeight = 48.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (entry.hidden) "Show" else "Hide")
+                TextButton(
+                    onClick = { onRename(entry) },
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(if (entry.system) "Limit" else "Rename")
+                }
+                TextButton(
+                    onClick = { onToggleHidden(entry) },
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(if (entry.hidden) "Show" else "Hide")
+                }
             }
         }
     }
@@ -527,28 +555,41 @@ private fun CategoryEditDialog(
     var name by remember(entry?.id) { mutableStateOf(entry?.name ?: "") }
     var limitText by remember(entry?.id) { mutableStateOf(rupeesText(currentLimitPaise)) }
 
+    val isSystem = entry?.system == true
     val trimmed = name.trim()
-    val isDuplicate = trimmed.isNotEmpty() && entries.any {
+    val isDuplicate = !isSystem && trimmed.isNotEmpty() && entries.any {
         it.id != entry?.id && categoryNameKey(it.name) == categoryNameKey(trimmed)
     }
     val parsedLimit = if (limitText.isBlank()) null else Money.parseRupeesToPaise(limitText)
     val limitInvalid = limitText.isNotBlank() && parsedLimit == null
-    val canSave = trimmed.isNotEmpty() && !isDuplicate && !limitInvalid
+    val canSave = (isSystem || (trimmed.isNotEmpty() && !isDuplicate)) && !limitInvalid
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(if (entry == null) "New category" else "Rename category") },
+        title = {
+            Text(
+                when {
+                    entry == null -> "New category"
+                    isSystem -> "Monthly limit"
+                    else -> "Rename category"
+                },
+            )
+        },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
                     value = name,
-                    onValueChange = { name = it.take(80) },
+                    onValueChange = { if (!isSystem) name = it.take(80) },
                     label = { Text("Category name") },
                     placeholder = { Text("e.g. Pets") },
                     singleLine = true,
+                    enabled = !isSystem,
                     isError = isDuplicate,
                     supportingText = {
-                        if (isDuplicate) Text("That category already exists")
+                        when {
+                            isSystem -> Text("Built-in category name can't be changed")
+                            isDuplicate -> Text("That category already exists")
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -581,7 +622,10 @@ private fun CategoryEditDialog(
         },
         confirmButton = {
             TextButton(
-                onClick = { if (canSave) onSave(trimmed, parsedLimit?.takeIf { it > 0L }) },
+                onClick = {
+                    val current = entry
+                    if (canSave) onSave(if (current != null && current.system) current.name else trimmed, parsedLimit?.takeIf { it > 0L })
+                },
                 enabled = canSave,
             ) {
                 Text(if (entry == null) "Create" else "Save")

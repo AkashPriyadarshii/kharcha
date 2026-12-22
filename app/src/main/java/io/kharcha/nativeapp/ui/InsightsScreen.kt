@@ -61,11 +61,14 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -615,11 +618,21 @@ fun InsightsScreen(
             Text(text = "Refresh")
         }
         when {
-            uiState.error != null -> ExpressiveEmptyState(
-                title = "Couldn't load insights",
-                message = uiState.error,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            uiState.error != null -> Column(modifier = Modifier.fillMaxWidth()) {
+                ExpressiveEmptyState(
+                    title = "Couldn't load insights",
+                    message = uiState.error,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                TextButton(
+                    onClick = onRefresh,
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Retry")
+                }
+            }
             analytics == null -> MonthBarsLoadingReserve(modifier = Modifier.fillMaxWidth())
             else -> {
                 DonutCard(
@@ -748,7 +761,7 @@ fun InsightsScreen(
                 RecurringSectionView(
                     section = recurringSection,
                     onDismiss = onDismissRecurring,
-                    onOpen = { onOpenLedger() },
+                    onOpen = { onOpenLedgerForMerchant(it.merchant) },
                     onManage = { managingRecurring = true },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -932,7 +945,7 @@ private fun DonutCard(
                     if (onShare != null && donut.rows.isNotEmpty()) {
                         IconButton(onClick = onShare) {
                             Icon(
-                                painter = painterResource(android.R.drawable.ic_menu_share),
+                                imageVector = InsightsShareIcon,
                                 contentDescription = "Share summary",
                                 tint = MaterialTheme.colorScheme.primary,
                             )
@@ -962,34 +975,56 @@ private fun DonutCard(
                     modifier = Modifier.fillMaxWidth().padding(top = 16.dp),
                 )
             } else {
-                Row(
+                val hasSelection = selectedCategory != null &&
+                    donut.rows.any { it.category == selectedCategory }
+                BoxWithConstraints(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(18.dp),
                 ) {
-                    DonutRing(
-                        rows = donut.rows,
-                        grandTotalPaise = donut.grandTotalPaise,
-                        selectedCategory = selectedCategory,
-                        onSelectCategory = onSelectCategory,
-                        onScrub = { scrubRow = it },
-                        stealth = stealth,
-                        periodLabel = analytics.windowLabel,
-                    )
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        val hasSelection = selectedCategory != null &&
-                            donut.rows.any { it.category == selectedCategory }
-                        donut.rows.forEach { row ->
-                            DonutLegendRow(
-                                row = row,
-                                selected = row.category == selectedCategory,
-                                dimmed = hasSelection && row.category != selectedCategory,
-                                stealth = stealth,
-                                onSelect = { onSelectCategory(row.category) },
-                            )
+                    val stackVertically = maxWidth < 400.dp
+                    val ring: @Composable () -> Unit = {
+                        DonutRing(
+                            rows = donut.rows,
+                            grandTotalPaise = donut.grandTotalPaise,
+                            selectedCategory = selectedCategory,
+                            onSelectCategory = onSelectCategory,
+                            onScrub = { scrubRow = it },
+                            stealth = stealth,
+                            periodLabel = analytics.windowLabel,
+                        )
+                    }
+                    val legend: @Composable (Modifier) -> Unit = { legendModifier ->
+                        Column(
+                            modifier = legendModifier,
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            donut.rows.forEach { row ->
+                                DonutLegendRow(
+                                    row = row,
+                                    selected = row.category == selectedCategory,
+                                    dimmed = hasSelection && row.category != selectedCategory,
+                                    stealth = stealth,
+                                    onSelect = { onSelectCategory(row.category) },
+                                )
+                            }
+                        }
+                    }
+                    if (stackVertically) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            ring()
+                            legend(Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            ring()
+                            legend(Modifier.weight(1f))
                         }
                     }
                 }
@@ -1002,6 +1037,41 @@ private fun DonutCard(
             }
         }
     }
+}
+
+private val InsightsShareIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "InsightsShare",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(15f, 8f)
+            lineTo(9f, 11.2f)
+            moveTo(9f, 12.8f)
+            lineTo(15f, 16f)
+        }
+        listOf(18f to 6f, 6f to 12f, 18f to 18f).forEach { (cx, cy) ->
+            path(
+                fill = null,
+                stroke = SolidColor(Color.Black),
+                strokeLineWidth = 1.9f,
+            ) {
+                moveTo(cx + 2.5f, cy)
+                arcTo(2.5f, 2.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, cx - 2.5f, cy)
+                arcTo(2.5f, 2.5f, 0f, isMoreThanHalf = true, isPositiveArc = true, cx + 2.5f, cy)
+                close()
+            }
+        }
+    }.build()
 }
 
 private fun categoryColor(hex: String): Color =
@@ -1127,6 +1197,8 @@ private fun DonutRing(
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
     }
@@ -1843,6 +1915,7 @@ private fun WorthNotingCardView(
                 Box(
                     modifier = Modifier
                         .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                        .semantics { contentDescription = "Dismiss ${row.label}" }
                         .clickable(
                             role = Role.Button,
                             onClickLabel = "Dismiss ${row.label}",
@@ -1909,6 +1982,7 @@ private fun CategoryBudgetsCardView(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "Edit ${row.category} budget",
@@ -2295,6 +2369,7 @@ private fun RecurringSectionView(
                         Box(
                             modifier = Modifier
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "Dismiss ${row.merchant}" }
                                 .clickable(
                                     role = Role.Button,
                                     onClickLabel = "Dismiss ${row.merchant}",
