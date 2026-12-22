@@ -9,6 +9,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +26,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -53,6 +56,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -623,17 +627,48 @@ fun LedgerScreen(
                     }
                 }
             } else {
-                LazyRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    contentPadding = PaddingValues(vertical = 4.dp),
-                ) {
-                    items(LedgerFilterChips, key = { it.id.name }) { chip ->
-                        KharchaPill(
-                            text = chip.label,
-                            selected = activeFilter == chip.id,
-                            selectable = true,
-                            onClick = { activeFilter = chip.id },
-                        )
+                val chipListState = rememberLazyListState()
+                val bgColor = MaterialTheme.colorScheme.background
+                Box(modifier = Modifier.fillMaxWidth()) {
+                    LazyRow(
+                        state = chipListState,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                    ) {
+                        items(LedgerFilterChips, key = { it.id.name }) { chip ->
+                            KharchaPill(
+                                text = chip.label,
+                                selected = activeFilter == chip.id,
+                                selectable = true,
+                                onClick = { activeFilter = chip.id },
+                            )
+                        }
+                    }
+                    if (chipListState.canScrollForward) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(Color.Transparent, bgColor, bgColor),
+                                    ),
+                                )
+                                .clickable {
+                                    val target = (chipListState.firstVisibleItemIndex + 2)
+                                        .coerceAtMost((LedgerFilterChips.size - 1).coerceAtLeast(0))
+                                    scope.launch { chipListState.animateScrollToItem(target) }
+                                }
+                                .semantics { contentDescription = "More filters" }
+                                .padding(start = 20.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Icon(
+                                imageVector = LedgerChevronRightIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
                     }
                 }
                 // The category filter has no chip in the row above (the filter

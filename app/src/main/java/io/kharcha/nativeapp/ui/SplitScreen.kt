@@ -524,7 +524,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
             Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)
             val fontScale = LocalDensity.current.fontScale
             BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val compactSideBySide = maxWidth >= 320.dp && fontScale < 1.3f
+                val compactSideBySide = maxWidth >= 280.dp && fontScale < 1.3f
                 if (compactSideBySide) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -559,7 +559,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                             )
                         }
                         Column(
-                            modifier = Modifier.width(160.dp),
+                            modifier = Modifier.width(148.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
                             Text(
@@ -571,7 +571,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Surface(
                                     onClick = { actions.onPeopleStep(-1) },
@@ -622,7 +622,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                                             ),
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .padding(horizontal = 4.dp)
+                                                .padding(horizontal = 2.dp)
                                                 .semantics { contentDescription = "Number of people" },
                                         )
                                     }
@@ -654,7 +654,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 listOf(2, 3, 4, 5).forEach { preset ->
                                     val selected = people == preset

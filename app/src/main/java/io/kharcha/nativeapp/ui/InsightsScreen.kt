@@ -66,10 +66,13 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import kotlin.math.PI
+import kotlin.math.sin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
@@ -2015,16 +2018,67 @@ private fun ConsistencyCardView(card: ConsistencyCard, modifier: Modifier = Modi
                 color = MaterialTheme.colorScheme.primary,
             )
         }
-        KharchaProgressBar(
+        WavyConsistencyBar(
             fraction = card.fraction,
-            modifier = Modifier.padding(top = 10.dp),
-            color = MaterialTheme.colorScheme.primary,
+            activeColor = MaterialTheme.colorScheme.primary,
+            trackColor = LocalKharchaExtraColors.current.hairline,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 10.dp)
+                .height(28.dp),
         )
         Text(
             text = card.daySummary,
             style = MaterialTheme.typography.bodySmall,
             modifier = Modifier.padding(top = 8.dp),
         )
+    }
+}
+
+@Composable
+private fun WavyConsistencyBar(
+    fraction: Float,
+    activeColor: Color,
+    trackColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clamped = fraction.coerceIn(0f, 1f)
+    Canvas(modifier = modifier) {
+        val strokeWidthPx = 4.dp.toPx()
+        val startX = strokeWidthPx / 2f
+        val usableWidth = (size.width - strokeWidthPx).coerceAtLeast(0f)
+        if (usableWidth <= 0f) return@Canvas
+        val endX = startX + usableWidth
+        val centerY = size.height / 2f
+        val amplitude = ((size.height - strokeWidthPx) * 0.32f).coerceAtMost(6.dp.toPx())
+        val stepPx = 2.dp.toPx().coerceAtLeast(1f)
+        val omega = (4.5 * 2.0 * PI) / usableWidth.toDouble()
+
+        fun buildWavePath(toX: Float): Path {
+            val path = Path()
+            var x = startX
+            val firstY = centerY + (sin(0.0) * amplitude).toFloat()
+            path.moveTo(startX, firstY)
+            while (x < toX) {
+                x = (x + stepPx).coerceAtMost(toX)
+                val y = centerY + (sin((x - startX).toDouble() * omega) * amplitude).toFloat()
+                path.lineTo(x, y)
+            }
+            return path
+        }
+
+        val strokeStyle = Stroke(
+            width = strokeWidthPx,
+            cap = StrokeCap.Round,
+            join = StrokeJoin.Round,
+        )
+        val activeEndX = startX + usableWidth * clamped
+        if (clamped < 1f) {
+            drawPath(path = buildWavePath(endX), color = trackColor, style = strokeStyle)
+        }
+        if (clamped > 0f) {
+            drawPath(path = buildWavePath(activeEndX), color = activeColor, style = strokeStyle)
+        }
     }
 }
 

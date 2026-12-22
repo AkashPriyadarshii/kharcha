@@ -291,6 +291,7 @@ fun PulseRoute(
     onOpenCalendar: () -> Unit = {},
     onOpenPlan: () -> Unit = {},
     onOpenReviews: () -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
@@ -310,6 +311,7 @@ fun PulseRoute(
         onOpenCalendar = onOpenCalendar,
         onOpenPlan = onOpenPlan,
         onOpenReviews = onOpenReviews,
+        onOpenAccounts = onOpenAccounts,
         onToggleTheme = onToggleTheme,
         onToggleStealth = onToggleStealth,
         onAddClick = onAddClick,
@@ -330,6 +332,7 @@ fun PulseScreen(
     onOpenCalendar: () -> Unit = {},
     onOpenPlan: () -> Unit = {},
     onOpenReviews: () -> Unit = {},
+    onOpenAccounts: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
@@ -744,31 +747,61 @@ fun PulseScreen(
                 }
             }
 
-            // 6. Recent Activity grouped KharchaCard
-            if (uiState.recentTransactions.isNotEmpty()) {
+            // 6. Bank Accounts link row (no fake balances)
+            PulseSectionHeader(
+                title = "Bank Accounts",
+                actionLabel = "Manage ›",
+                onAction = onOpenAccounts,
+            )
+            KharchaCard(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                onClick = onOpenAccounts,
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 2.dp),
+                        .sizeIn(minHeight = 36.dp),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = extra.accentTint,
+                        modifier = Modifier.size(34.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = WalletIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "Recent Activity",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        text = "View accounts & balances",
+                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(
-                        onClick = onOpenLedger,
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(
-                            text = "See all ›",
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
+                    Icon(
+                        imageVector = ChevronRightIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp),
+                    )
                 }
+            }
+
+            // 7. Recent Activity grouped KharchaCard
+            if (uiState.recentTransactions.isNotEmpty()) {
+                PulseSectionHeader(
+                    title = "Recent Activity",
+                    actionLabel = "See all ›",
+                    onAction = onOpenLedger,
+                )
                 KharchaCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                     uiState.recentTransactions.forEachIndexed { index, tx ->
                         PulseRecentRow(
@@ -785,6 +818,18 @@ fun PulseScreen(
                     }
                 }
             }
+
+            // 8. 30-Day Rhythm preview grid (real recentTransactions dayKey counts)
+            PulseSectionHeader(
+                title = "30-Day Rhythm",
+                actionLabel = "Calendar ›",
+                onAction = onOpenCalendar,
+            )
+            ThirtyDayRhythmCard(
+                recentTransactions = uiState.recentTransactions,
+                today = today,
+                onClick = onOpenCalendar,
+            )
         }
 
         // 7. Emerald CircleShape + FAB floating bottom-right
@@ -1059,6 +1104,117 @@ private fun PulseRecentRow(
             color = amountColor,
             maxLines = 1,
         )
+    }
+}
+
+@Composable
+private fun PulseSectionHeader(
+    title: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = onAction,
+            modifier = Modifier.sizeIn(minHeight = 48.dp),
+        ) {
+            Text(
+                text = actionLabel,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ThirtyDayRhythmCard(
+    recentTransactions: List<StoredTransaction>,
+    today: LocalDate,
+    onClick: () -> Unit,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val zone = ZoneId.systemDefault()
+    val startDay = remember(today) { today.minusDays(29L) }
+    val dayCounts = remember(recentTransactions, zone) {
+        recentTransactions
+            .groupingBy { Instant.ofEpochMilli(it.timestampMs).atZone(zone).toLocalDate() }
+            .eachCount()
+    }
+    val days = remember(startDay) { (0L until 30L).map { startDay.plusDays(it) } }
+    val activeDays = remember(days, dayCounts) { days.count { (dayCounts[it] ?: 0) > 0 } }
+    val primary = MaterialTheme.colorScheme.primary
+    val emptyFill = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+
+    KharchaCard(
+        contentPadding = PaddingValues(14.dp),
+        onClick = onClick,
+        modifier = Modifier.semantics(mergeDescendants = true) {
+            contentDescription = "30-day rhythm, $activeDays active day${if (activeDays == 1) "" else "s"} from recent activity. Tap to open calendar."
+        },
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            for (row in 0 until 3) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    for (col in 0 until 10) {
+                        val day = days[row * 10 + col]
+                        val count = dayCounts[day] ?: 0
+                        val fill = when {
+                            count <= 0 -> emptyFill
+                            count == 1 -> primary.copy(alpha = 0.28f)
+                            count == 2 -> primary.copy(alpha = 0.58f)
+                            else -> primary
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(18.dp)
+                                .clip(RoundedCornerShape(5.dp))
+                                .background(fill)
+                                .then(
+                                    if (count == 0) {
+                                        Modifier.border(0.5.dp, extra.hairline, RoundedCornerShape(5.dp))
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = startDay.format(pulseDateFormatter),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (activeDays > 0) "$activeDays active day${if (activeDays == 1) "" else "s"} · Today" else "Today",
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
     }
 }
 

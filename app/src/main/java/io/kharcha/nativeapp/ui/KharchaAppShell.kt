@@ -17,11 +17,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -32,8 +34,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +48,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.NavType
@@ -106,6 +114,16 @@ fun KharchaAppShell(
     val darkTheme = resolveDarkTheme(themeMode, systemDark)
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute.isTopLevelTabRoute()
+    var ledgerBadgeCount by remember(repository) { mutableIntStateOf(0) }
+    LaunchedEffect(repository, currentRoute) {
+        ledgerBadgeCount = try {
+            withContext(Dispatchers.IO) { repository.needsReviewCount() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            0
+        }
+    }
     // Haptics come from the root KharchaHapticsProvider (MainActivity reads the
     // persisted prefs.hapticsEnabled once); no local re-collection here.
     val haptics = rememberKharchaHaptics()
@@ -131,6 +149,7 @@ fun KharchaAppShell(
             if (!showBottomBar) return@Scaffold
             KharchaFloatingTabBar(
                 tabs = Tabs,
+                ledgerBadgeCount = ledgerBadgeCount,
                 isSelected = { tab ->
                     currentRoute?.substringBefore('?') == tab.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
@@ -216,6 +235,7 @@ fun KharchaAppShell(
                     onOpenLedger = { navController.navigate("ledger") },
                     onOpenUnsorted = { navController.navigate("unsorted-walk") },
                     onOpenCalendar = { navController.navigate("calendar") },
+                    onOpenAccounts = { navController.navigate("accounts") },
                     onOpenPlan = { navController.navigate("plan") },
                     onOpenReviews = { navController.navigate("reviews") },
                     onToggleTheme = {
@@ -495,6 +515,7 @@ fun KharchaAppShell(
 @Composable
 private fun KharchaFloatingTabBar(
     tabs: List<Tab>,
+    ledgerBadgeCount: Int = 0,
     isSelected: (Tab) -> Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
@@ -550,12 +571,40 @@ private fun KharchaFloatingTabBar(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = null,
-                                tint = contentColor,
-                                modifier = Modifier.size(20.dp),
-                            )
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = null,
+                                    tint = contentColor,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                if (tab.route == "ledger" && ledgerBadgeCount > 0) {
+                                    val badgeText = if (ledgerBadgeCount > 9) "9+" else ledgerBadgeCount.toString()
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .offset(x = 8.dp, y = (-5).dp)
+                                            .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(0xFFB45309))
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = badgeText,
+                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                fontSize = 10.sp,
+                                                lineHeight = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            color = Color.White,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                        )
+                                    }
+                                }
+                            }
                             Text(
                                 text = tab.label,
                                 style = MaterialTheme.typography.labelSmall,
