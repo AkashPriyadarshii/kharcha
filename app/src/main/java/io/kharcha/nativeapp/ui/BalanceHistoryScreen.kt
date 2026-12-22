@@ -1,7 +1,9 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,7 +20,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -27,6 +31,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -212,7 +217,7 @@ fun BalanceHistoryScreen(
                         subtitle = "Balance history appears once transactions land in the selected window.",
                     )
                 } else {
-                    BalanceChartCard(history = history)
+                    BalanceChartCard(history = history, stealth = stealth)
                     MovementCallouts(history = history, stealth = stealth)
                 }
             }
@@ -221,7 +226,7 @@ fun BalanceHistoryScreen(
 }
 
 @Composable
-private fun BalanceChartCard(history: BalanceHistory) {
+private fun BalanceChartCard(history: BalanceHistory, stealth: Boolean) {
     val includeYear = history.rangeDays > 90
     KharchaCard {
         Text(
@@ -232,13 +237,12 @@ private fun BalanceChartCard(history: BalanceHistory) {
         Spacer(Modifier.height(8.dp))
         BalanceChart(
             buckets = history.buckets,
+            rangeDays = history.rangeDays,
+            includeYear = includeYear,
+            stealth = stealth,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(160.dp)
-                .semantics {
-                    contentDescription =
-                        "Running balance over the last ${history.rangeDays} days"
-                },
+                .height(160.dp),
         )
         Spacer(Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
@@ -265,65 +269,127 @@ private fun BalanceChartCard(history: BalanceHistory) {
  * Line chart of the running balance, zero-baselined. A filled area under the
  * line and a dashed-free zero line keep it readable without axis labels; the
  * first/last dates live in text under the canvas so nothing can overlap.
+ *
+ * Dragging horizontally scrubs the nearest day: a marker follows the finger
+ * and a callout (date + balance, stealth-aware) floats inside the chart
+ * bounds. Releasing clears the selection. The scrubbed value is also the
+ * chart's contentDescription so TalkBack reads what the marker points at.
  */
 @Composable
 private fun BalanceChart(
     buckets: List<BalanceDayBucket>,
+    rangeDays: Int,
+    includeYear: Boolean,
+    stealth: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val lineColor = MaterialTheme.colorScheme.primary
     val fillColor = lineColor.copy(alpha = 0.14f)
     val baselineColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.35f)
-    Canvas(modifier = modifier) {
-        if (buckets.isEmpty()) return@Canvas
-        val strokeWidth = 2.dp.toPx()
-        val minValue = minOf(0L, buckets.minOf { it.balancePaise })
-        val maxValue = maxOf(0L, buckets.maxOf { it.balancePaise })
-        val span = (maxValue - minValue).coerceAtLeast(1L).toDouble()
+    val surfaceColor = MaterialTheme.colorScheme.surface
+    var selectedIndex by remember(buckets) { mutableStateOf<Int?>(null) }
+    val selectedLabel = selectedIndex?.let {
+        scrubLabel(it, buckets, stealth = stealth, includeYear = includeYear)
+    }
+    val description = selectedLabel
+        ?.let { "Running balance over the last $rangeDays days. $it" }
+        ?: "Running balance over the last $rangeDays days"
 
-        fun yOf(value: Long): Float =
-            (size.height - ((value - minValue).toDouble() / span) * size.height)
-                .toFloat()
-                .coerceIn(0f, size.height)
+    Box(modifier = modifier.semantics { contentDescription = description }) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(buckets) {
+                    val plotWidth = size.width.toFloat()
+                    fun selectAt(xPx: Float) {
+                        selectedIndex = scrubIndex(xPx, 0f, plotWidth, buckets.size)
+                            .takeIf { it >= 0 }
+                    }
+                    detectHorizontalDragGestures(
+                        onDragStart = { offset -> selectAt(offset.x) },
+                        onDragEnd = { selectedIndex = null },
+                        onDragCancel = { selectedIndex = null },
+                        onHorizontalDrag = { change, _ ->
+                            change.consume()
+                            selectAt(change.position.x)
+                        },
+                    )
+                },
+        ) {
+            if (buckets.isEmpty()) return@Canvas
+            val strokeWidth = 2.dp.toPx()
+            val minValue = minOf(0L, buckets.minOf { it.balancePaise })
+            val maxValue = maxOf(0L, buckets.maxOf { it.balancePaise })
+            val span = (maxValue - minValue).coerceAtLeast(1L).toDouble()
 
-        val baselineY = yOf(0L)
-        drawLine(
-            color = baselineColor,
-            start = Offset(0f, baselineY),
-            end = Offset(size.width, baselineY),
-            strokeWidth = 1.dp.toPx(),
-        )
+            fun yOf(value: Long): Float =
+                (size.height - ((value - minValue).toDouble() / span) * size.height)
+                    .toFloat()
+                    .coerceIn(0f, size.height)
 
-        val count = buckets.size
-        val stepX = if (count <= 1) 0f else size.width / (count - 1)
-        val points = buckets.mapIndexed { index, bucket ->
-            Offset(
-                x = if (count <= 1) size.width / 2f else index * stepX,
-                y = yOf(bucket.balancePaise),
+            val baselineY = yOf(0L)
+            drawLine(
+                color = baselineColor,
+                start = Offset(0f, baselineY),
+                end = Offset(size.width, baselineY),
+                strokeWidth = 1.dp.toPx(),
+            )
+
+            val count = buckets.size
+            val stepX = if (count <= 1) 0f else size.width / (count - 1)
+            val points = buckets.mapIndexed { index, bucket ->
+                Offset(
+                    x = if (count <= 1) size.width / 2f else index * stepX,
+                    y = yOf(bucket.balancePaise),
+                )
+            }
+
+            val area = Path().apply {
+                moveTo(points.first().x, baselineY)
+                points.forEach { lineTo(it.x, it.y) }
+                lineTo(points.last().x, baselineY)
+                close()
+            }
+            drawPath(area, fillColor)
+
+            val line = Path().apply {
+                moveTo(points.first().x, points.first().y)
+                for (point in points.drop(1)) lineTo(point.x, point.y)
+            }
+            drawPath(
+                path = line,
+                color = lineColor,
+                style = Stroke(
+                    width = strokeWidth,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round,
+                ),
+            )
+
+            val point = selectedIndex?.let { points.getOrNull(it) }
+            if (point != null) {
+                drawLine(
+                    color = lineColor.copy(alpha = 0.45f),
+                    start = Offset(point.x, 0f),
+                    end = Offset(point.x, size.height),
+                    strokeWidth = 1.dp.toPx(),
+                )
+                drawCircle(color = lineColor, radius = 4.dp.toPx(), center = point)
+                drawCircle(color = surfaceColor, radius = 2.dp.toPx(), center = point)
+            }
+        }
+
+        if (selectedLabel != null) {
+            // Flip to the nearer edge so the callout always sits inside the
+            // chart bounds instead of clipping at the right/left edge.
+            val nearStart = (selectedIndex ?: 0) * 2 < buckets.size
+            KharchaPill(
+                text = selectedLabel,
+                modifier = Modifier
+                    .align(if (nearStart) Alignment.TopStart else Alignment.TopEnd)
+                    .padding(4.dp),
             )
         }
-
-        val area = Path().apply {
-            moveTo(points.first().x, baselineY)
-            points.forEach { lineTo(it.x, it.y) }
-            lineTo(points.last().x, baselineY)
-            close()
-        }
-        drawPath(area, fillColor)
-
-        val line = Path().apply {
-            moveTo(points.first().x, points.first().y)
-            for (point in points.drop(1)) lineTo(point.x, point.y)
-        }
-        drawPath(
-            path = line,
-            color = lineColor,
-            style = Stroke(
-                width = strokeWidth,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-            ),
-        )
     }
 }
 

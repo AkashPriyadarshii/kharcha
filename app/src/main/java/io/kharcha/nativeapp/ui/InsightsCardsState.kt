@@ -34,6 +34,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.atan2
 
 /**
  * Pure helpers for the second Insights parity slice, ported from
@@ -675,3 +676,38 @@ fun budgetDraftToRow(
         active = existing?.active ?: true,
     )
 }
+
+// ---- Donut scrub ----
+
+/**
+ * Clockwise angle from 12 o'clock for a touch at ([x], [y]) inside a ring
+ * centred at ([centerX], [centerY]). Same convention the ring draws with:
+ * arcs start at -90 degrees and sweep clockwise.
+ */
+fun donutAngleDegrees(x: Float, y: Float, centerX: Float, centerY: Float): Double =
+    (Math.toDegrees(atan2((y - centerY).toDouble(), (x - centerX).toDouble())) + 90.0 + 360.0) % 360.0
+
+/**
+ * Slice index under [degrees], using the same cumulative sweeps the ring draws
+ * (`amount / total * 360`). Returns -1 when there is nothing to select; slices
+ * with a zero sweep are skipped.
+ */
+fun donutSliceIndex(
+    degrees: Double,
+    rows: List<InsightsDonutRow>,
+    grandTotalPaise: Long,
+): Int {
+    if (rows.isEmpty() || grandTotalPaise <= 0L) return -1
+    val normalized = ((degrees % 360.0) + 360.0) % 360.0
+    var cumulative = 0.0
+    rows.forEachIndexed { index, row ->
+        val sweep = row.amountPaise.toDouble() / grandTotalPaise.toDouble() * 360.0
+        if (sweep > 0.0 && normalized >= cumulative && normalized < cumulative + sweep) return index
+        cumulative += sweep
+    }
+    return rows.lastIndex
+}
+
+/** Floating callout text for a scrubbed slice: `Food · ₹1,234 · 42%`. */
+fun donutScrubLabel(row: InsightsDonutRow, stealth: Boolean): String =
+    "${row.category} · ${formatInsightsMoney(row.amountPaise, stealth)} · ${row.pct}%"

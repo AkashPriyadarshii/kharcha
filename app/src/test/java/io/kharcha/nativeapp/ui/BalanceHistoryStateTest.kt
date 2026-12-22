@@ -190,4 +190,46 @@ class BalanceHistoryStateTest {
         assertEquals("22 Dec", balanceDayLabel(day, zone = zone))
         assertEquals("22 Dec 2026", balanceDayLabel(day, includeYear = true, zone = zone))
     }
+
+    // ---- Scrub ----
+
+    @Test
+    fun scrubIndexClampsAndRoundsToNearestPoint() {
+        assertEquals(0, scrubIndex(-40f, 0f, 300f, 4))
+        assertEquals(0, scrubIndex(0f, 0f, 300f, 4))
+        assertEquals(1, scrubIndex(60f, 0f, 300f, 4)) // step 100 -> 0.6 rounds up
+        assertEquals(1, scrubIndex(140f, 0f, 300f, 4)) // 1.4 rounds down
+        assertEquals(2, scrubIndex(160f, 0f, 300f, 4)) // 1.6 rounds up
+        assertEquals(3, scrubIndex(300f, 0f, 300f, 4))
+        assertEquals(3, scrubIndex(999f, 0f, 300f, 4))
+    }
+
+    @Test
+    fun scrubIndexHonoursPlotLeftAndZeroWidth() {
+        assertEquals(0, scrubIndex(30f, 40f, 300f, 4)) // left of the plot -> first
+        assertEquals(1, scrubIndex(140f, 40f, 300f, 4)) // (140-40)/100 = 1
+        assertEquals(3, scrubIndex(400f, 40f, 300f, 4))
+        assertEquals(0, scrubIndex(10f, 0f, 0f, 5))
+    }
+
+    @Test
+    fun scrubIndexHandlesSingleAndEmptyCounts() {
+        assertEquals(0, scrubIndex(10f, 0f, 100f, 1))
+        assertEquals(-1, scrubIndex(10f, 0f, 100f, 0))
+        assertEquals(-1, scrubIndex(10f, 0f, 100f, -2))
+    }
+
+    @Test
+    fun scrubLabelReadsTheBucketAndMasks() {
+        val buckets = listOf(
+            BalanceDayBucket(dayStart(2026, 12, 21), netPaise = 100, balancePaise = 1_234_00L),
+            BalanceDayBucket(dayStart(2026, 12, 22), netPaise = -50, balancePaise = -500L),
+        )
+        assertEquals("21 Dec · ₹1,234", scrubLabel(0, buckets, zone = zone))
+        assertEquals("22 Dec 2026 · -₹5", scrubLabel(1, buckets, includeYear = true, zone = zone))
+        assertEquals("21 Dec · •••••", scrubLabel(0, buckets, stealth = true, zone = zone))
+        assertNull(scrubLabel(-1, buckets, zone = zone))
+        assertNull(scrubLabel(2, buckets, zone = zone))
+        assertNull(scrubLabel(0, emptyList(), zone = zone))
+    }
 }

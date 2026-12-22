@@ -9,6 +9,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.text.KeyboardOptions
@@ -51,6 +52,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -106,7 +108,6 @@ import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
 import io.kharcha.nativeapp.ui.icons.IconMath
-import kotlin.math.atan2
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -871,6 +872,8 @@ private fun DonutCard(
 ) {
     val extra = LocalKharchaExtraColors.current
     val donut = analytics.donut
+    // Set while a drag is over the ring; the callout under the ring reads it.
+    var scrubRow by remember(donut.rows) { mutableStateOf<InsightsDonutRow?>(null) }
     Surface(
         modifier = modifier.padding(bottom = 18.dp),
         shape = MaterialTheme.shapes.medium,
@@ -936,6 +939,7 @@ private fun DonutCard(
                         grandTotalPaise = donut.grandTotalPaise,
                         selectedCategory = selectedCategory,
                         onSelectCategory = onSelectCategory,
+                        onScrub = { scrubRow = it },
                         stealth = stealth,
                         periodLabel = analytics.windowLabel,
                     )
@@ -956,6 +960,12 @@ private fun DonutCard(
                         }
                     }
                 }
+                scrubRow?.let { row ->
+                    KharchaPill(
+                        text = donutScrubLabel(row, stealth),
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         }
     }
@@ -970,6 +980,7 @@ private fun DonutRing(
     grandTotalPaise: Long,
     selectedCategory: String?,
     onSelectCategory: (String) -> Unit,
+    onScrub: (InsightsDonutRow?) -> Unit,
     stealth: Boolean,
     periodLabel: String,
 ) {
@@ -977,6 +988,13 @@ private fun DonutRing(
     val hasSelection = selectedCategory != null && rows.any { it.category == selectedCategory }
     val selectedRow = rows.firstOrNull { it.category == selectedCategory }
     val centerAmount = selectedRow?.amountPaise ?: grandTotalPaise
+
+    // Pointer handlers keep running across recompositions (the gesture must not
+    // restart mid-drag), so they read the latest callbacks/selection through
+    // these holders instead of capturing a stale composition.
+    val currentSelected by rememberUpdatedState(selectedCategory)
+    val currentOnSelect by rememberUpdatedState(onSelectCategory)
+    val currentOnScrub by rememberUpdatedState(onScrub)
 
     Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
         Canvas(
@@ -987,22 +1005,41 @@ private fun DonutRing(
                 .clearAndSetSemantics {}
                 .pointerInput(rows, grandTotalPaise) {
                     detectTapGestures { offset ->
-                        if (grandTotalPaise <= 0L || rows.isEmpty()) return@detectTapGestures
-                        val center = Offset(size.width / 2f, size.height / 2f)
-                        val degrees = (
-                            Math.toDegrees(atan2((offset.y - center.y).toDouble(), (offset.x - center.x).toDouble())) +
-                                90.0 + 360.0
-                            ) % 360.0
-                        var cumulative = 0.0
-                        for (row in rows) {
-                            val sweep = row.amountPaise.toDouble() / grandTotalPaise.toDouble() * 360.0
-                            if (degrees >= cumulative && degrees < cumulative + sweep) {
-                                onSelectCategory(row.category)
-                                return@detectTapGestures
-                            }
-                            cumulative += sweep
-                        }
+                        donutRowAt(
+                            offset = offset,
+                            width = size.width.toFloat(),
+                            height = size.height.toFloat(),
+                            rows = rows,
+                            grandTotalPaise = grandTotalPaise,
+                        )?.let { currentOnSelect(it.category) }
                     }
+                }
+                .pointerInput(rows, grandTotalPaise) {
+                    fun rowAt(offset: Offset): InsightsDonutRow? = donutRowAt(
+                        offset = offset,
+                        width = size.width.toFloat(),
+                        height = size.height.toFloat(),
+                        rows = rows,
+                        grandTotalPaise = grandTotalPaise,
+                    )
+                    fun scrubAt(offset: Offset) {
+                        val row = rowAt(offset) ?: return
+                        currentOnScrub(row)
+                        // Select without toggling: a scrub landing on the
+                        // already-selected slice must keep it, not clear it.
+                        if (row.category != currentSelected) currentOnSelect(row.category)
+                    }
+                    detectDragGesturesAfterLongPress(
+                        // Show the callout on long press; selection changes on
+                        // movement so a long press + release still reads as a tap.
+                        onDragStart = { offset -> rowAt(offset)?.let(currentOnScrub) },
+                        onDrag = { change, _ ->
+                            change.consume()
+                            scrubAt(change.position)
+                        },
+                        onDragEnd = { currentOnScrub(null) },
+                        onDragCancel = { currentOnScrub(null) },
+                    )
                 },
         ) {
             val stroke = 11.dp.toPx()
@@ -1060,6 +1097,22 @@ private fun DonutRing(
             )
         }
     }
+}
+
+/**
+ * Slice under a touch point on the ring: the angle helper plus the same
+ * cumulative sweeps the arcs are drawn with.
+ */
+private fun donutRowAt(
+    offset: Offset,
+    width: Float,
+    height: Float,
+    rows: List<InsightsDonutRow>,
+    grandTotalPaise: Long,
+): InsightsDonutRow? {
+    if (rows.isEmpty() || grandTotalPaise <= 0L) return null
+    val degrees = donutAngleDegrees(offset.x, offset.y, width / 2f, height / 2f)
+    return rows.getOrNull(donutSliceIndex(degrees, rows, grandTotalPaise))
 }
 
 @Composable

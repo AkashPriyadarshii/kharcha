@@ -353,4 +353,45 @@ class InsightsCardsStateTest {
         assertEquals(150_000L, row.basePaise)
         assertEquals(21L, row.cycleStartDay)
     }
+
+    // ---- Donut scrub ----
+
+    private fun donutRow(category: String, amountPaise: Long, pct: Long = 0L) =
+        InsightsDonutRow(category = category, amountPaise = amountPaise, pct = pct, color = "#888888")
+
+    @Test
+    fun donutSliceIndexMapsAnglesToTheDrawnSweeps() {
+        val rows = listOf(donutRow("Food", 50), donutRow("Transport", 30), donutRow("Other", 20))
+        assertEquals(0, donutSliceIndex(0.0, rows, 100))
+        assertEquals(0, donutSliceIndex(179.9, rows, 100))
+        assertEquals(1, donutSliceIndex(180.0, rows, 100))
+        assertEquals(1, donutSliceIndex(287.9, rows, 100))
+        assertEquals(2, donutSliceIndex(288.0, rows, 100))
+        assertEquals(2, donutSliceIndex(359.9, rows, 100))
+        assertEquals(0, donutSliceIndex(360.0, rows, 100))
+        assertEquals(1, donutSliceIndex(-90.0, rows, 100)) // normalised to 270
+    }
+
+    @Test
+    fun donutSliceIndexSkipsEmptySlicesAndDegenerateInput() {
+        assertEquals(-1, donutSliceIndex(0.0, emptyList(), 100))
+        assertEquals(-1, donutSliceIndex(0.0, listOf(donutRow("Food", 0)), 0))
+        val rows = listOf(donutRow("Empty", 0), donutRow("Food", 100))
+        assertEquals(1, donutSliceIndex(10.0, rows, 100))
+    }
+
+    @Test
+    fun donutAngleStartsAtTwelveAndTurnsClockwise() {
+        assertEquals(0.0, donutAngleDegrees(0f, -10f, 0f, 0f), 0.0001)
+        assertEquals(90.0, donutAngleDegrees(10f, 0f, 0f, 0f), 0.0001)
+        assertEquals(180.0, donutAngleDegrees(0f, 10f, 0f, 0f), 0.0001)
+        assertEquals(270.0, donutAngleDegrees(-10f, 0f, 0f, 0f), 0.0001)
+    }
+
+    @Test
+    fun donutScrubLabelKeepsPercentWhenMasked() {
+        val row = donutRow("Food", 12_340, pct = 42)
+        assertEquals("Food · ₹123.40 · 42%", donutScrubLabel(row, stealth = false))
+        assertEquals("Food · •••• · 42%", donutScrubLabel(row, stealth = true))
+    }
 }

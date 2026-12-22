@@ -1,12 +1,14 @@
 package io.kharcha.nativeapp.ui
 
 import io.kharcha.engine.StoredTransaction
+import io.kharcha.logic.Money
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 import java.util.Locale
+import kotlin.math.roundToInt
 
 /**
  * Pure helpers for the balance-history screen.
@@ -147,4 +149,34 @@ fun balanceDayLabel(
     val date = Instant.ofEpochMilli(dayStartMs).atZone(zone).toLocalDate()
     val pattern = if (includeYear) "d MMM yyyy" else "d MMM"
     return date.format(DateTimeFormatter.ofPattern(pattern, Locale.ENGLISH))
+}
+
+/**
+ * Index of the chart point nearest [xPx], matching the canvas bucketing
+ * (`index * plotWidth / (count - 1)`). Clamped to the ends, so a drag past the
+ * left/right edge keeps the first/last point selected. Returns -1 when there is
+ * nothing to select, and 0 for a single point or a zero-width plot.
+ */
+fun scrubIndex(xPx: Float, plotLeft: Float, plotWidth: Float, count: Int): Int {
+    if (count <= 0) return -1
+    if (count == 1 || plotWidth <= 0f) return 0
+    val step = plotWidth / (count - 1)
+    return ((xPx - plotLeft) / step).roundToInt().coerceIn(0, count - 1)
+}
+
+/**
+ * Callout text for one scrubbed day: `22 Dec · ₹1,234` (stealth masks the
+ * amount). Null when [index] is outside [points].
+ */
+fun scrubLabel(
+    index: Int,
+    points: List<BalanceDayBucket>,
+    stealth: Boolean = false,
+    includeYear: Boolean = false,
+    zone: ZoneId = ZoneId.systemDefault(),
+): String? {
+    val bucket = points.getOrNull(index) ?: return null
+    val date = balanceDayLabel(bucket.dayStartMs, includeYear, zone)
+    val amount = if (stealth) "•••••" else Money.formatPaise(bucket.balancePaise)
+    return "$date · $amount"
 }
