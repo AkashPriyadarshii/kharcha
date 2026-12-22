@@ -85,13 +85,13 @@ Reference parity queue (ranked from the read-only reference analysis, 2026-12-22
 - [x] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M (`9b5cbbf`, `c786125`).
 - [x] Bill reminders: notification channels, actions and scheduling worker - M (`95d14cd`).
 - [x] Onboarding flow (`1bf9774`; page 3 cannot scan SMS - no inbox reader seam).
-- [ ] Home-screen widgets (budget ring, recent 3, next bills, add shortcut) - L. Glance is not in the offline Gradle cache: use platform RemoteViews.
+- [x] Home-screen widgets (spending summary, recent 3, quick add) - L (`900346e`, platform RemoteViews). Taps open the app only; 30-min refresh gap - wave running.
 - [ ] Reimbursements - M.
-- [ ] Recurring transactions management - M. (wave running)
+- [x] Recurring transactions management - M (`be16738`).
 - [x] Goal detail screen - S (`daf539a`).
 - [x] Budget history drill-down - S/M (`ae1a0dc`, entry `31d0044`).
 - [x] Transaction receipt attach - M (`4193ebe`; transactional attach/revert). Transaction detail screen still open.
-- [ ] Balance-history chart, exchange-rates UI - S/M. (wave running)
+- [x] Balance-history chart, exchange-rates UI - S/M (`6290113`, `3ef9b7c`). Ledger totals conversion + profile search indexing still to wire.
 - [ ] Loans + EMIs - L.
 - Considered and rejected as product surface: paywall, cloud AI chat, webhooks (the port is offline-first).
 
