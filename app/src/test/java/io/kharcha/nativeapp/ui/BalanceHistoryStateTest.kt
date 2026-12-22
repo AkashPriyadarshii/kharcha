@@ -185,6 +185,31 @@ class BalanceHistoryStateTest {
     }
 
     @Test
+    fun expenseSignSaturatesAtLongMin() {
+        // -Long.MIN_VALUE is +2^63, which only fits saturated at Long.MAX_VALUE.
+        assertEquals(Long.MAX_VALUE, signedBalancePaise(tx(Long.MIN_VALUE, isIncome = false, timestampMs = 0)))
+    }
+
+    @Test
+    fun dayNetAndRunningBalanceSaturateInsteadOfWrapping() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(Long.MAX_VALUE, isIncome = true, timestampMs = ms(2026, 3, 14, 9)),
+                tx(1, isIncome = true, timestampMs = ms(2026, 3, 14, 10)),
+                tx(1, isIncome = true, timestampMs = ms(2026, 3, 15, 9)),
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        // 30 days ending 2026-03-15 start on 2026-02-14: Mar 14 is index 28, Mar 15 index 29.
+        assertEquals(Long.MAX_VALUE, history.buckets[28].netPaise)
+        assertEquals(Long.MAX_VALUE, history.buckets[28].balancePaise)
+        assertEquals(Long.MAX_VALUE, history.buckets[29].balancePaise)
+        assertEquals(Long.MAX_VALUE, history.totalPaise)
+    }
+
+    @Test
     fun dayLabelIsEnglishAndOptionalYear() {
         val day = dayStart(2026, 12, 22)
         assertEquals("22 Dec", balanceDayLabel(day, zone = zone))

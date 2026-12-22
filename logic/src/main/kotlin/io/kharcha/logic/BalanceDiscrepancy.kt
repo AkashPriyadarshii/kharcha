@@ -14,7 +14,13 @@ object BalanceDiscrepancies {
 
     private fun satSub(a: Long, b: Long): Long {
         val r = a - b
-        return if (((a xor b) and (a xor r)) < 0) { if (a > 0) Long.MAX_VALUE else Long.MIN_VALUE } else r
+        // On overflow the true result takes a's sign, or b's opposite sign when a is 0
+        // (0 - Long.MIN_VALUE is +2^63, which only fits saturated at Long.MAX_VALUE).
+        return if (((a xor b) and (a xor r)) < 0) {
+            if (a > 0 || (a == 0L && b < 0L)) Long.MAX_VALUE else Long.MIN_VALUE
+        } else {
+            r
+        }
     }
 
     fun findBalanceDiscrepancies(

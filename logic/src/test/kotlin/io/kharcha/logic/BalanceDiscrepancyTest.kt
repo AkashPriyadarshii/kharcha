@@ -197,6 +197,18 @@ class BalanceDiscrepancyTest {
         assertEquals(BalanceDiscrepancy("s2", "bank a|1234", 50000L, 30000L, -20000L, 2000L), out[0])
     }
 
+    @Test fun satSubReportsPositiveOverflowWhenZeroMinusLongMin() {
+        // 0 - Long.MIN_VALUE is +2^63: it must saturate to Long.MAX_VALUE, not stay negative.
+        val out = BalanceDiscrepancies.findBalanceDiscrepancies(listOf(
+            t(id = "anchor", timestampMs = 1000L, balancePaise = Long.MIN_VALUE, amountPaise = 0L),
+            t(id = "reporter", timestampMs = 2000L, balancePaise = 0L, amountPaise = 0L),
+        ))
+        assertEquals(1, out.size)
+        assertEquals(Long.MIN_VALUE, out[0].expectedPaise)
+        assertEquals(0L, out[0].reportedPaise)
+        assertEquals(Long.MAX_VALUE, out[0].deltaPaise)
+    }
+
     @Test fun overflowInTheRunningAnchorIsSkippedNotWrapped() {
         val out = BalanceDiscrepancies.findBalanceDiscrepancies(listOf(
             t(id = "anchor", timestampMs = 1000L, balancePaise = Long.MAX_VALUE, amountPaise = 0L),

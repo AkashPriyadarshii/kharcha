@@ -61,9 +61,25 @@ fun StoredTransaction.toBalanceHistoryTx(): BalanceHistoryTx =
         timestampMs = timestampMs,
     )
 
-/** Signed ledger amount: income adds, expense subtracts. */
+/**
+ * Adds two paise values, clamping to [Long.MAX_VALUE]/[Long.MIN_VALUE] on
+ * overflow instead of wrapping (same rule as `logic` LedgerDays.saturatingAdd).
+ * A crafted ledger can sit near the Long boundary, so every accumulation here
+ * saturates rather than flipping sign.
+ */
+private fun saturatingAdd(a: Long, b: Long): Long {
+    val sum = a + b
+    // Overflow iff both operands share a sign opposite to the result's.
+    return if (((a xor sum) and (b xor sum)) < 0L) {
+        if (a < 0L) Long.MIN_VALUE else Long.MAX_VALUE
+    } else {
+        sum
+    }
+}
+
+/** Signed ledger amount: income adds, expense subtracts. `-Long.MIN_VALUE` saturates. */
 fun signedBalancePaise(tx: BalanceHistoryTx): Long =
-    if (tx.isIncome) tx.amountPaise else -tx.amountPaise
+    if (tx.isIncome) tx.amountPaise else if (tx.amountPaise == Long.MIN_VALUE) Long.MAX_VALUE else -tx.amountPaise
 
 /** Start of the local calendar day containing [timestampMs]. */
 fun balanceDayStartMs(timestampMs: Long, zone: ZoneId = ZoneId.systemDefault()): Long =
@@ -106,7 +122,7 @@ fun balanceHistoryOf(
         val txDate = Instant.ofEpochMilli(tx.timestampMs).atZone(zone).toLocalDate()
         val index = ChronoUnit.DAYS.between(startDate, txDate).toInt()
         if (index !in 0 until days) continue
-        nets[index] += signedBalancePaise(tx)
+        nets[index] = saturatingAdd(nets[index], signedBalancePaise(tx))
         counted++
     }
 
@@ -115,7 +131,7 @@ fun balanceHistoryOf(
     var biggestDown: BalanceDayBucket? = null
     val buckets = ArrayList<BalanceDayBucket>(days)
     for (index in 0 until days) {
-        running += nets[index]
+        running = saturatingAdd(running, nets[index])
         val bucket = BalanceDayBucket(
             dayStartMs = dayStarts[index],
             netPaise = nets[index],

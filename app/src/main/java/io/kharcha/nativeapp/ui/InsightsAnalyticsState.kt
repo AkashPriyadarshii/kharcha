@@ -118,6 +118,26 @@ fun insightsDetailDate(timestampMs: Long, zoneId: ZoneId = ZoneId.systemDefault(
 
 private fun isSafeInteger(value: Long): Boolean = value in -MAX_SAFE_LONG..MAX_SAFE_LONG
 
+/**
+ * Adds two paise values, clamping to [Long.MAX_VALUE]/[Long.MIN_VALUE] on
+ * overflow instead of wrapping (same rule as `logic` LedgerDays.saturatingAdd).
+ * Crafted ledger rows can sit near the Long boundary, so every aggregation here
+ * saturates rather than flipping sign.
+ */
+private fun saturatingAdd(a: Long, b: Long): Long {
+    val sum = a + b
+    // Overflow iff both operands share a sign opposite to the result's.
+    return if (((a xor sum) and (b xor sum)) < 0L) {
+        if (a < 0L) Long.MIN_VALUE else Long.MAX_VALUE
+    } else {
+        sum
+    }
+}
+
+/** Count accumulator: clamps to [Int.MAX_VALUE] instead of wrapping a tx count. */
+private fun saturatingAdd(a: Int, b: Int): Int =
+    (a.toLong() + b.toLong()).coerceIn(0L, Int.MAX_VALUE.toLong()).toInt()
+
 /** JS `Math.round((part / total) * 100)`; doubles on both sides, zero for an empty total. */
 fun roundedSharePct(part: Long, total: Long): Long =
     if (total <= 0L) 0L else Math.round(part.toDouble() / total.toDouble() * 100.0)
@@ -224,9 +244,9 @@ fun donutDisplayRows(rows: List<CategoryBreakdownRow>): List<CategoryBreakdownRo
     val rest = rows.drop(INSIGHTS_DONUT_TOP_COUNT)
     return top + CategoryBreakdownRow(
         category = "Other",
-        spendPaise = rest.sumOf { it.spendPaise },
+        spendPaise = rest.fold(0L) { acc, row -> saturatingAdd(acc, row.spendPaise) },
         sharePctFloored = 0L,
-        txCount = rest.sumOf { it.txCount },
+        txCount = rest.fold(0) { acc, row -> saturatingAdd(acc, row.txCount) },
         isUncategorized = false,
     )
 }
@@ -311,8 +331,8 @@ fun buildWhereItWent(
     val displayRows = rows.take(topCount).map(::display).toMutableList()
     if (reservedRow != null) displayRows += display(reservedRow)
     if (aggregateRows.isNotEmpty()) {
-        val spend = aggregateRows.sumOf { it.spendPaise }
-        val count = aggregateRows.sumOf { it.txCount }
+        val spend = aggregateRows.fold(0L) { acc, row -> saturatingAdd(acc, row.spendPaise) }
+        val count = aggregateRows.fold(0) { acc, row -> saturatingAdd(acc, row.txCount) }
         displayRows += InsightsWhereRow(
             key = INSIGHTS_AGGREGATE_KEY,
             label = "Everything else",
@@ -349,7 +369,7 @@ fun buildCategoryDetail(
             compareByDescending<InsightsDetailTx> { it.timestampMs }
                 .thenByDescending { it.id },
         )
-    val total = all.sumOf { it.amountPaise }
+    val total = all.fold(0L) { acc, row -> saturatingAdd(acc, row.amountPaise) }
     return InsightsCategoryDetail(
         title = title,
         rows = all.take(maxRows),
@@ -457,8 +477,8 @@ private fun capGroupRows(
     if (topCount <= 0 || rows.size <= topCount) return rows
     val top = rows.take(topCount)
     val rest = rows.drop(topCount)
-    val spend = rest.sumOf { it.spendPaise }
-    val count = rest.sumOf { it.txCount }
+    val spend = rest.fold(0L) { acc, row -> saturatingAdd(acc, row.spendPaise) }
+    val count = rest.fold(0) { acc, row -> saturatingAdd(acc, row.txCount) }
     return top + InsightsGroupRow(
         key = INSIGHTS_GROUP_AGGREGATE_KEY,
         label = "Everything else",
@@ -513,10 +533,10 @@ fun buildGroupedSpend(
             InsightsGroupBy.CATEGORY -> continue
         }
         val acc = totals.getOrPut(key) { LongArray(2) }
-        acc[0] += tx.amountPaise
-        acc[1] += 1L
+        acc[0] = saturatingAdd(acc[0], tx.amountPaise)
+        acc[1] = saturatingAdd(acc[1], 1L)
         labels[key] = label
-        totalPaise += tx.amountPaise
+        totalPaise = saturatingAdd(totalPaise, tx.amountPaise)
     }
 
     val rows = totals.entries.map { (key, acc) ->
@@ -525,7 +545,7 @@ fun buildGroupedSpend(
             label = labels.getValue(key),
             spendPaise = acc[0],
             sharePctFloored = minOf(100L, flooredSharePct(acc[0], totalPaise)),
-            txCount = acc[1].toInt(),
+            txCount = acc[1].coerceIn(0L, Int.MAX_VALUE.toLong()).toInt(),
         )
     }.sortedWith(
         compareByDescending<InsightsGroupRow> { it.spendPaise }.thenBy { it.label },
@@ -566,7 +586,7 @@ fun buildSpendTrend(
     for (tx in txs) {
         if (!countsTowardSpend(tx, window)) continue
         val date = Instant.ofEpochMilli(tx.timestampMs).atZone(zoneId).toLocalDate()
-        spendByDay[date] = (spendByDay[date] ?: 0L) + tx.amountPaise
+        spendByDay[date] = saturatingAdd(spendByDay[date] ?: 0L, tx.amountPaise)
     }
 
     val points = ArrayList<InsightsTrendPoint>()

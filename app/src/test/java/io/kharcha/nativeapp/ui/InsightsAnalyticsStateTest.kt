@@ -430,4 +430,67 @@ class InsightsAnalyticsStateTest {
         assertEquals(1, trend.size)
         assertEquals(100L, trend.single().spendPaise)
     }
+
+    // ---- Long-boundary saturation (PORTING_RULES §4c) ----
+
+    @Test
+    fun donutFoldSaturatesSpendInsteadOfWrapping() {
+        val rows = listOf(
+            row("A", 1), row("B", 1), row("C", 1), row("D", 1),
+            row("E", Long.MAX_VALUE), row("F", 1),
+        )
+        assertEquals(Long.MAX_VALUE, donutDisplayRows(rows).last().spendPaise)
+    }
+
+    @Test
+    fun donutFoldSaturatesCountAtIntMax() {
+        val rows = listOf(
+            row("A", 1), row("B", 1), row("C", 1), row("D", 1),
+            row("E", 1, count = Int.MAX_VALUE), row("F", 1, count = 1),
+        )
+        assertEquals(Int.MAX_VALUE, donutDisplayRows(rows).last().txCount)
+    }
+
+    @Test
+    fun whereItWentAggregateSaturatesInsteadOfWrapping() {
+        val rows = (1..6).map { row("T$it", 1) } + listOf(
+            row("E", Long.MAX_VALUE), row("F", 1),
+        )
+        val where = buildWhereItWent(CategoryBreakdown(rows, Long.MAX_VALUE))
+        val aggregate = where.rows.last()
+        assertTrue(aggregate.isAggregate)
+        assertEquals(Long.MAX_VALUE, aggregate.spendPaise)
+    }
+
+    @Test
+    fun categoryDetailTotalSaturatesInsteadOfWrapping() {
+        val map = mapOf(
+            "Food" to listOf(
+                InsightsDetailTx(1, "A", "Food", Long.MAX_VALUE, 2_000),
+                InsightsDetailTx(2, "B", "Food", 1, 1_000),
+            ),
+        )
+        val detail = buildCategoryDetail("Food", listOf("Food"), map, periodTotalPaise = Long.MAX_VALUE)
+        assertEquals(Long.MAX_VALUE, detail.totalPaise)
+    }
+
+    @Test
+    fun groupedSpendAccumulatorsSaturateInsteadOfWrapping() {
+        // MAX_SAFE is the largest amount Breakdown accepts; 1025 of them overflow Long.
+        val amount = 9_007_199_254_740_991L
+        val txs = (1..1025).map { index -> tx(index.toLong(), amount, ms(2026, 12, 2), merchant = "Shop") }
+        val grouped = buildGroupedSpend(txs, monthWindow(), InsightsGroupBy.MERCHANT)
+        assertEquals(Long.MAX_VALUE, grouped.totalPaise)
+        assertEquals(Long.MAX_VALUE, grouped.rows.single().spendPaise)
+    }
+
+    @Test
+    fun trendDayBucketSaturatesInsteadOfWrapping() {
+        val amount = 9_007_199_254_740_991L
+        val from = ms(2026, 12, 1, hour = 0)
+        val to = ms(2026, 12, 2, hour = 0)
+        val txs = (1..1025).map { index -> tx(index.toLong(), amount, ms(2026, 12, 1)) }
+        val trend = buildSpendTrend(txs, from, to, zone)
+        assertEquals(Long.MAX_VALUE, trend.single().spendPaise)
+    }
 }
