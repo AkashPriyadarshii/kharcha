@@ -6,6 +6,7 @@ import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -78,11 +79,21 @@ fun hapticDecision(enabled: Boolean, event: KharchaHaptic): KharchaHaptic? =
 
 /**
  * Haptics preference for the composition. Defaults to true so previews and
- * isolated screens behave like a fresh install; the app shell reads the
- * persisted `prefs.hapticsEnabled` value and passes it to
- * [rememberKharchaHaptics] directly.
+ * isolated screens behave like a fresh install; MainActivity reads the
+ * persisted `prefs.hapticsEnabled` value once and provides it through
+ * [KharchaHapticsProvider], which [rememberKharchaHaptics] then honours.
  */
 val LocalHapticsEnabled: ProvidableCompositionLocal<Boolean> = staticCompositionLocalOf { true }
+
+/**
+ * Provides the persisted haptics preference once at the root composition, so
+ * every screen's [rememberKharchaHaptics] honours it without re-reading the
+ * settings store. Callers outside a provider keep the default of true.
+ */
+@Composable
+fun KharchaHapticsProvider(enabled: Boolean, content: @Composable () -> Unit) {
+    CompositionLocalProvider(LocalHapticsEnabled provides enabled, content = content)
+}
 
 /** Narrow handle so call sites name an interaction, not a platform type. */
 fun interface KharchaHaptics {

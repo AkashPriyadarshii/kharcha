@@ -209,6 +209,31 @@ class LoansStateTest {
         assertEquals(listOf("new", "old", "arch"), sortedLoans(listOf(old, archived, new)).map { it.id })
     }
 
+    @Test
+    fun archivingMovesLoanBehindActiveOnesAndUnarchiveRestoresIt() {
+        val newer = loan(id = "newer", createdAtMs = 300L)
+        val older = loan(id = "older", createdAtMs = 100L)
+        val loans = listOf(newer, older)
+        assertEquals(listOf("newer", "older"), sortedLoans(loans).map { it.id })
+
+        val archived = setLoanArchived(loans, "newer", true)
+        assertEquals(listOf("older", "newer"), sortedLoans(archived).map { it.id })
+        assertTrue(archived.first { it.id == "newer" }.archived)
+
+        val restored = setLoanArchived(archived, "newer", false)
+        assertEquals(listOf("newer", "older"), sortedLoans(restored).map { it.id })
+        assertEquals(false, restored.first { it.id == "newer" }.archived)
+    }
+
+    @Test
+    fun archivingUnknownIdOrSameStateReturnsTheSameList() {
+        val loans = listOf(loan(id = "a"))
+        assertSame(loans, setLoanArchived(loans, "a", false))
+        assertSame(loans, setLoanArchived(loans, "missing", true))
+        val archived = setLoanArchived(loans, "a", true)
+        assertSame(archived, setLoanArchived(archived, "a", true))
+    }
+
     // ---- due dates ----
 
     @Test

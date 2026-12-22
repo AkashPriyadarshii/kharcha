@@ -24,6 +24,7 @@ import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
+import io.kharcha.nativeapp.ui.HAPTICS_SETTINGS_KEY
 import io.kharcha.nativeapp.ui.InsightsRoute
 import io.kharcha.nativeapp.ui.KharchaAppShell
 import io.kharcha.nativeapp.ui.LedgerRoute
@@ -35,6 +36,7 @@ import io.kharcha.nativeapp.ui.SharedTextDelivery
 import io.kharcha.nativeapp.ui.THEME_MODE_KEY
 import io.kharcha.nativeapp.ui.ThemeVariantStore
 import io.kharcha.nativeapp.ui.UnsortedWalkRoute
+import io.kharcha.nativeapp.ui.design.KharchaHapticsProvider
 import io.kharcha.nativeapp.widget.EXTRA_WIDGET_TARGET
 import io.kharcha.nativeapp.widget.WidgetScheduling
 import io.kharcha.nativeapp.widget.WidgetTarget
@@ -96,26 +98,32 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = false)
             val dynamicColor by themeVariantStore.dynamicColorFlow()
                 .collectAsStateWithLifecycle(initialValue = false)
+            // One root source for haptics: every screen reads
+            // LocalHapticsEnabled instead of re-collecting this key.
+            val hapticsEnabled by settingsStore.booleanFlow(HAPTICS_SETTINGS_KEY, true)
+                .collectAsStateWithLifecycle(initialValue = true)
             KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled, dynamicColor = dynamicColor) {
-                // App-lock gate sits above the shell (chrome included) and
-                // owns the device-credential activity result. It no-ops while
-                // the lock preference is off.
-                AppLockGate(settingsStore = settingsStore) {
-                    OnboardingGate(settingsStore = settingsStore) {
-                        WidgetEntry(
-                            target = widgetTarget.value,
-                            onTarget = { widgetTarget.value = it },
-                            repository = repository,
-                            settingsStore = settingsStore,
-                            shareDelivery = shareDelivery.value,
-                            onShareConsumed = {
-                                shareDelivery.value = null
-                                // Drop the share intent so a task relaunch cannot
-                                // replay an already-finished share.
-                                setIntent(Intent(Intent.ACTION_MAIN))
-                            },
-                            onRefreshWidgets = { WidgetScheduling.refreshNow(applicationContext) },
-                        )
+                KharchaHapticsProvider(enabled = hapticsEnabled) {
+                    // App-lock gate sits above the shell (chrome included) and
+                    // owns the device-credential activity result. It no-ops while
+                    // the lock preference is off.
+                    AppLockGate(settingsStore = settingsStore) {
+                        OnboardingGate(settingsStore = settingsStore) {
+                            WidgetEntry(
+                                target = widgetTarget.value,
+                                onTarget = { widgetTarget.value = it },
+                                repository = repository,
+                                settingsStore = settingsStore,
+                                shareDelivery = shareDelivery.value,
+                                onShareConsumed = {
+                                    shareDelivery.value = null
+                                    // Drop the share intent so a task relaunch cannot
+                                    // replay an already-finished share.
+                                    setIntent(Intent(Intent.ACTION_MAIN))
+                                },
+                                onRefreshWidgets = { WidgetScheduling.refreshNow(applicationContext) },
+                            )
+                        }
                     }
                 }
             }

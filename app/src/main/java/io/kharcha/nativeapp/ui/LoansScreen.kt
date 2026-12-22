@@ -57,6 +57,7 @@ data class LoanActions(
     val delete: (String) -> Unit,
     val markPaid: (String) -> Unit,
     val undoPaid: (String) -> Unit,
+    val setArchived: (String, Boolean) -> Unit,
 )
 
 /**
@@ -82,6 +83,9 @@ fun LoansRoute(
         delete = { id -> scope.launch { store.setAll(deleteLoan(loans, id)) } },
         markPaid = { id -> scope.launch { store.setAll(markNextInstallmentPaid(loans, id)) } },
         undoPaid = { id -> scope.launch { store.setAll(undoLastInstallmentPaid(loans, id)) } },
+        setArchived = { id, archived ->
+            scope.launch { store.setAll(setLoanArchived(loans, id, archived)) }
+        },
     )
     LoansScreen(
         loans = loans,
@@ -135,6 +139,7 @@ fun LoansScreen(
             onOpen = { detailId = it.id },
             onAdd = { dialog = LoanDialog.Edit(null) },
             onMarkPaid = { dialog = LoanDialog.MarkPaid(it) },
+            onToggleArchive = { loan -> actions.setArchived(loan.id, !loan.archived) },
             modifier = modifier,
         )
     }
@@ -176,6 +181,7 @@ private fun LoanListScreen(
     onOpen: (Loan) -> Unit,
     onAdd: () -> Unit,
     onMarkPaid: (Loan) -> Unit,
+    onToggleArchive: (Loan) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ordered = remember(loans) { sortedLoans(loans) }
@@ -183,6 +189,7 @@ private fun LoanListScreen(
     val monthlyEmi = remember(live) { live.sumOf { effectiveEmiPaise(it) } }
     val outstanding = remember(live) { live.sumOf { remainingBalancePaise(it) } }
     val paidOff = remember(live) { live.count { loanIsFullyPaid(it) } }
+    val archivedCount = remember(ordered) { ordered.count { it.archived } }
 
     Column(
         modifier = modifier
@@ -233,7 +240,8 @@ private fun LoanListScreen(
                 }
             }
             Text(
-                text = "${live.size} active · $paidOff paid off",
+                text = "${live.size} active · $paidOff paid off" +
+                    if (archivedCount > 0) " · $archivedCount archived" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
@@ -248,6 +256,7 @@ private fun LoanListScreen(
                 nowMs = nowMs,
                 onOpen = { onOpen(loan) },
                 onMarkPaid = { onMarkPaid(loan) },
+                onToggleArchive = { onToggleArchive(loan) },
             )
         }
     }
@@ -260,6 +269,7 @@ private fun LoanCard(
     nowMs: Long,
     onOpen: () -> Unit,
     onMarkPaid: () -> Unit,
+    onToggleArchive: () -> Unit,
 ) {
     val emi = remember(loan) { effectiveEmiPaise(loan) }
     val remaining = remember(loan) { remainingBalancePaise(loan) }
@@ -340,8 +350,15 @@ private fun LoanCard(
             )
             MoneyText(paise = remaining, stealth = stealth, style = MaterialTheme.typography.bodySmall)
         }
-        if (!fullyPaid) {
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = onToggleArchive) {
+                Text(text = if (loan.archived) "Unarchive" else "Archive")
+            }
+            if (!fullyPaid) {
                 TextButton(onClick = onMarkPaid) { Text(text = "Mark EMI paid") }
             }
         }

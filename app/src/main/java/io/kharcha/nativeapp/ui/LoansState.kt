@@ -226,6 +226,25 @@ fun upsertLoan(loans: List<Loan>, loan: Loan): List<Loan> {
 
 fun deleteLoan(loans: List<Loan>, id: String): List<Loan> = loans.filterNot { it.id == id }
 
+/**
+ * Archives or unarchives one loan. Returns the same list when the id is
+ * unknown or already in the requested state, so callers can skip a write.
+ * Archived loans stay in the list (grouped last by [sortedLoans]) and drop out
+ * of the summary figures.
+ */
+fun setLoanArchived(loans: List<Loan>, id: String, archived: Boolean): List<Loan> {
+    var changed = false
+    val out = loans.map { loan ->
+        if (loan.id == id && loan.archived != archived) {
+            changed = true
+            loan.copy(archived = archived)
+        } else {
+            loan
+        }
+    }
+    return if (changed) out else loans
+}
+
 /** Display order: active loans newest first, archived ones last. */
 fun sortedLoans(loans: List<Loan>): List<Loan> =
     loans.sortedWith(

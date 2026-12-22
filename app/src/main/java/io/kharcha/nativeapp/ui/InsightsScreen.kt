@@ -342,6 +342,7 @@ fun InsightsRoute(
     settingsStore: SettingsStore? = null,
     onOpenShareCard: (ShareCardPeriod) -> Unit = {},
     onOpenLedger: () -> Unit = {},
+    onOpenLedgerFilter: (InsightsLedgerFilter) -> Unit = { onOpenLedger() },
 ) {
     val context = LocalContext.current
     // The shell does not hand this route a SettingsStore yet. The
@@ -405,6 +406,7 @@ fun InsightsRoute(
         onPeriodSelected = viewModel::selectPeriod,
         onOpenShareCard = onOpenShareCard,
         onOpenLedger = onOpenLedger,
+        onOpenLedgerFilter = onOpenLedgerFilter,
         onSaveBudget = { row -> scope.launch { planStore.saveBudget(row) } },
         onDeleteBudget = { id -> scope.launch { planStore.deleteBudget(id) } },
         stealth = stealth,
@@ -518,8 +520,8 @@ fun InsightsScreen(
     onOpenShareCard: (ShareCardPeriod) -> Unit = {},
     onOpenLedger: () -> Unit = {},
     onOpenLedgerForMerchant: (String) -> Unit = { onOpenLedger() },
-    /** Ranked-row drill. The shell does not wire this yet, so it defaults to a no-op. */
-    onOpenLedgerFilter: (InsightsLedgerFilter) -> Unit = {},
+    /** Ranked-row drill: opens the ledger through the nearest expressible filter. */
+    onOpenLedgerFilter: (InsightsLedgerFilter) -> Unit = { onOpenLedger() },
     onSaveBudget: (BudgetRow) -> Unit = {},
     onDeleteBudget: (String) -> Unit = {},
 ) {
