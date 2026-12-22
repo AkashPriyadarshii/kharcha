@@ -51,7 +51,39 @@ behavioral quirks are preserved and listed, never silently fixed. Fixes to legac
 | object key order | data class field order | JSON byte-identity where fixtures demand it |
 | regex `\d` etc | same syntax, verify anchoring | JS `$` vs Kotlin `matches()` (full-match) |
 | `toFixed(2)` | integer paise formatting | banker's rounding differs; do integer math |
-| union \`'a' \| 'b'\` | enum / sealed | stringly errors -> enum (DecryptResult pattern) |
+| union \`'a' \| 'b'\` | enum / sealed | stringly errors -> enum (DecryptResult pattern); a const array whose values are persisted stays String + boundary validation, enum only with an explicit wire value |
+| `Math.round` chain | one `java.lang.Math.round` per JS call | never `kotlin.math.round/roundToLong` (ties-to-even; negative halves differ) |
+| `str.replace(/^p/, '')` | `str.removePrefix("p")` | `substringAfter` is unanchored; `replaceFirst` only with the same anchor |
+| `[...arr]` (copy on return) | `arr.toList()` | returning the same `List` keeps reference identity; JS callers may rely on a fresh array |
+| JS `trim()` | `trimJs()` helper | Kotlin `trim()` does not strip U+FEFF; parsers keep the JS whitespace set |
+| `Intl.NumberFormat('en-IN'/'en-US')` | `NumberFormat` + `Locale.forLanguageTag` | golden-test grouping (1,00,000); `NumberFormat` is not thread-safe - per-call or single-thread |
+
+### 4b. React hooks → Compose (screens)
+
+- `useState` → `remember { mutableStateOf(...) }`; `useEffect` → `LaunchedEffect(key)`; `useMemo` →
+  plain `remember(keys) { value }` (wrapping a derived value in `mutableStateOf` double-invalidates).
+- Rendering adjustments (`if (param !== prev) setState(...)` during render) → `LaunchedEffect(param)`.
+  NEVER write state during composition: React's pattern is legal, Compose's is not.
+- Refs that exist only to defeat stale closures (`ref` + state mirror, event-time sync) are artifacts:
+  delete them and read state where it is used. `useCallback` → plain lambda unless identity drives skipping.
+- Reference-identity guards (`filtered !== prev`) → structural equality or an effect keyed on the value;
+  never `===` on data classes/lists.
+- `useDeferredValue` has no equivalent: dropping it is accepted when it only changes timing (debounce
+  must not change results). `rememberSaveable` only where the JS persists/restores state (route params);
+  otherwise `remember` for parity. FlashList `keyExtractor`/`getItemType` → `LazyColumn` `key`/`contentType`.
+
+### 4c. Module singletons, threading, boundaries
+
+- JS module-level mutable state → one Kotlin `object` (state stays in one place). Android may call from
+  any thread: `@Volatile`/`AtomicReference` for the value, `CopyOnWriteArraySet` for listener registries;
+  keep per-listener exception isolation and notification order.
+- Long arithmetic wraps where JS doubles saturate at 2^53: use `Math.multiplyExact/addExact` or pre-checked
+  bounds for every intermediate, not just a final range check.
+- Native bridge payloads (`Record<string, number>`) → typed Kotlin (`Map<String, Long>`) at the module
+  interface: delete `typeof`/`isFinite`/`Math.floor` checks the type makes impossible; keep the
+  `Number.MAX_SAFE_INTEGER` clamp only if the producer can exceed it.
+- `x ?? default` on a persisted field decides the model: non-null with a parse-time default, not `T?`
+  that every read coalesces. New guards for inputs the JS never guards are forbidden (§8 translate-first).
 
 ## 5. Semantic traps (syntactically identical, semantically different)
 
@@ -86,7 +118,10 @@ Only the deltas not already covered above are listed; one rule, one place.
 - **Stress-test this rulebook before trusting it.** Port 3 files twice (one agent following
   these rules, one acting like a senior Kotlin engineer), have a third agent diff both
   translations into new rules, then throw the translations away. The goal is better rules,
-  not progress. Repeat whenever a section changes.
+  not progress. Repeat whenever a section changes. M7 run (money.ts / ledger.tsx slice /
+  store helpers): accepted choices, not rules - dropped `useDeferredValue` (timing-only),
+  functional set updates (`set + id` / `set - id`), stdlib aggregation over manual loops,
+  `remember` over `rememberSaveable`.
 - **Confirm the judge fails before fan-out.** Run one deliberate mutation first and watch the
   suite go red; a judge that cannot fail is not a judge. (§1 already requires this per wave -
   this makes it step 0.)
