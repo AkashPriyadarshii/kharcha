@@ -1,6 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -265,6 +270,59 @@ fun SettingsTrackingScreen(
                             modifier = Modifier.sizeIn(minHeight = 48.dp),
                         ) {
                             Text(text = "Open battery settings")
+                        }
+                    }
+                }
+                var smsReadGranted by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) ==
+                            PackageManager.PERMISSION_GRANTED,
+                    )
+                }
+                var smsReceiveGranted by remember {
+                    mutableStateOf(
+                        ContextCompat.checkSelfPermission(context, Manifest.permission.RECEIVE_SMS) ==
+                            PackageManager.PERMISSION_GRANTED,
+                    )
+                }
+                val refreshSmsPerms = {
+                    smsReadGranted = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.READ_SMS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                    smsReceiveGranted = ContextCompat.checkSelfPermission(
+                        context, Manifest.permission.RECEIVE_SMS,
+                    ) == PackageManager.PERMISSION_GRANTED
+                }
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshSmsPerms() }
+                val smsPermissionLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { refreshSmsPerms() }
+                val allSmsGranted = smsReadGranted && smsReceiveGranted
+                HealthRowItem(
+                    row = HealthRow(
+                        label = "SMS permissions",
+                        text = if (allSmsGranted) "Allowed" else "Off",
+                        tone = if (allSmsGranted) HealthTone.OK else HealthTone.WARN,
+                    ),
+                ) {
+                    if (!allSmsGranted) {
+                        Text(
+                            text = "Allow Read & Receive SMS so bank alerts are captured on-device.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = {
+                                smsPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_SMS,
+                                        Manifest.permission.RECEIVE_SMS,
+                                    ),
+                                )
+                            },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Allow SMS access")
                         }
                     }
                 }
