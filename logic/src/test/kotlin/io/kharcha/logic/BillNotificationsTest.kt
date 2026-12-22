@@ -18,22 +18,23 @@ import java.time.ZoneId
  * | 2  | ported | buildRequestInvalidIntentsYieldNullNeverHalfBuilt; undefined/id:42/body:null/NaN sub-cases are unrepresentable in the typed API |
  * | 3  | ported | planSchedulesMissingDesiredCancelsStaleOursOnlyKeepsForeignAndDesired |
  * | 4  | ported | planDedupesDesiredIntentsByIdAndDropsInvalidOnes |
- * | 5  | ported | overdueOnceEverLifecycleScheduledKeptWhilePendingNeverRescheduled (plan level); async schedule order PORT-LATER in an app adapter test |
+ * | 5  | ported | overdueOnceEverLifecycleScheduledKeptWhilePendingNeverRescheduled (plan level: kept while pending, never re-scheduled once fired) |
  * | 6  | ported | overdueAlreadyScheduledUnpersistedKeyIsAdoptedNotDuplicated (plan level) |
  * | 7  | ported | differentDueDateSameBillIsDifferentOverdueKey (plan level) |
- * | 8  | PORT-LATER | prepare/list-before-cancel/schedule ordering needs the expo port; will live in an app adapter test with a fake port |
- * | 9  | PORT-LATER | schedule-failure propagation needs the expo port; will live in an app adapter test with a fake port |
+ * | 8  | app-level | expo port ordering (prepare/list/cancel/schedule): Android delivery is WorkManager in app/notifications; BillReminderPass ensures the channel before posting, and BillReminderStateTest covers the channel/permission decisions |
+ * | 9  | app-level | schedule-failure propagation: BillReminderWorker catches, logs and returns Result.retry(); a failed post marks nothing delivered |
  * | 10 | ported | wipePlanCancelsEveryOursNeverForeign (plan level) |
- * | 11 | PORT-LATER | permission prompt/channel ordering needs the expo port; will live in an app adapter test |
- * | 12 | PORT-LATER | concurrent sync serialization needs the expo sync queue; will live in an app adapter test |
- * | 13 | ported | storeHelpersOverdueKeyFormatAgreesWithAdapter (+ sanitizeOverdueFiredKeysBoundaries) |
- * | 14 | JUSTIFIED-SKIP | scans billNotifications.ts source; replacement: Android inexact-alarm/channel manifest audit |
- * | 15 | JUSTIFIED-SKIP | scans Insights RN screen; replacement: UI test for tap-only prompt + focus/foreground resync |
- * | 16 | JUSTIFIED-SKIP | scans RN store + Insights; replacement: store persistence test |
- * | 17 | JUSTIFIED-SKIP | scans app.json expo plugin; replacement: Android manifest/channel audit |
+ * | 11 | app-level | permission prompt: tap-only path in InsightsScreen.kt + BillReminderNotifications.ensureChannel; granted/enabled decisions in BillReminderStateTest |
+ * | 12 | app-level | concurrent-sync serialization: single unique periodic WorkManager job (ExistingPeriodicWorkPolicy.KEEP) in BillReminderScheduling, not :logic |
+ * | 13 | ported | storeHelpersOverdueKeyFormatAgreesWithAdapter (+ sanitizeOverdueFiredKeysBoundaries, billReminderOverdueKeyMatchesJsStoreHelpersOracle); the full JS storeHelpers cases live in data StoreHelpersTest |
+ * | 14 | justified skip | scans the expo billNotifications.ts source; native equivalent is the manifest audit - only RECEIVE_BOOT_COMPLETED + POST_NOTIFICATIONS are declared, no *_EXACT_ALARM |
+ * | 15 | justified skip | scans the RN Insights screen; native counterpart is InsightsScreen.kt (tap-only prompt, BillReminderScheduling enable/disable) |
+ * | 16 | justified skip | scans the RN store + Insights; native persistence is the opt-in SettingsStore key + BillReminderPass SharedPreferences, whose overdue keys are sanitized on every read |
+ * | 17 | justified skip | scans app.json's expo-notifications plugin; the native channel constants are asserted in BillReminderStateTest.channelConfigMatchesJsConstants |
  *
  * :logic has no coroutines dependency, so the async port orchestration is not
- * representable here; the pure plan-level behaviour it relies on is covered.
+ * representable here; those four JS cases are covered by the app-level tests
+ * above and the pure plan-level behaviour they rely on is covered below.
  */
 class BillNotificationsTest {
     private fun at(y: Int, m: Int, day: Int, h: Int): Long =
@@ -166,6 +167,28 @@ class BillNotificationsTest {
     fun sanitizeOverdueFiredKeysBoundaries() {
         val valid = "b1|2026-02-10"
         assertEquals(emptyList<String>(), sanitizeBillReminderOverdueFiredKeys("not-a-list"))
+        assertEquals(emptyList<String>(), sanitizeBillReminderOverdueFiredKeys(valid))
+        assertEquals(emptyList<String>(), sanitizeBillReminderOverdueFiredKeys(emptyMap<String, Any?>()))
+        // Mixed list: dups drop, pipe-in-billKey survives, empty billKey / bad
+        // date / non-strings / trailing newline are all rejected.
+        assertEquals(
+            listOf("b1|2026-02-10", "cardacct:x|2026-03-01", "a|b|2026-02-10"),
+            sanitizeBillReminderOverdueFiredKeys(
+                listOf(
+                    "b1|2026-02-10",
+                    "b1|2026-02-10",
+                    "cardacct:x|2026-03-01",
+                    "a|b|2026-02-10",
+                    "|2026-02-10",
+                    "b2|not-a-date",
+                    "b2|2026-13-40",
+                    "",
+                    42,
+                    null,
+                    "b3|2026-02-10\n",
+                ),
+            ),
+        )
         assertEquals(emptyList<String>(), sanitizeBillReminderOverdueFiredKeys(listOf("b1\u0000x|2026-02-10")))
         assertNull(billReminderOverdueKey("b1\u0000x", "2026-02-10"))
         assertNull(billReminderOverdueKey("a".repeat(121), "2026-02-10"))
@@ -174,6 +197,31 @@ class BillNotificationsTest {
         assertEquals(BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX, capped.size)
         assertEquals("b2|2026-02-10", capped.first())
         assertEquals("b501|2026-02-10", capped.last())
+
+        val many = (0 until (BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX + 100)).map { "bill-$it|2026-02-10" }
+        val cappedMany = sanitizeBillReminderOverdueFiredKeys(many)
+        assertEquals(BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX, cappedMany.size)
+        assertEquals("bill-100|2026-02-10", cappedMany.first())
+        assertEquals("bill-599|2026-02-10", cappedMany.last())
+    }
+
+    @Test
+    fun billReminderOverdueKeyMatchesJsStoreHelpersOracle() {
+        assertEquals("b1|2026-02-10", billReminderOverdueKey("b1", "2026-02-10"))
+        assertEquals("cardacct:hdfc-bank-1234|2026-02-12", billReminderOverdueKey("cardacct:hdfc-bank-1234", "2026-02-12"))
+        // pipes inside billKey ride along verbatim
+        assertEquals("a|b|2026-02-10", billReminderOverdueKey("a|b", "2026-02-10"))
+        assertNull(billReminderOverdueKey("", "2026-02-10"))
+        assertNull(billReminderOverdueKey("   ", "2026-02-10"))
+        assertNull(billReminderOverdueKey(null, "2026-02-10"))
+        assertNull(billReminderOverdueKey("b1", "2026-2-10"))
+        assertNull(billReminderOverdueKey("b1", "10/02/2026"))
+        assertNull(billReminderOverdueKey("b1", "2026-13-01"))
+        assertNull(billReminderOverdueKey("b1", "2026-02-32"))
+        assertNull(billReminderOverdueKey("b1", ""))
+        assertNull(billReminderOverdueKey("b1", null))
+        // control chars never enter a persisted key
+        assertNull(billReminderOverdueKey("b1\nx", "2026-02-10"))
     }
 
     @Test

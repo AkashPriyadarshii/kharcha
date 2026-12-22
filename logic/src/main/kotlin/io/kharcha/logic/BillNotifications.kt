@@ -5,8 +5,13 @@ package io.kharcha.logic
  *
  * Request building and sync planning only: the expo-notifications shell
  * (native port, permission prompt, serialized sync queue) has no Android
- * analogue in this slice. The storeHelpers.ts overdue-key helpers this slice
- * needs are included here because storeHelpers is not ported yet.
+ * analogue in this slice - the Android delivery lives in
+ * app/.../notifications (WorkManager), not here.
+ *
+ * The storeHelpers.ts overdue-key helpers stay in this file because :app
+ * imports them from io.kharcha.logic and :logic cannot depend on :data. The
+ * JS-shaped store-boundary variants (Any? inputs) live in data/StoreHelpers.kt
+ * with full JS test coverage; keep the two spellings in lockstep.
  */
 
 const val BILL_REMINDER_CHANNEL_ID: String = "bill-reminders"
@@ -165,8 +170,8 @@ fun planBillReminderSync(
     return BillReminderSyncPlan(toSchedule, toCancelIdentifiers, newlyFiredOverdueKeys)
 }
 
-// TODO(port): move this storeHelpers.ts overdue-key subset into the storeHelpers port.
-
+// Typed twin of the store-boundary helpers in data/StoreHelpers.kt; see the
+// file header for why the subset cannot simply move there.
 const val BILL_REMINDER_OVERDUE_FIRED_KEYS_MAX: Int = 500
 private val BILL_REMINDER_DUE_DATE_KEY_RE = Regex("^([0-9]{4})-([0-9]{2})-([0-9]{2})$")
 private val BILL_REMINDER_KEY_CONTROL_CHARS = Regex("[\\u0000-\\u001f\\u007f]")
