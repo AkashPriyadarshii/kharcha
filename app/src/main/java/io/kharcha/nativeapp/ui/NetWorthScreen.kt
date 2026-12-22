@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,7 +15,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -29,6 +33,7 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.design.KharchaSkeleton
@@ -100,20 +105,32 @@ fun NetWorthRoute(
     settingsStore: SettingsStore? = null,
 ) {
     val viewModel: NetWorthViewModel = viewModel(factory = netWorthViewModelFactory(repository))
-    val rawState by viewModel.uiState.collectAsStateWithLifecycle()
-    val store = remember(settingsStore) { AccountStore(settingsStore) }
-    val storedAccounts by remember(store) { store.accountsFlow() }
-        .collectAsStateWithLifecycle(initialValue = emptyList())
-    val uiState = remember(rawState, storedAccounts) {
-        rawState.copy(accounts = mergeStoredAccountRows(storedAccounts, rawState.accounts))
+    var showBalanceHistory by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showBalanceHistory) { showBalanceHistory = false }
+    if (showBalanceHistory) {
+        BalanceHistoryRoute(
+            repository = repository,
+            onBack = { showBalanceHistory = false },
+            modifier = modifier,
+            stealth = stealth,
+        )
+    } else {
+        val rawState by viewModel.uiState.collectAsStateWithLifecycle()
+        val store = remember(settingsStore) { AccountStore(settingsStore) }
+        val storedAccounts by remember(store) { store.accountsFlow() }
+            .collectAsStateWithLifecycle(initialValue = emptyList())
+        val uiState = remember(rawState, storedAccounts) {
+            rawState.copy(accounts = mergeStoredAccountRows(storedAccounts, rawState.accounts))
+        }
+        NetWorthScreen(
+            uiState = uiState,
+            onOpenAccounts = onOpenAccounts,
+            onBack = onBack,
+            onOpenBalanceHistory = { showBalanceHistory = true },
+            modifier = modifier,
+            stealth = stealth,
+        )
     }
-    NetWorthScreen(
-        uiState = uiState,
-        onOpenAccounts = onOpenAccounts,
-        onBack = onBack,
-        modifier = modifier,
-        stealth = stealth,
-    )
 }
 
 @Composable
@@ -123,6 +140,7 @@ fun NetWorthScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    onOpenBalanceHistory: () -> Unit = {},
 ) {
     val summaries = remember(uiState.accounts) { netWorthSummariesFor(uiState.accounts) }
     val headline = remember(summaries) { summaries.singleOrNull() }
@@ -148,6 +166,11 @@ fun NetWorthScreen(
                 modifier = Modifier.weight(1f),
             )
         }
+
+        KharchaPill(
+            text = "Balance history",
+            onClick = onOpenBalanceHistory,
+        )
 
         when {
             uiState.error != null -> KharchaEmptyState(

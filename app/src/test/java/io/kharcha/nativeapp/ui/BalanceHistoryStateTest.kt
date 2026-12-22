@@ -1,0 +1,193 @@
+package io.kharcha.nativeapp.ui
+
+import java.time.LocalDate
+import java.time.ZoneOffset
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Boundaries for the balance-history helpers. Every test pins UTC so a local
+ * day is a fixed 24h window and the arithmetic is DST-free by construction.
+ */
+class BalanceHistoryStateTest {
+
+    private val zone = ZoneOffset.UTC
+    private val nowMs: Long = ms(2026, 3, 15) // today is 2026-03-15
+
+    private fun ms(year: Int, month: Int, day: Int, hour: Int = 0, minute: Int = 0): Long =
+        LocalDate.of(year, month, day)
+            .atTime(hour, minute)
+            .toInstant(zone)
+            .toEpochMilli()
+
+    private fun dayStart(year: Int, month: Int, day: Int): Long = ms(year, month, day)
+
+    private fun tx(
+        amountPaise: Long,
+        isIncome: Boolean,
+        timestampMs: Long,
+    ) = BalanceHistoryTx(amountPaise = amountPaise, isIncome = isIncome, timestampMs = timestampMs)
+
+    @Test
+    fun bucketsOnePerDayAcrossTheRange() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(1_000, isIncome = true, timestampMs = ms(2026, 3, 15, 12)),
+                tx(500, isIncome = false, timestampMs = ms(2026, 2, 14)),
+                tx(9_999, isIncome = true, timestampMs = ms(2026, 2, 13, 23, 59)), // before range
+                tx(9_999, isIncome = true, timestampMs = ms(2026, 3, 16)), // tomorrow
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(30, history.buckets.size)
+        assertEquals(dayStart(2026, 2, 14), history.buckets.first().dayStartMs)
+        assertEquals(dayStart(2026, 3, 15), history.buckets.last().dayStartMs)
+        assertTrue(history.hasTransactions)
+    }
+
+    @Test
+    fun runningBalanceAccumulatesAcrossDays() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(10_000, isIncome = true, timestampMs = ms(2026, 2, 14, 9)),
+                tx(3_000, isIncome = false, timestampMs = ms(2026, 2, 15, 9)),
+                tx(500, isIncome = true, timestampMs = ms(2026, 3, 15, 9)),
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(10_000L, history.buckets[0].balancePaise)
+        assertEquals(7_000L, history.buckets[1].balancePaise)
+        assertEquals(7_000L, history.buckets[14].balancePaise) // flat days carry the balance
+        assertEquals(7_500L, history.buckets[29].balancePaise)
+        assertEquals(7_500L, history.totalPaise)
+    }
+
+    @Test
+    fun rangeSlicingIncludesStartAndExcludesTomorrow() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(100, isIncome = true, timestampMs = dayStart(2026, 2, 14)), // exact start
+                tx(200, isIncome = true, timestampMs = ms(2026, 3, 15, 23, 59)), // last minute
+                tx(400, isIncome = true, timestampMs = dayStart(2026, 3, 16)), // exact end
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(300L, history.totalPaise)
+        assertEquals(100L, history.buckets.first().netPaise)
+        assertEquals(200L, history.buckets.last().netPaise)
+    }
+
+    @Test
+    fun biggestUpAndDownDaysPickLargestMovement() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(5_000, isIncome = true, timestampMs = ms(2026, 3, 1)),
+                tx(10_000, isIncome = true, timestampMs = ms(2026, 3, 2)),
+                tx(7_000, isIncome = false, timestampMs = ms(2026, 3, 3)),
+                tx(2_000, isIncome = false, timestampMs = ms(2026, 3, 4)),
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(dayStart(2026, 3, 2), history.biggestUp?.dayStartMs)
+        assertEquals(10_000L, history.biggestUp?.netPaise)
+        assertEquals(dayStart(2026, 3, 3), history.biggestDown?.dayStartMs)
+        assertEquals(-7_000L, history.biggestDown?.netPaise)
+    }
+
+    @Test
+    fun biggestMovementTieKeepsEarlierDay() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(5_000, isIncome = true, timestampMs = ms(2026, 3, 1)),
+                tx(5_000, isIncome = true, timestampMs = ms(2026, 3, 2)),
+            ),
+            rangeDays = 30,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(dayStart(2026, 3, 1), history.biggestUp?.dayStartMs)
+        assertNull(history.biggestDown)
+    }
+
+    @Test
+    fun emptyRangeHasNoTransactionsAndZeroTotal() {
+        val history = balanceHistoryOf(emptyList(), rangeDays = 90, nowMs = nowMs, zone = zone)
+        assertEquals(90, history.buckets.size)
+        assertEquals(0L, history.totalPaise)
+        assertFalse(history.hasTransactions)
+        assertNull(history.biggestUp)
+        assertNull(history.biggestDown)
+        assertTrue(history.buckets.all { it.balancePaise == 0L })
+    }
+
+    @Test
+    fun singleDayRangeOnlyCountsToday() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(2_000, isIncome = true, timestampMs = ms(2026, 3, 15, 8)),
+                tx(9_999, isIncome = true, timestampMs = ms(2026, 3, 14, 23, 59)),
+            ),
+            rangeDays = 1,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(1, history.buckets.size)
+        assertEquals(dayStart(2026, 3, 15), history.buckets.single().dayStartMs)
+        assertEquals(2_000L, history.buckets.single().balancePaise)
+        assertEquals(2_000L, history.totalPaise)
+    }
+
+    @Test
+    fun nonPositiveRangeStillYieldsOneDay() {
+        val history = balanceHistoryOf(
+            txs = listOf(tx(700, isIncome = true, timestampMs = ms(2026, 3, 15))),
+            rangeDays = 0,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(1, history.rangeDays)
+        assertEquals(700L, history.totalPaise)
+    }
+
+    @Test
+    fun zeroNetDayStillAdvancesTheLine() {
+        val history = balanceHistoryOf(
+            txs = listOf(
+                tx(500, isIncome = true, timestampMs = ms(2026, 3, 15, 9)),
+                tx(500, isIncome = false, timestampMs = ms(2026, 3, 15, 10)),
+            ),
+            rangeDays = 2,
+            nowMs = nowMs,
+            zone = zone,
+        )
+        assertEquals(0L, history.buckets[0].balancePaise)
+        assertEquals(0L, history.buckets[1].netPaise)
+        assertEquals(0L, history.buckets[1].balancePaise)
+        assertEquals(0L, history.totalPaise)
+        assertTrue(history.hasTransactions)
+    }
+
+    @Test
+    fun incomeIsPositiveAndExpenseNegative() {
+        assertEquals(1_200L, signedBalancePaise(tx(1_200, isIncome = true, timestampMs = 0)))
+        assertEquals(-1_200L, signedBalancePaise(tx(1_200, isIncome = false, timestampMs = 0)))
+    }
+
+    @Test
+    fun dayLabelIsEnglishAndOptionalYear() {
+        val day = dayStart(2026, 12, 22)
+        assertEquals("22 Dec", balanceDayLabel(day, zone = zone))
+        assertEquals("22 Dec 2026", balanceDayLabel(day, includeYear = true, zone = zone))
+    }
+}
