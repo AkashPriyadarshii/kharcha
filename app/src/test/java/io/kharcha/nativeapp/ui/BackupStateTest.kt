@@ -2,8 +2,11 @@ package io.kharcha.nativeapp.ui
 
 import io.kharcha.logic.BackupCrypto
 import io.kharcha.logic.ExportRange
+import java.io.ByteArrayInputStream
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -185,5 +188,143 @@ class BackupStateTest {
     fun stealthWarningSaysTheExportedAmountsAreReal() {
         assertTrue(PLAIN_EXPORT_STEALTH_WARNING.contains("Stealth mode only hides amounts on screen"))
         assertTrue(PLAIN_EXPORT_STEALTH_WARNING.contains("real amounts"))
+    }
+
+    /* ---------------- import size guard ---------------- */
+
+    @Test
+    fun importSizeGuardAllowsUnknownAndCapsKnownOversize() {
+        val max = BACKUP_MAX_IMPORT_BYTES
+        assertFalse(importFileTooLarge(null, max))
+        assertFalse(importFileTooLarge(0, max))
+        assertFalse(importFileTooLarge(max, max))
+        assertTrue(importFileTooLarge(max + 1, max))
+        assertNull(importSizeError(max, max))
+        assertNull(importSizeError(null, max))
+        assertTrue(importSizeError(max + 1, max)!!.contains("16 MB"))
+    }
+
+    @Test
+    fun boundedReadReturnsSmallInputAndRefusesOversize() {
+        assertEquals("hello", readBoundedText(ByteArrayInputStream("hello".toByteArray()), 5))
+        assertEquals("", readBoundedText(ByteArrayInputStream(ByteArray(0)), 5))
+        val tooLarge = assertThrows(BackupImportTooLargeException::class.java) {
+            readBoundedText(ByteArrayInputStream("hello!".toByteArray()), 5)
+        }
+        assertEquals(5L, tooLarge.maxBytes)
+    }
+
+    @Test
+    fun boundedReadDecodesUtf8WithoutSplittingIt() {
+        val text = "₹ 1,234"
+        assertEquals(text, readBoundedText(ByteArrayInputStream(text.toByteArray(Charsets.UTF_8))))
+    }
+
+    /* ---------------- restore ordering & reporting ---------------- */
+
+    @Test
+    fun restoreRunsTheLedgerBeforeSettings() {
+        assertEquals(
+            listOf(RestoreStep.LEDGER, RestoreStep.SETTINGS),
+            restoreSteps(hasTransactions = true),
+        )
+        // Nothing to replace: settings only, and the ledger is never touched.
+        assertEquals(listOf(RestoreStep.SETTINGS), restoreSteps(hasTransactions = false))
+    }
+
+    @Test
+    fun reportNamesLedgerAndEveryAppliedSetting() {
+        assertEquals(
+            "Ledger: 3 restored, 1 invalid row dropped. Settings restored: Theme, Haptics.",
+            restoreReport(
+                ledgerPresent = true,
+                restoredRows = 3,
+                droppedRows = 1,
+                settings = SettingsApplyResult(applied = listOf("Theme", "Haptics")),
+            ),
+        )
+    }
+
+    @Test
+    fun reportSaysWhenTheBackupCarriesNoSettings() {
+        assertEquals(
+            "Ledger: 0 restored. No matching settings in this backup.",
+            restoreReport(
+                ledgerPresent = true,
+                restoredRows = 0,
+                droppedRows = 0,
+                settings = SettingsApplyResult(),
+            ),
+        )
+    }
+
+    @Test
+    fun reportSeparatesAppliedFailedAndSkippedSettings() {
+        assertEquals(
+            "Ledger: 2 restored. Settings restored: Theme. " +
+                "Could not restore Haptics: store unavailable. Not restored: Privacy mode, Accounts.",
+            restoreReport(
+                ledgerPresent = true,
+                restoredRows = 2,
+                droppedRows = 0,
+                settings = SettingsApplyResult(
+                    applied = listOf("Theme"),
+                    failed = "Haptics",
+                    skipped = listOf("Privacy mode", "Accounts"),
+                    failureMessage = "store unavailable",
+                ),
+            ),
+        )
+    }
+
+    @Test
+    fun reportIsHonestWhenTheBackupHasNoTransactions() {
+        assertEquals(
+            "Ledger: no transaction rows in this backup. Settings restored: Theme.",
+            restoreReport(
+                ledgerPresent = false,
+                restoredRows = 0,
+                droppedRows = 0,
+                settings = SettingsApplyResult(applied = listOf("Theme")),
+            ),
+        )
+    }
+
+    @Test
+    fun ledgerFailureSaysNothingElseChanged() {
+        assertEquals(
+            "Could not replace the ledger, so no settings were changed: constraint failed",
+            ledgerRestoreError("constraint failed"),
+        )
+    }
+
+    @Test
+    fun settingsFailureKeepsWhatAlreadyLanded() {
+        assertEquals(
+            "Ledger restored, but settings failed: boom. Applied before the failure: Theme.",
+            settingsRestoreError(applied = listOf("Theme"), cause = "boom"),
+        )
+        assertEquals(
+            "Ledger restored, but settings failed: boom.",
+            settingsRestoreError(applied = emptyList(), cause = "boom"),
+        )
+    }
+
+    /* ---------------- load errors are not empty states ---------------- */
+
+    @Test
+    fun exportCountNeverHidesALoadFailureBehindZero() {
+        assertEquals("Could not load transactions.", exportCountLabel(0, loadFailed = true))
+        assertEquals("Could not load transactions.", exportCountLabel(5, loadFailed = true))
+        assertEquals("No transactions in this range", exportCountLabel(0))
+    }
+
+    @Test
+    fun confirmCopyOmitsTheCountWhenItCouldNotLoad() {
+        assertEquals(
+            "This backup contains 2 transaction entries. Restoring replaces this device's " +
+                "matching settings and its ledger with the backup's rows.",
+            restoreConfirmMessage(backupTransactionCount = 2, currentTransactionCount = null),
+        )
     }
 }

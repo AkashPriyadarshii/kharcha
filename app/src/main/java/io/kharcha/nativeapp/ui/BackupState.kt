@@ -2,6 +2,8 @@ package io.kharcha.nativeapp.ui
 
 import io.kharcha.logic.BackupCrypto
 import io.kharcha.logic.ExportRange
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
 import java.time.Instant
 import java.time.ZoneOffset
 
@@ -73,6 +75,55 @@ private fun oneDecimal(value: Double): String {
     return if (fraction == 0L) "$whole" else "$whole.$fraction"
 }
 
+/* ---------------- restore input size guard ---------------- */
+
+/** Upper bound for a user-picked backup file, checked before it is read. */
+const val BACKUP_MAX_IMPORT_BYTES: Long = 16L * 1024L * 1024L
+
+/**
+ * SAF size guard: [sizeBytes] is the `OpenableColumns.SIZE` value, or null when
+ * the provider does not report one. An unknown size is allowed here because
+ * [readBoundedText] still enforces the cap while reading.
+ */
+fun importFileTooLarge(sizeBytes: Long?, maxBytes: Long = BACKUP_MAX_IMPORT_BYTES): Boolean =
+    sizeBytes != null && sizeBytes > maxBytes
+
+/** Honest refusal copy for a known oversized pick; null when the file may be read. */
+fun importSizeError(sizeBytes: Long?, maxBytes: Long = BACKUP_MAX_IMPORT_BYTES): String? {
+    val size = sizeBytes ?: return null
+    if (size <= maxBytes) return null
+    return "That file is ${formatFileSize(size)}. Encrypted backups must be " +
+        "${formatFileSize(maxBytes)} or smaller."
+}
+
+/** A picked backup exceeded [maxBytes]; the message never claims an exact size. */
+class BackupImportTooLargeException(
+    val maxBytes: Long = BACKUP_MAX_IMPORT_BYTES,
+    val actualBytes: Long? = null,
+) : Exception(
+    actualBytes?.let { importSizeError(it, maxBytes) }
+        ?: "That file is larger than ${formatFileSize(maxBytes)}. " +
+        "Choose a smaller encrypted backup.",
+)
+
+/**
+ * Reads [stream] as UTF-8 but stops just past [maxBytes], so a provider that
+ * lies about (or omits) its size cannot make the screen buffer an unbounded file.
+ */
+fun readBoundedText(stream: InputStream, maxBytes: Long = BACKUP_MAX_IMPORT_BYTES): String {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8 * 1024)
+    var total = 0L
+    while (true) {
+        val read = stream.read(buffer)
+        if (read < 0) break
+        total += read
+        if (total > maxBytes) throw BackupImportTooLargeException(maxBytes)
+        out.write(buffer, 0, read)
+    }
+    return out.toByteArray().toString(Charsets.UTF_8)
+}
+
 /** One settings section present in a decrypted backup, with an optional row count. */
 data class BackupSectionSummary(
     val key: String,
@@ -142,21 +193,92 @@ fun summarizeBackup(parsed: Map<String, Any?>): BackupPreviewSummary {
 /**
  * Confirm-card copy. Restore replaces matching settings AND the ledger
  * (the seam has a wholesale replace), so the copy says so plainly before
- * the destructive confirm.
+ * the destructive confirm. A null [currentTransactionCount] means the count
+ * could not be loaded, so the copy omits it instead of claiming zero.
  */
-fun restoreConfirmMessage(backupTransactionCount: Int, currentTransactionCount: Int): String {
+fun restoreConfirmMessage(backupTransactionCount: Int, currentTransactionCount: Int?): String {
     val entries = if (backupTransactionCount == 1) {
         "1 transaction entry"
     } else {
         "$backupTransactionCount transaction entries"
     }
-    val current = if (currentTransactionCount == 1) {
-        "1 transaction"
-    } else {
-        "$currentTransactionCount transactions"
+    val current = when (currentTransactionCount) {
+        null -> null
+        1 -> "1 transaction"
+        else -> "$currentTransactionCount transactions"
     }
+    val ledger = if (current == null) "its ledger" else "its ledger ($current)"
     return "This backup contains $entries. Restoring replaces this device's matching " +
-        "settings and its ledger ($current) with the backup's rows."
+        "settings and $ledger with the backup's rows."
+}
+
+/* ---------------- restore ordering & reporting ---------------- */
+
+/** Restore steps, always run in [restoreSteps] order. */
+enum class RestoreStep { LEDGER, SETTINGS }
+
+/**
+ * The ledger replace is one SQLite transaction and runs first: when it fails
+ * nothing else has changed yet, and a later settings failure can be reported
+ * against an already-restored ledger.
+ */
+fun restoreSteps(hasTransactions: Boolean): List<RestoreStep> = buildList {
+    if (hasTransactions) add(RestoreStep.LEDGER)
+    add(RestoreStep.SETTINGS)
+}
+
+/** What [restoreSteps]' SETTINGS step managed to write. */
+data class SettingsApplyResult(
+    val applied: List<String> = emptyList(),
+    val failed: String? = null,
+    val skipped: List<String> = emptyList(),
+    val failureMessage: String? = null,
+)
+
+private fun invalidRowCopy(count: Int): String =
+    if (count == 1) "1 invalid row dropped" else "$count invalid rows dropped"
+
+/** One status line for a restore, whether it fully, partly or barely succeeded. */
+fun restoreReport(
+    ledgerPresent: Boolean,
+    restoredRows: Int,
+    droppedRows: Int,
+    settings: SettingsApplyResult,
+): String = buildString {
+    if (!ledgerPresent) {
+        append("Ledger: no transaction rows in this backup.")
+    } else {
+        append("Ledger: $restoredRows restored")
+        if (droppedRows > 0) append(", ${invalidRowCopy(droppedRows)}")
+        append(".")
+    }
+    when {
+        settings.failed != null -> {
+            if (settings.applied.isNotEmpty()) {
+                append(" Settings restored: ${settings.applied.joinToString(", ")}.")
+            }
+            append(
+                " Could not restore ${settings.failed}: " +
+                    "${settings.failureMessage ?: "unknown error"}.",
+            )
+            if (settings.skipped.isNotEmpty()) {
+                append(" Not restored: ${settings.skipped.joinToString(", ")}.")
+            }
+        }
+        settings.applied.isEmpty() -> append(" No matching settings in this backup.")
+        else -> append(" Settings restored: ${settings.applied.joinToString(", ")}.")
+    }
+}
+
+/** The ledger replace failed, so no settings were touched (it runs first). */
+fun ledgerRestoreError(cause: String): String =
+    "Could not replace the ledger, so no settings were changed: $cause"
+
+/** Settings failed outside a reported step; say what already landed. */
+fun settingsRestoreError(applied: List<String>, cause: String): String = buildString {
+    append("Ledger restored, but settings failed: ")
+    append(if (cause.endsWith(".")) cause else "$cause.")
+    if (applied.isNotEmpty()) append(" Applied before the failure: ${applied.joinToString(", ")}.")
 }
 
 fun decryptErrorCopy(kind: BackupCrypto.DecryptResult.ErrorKind): String = when (kind) {
@@ -198,8 +320,13 @@ fun exportRangeLabel(range: ExportRange): String = when (range) {
     ExportRange.ALL -> "All"
 }
 
-/** JS `countLabel`: "No transactions in this range" or "N transaction(s)". */
-fun exportCountLabel(count: Int): String = when {
+/**
+ * JS `countLabel`: "No transactions in this range" or "N transaction(s)".
+ * [loadFailed] wins over the count so a load exception never renders as an
+ * empty ledger.
+ */
+fun exportCountLabel(count: Int, loadFailed: Boolean = false): String = when {
+    loadFailed -> "Could not load transactions."
     count <= 0 -> "No transactions in this range"
     count == 1 -> "1 transaction"
     else -> "$count transactions"

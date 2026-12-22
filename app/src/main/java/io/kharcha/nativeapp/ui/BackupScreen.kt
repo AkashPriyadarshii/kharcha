@@ -134,7 +134,10 @@ fun BackupRoute(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var status by remember { mutableStateOf<String?>(null) }
-    var currentTransactionCount by remember { mutableStateOf(0) }
+    // Null = the count could not be loaded; never render that as zero.
+    var currentTransactionCount by remember { mutableStateOf<Int?>(null) }
+    // Null = the export rows loaded; a message means the load failed.
+    var plainRowsError by remember { mutableStateOf<String?>(null) }
 
     // Plain CSV/JSON export (JS `ExportDialog`), separate from the encrypted backup.
     val stealth by privacyStore.stealthFlow().collectAsState(initial = false)
@@ -153,9 +156,17 @@ fun BackupRoute(
 
     LaunchedEffect(repository) {
         currentTransactionCount = withContext(Dispatchers.IO) {
-            runCatching { repository.transactionCount() }.getOrDefault(0)
+            try {
+                repository.transactionCount()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
         }
-        plainRows = loadPlainExportRows(repository)
+        val loaded = loadPlainExportRows(repository)
+        plainRows = loaded.rows
+        plainRowsError = loaded.error
     }
 
     fun clearSecrets() {
@@ -230,7 +241,13 @@ fun BackupRoute(
             status = null
             try {
                 val text = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    // Refuse an oversized pick before buffering it; an unreported
+                    // size is still capped by the bounded read below.
+                    val size = sizeOf(context, uri)
+                    if (importFileTooLarge(size)) {
+                        throw BackupImportTooLargeException(actualBytes = size)
+                    }
+                    context.contentResolver.openInputStream(uri)?.use { readBoundedText(it) }
                         ?: throw IllegalStateException(
                             "Could not read that file — choose the encrypted backup file again.",
                         )
@@ -503,10 +520,21 @@ fun BackupRoute(
                 }
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = exportCountLabel(plainExportCount),
+                    text = exportCountLabel(plainExportCount, loadFailed = plainRowsError != null),
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = if (plainRowsError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
                 )
+                plainRowsError?.let { message ->
+                    Text(
+                        text = "Could not load transactions for export: $message",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 if (stealth) {
                     Spacer(Modifier.height(8.dp))
                     Text(
@@ -632,6 +660,13 @@ fun BackupRoute(
                         ),
                         style = MaterialTheme.typography.bodyMedium,
                     )
+                    if (currentTransactionCount == null) {
+                        Text(
+                            text = "Could not read this device's current transaction count.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
                     if (restore.summary.sections.isEmpty()) {
                         Text(
                             text = "This backup carries no settings this build can apply.",
@@ -659,43 +694,63 @@ fun BackupRoute(
                     enabled = !busy,
                     onClick = {
                         val parsed = restore.parsed
+                        val ledgerPresent = parsed.containsKey("transactions")
                         scope.launch {
                             busy = true
                             error = null
                             status = null
+                            var ledgerReplaced = false
+                            var restoredRows = 0
+                            var droppedRows = 0
+                            var settings = SettingsApplyResult()
                             try {
-                                val applied = applyBackupSettings(
-                                    parsed = parsed,
-                                    settingsStore = settingsStore,
-                                    categoriesStore = categoriesStore,
-                                    planStore = planStore,
-                                    rulesStore = rulesStore,
-                                    privacyStore = privacyStore,
-                                    appLockStore = appLockStore,
-                                    snapshot = snapshotInput(),
-                                )
-                                val (restoredRows, droppedRows) =
-                                    restoreBackupTransactions(repository, parsed)
-                                plainRows = loadPlainExportRows(repository)
+                                // Ledger first: it is one SQLite transaction, so a
+                                // failure here leaves every setting untouched.
+                                for (step in restoreSteps(ledgerPresent)) {
+                                    when (step) {
+                                        RestoreStep.LEDGER -> {
+                                            val (restored, dropped) =
+                                                restoreBackupTransactions(repository, parsed)
+                                            ledgerReplaced = true
+                                            restoredRows = restored
+                                            droppedRows = dropped
+                                        }
+                                        RestoreStep.SETTINGS -> settings = applyBackupSettings(
+                                            parsed = parsed,
+                                            settingsStore = settingsStore,
+                                            categoriesStore = categoriesStore,
+                                            planStore = planStore,
+                                            rulesStore = rulesStore,
+                                            privacyStore = privacyStore,
+                                            appLockStore = appLockStore,
+                                            snapshot = snapshotInput(),
+                                        )
+                                    }
+                                }
+                                val loaded = loadPlainExportRows(repository)
+                                plainRows = loaded.rows
+                                plainRowsError = loaded.error
                                 pending = null
                                 clearSecrets()
-                                status = buildString {
-                                    if (applied.isEmpty()) {
-                                        append("No matching settings in this backup.")
-                                    } else {
-                                        append("Restored: ${applied.joinToString(", ")}.")
-                                    }
-                                    append(" Ledger: $restoredRows restored")
-                                    if (droppedRows > 0) append(", $droppedRows invalid rows dropped")
-                                    append(".")
-                                }
+                                status = restoreReport(
+                                    ledgerPresent = ledgerPresent,
+                                    restoredRows = restoredRows,
+                                    droppedRows = droppedRows,
+                                    settings = settings,
+                                )
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
                                 pending = null
                                 clearSecrets()
-                                error = "Could not restore every setting: " +
-                                    (e.message ?: "unknown error")
+                                error = if (ledgerPresent && !ledgerReplaced) {
+                                    ledgerRestoreError(e.message ?: "unknown error")
+                                } else {
+                                    settingsRestoreError(
+                                        applied = settings.applied,
+                                        cause = e.message ?: "unknown error",
+                                    )
+                                }
                             } finally {
                                 busy = false
                             }
@@ -836,15 +891,26 @@ private suspend fun restoreBackupTransactions(
 
 /* ---------------- plain CSV / JSON export ---------------- */
 
+/** Export rows plus the load error, so a failure never renders as an empty ledger. */
+private data class PlainRowsLoad(
+    val rows: List<ExportTxLike>,
+    val error: String? = null,
+)
+
 /**
  * Live rows for the plain export, mapped to the ported `ExportData` shape.
  * `liveTransactions` already excludes deleted rows; the mapping keeps the
  * flag so the export filter's contract stays the same as the JS oracle.
  */
-private suspend fun loadPlainExportRows(repository: KharchaRepository): List<ExportTxLike> =
+private suspend fun loadPlainExportRows(repository: KharchaRepository): PlainRowsLoad =
     withContext(Dispatchers.IO) {
-        runCatching { repository.liveTransactions() }.getOrDefault(emptyList())
-            .map { it.toExportTxLike() }
+        try {
+            PlainRowsLoad(repository.liveTransactions().map { it.toExportTxLike() })
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            PlainRowsLoad(emptyList(), e.message ?: "Could not load transactions.")
+        }
     }
 
 private fun StoredTransaction.toExportTxLike(): ExportTxLike = ExportTxLike(
@@ -862,6 +928,14 @@ private fun StoredTransaction.toExportTxLike(): ExportTxLike = ExportTxLike(
     isDeleted = isDeleted,
 )
 
+/** One named settings write, executed in order after the ledger replace. */
+private class SettingsAction(val label: String, val run: suspend () -> Unit)
+
+/**
+ * Applies the backup's settings patch one named step at a time. A failing step
+ * stops the run and reports exactly what landed, what failed and what was not
+ * attempted, instead of losing the partial state to an exception.
+ */
 private suspend fun applyBackupSettings(
     parsed: Map<String, Any?>,
     settingsStore: SettingsStore?,
@@ -871,9 +945,8 @@ private suspend fun applyBackupSettings(
     privacyStore: PrivacyStore,
     appLockStore: AppLockStore,
     snapshot: BackupSettingsInput,
-): List<String> {
+): SettingsApplyResult {
     val patch = extractBackupSettingsPatch(parsed, snapshot)
-    val applied = mutableListOf<String>()
     fun present(key: String): Boolean = parsed.containsKey(key)
 
     // Categories: limits, custom entries and hidden ids share one registry row.
@@ -882,133 +955,155 @@ private suspend fun applyBackupSettings(
     if (present("categoryLimitsPaise")) {
         nextRegistry = nextRegistry.copy(limitsPaise = patch.categoryLimitsPaise)
     }
-    val customCategories = patch.customCategories
-    if (customCategories != null) {
-        nextRegistry = nextRegistry.copy(custom = customCategories)
-    }
-    val hiddenCategoryIds = patch.hiddenCategoryIds
-    if (hiddenCategoryIds != null) {
-        nextRegistry = nextRegistry.copy(hiddenIds = hiddenCategoryIds.toSet())
-    }
+    patch.customCategories?.let { nextRegistry = nextRegistry.copy(custom = it) }
+    patch.hiddenCategoryIds?.let { nextRegistry = nextRegistry.copy(hiddenIds = it.toSet()) }
+
+    val actions = mutableListOf<SettingsAction>()
     if (nextRegistry != registry) {
-        categoriesStore.persistRegistry(nextRegistry)
-        applied += "Categories"
+        actions += SettingsAction("Categories") { categoriesStore.persistRegistry(nextRegistry) }
     }
-    val merchantCategories = patch.merchantCategories
-    if (merchantCategories != null) {
-        categoriesStore.persistMerchantCategories(merchantCategories)
-        applied += "Learned categories"
+    patch.merchantCategories?.let { rows ->
+        actions += SettingsAction("Learned categories") {
+            categoriesStore.persistMerchantCategories(rows)
+        }
     }
 
     // Plan rows: reconcile against the store so removed rows really go away.
-    val trackedBills = patch.trackedBills
-    if (trackedBills != null) {
-        val current = planStore.dataFlow().first().trackedBills
-        val keep = trackedBills.map { it.id }.toSet()
-        current.filter { it.id !in keep }.forEach { planStore.deleteBill(it.id) }
-        trackedBills.forEach { planStore.saveBill(it) }
-        applied += "Tracked bills"
+    patch.trackedBills?.let { trackedBills ->
+        actions += SettingsAction("Tracked bills") {
+            val current = planStore.dataFlow().first().trackedBills
+            val keep = trackedBills.map { it.id }.toSet()
+            current.filter { it.id !in keep }.forEach { planStore.deleteBill(it.id) }
+            trackedBills.forEach { planStore.saveBill(it) }
+        }
     }
-    val goals = patch.goals
-    if (goals != null) {
-        val current = planStore.dataFlow().first().goals
-        val keep = goals.map { it.id }.toSet()
-        current.filter { it.id !in keep }.forEach { planStore.deleteGoal(it.id) }
-        goals.forEach { planStore.saveGoal(it) }
-        applied += "Goals"
+    patch.goals?.let { goals ->
+        actions += SettingsAction("Goals") {
+            val current = planStore.dataFlow().first().goals
+            val keep = goals.map { it.id }.toSet()
+            current.filter { it.id !in keep }.forEach { planStore.deleteGoal(it.id) }
+            goals.forEach { planStore.saveGoal(it) }
+        }
     }
-    val challenges = patch.challenges
-    if (challenges != null) {
-        val current = planStore.dataFlow().first().challenges
-        val keep = challenges.map { it.id }.toSet()
-        current.filter { it.id !in keep }.forEach { planStore.deleteChallenge(it.id) }
-        challenges.forEach { planStore.saveChallenge(it) }
-        applied += "Challenges"
+    patch.challenges?.let { challenges ->
+        actions += SettingsAction("Challenges") {
+            val current = planStore.dataFlow().first().challenges
+            val keep = challenges.map { it.id }.toSet()
+            current.filter { it.id !in keep }.forEach { planStore.deleteChallenge(it.id) }
+            challenges.forEach { planStore.saveChallenge(it) }
+        }
     }
-    val budgets = patch.budgets
-    if (budgets != null) {
-        val current = planStore.dataFlow().first().budgets
-        val keep = budgets.map { it.id }.toSet()
-        current.filter { it.id !in keep }.forEach { planStore.deleteBudget(it.id) }
-        budgets.forEach { planStore.saveBudget(it) }
-        applied += "Budgets"
+    patch.budgets?.let { budgets ->
+        actions += SettingsAction("Budgets") {
+            val current = planStore.dataFlow().first().budgets
+            val keep = budgets.map { it.id }.toSet()
+            current.filter { it.id !in keep }.forEach { planStore.deleteBudget(it.id) }
+            budgets.forEach { planStore.saveBudget(it) }
+        }
     }
 
-    val accounts = patch.accounts
-    if (accounts != null && settingsStore != null) {
-        settingsStore.setString(ACCOUNTS_SETTINGS_KEY, encodeAccountRows(accounts))
-        applied += "Accounts"
+    val store = settingsStore
+    patch.accounts?.let { accounts ->
+        if (store != null) {
+            actions += SettingsAction("Accounts") {
+                store.setString(ACCOUNTS_SETTINGS_KEY, encodeAccountRows(accounts))
+            }
+        }
     }
-    val rules = patch.rules
-    if (rules != null) {
-        rulesStore.persist(rules.map { it.rule })
-        applied += "Smart rules"
+    patch.rules?.let { rules ->
+        actions += SettingsAction("Smart rules") { rulesStore.persist(rules.map { it.rule }) }
     }
-    val consciencePrefs = patch.consciencePrefs
-    if (consciencePrefs != null) {
-        settingsStore?.setConsciencePrefs(consciencePrefs)
-        applied += "Conscience alerts"
+    patch.consciencePrefs?.let { prefs ->
+        actions += SettingsAction("Conscience alerts") { settingsStore?.setConsciencePrefs(prefs) }
     }
-    val insightDismissals = patch.insightDismissals
-    if (insightDismissals != null) {
-        settingsStore?.setString(
-            INSIGHT_DISMISSALS_SETTINGS_KEY,
-            encodeInsightDismissals(insightDismissals),
-        )
-        applied += "Dismissed insights"
+    patch.insightDismissals?.let { dismissals ->
+        actions += SettingsAction("Dismissed insights") {
+            settingsStore?.setString(
+                INSIGHT_DISMISSALS_SETTINGS_KEY,
+                encodeInsightDismissals(dismissals),
+            )
+        }
     }
     val homeSectionOrder = patch.homeSectionOrder
     val homeHiddenSections = patch.homeHiddenSections
     if (homeSectionOrder != null && homeHiddenSections != null) {
-        settingsStore?.setString(HOME_SECTION_ORDER_KEY, JSONArray(homeSectionOrder).toString())
-        settingsStore?.setString(HOME_HIDDEN_SECTIONS_KEY, JSONArray(homeHiddenSections).toString())
-        applied += "Home layout"
+        actions += SettingsAction("Home layout") {
+            settingsStore?.setString(HOME_SECTION_ORDER_KEY, JSONArray(homeSectionOrder).toString())
+            settingsStore?.setString(
+                HOME_HIDDEN_SECTIONS_KEY,
+                JSONArray(homeHiddenSections).toString(),
+            )
+        }
     }
     if (present("themeMode")) {
-        settingsStore?.setString(THEME_MODE_KEY, patch.themeMode.wire)
-        applied += "Theme"
+        actions += SettingsAction("Theme") {
+            settingsStore?.setString(THEME_MODE_KEY, patch.themeMode.wire)
+        }
     }
     if (present("stealth")) {
-        privacyStore.setStealth(patch.stealth)
-        applied += "Privacy mode"
+        actions += SettingsAction("Privacy mode") { privacyStore.setStealth(patch.stealth) }
     }
     if (present("hapticsEnabled")) {
-        settingsStore?.setBoolean(HAPTICS_SETTINGS_KEY, patch.hapticsEnabled)
-        applied += "Haptics"
+        actions += SettingsAction("Haptics") {
+            settingsStore?.setBoolean(HAPTICS_SETTINGS_KEY, patch.hapticsEnabled)
+        }
     }
     if (present("monthlyLimitPaise")) {
-        settingsStore?.setLong(MONTHLY_LIMIT_KEY, patch.monthlyLimitPaise)
-        applied += "Monthly limit"
+        actions += SettingsAction("Monthly limit") {
+            settingsStore?.setLong(MONTHLY_LIMIT_KEY, patch.monthlyLimitPaise)
+        }
     }
     val numberFormat = patch.numberFormat
     if (numberFormat != null) {
-        settingsStore?.setString(
-            NUMBER_FORMAT_SETTINGS_KEY,
-            if (numberFormat == NumberGrouping.INTL) "intl" else "in",
-        )
-        applied += "Number format"
+        actions += SettingsAction("Number format") {
+            settingsStore?.setString(
+                NUMBER_FORMAT_SETTINGS_KEY,
+                if (numberFormat == NumberGrouping.INTL) "intl" else "in",
+            )
+        }
     }
     val dateFormat = patch.dateFormat
     if (dateFormat != null) {
-        settingsStore?.setString(DATE_FORMAT_SETTINGS_KEY, dateFormat.wire)
-        applied += "Date format"
+        actions += SettingsAction("Date format") {
+            settingsStore?.setString(DATE_FORMAT_SETTINGS_KEY, dateFormat.wire)
+        }
     }
     val profileName = patch.profileName
     if (profileName != null) {
-        settingsStore?.setString(PROFILE_NAME_SETTINGS_KEY, profileName)
-        applied += "Profile name"
+        actions += SettingsAction("Profile name") {
+            settingsStore?.setString(PROFILE_NAME_SETTINGS_KEY, profileName)
+        }
     }
     val lockTimeoutMs = patch.lockTimeoutMs
     if (lockTimeoutMs != null) {
-        appLockStore.setTimeout(kotlin.math.round(lockTimeoutMs).toLong())
-        applied += "App lock timeout"
+        actions += SettingsAction("App lock timeout") {
+            appLockStore.setTimeout(kotlin.math.round(lockTimeoutMs).toLong())
+        }
     }
     val homeBanner = patch.homeBannerDismissedForPeriod
     if (homeBanner != null) {
-        settingsStore?.setString(HOME_BANNER_DISMISSED_KEY, homeBanner)
-        applied += "Home banner"
+        actions += SettingsAction("Home banner") {
+            settingsStore?.setString(HOME_BANNER_DISMISSED_KEY, homeBanner)
+        }
     }
-    return applied
+
+    val applied = mutableListOf<String>()
+    actions.forEachIndexed { index, action ->
+        try {
+            action.run()
+            applied += action.label
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            return SettingsApplyResult(
+                applied = applied,
+                failed = action.label,
+                skipped = actions.drop(index + 1).map { it.label },
+                failureMessage = e.message ?: "unknown error",
+            )
+        }
+    }
+    return SettingsApplyResult(applied = applied)
 }
 
 /* ---------------- small Android-side codecs ---------------- */
@@ -1018,6 +1113,19 @@ private fun displayNameOf(context: Context, uri: Uri): String? = runCatching {
         ?.use { cursor ->
             val index = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
             if (index >= 0 && cursor.moveToFirst()) cursor.getString(index) else null
+        }
+}.getOrNull()
+
+/** SAF `OpenableColumns.SIZE`, or null when the provider does not report one. */
+private fun sizeOf(context: Context, uri: Uri): Long? = runCatching {
+    context.contentResolver.query(uri, arrayOf(OpenableColumns.SIZE), null, null, null)
+        ?.use { cursor ->
+            val index = cursor.getColumnIndex(OpenableColumns.SIZE)
+            if (index >= 0 && cursor.moveToFirst() && !cursor.isNull(index)) {
+                cursor.getLong(index)
+            } else {
+                null
+            }
         }
 }.getOrNull()
 
