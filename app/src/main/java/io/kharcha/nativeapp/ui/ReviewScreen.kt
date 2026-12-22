@@ -476,6 +476,7 @@ fun ReviewScreen(
                                 item = item,
                                 reason = section.reason,
                                 nowMs = nowMs,
+                                stealth = uiState.stealth,
                                 busy = uiState.busyId == item.refId.toLongOrNull(),
                                 anyBusy = uiState.busyId != null,
                                 onOpen = { onOpenUnrecognized(item.refId.toLongOrNull()) },
@@ -580,6 +581,7 @@ private fun UnparsedInboxRow(
     anyBusy: Boolean,
     onOpen: () -> Unit,
     onDismiss: () -> Unit,
+    stealth: Boolean = false,
 ) {
     KharchaCard(onClick = onOpen) {
         Text(text = item.title, style = MaterialTheme.typography.titleSmall)
@@ -591,7 +593,7 @@ private fun UnparsedInboxRow(
         )
         item.body?.let { body ->
             Text(
-                text = body,
+                text = unparsedBodyText(body, stealth),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,

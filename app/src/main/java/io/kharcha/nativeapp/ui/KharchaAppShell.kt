@@ -343,6 +343,7 @@ fun KharchaAppShell(
                 UnrecognizedRoute(
                     repository = repository,
                     onBack = { navController.popBackStack() },
+                    stealth = stealth,
                 )
             }
             composable("settings-tracking") {

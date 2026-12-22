@@ -50,6 +50,18 @@ import kotlinx.coroutines.withContext
 /** Manual triage stamps this reason on the outcome write (never a parser reason). */
 const val MANUAL_INBOX_REASON = "manual"
 
+/**
+ * Body preview for an inbox row. Normal mode is [inboxSnippet]; privacy mode
+ * replaces the text with [REVIEW_STEALTH_MASK] so raw SMS amounts, account
+ * fragments and UPI ids never render while the sender stays readable. A blank
+ * body stays blank in both modes.
+ */
+fun unparsedBodyText(body: String, stealth: Boolean, maxChars: Int = 160): String {
+    val snippet = inboxSnippet(body, maxChars)
+    if (!stealth || snippet.isEmpty()) return snippet
+    return REVIEW_STEALTH_MASK
+}
+
 data class UnrecognizedUiState(
     val isLoading: Boolean = true,
     val items: List<InboxItem> = emptyList(),
@@ -153,6 +165,7 @@ fun unrecognizedViewModelFactory(repository: KharchaRepository): ViewModelProvid
 fun UnrecognizedRoute(
     repository: KharchaRepository,
     onBack: () -> Unit,
+    stealth: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val viewModel: UnrecognizedViewModel = viewModel(
@@ -167,6 +180,7 @@ fun UnrecognizedRoute(
         onMarkOutcome = viewModel::markOutcome,
         onDismiss = viewModel::dismiss,
         onReopen = viewModel::reopen,
+        stealth = stealth,
         modifier = modifier,
     )
 }
@@ -181,6 +195,7 @@ fun UnrecognizedScreen(
     onMarkOutcome: (InboxItem, String) -> Unit = { _, _ -> },
     onDismiss: (InboxItem) -> Unit = {},
     onReopen: (InboxItem) -> Unit = {},
+    stealth: Boolean = false,
 ) {
     val counts = inboxCounts(uiState.items)
     val visibleItems = filterInbox(uiState.items, uiState.filter)
@@ -295,6 +310,7 @@ fun UnrecognizedScreen(
                         onMarkOutcome = { kind -> onMarkOutcome(item, kind) },
                         onDismiss = { onDismiss(item) },
                         onReopen = { onReopen(item) },
+                        stealth = stealth,
                     )
                 }
             }
@@ -311,6 +327,7 @@ private fun UnrecognizedItemCard(
     onMarkOutcome: (String) -> Unit,
     onDismiss: () -> Unit,
     onReopen: () -> Unit,
+    stealth: Boolean = false,
 ) {
     val actions = inboxActionAvailability(item.status, busy = anyBusy)
     val sender = senderLabel(item.sender)
@@ -344,7 +361,7 @@ private fun UnrecognizedItemCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Text(
-                text = inboxSnippet(item.body),
+                text = unparsedBodyText(item.body, stealth),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2,
