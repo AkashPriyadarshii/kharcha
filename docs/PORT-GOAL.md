@@ -3,9 +3,9 @@
 Goal: a complete, fully native Android port of kharcha (Kotlin + Compose + Rust core),
 proven by tests, with every JS feature either ported or documented as a justified skip.
 
-Status: `logic` porting complete (`a3d8130`, now 1031 executed `:logic` tests green); UI, interop and
+Status: `logic` porting complete (`a3d8130`, now 1047 executed `:logic` tests green); UI, interop and
 device proof open. Branch `port`, local-only, no remote. Latest full gate (2026-12-22):
-logic 1031 · data 202 · app 649, 0 failures.
+logic 1047 · data 215 · app 772, 0 failures.
 
 ## Done criteria
 - [x] Every portable TS logic module ported with the JS oracle test suite (78/78 portable; 10 RN-only justified skips).
@@ -146,7 +146,7 @@ Visual bar goal: every screen should look and feel **better than the upstream re
   - All screens migrated: review, unrecognized, categories, learned (`a8e3205`); accounts, account detail, net worth, plan (`2e5ff82`); profile, rules, rule editor, quick add (`9474da5`); settings capture, SMS check-up, import, share intake (`5d0d9fa`); share card, reviews, achievements, calendar (`e8161be`).
   - Remaining visual work: rendered screenshot/200%-font proof on a device (blocked with M6), and the motion/haptics taxonomy.
 - [ ] Icons: monograms, account badges, 149-merchant dictionary and payment-method glyphs done (`51596b9`); user icon picker remains.
-- [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`); app lock (device credential, persisted timeout, insecure-device fallback) in `d8e9e16`. Remaining: biometric-only prompt (needs `androidx.biometric`).
+- [ ] Privacy mode: store + Profile toggle + masking on every screen (`225dc5f`, `da6e7d1`); app lock (device credential, persisted timeout, insecure-device fallback) in `d8e9e16`. Biometric-first prompt via the platform BiometricPrompt with credential fallback (`df139a1`); no androidx.biometric needed.
 - [ ] Dynamic color + expressive motion, haptics, grouped lists, skeletons.
 - [ ] Interactive charts, analytics breakdown.
 - [ ] Widgets, voice quick-add, share studio, achievements + celebration, PDF report, spending calendar screen.

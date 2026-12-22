@@ -17,7 +17,7 @@ is local-only. Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 
 ## 1. Current state (verified 2026-12-20)
 
-- Repo: `~/kharcha-native`, branch `main` @ `fc16c51` (+ this HANDOFF commit).
+- Repo: `~/kharcha-native`, branch `port` (local-only, no remote).
 - **486 tests green** (456 `:logic` + 30 `:data`), 0 failures/errors/skipped.
 - `:app:assembleDebug` + `:app:assembleRelease` both BUILD SUCCESSFUL.
   APKs: `app/build/outputs/apk/debug/app-debug.apk`,
