@@ -39,6 +39,8 @@ data class ParseStatementResult(
 object StatementTable {
     const val MAX_CSV_ROWS = 20000
 
+    private val CURRENCY_PREFIX = Regex("(₹|rs\\.?|inr)\\s*", RegexOption.IGNORE_CASE)
+
     private enum class FieldState { START, IN_FIELD, IN_QUOTES, AFTER_QUOTE }
 
     private data class CsvInternal(val rows: List<List<String>>, val truncated: Boolean)
@@ -178,24 +180,30 @@ object StatementTable {
         var sawSign = false
         var negativeSign = false
         var explicitPlus = false
+        // Linear scan over the prefix instead of repeated substring copies: a
+        // long run of currency prefixes was quadratic on untrusted cells.
+        var pos = 0
         var changed = true
         while (changed) {
             changed = false
-            if (s.startsWith("-") || s.startsWith("+")) {
+            if (pos < s.length && (s[pos] == '-' || s[pos] == '+')) {
                 if (sawSign) return AmountParse.Bad
                 sawSign = true
-                negativeSign = s.startsWith("-")
+                negativeSign = s[pos] == '-'
                 explicitPlus = !negativeSign
-                s = JsCompat.trimJs(s.substring(1))
+                pos++
+                // JS trim after stripping the sign.
+                while (pos < s.length && JsCompat.isJsWhitespace(s[pos])) pos++
                 changed = true
                 continue
             }
-            val currency = Regex("^(₹|rs\\.?|inr)\\s*", RegexOption.IGNORE_CASE).find(s)
+            val currency = CURRENCY_PREFIX.matchAt(s, pos)
             if (currency != null) {
-                s = s.substring(currency.range.last + 1)
+                pos = currency.range.last + 1
                 changed = true
             }
         }
+        s = s.substring(pos)
 
         s = s.replace(Regex("[\\s,]"), "")
         if (!Regex("^\\d+(?:\\.\\d+)?$").matches(s)) return AmountParse.Bad
@@ -207,9 +215,12 @@ object StatementTable {
             magnitudePaise = Money.parseRupeesToPaise(s) ?: return AmountParse.Bad
         } else {
             val intPart = if (dotIdx == -1) s else s.substring(0, dotIdx)
+            // 17+ significant digits is already > maxSafe; skip the huge parse.
+            val intDigits = intPart.trimStart('0').ifEmpty { "0" }
+            if (intDigits.length > 16) return AmountParse.Bad
             val hundredths = BigInteger(fracPart.substring(0, 2).padEnd(2, '0'))
             val carry = if (fracPart[2] >= '5') BigInteger.ONE else BigInteger.ZERO
-            val total = BigInteger(intPart).multiply(BigInteger.valueOf(100L)).add(hundredths).add(carry)
+            val total = BigInteger(intDigits).multiply(BigInteger.valueOf(100L)).add(hundredths).add(carry)
             if (total > BigInteger.valueOf(JsCompat.MAX_SAFE_LONG)) return AmountParse.Bad
             magnitudePaise = total.toLong()
         }

@@ -112,7 +112,11 @@ object Money {
         val s = input.trim().replace(",", "")
         if (s.isEmpty() || s.startsWith("-") || !Regex("^\\d+(?:\\.\\d{1,2})?$").matches(s)) return null
         val parts = s.split(".")
-        val intVal = try { BigInteger(parts[0]) } catch (_: Exception) { return null }
+        // Cheap pre-check: 17+ significant digits is already > MAX_SAFE, and
+        // BigInteger on a huge digit run is a CPU sink on untrusted CSV cells.
+        val intDigits = parts[0].trimStart('0').ifEmpty { "0" }
+        if (intDigits.length > 16) return null
+        val intVal = try { BigInteger(intDigits) } catch (_: Exception) { return null }
         if (intVal > maxSafe) return null
         val frac = if (parts.size > 1) parts[1] else ""
         val p1 = if (frac.isNotEmpty()) (frac[0] - '0') else 0

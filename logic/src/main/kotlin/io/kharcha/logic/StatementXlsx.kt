@@ -197,19 +197,38 @@ object StatementXlsx {
         return stack.joinToString("/")
     }
 
+    /**
+     * A worksheet `<dimension>` is untrusted metadata: a lying ref such as
+     * `A1:XFD1048576` would make [sheetToCsv] materialize billions of empty
+     * fields (OOM/hang). Absurd refs are therefore ignored (falling back to the
+     * actual row/cell union); real statements stay far below the cap.
+     */
+    private const val MAX_DIMENSION_CELLS = 2_000_000L
+    private const val MAX_SHEET_ROWS = 1_048_576 // Excel grid limit
+    private const val MAX_SHEET_COLS = 16_384 // Excel grid limit
+
     private fun decodeRange(ref: String): UsedRange? {
         val parts = ref.split(":")
         val a = decodeCell(parts[0]) ?: return null
         val b = decodeCell(if (parts.size > 1) parts[1] else parts[0]) ?: return null
         if (a.row > b.row || a.col > b.col) return null
+        val cells = (b.row - a.row + 1).toLong() * (b.col - a.col + 1)
+        if (cells > MAX_DIMENSION_CELLS) return null
         return UsedRange(a.row, b.row, a.col, b.col)
     }
 
     private fun decodeCell(ref: String): CellPos? {
         val m = Regex("^([A-Za-z]+)([0-9]+)$").find(ref.replace("$", "").trim()) ?: return null
-        var col = 0
-        for (ch in m.groupValues[1].uppercase(Locale.ROOT)) col = col * 26 + (ch - 'A' + 1)
-        return CellPos(m.groupValues[2].toInt() - 1, col - 1)
+        var col = 0L
+        for (ch in m.groupValues[1].uppercase(Locale.ROOT)) {
+            col = col * 26 + (ch - 'A' + 1)
+            if (col > MAX_SHEET_COLS) return null
+        }
+        // toIntOrNull, not toInt: a dimension row beyond Int.MAX must not throw
+        // out of workbookSheetCsvTexts (documented to throw only reader errors).
+        val row = m.groupValues[2].toIntOrNull() ?: return null
+        if (row < 1 || row > MAX_SHEET_ROWS) return null
+        return CellPos(row - 1, (col - 1).toInt())
     }
 
     /**

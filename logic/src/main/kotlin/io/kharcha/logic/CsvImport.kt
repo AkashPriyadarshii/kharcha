@@ -113,10 +113,16 @@ object CsvImport {
         if (cleaned.isEmpty() || !Regex("^\\d+(\\.\\d{1,2})?$").matches(cleaned)) return null
         val paise: BigInteger = if (isPaise) {
             if (cleaned.contains('.')) return null
-            try { BigInteger(cleaned) } catch (_: Exception) { return null }
+            // 17+ significant digits is already > maxSafe; skip the huge parse.
+            val digits = cleaned.trimStart('0').ifEmpty { "0" }
+            if (digits.length > 16) return null
+            try { BigInteger(digits) } catch (_: Exception) { return null }
         } else {
             val parts = cleaned.split(".")
-            val whole = try { BigInteger(parts[0]) } catch (_: Exception) { return null }
+            // 17+ significant digits is already > maxSafe; skip the huge parse.
+            val intDigits = parts[0].trimStart('0').ifEmpty { "0" }
+            if (intDigits.length > 16) return null
+            val whole = try { BigInteger(intDigits) } catch (_: Exception) { return null }
             val frac = if (parts.size > 1) parts[1] else ""
             whole.multiply(BigInteger.valueOf(100)).add(BigInteger.valueOf(frac.padEnd(2, '0').ifEmpty { "0" }.toLong()))
         }
