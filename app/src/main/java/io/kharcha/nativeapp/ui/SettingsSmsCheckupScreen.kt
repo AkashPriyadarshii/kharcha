@@ -1,6 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import android.Manifest
 import android.content.Context
+import android.content.pm.PackageManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -11,19 +15,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -34,6 +43,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.CaptureHealth
 import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.ScanRecord
+import io.kharcha.engine.SmsInboxScanner
+import io.kharcha.engine.SmsScanResult
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -240,18 +251,108 @@ fun SettingsSmsCheckupScreen(
                     LatestScanCard(record = latest, nowMs = nowMs)
                 }
 
-                // Seam gap: no SMS inbox reader/scan action exists in the native
-                // app yet, so the JS Scan again / Cancel controls have nothing
-                // honest to call. Live SMS capture still works via the receiver.
+                val scope = rememberCoroutineScope()
+                var scanning by remember { mutableStateOf(false) }
+                var scanProgress by remember { mutableStateOf<Pair<Long, Long>?>(null) }
+                var scanNotice by remember { mutableStateOf<String?>(null) }
+
+                fun startBackfillScan() {
+                    if (scanning) return
+                    scanning = true
+                    scanNotice = null
+                    scanProgress = 0L to 0L
+                    val sinceMs = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                    scope.launch {
+                        val result: SmsScanResult = try {
+                            withContext(Dispatchers.IO) {
+                                SmsInboxScanner.scanInbox(
+                                    context = context.applicationContext,
+                                    sinceMs = sinceMs,
+                                    onProgress = { examined, saved ->
+                                        scanProgress = examined to saved
+                                    },
+                                )
+                            }
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (e: Exception) {
+                            scanNotice = e.message?.takeIf { it.isNotBlank() } ?: "SMS scan failed."
+                            scanning = false
+                            scanProgress = null
+                            return@launch
+                        }
+                        scanning = false
+                        scanProgress = null
+                        scanNotice = when {
+                            result.cancelled -> "Scan cancelled (${result.examined} examined, ${result.saved} saved)."
+                            result.ran -> "Done: ${result.examined} SMS examined, ${result.saved} transactions saved."
+                            else -> "Scan could not finish (${result.examined} examined, ${result.failed} failed)."
+                        }
+                        onRetry()
+                    }
+                }
+
+                val smsPermLauncher = rememberLauncherForActivityResult(
+                    ActivityResultContracts.RequestMultiplePermissions(),
+                ) { grants ->
+                    if (grants[Manifest.permission.READ_SMS] == true) {
+                        startBackfillScan()
+                    } else {
+                        scanNotice = "Read SMS permission is required to scan past messages."
+                    }
+                }
+
                 KharchaCard {
-                    Text(text = "Scan again", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = "Rescanning the SMS inbox is not available in this build. " +
-                            "New SMS are still captured as they arrive, and finished " +
-                            "scans appear above.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    Text(text = "Scan past SMS (30 days)", style = MaterialTheme.typography.titleMedium)
+                    val progress = scanProgress
+                    if (scanning && progress != null) {
+                        Text(
+                            text = "Scanning… ${progress.first} examined, ${progress.second} saved",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { SmsInboxScanner.requestCancel() },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Cancel scan")
+                        }
+                    } else {
+                        Text(
+                            text = "Reads your device SMS inbox locally for the last 30 days and logs " +
+                                "bank/UPI alerts into Kharcha. Nothing leaves your phone.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Button(
+                            onClick = {
+                                val granted = ContextCompat.checkSelfPermission(
+                                    context,
+                                    Manifest.permission.READ_SMS,
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (granted) {
+                                    startBackfillScan()
+                                } else {
+                                    smsPermLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_SMS,
+                                            Manifest.permission.RECEIVE_SMS,
+                                        ),
+                                    )
+                                }
+                            },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Scan SMS inbox")
+                        }
+                    }
+                    scanNotice?.let { notice ->
+                        Text(
+                            text = notice,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
                 }
 
                 if (uiState.history.isNotEmpty()) {
