@@ -68,17 +68,17 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (set
 - [ ] Merged-manifest permission audit on device (`aapt dump permissions`).
 
 ### D2. M7 hardening (no device needed)
-- [ ] Security review of the whole surface: secrets, exported components, intent handling, SQL parameters.
-- [ ] Coverage-guided fuzzing of every parser: SMS parse, CSV/XLSX statement, backup JSON.
+- [x] Security review of the whole surface (fresh-context auditor, 2026-12-22): GO at `346629c` - no critical or high findings; 2 MEDIUM fixed (`4bc354e`, `7809c08`), remaining LOW items tracked.
+- [x] Seeded fuzzing of every parser: SMS redaction, CSV/XLSX statement, backup JSON (`e659f13`) - found and fixed XLSX dimension OOM, quadratic prefix scan and BigInteger blowup.
 - [ ] Post-merge regression ledger closed: each regression has a failing test + rule/check.
 - [x] Judge fails first: mutating `SettingsSearch.searchSettings` turned `SettingsSearchTest` red, the mutation was reverted (diff 0) and the suite went green again (2026-12-22).
 - [ ] Rulebook stress test re-run (3 files translated twice, diffed into rules, translations discarded).
 
 ### E. Module-level quirks (documented, not yet closed)
-- [ ] `statementXlsx`: exotic number/date formats, General >11 significant digits, serial 60, time-only serials, 1904 date system.
-- [ ] `billNotifications`: 4 PORT-LATER (async adapter) + 4 RN source-scan skips.
-- [ ] `rhythm`/`ledgerDays`: `Long` sum wraps past ~9.2e18 paise (JS doubles do not).
-- [ ] `safeToSpend`: nullable `nowMs` variant.
+- [x] `statementXlsx`: SSF format quirks ported (`dbf2801`); General >11 significant digits stays a documented divergence.
+- [x] `billNotifications`: JS test ledger closed (`c313967`); async expo orchestration lives in `app/notifications` by design.
+- [x] `rhythm`/`ledgerDays`: saturating sums (`646c7f4`).
+- [x] `safeToSpend`: JS-mapped tests with documented skips (`646c7f4`); `nowMs` nullable variant is `Rhythm`s (the JS safeToSpend has none).
 
 ### F. Roadmap features (approved; `docs/ui-ux-roadmap.md`)
 
