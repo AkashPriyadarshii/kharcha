@@ -16,11 +16,21 @@ import kotlinx.coroutines.flow.first
 import org.json.JSONArray
 import org.json.JSONObject
 
-/** SettingsStore keys for the Plan screen's four row lists (JSON arrays, JS wire field names). */
+/**
+ * Legacy per-list SettingsStore keys (JSON arrays, JS wire field names).
+ * Still read for data written by earlier builds; new writes go to [PLAN_STATE_KEY].
+ */
 const val PLAN_TRACKED_BILLS_KEY = "plan.trackedBills.v1"
 const val PLAN_GOALS_KEY = "plan.goals.v1"
 const val PLAN_CHALLENGES_KEY = "plan.challenges.v1"
 const val PLAN_BUDGETS_KEY = "plan.budgets.v1"
+
+/**
+ * Single preferences value holding all four plan lists as one JSON object.
+ * A plan write is one DataStore edit on this key, so it lands whole or not at
+ * all; the four keys above stay readable for data written by earlier builds.
+ */
+const val PLAN_STATE_KEY = "plan.state.v1"
 
 data class PlanData(
     val trackedBills: List<TrackedBill> = emptyList(),
@@ -28,6 +38,17 @@ data class PlanData(
     val challenges: List<ChallengeRow> = emptyList(),
     val budgets: List<BudgetRow> = emptyList(),
 )
+
+/** Persistence surface [PlanStore] needs; [SettingsStore] backs it in production. */
+internal interface PlanBackend {
+    fun stringFlow(key: String): Flow<String?>
+    suspend fun setString(key: String, value: String?)
+}
+
+private class SettingsPlanBackend(private val store: SettingsStore) : PlanBackend {
+    override fun stringFlow(key: String): Flow<String?> = store.stringFlow(key)
+    override suspend fun setString(key: String, value: String?) = store.setString(key, value)
+}
 
 /**
  * Plan persistence for the native app.
@@ -38,17 +59,34 @@ data class PlanData(
  * for previews/tests. Rows are encoded with the JS wire field names and every
  * read goes back through the ported sanitizers, so corrupt persisted data is
  * dropped exactly like the JS boundary.
+ *
+ * Writes are ONE DataStore edit: all four lists live in [PLAN_STATE_KEY] as a
+ * single JSON object, so a failure cannot leave half a plan persisted. Write
+ * exceptions are deliberately not caught - a plan that did not land must never
+ * look saved. Reads prefer the packed value and fall back to the four legacy
+ * keys for data written by earlier builds. (SettingsStore is the only storage
+ * seam available here and has no multi-key edit, hence the packed value.)
  */
-class PlanStore(private val settingsStore: SettingsStore?) {
+class PlanStore private constructor(
+    private val backend: PlanBackend?,
+    private val encodePlan: (PlanData) -> String,
+    private val decodePlan: (String?) -> PlanData?,
+) {
+    constructor(settingsStore: SettingsStore?) : this(
+        backend = settingsStore?.let { SettingsPlanBackend(it) },
+        encodePlan = ::encodePlanJson,
+        decodePlan = ::decodePlanJson,
+    )
+
     private val memory = MutableStateFlow(PlanData())
 
     fun dataFlow(): Flow<PlanData> {
-        val store = settingsStore ?: return memory
-        return combine(
-            store.stringFlow(PLAN_TRACKED_BILLS_KEY),
-            store.stringFlow(PLAN_GOALS_KEY),
-            store.stringFlow(PLAN_CHALLENGES_KEY),
-            store.stringFlow(PLAN_BUDGETS_KEY),
+        val backend = backend ?: return memory
+        val legacy = combine(
+            backend.stringFlow(PLAN_TRACKED_BILLS_KEY),
+            backend.stringFlow(PLAN_GOALS_KEY),
+            backend.stringFlow(PLAN_CHALLENGES_KEY),
+            backend.stringFlow(PLAN_BUDGETS_KEY),
         ) { bills, goals, challenges, budgets ->
             PlanData(
                 trackedBills = sanitizeTrackedBills(decodeRows(bills)),
@@ -56,6 +94,9 @@ class PlanStore(private val settingsStore: SettingsStore?) {
                 challenges = sanitizeChallenges(decodeRows(challenges)),
                 budgets = sanitizeBudgets(decodeRows(budgets)),
             )
+        }
+        return combine(backend.stringFlow(PLAN_STATE_KEY), legacy) { packed, legacyData ->
+            decodePlan(packed) ?: legacyData
         }
     }
 
@@ -73,15 +114,27 @@ class PlanStore(private val settingsStore: SettingsStore?) {
             challenges = sanitizeChallenges(data.challenges),
             budgets = sanitizeBudgets(data.budgets),
         )
-        val store = settingsStore
-        if (store == null) {
+        val backend = backend
+        if (backend == null) {
             memory.value = clean
             return
         }
-        store.setString(PLAN_TRACKED_BILLS_KEY, encodeBills(clean.trackedBills))
-        store.setString(PLAN_GOALS_KEY, encodeGoals(clean.goals))
-        store.setString(PLAN_CHALLENGES_KEY, encodeChallenges(clean.challenges))
-        store.setString(PLAN_BUDGETS_KEY, encodeBudgets(clean.budgets))
+        // ONE edit: every list shares PLAN_STATE_KEY. No runCatching here on
+        // purpose - the caller must see a write that did not land.
+        backend.setString(PLAN_STATE_KEY, encodePlan(clean))
+    }
+
+    companion object {
+        /**
+         * Test seam: `org.json` is an android.jar stub in JVM unit tests (the
+         * same limit AccountStoreTest documents), so a test supplies its own
+         * codec and inspects the single backend write.
+         */
+        internal fun withBackend(
+            backend: PlanBackend,
+            encodePlan: (PlanData) -> String = ::encodePlanJson,
+            decodePlan: (String?) -> PlanData? = ::decodePlanJson,
+        ): PlanStore = PlanStore(backend, encodePlan, decodePlan)
     }
 
     suspend fun saveBill(bill: TrackedBill) = mutate { data ->
@@ -169,6 +222,36 @@ private fun decodeRows(raw: String?): List<Any?> {
         emptyList()
     }
 }
+
+private fun jsonRows(array: JSONArray?): List<Any?> =
+    if (array == null) emptyList() else (0 until array.length()).map { jsonValueToAny(array.opt(it)) }
+
+/**
+ * [PLAN_STATE_KEY] value -> PlanData. Null when absent or unreadable, so the
+ * caller falls back to the legacy keys; a corrupt value never crashes a read.
+ */
+private fun decodePlanJson(raw: String?): PlanData? {
+    if (raw.isNullOrBlank()) return null
+    return try {
+        val obj = JSONObject(raw)
+        PlanData(
+            trackedBills = sanitizeTrackedBills(jsonRows(obj.optJSONArray("trackedBills"))),
+            goals = sanitizeGoals(jsonRows(obj.optJSONArray("goals"))),
+            challenges = sanitizeChallenges(jsonRows(obj.optJSONArray("challenges"))),
+            budgets = sanitizeBudgets(jsonRows(obj.optJSONArray("budgets"))),
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+/** PlanData -> the one JSON object written per save (single preferences value). */
+private fun encodePlanJson(data: PlanData): String = JSONObject().apply {
+    put("trackedBills", JSONArray(encodeBills(data.trackedBills)))
+    put("goals", JSONArray(encodeGoals(data.goals)))
+    put("challenges", JSONArray(encodeChallenges(data.challenges)))
+    put("budgets", JSONArray(encodeBudgets(data.budgets)))
+}.toString()
 
 private fun encodeBills(rows: List<TrackedBill>): String = JSONArray().apply {
     for (b in rows) {

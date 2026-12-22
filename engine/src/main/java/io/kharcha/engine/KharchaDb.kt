@@ -756,6 +756,12 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
      * field edit cannot silently clear a pending review. There is no
      * native user_edited column (that flag is TS-only), so no other
      * column is written either. Returns false when no row matches [id].
+     *
+     * The predicate is by id only, with NO `is_deleted` filter: a caller that
+     * holds a soft-deleted id (rename, undo) updates that row too. The app's
+     * category-rename planner only ever sees live rows because the seam has no
+     * full listing, so soft-deleted rows keep the old category there;
+     * docs/PORT-GOAL.md records that gap.
      */
     fun updateTransactionPreservingReview(
         id: Long,
@@ -815,9 +821,47 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         KharchaCapturePipeline.clearUnrecognized()
     }
 
-    fun softDelete(id: Long) = synchronized(writeLock) {
+    /**
+     * Soft-deletes one live row. Returns the number of rows actually changed
+     * (0 or 1): the WHERE pins `is_deleted = 0`, so a missing id or a repeated
+     * delete is an honest no-op instead of a phantom success that Undo cannot
+     * restore. The `KharchaRepository.softDelete` seam still returns Unit
+     * (LedgerScreen is outside this change), so the ledger's batch report
+     * counts every call as success until the seam widens; [softDeleteAll]
+     * already returns the honest aggregate for batch callers.
+     */
+    fun softDelete(id: Long): Int = synchronized(writeLock) {
         val cv = ContentValues().apply { put("is_deleted", 1) }
-        writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
+        writableDatabase.update(
+            "transactions", cv, "id = ? AND is_deleted = 0", arrayOf(id.toString())
+        )
+    }
+
+    /**
+     * Batch [softDelete] in ONE transaction. Returns the real outcome, never
+     * the requested count: ids that are missing or already deleted land in
+     * [SoftDeleteOutcome.unchangedIds], and a repeated id cannot inflate the
+     * total because the second update matches 0 rows.
+     */
+    fun softDeleteAll(ids: Collection<Long>): SoftDeleteOutcome = synchronized(writeLock) {
+        val counts = LinkedHashMap<Long, Int>()
+        if (ids.isNotEmpty()) {
+            val db = writableDatabase
+            val cv = ContentValues().apply { put("is_deleted", 1) }
+            db.beginTransaction()
+            try {
+                for (id in ids) {
+                    val changed = db.update(
+                        "transactions", cv, "id = ? AND is_deleted = 0", arrayOf(id.toString())
+                    )
+                    counts[id] = (counts[id] ?: 0) + changed
+                }
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
+            }
+        }
+        softDeleteOutcome(counts)
     }
 
     /**
@@ -1137,3 +1181,24 @@ object CardBillStore {
         Unit
     }
 }
+
+/**
+ * Honest outcome of a soft-delete batch. SQLite's UPDATE reports a matched row
+ * even when the written value is unchanged, so the batch statements pin
+ * `is_deleted = 0` and only a positive count lands in [deletedIds]: those are
+ * the rows Undo can really restore.
+ */
+data class SoftDeleteOutcome(val deletedIds: List<Long>, val unchangedIds: List<Long>) {
+    val changedCount: Int get() = deletedIds.size
+    val unchangedCount: Int get() = unchangedIds.size
+}
+
+/**
+ * Splits per-id UPDATE counts into rows that really changed and no-ops.
+ * Insertion order is preserved, so a batch report follows the requested ids.
+ */
+fun softDeleteOutcome(counts: Map<Long, Int>): SoftDeleteOutcome =
+    SoftDeleteOutcome(
+        deletedIds = counts.filterValues { it > 0 }.keys.toList(),
+        unchangedIds = counts.filterValues { it <= 0 }.keys.toList(),
+    )
