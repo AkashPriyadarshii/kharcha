@@ -41,7 +41,7 @@ is local-only. Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 
 ```bash
 mise install java@21 gradle@8.13        # user-local; NOT activated in config, use explicit paths
-export JAVA_HOME=$(mise where java@21)  # /root/.local/share/mise/installs/java/21.0.13.1+2.0.LTS
+export JAVA_HOME=$(mise where java@21)  # e.g. ~/.local/share/mise/installs/java/21.0.13.1+2.0.LTS
 export GRADLE_USER_HOME=/tmp/opencode/gradle-home
 export ANDROID_HOME=$HOME/Android/Sdk
 cd ~/kharcha-native && ./gradlew :logic:test :data:testDebugUnitTest :app:assembleDebug --no-daemon
