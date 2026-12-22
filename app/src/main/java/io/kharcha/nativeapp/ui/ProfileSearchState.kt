@@ -252,6 +252,16 @@ val PROFILE_SEARCH_ENTRIES: List<SettingsEntry> = listOf(
         keywords = listOf("amoled", "oled", "black", "dark", "theme", "battery"),
     ),
     appearanceEntry(
+        id = "dynamic-color",
+        title = "Dynamic color",
+        keywords = listOf("dynamic", "material you", "wallpaper", "monet", "android 12", "color"),
+    ),
+    appearanceEntry(
+        id = "profile-icon",
+        title = "Profile icon",
+        keywords = listOf("avatar", "icon", "glyph", "emoji", "profile", "picture"),
+    ),
+    appearanceEntry(
         id = "accent",
         title = "Accent",
         keywords = listOf("accent", "color", "colour", "theme", "tint"),

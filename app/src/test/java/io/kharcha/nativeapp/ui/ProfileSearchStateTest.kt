@@ -15,7 +15,7 @@ class ProfileSearchStateTest {
     fun catalogueHasUniqueIds() {
         val ids = PROFILE_SEARCH_ENTRIES.map { it.id }
         assertEquals(ids.size, ids.distinct().size)
-        assertEquals(30, ids.size)
+        assertEquals(32, ids.size)
     }
 
     @Test
@@ -37,7 +37,7 @@ class ProfileSearchStateTest {
         val toggles = PROFILE_SEARCH_ENTRIES.filter {
             it.action is SettingsAction.OpenSettingsSection && it.section == APPEARANCE_SECTION_LABEL
         }
-        assertEquals(5, toggles.size)
+        assertEquals(7, toggles.size)
         toggles.forEach { entry ->
             assertEquals(
                 SettingsAction.OpenSettingsSection(APPEARANCE_SECTION_ID),
@@ -81,6 +81,8 @@ class ProfileSearchStateTest {
     @Test
     fun keywordSynonymsFindTheirEntries() {
         assertTrue("dark-theme" in ids("dark"))
+        assertTrue("dynamic-color" in ids("wallpaper"))
+        assertTrue("profile-icon" in ids("avatar"))
         assertTrue("hide-amounts" in ids("hide amounts"))
         assertTrue("app-lock" in ids("lock"))
         assertTrue("app-lock" in ids("fingerprint"))

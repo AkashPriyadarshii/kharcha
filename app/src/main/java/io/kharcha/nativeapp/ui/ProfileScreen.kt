@@ -26,6 +26,7 @@ import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -68,8 +69,11 @@ import io.kharcha.logic.SupportLinks
 import io.kharcha.nativeapp.BuildConfig
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.theme.dynamicColorAvailable
+import io.kharcha.nativeapp.theme.resolveDynamicColor
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
+import io.kharcha.nativeapp.ui.design.KharchaInitialTile
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -110,6 +114,10 @@ data class ProfileUiState(
     val darkResolved: Boolean = false,
     val accent: KharchaAccent = KharchaAccent.Emerald,
     val amoled: Boolean = false,
+    /** Wallpaper colors; only honoured on API 31+ (see [resolveDynamicColor]). */
+    val dynamicColor: Boolean = false,
+    /** Avatar glyph from [PROFILE_GLYPHS]; unknown values already sanitized. */
+    val profileGlyph: String = DEFAULT_PROFILE_GLYPH,
     val stealth: Boolean = false,
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMs: Long = DEFAULT_LOCK_TIMEOUT_MS,
@@ -162,6 +170,16 @@ class ProfileViewModel(
         viewModelScope.launch {
             themeVariantStore.amoledFlow().collect { amoled ->
                 _uiState.update { it.copy(amoled = amoled) }
+            }
+        }
+        viewModelScope.launch {
+            themeVariantStore.dynamicColorFlow().collect { dynamic ->
+                _uiState.update { it.copy(dynamicColor = dynamic) }
+            }
+        }
+        viewModelScope.launch {
+            themeVariantStore.profileGlyphFlow().collect { glyph ->
+                _uiState.update { it.copy(profileGlyph = glyph) }
             }
         }
         if (settingsStore != null) {
@@ -246,6 +264,16 @@ class ProfileViewModel(
         viewModelScope.launch { themeVariantStore.setAmoled(enabled) }
     }
 
+    /** Dynamic color persisted under `appearance.dynamicColor`; applied by MainActivity on API 31+. */
+    fun onDynamicColorChange(enabled: Boolean) {
+        viewModelScope.launch { themeVariantStore.setDynamicColor(enabled) }
+    }
+
+    /** Avatar glyph persisted under `profile.glyph`; sanitized by the store. */
+    fun onProfileGlyphChange(glyph: String) {
+        viewModelScope.launch { themeVariantStore.setProfileGlyph(glyph) }
+    }
+
     /** Privacy mode: masks every amount routed through the stealth boundary. */
     fun onStealthChange(hideAmounts: Boolean) {
         val store = settingsStore
@@ -308,6 +336,8 @@ fun ProfileRoute(
         onDarkThemeChange = viewModel::onDarkThemeChange,
         onAccentChange = viewModel::onAccentChange,
         onAmoledChange = viewModel::onAmoledChange,
+        onDynamicColorChange = viewModel::onDynamicColorChange,
+        onProfileGlyphChange = viewModel::onProfileGlyphChange,
         onStealthChange = viewModel::onStealthChange,
         onAppLockChange = viewModel::onAppLockChange,
         onAppLockTimeoutChange = viewModel::onAppLockTimeoutChange,
@@ -339,6 +369,8 @@ fun ProfileScreen(
     onDarkThemeChange: (Boolean) -> Unit,
     onAccentChange: (KharchaAccent) -> Unit,
     onAmoledChange: (Boolean) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    onProfileGlyphChange: (String) -> Unit,
     onStealthChange: (Boolean) -> Unit,
     onAppLockChange: (Boolean) -> Unit,
     onAppLockTimeoutChange: (Long) -> Unit,
@@ -518,6 +550,62 @@ fun ProfileScreen(
             modifier = Modifier.padding(bottom = 4.dp),
         )
 
+        var glyphPickerOpen by rememberSaveable { mutableStateOf(false) }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .sizeIn(minHeight = 56.dp)
+                .clickable { glyphPickerOpen = true }
+                .semantics {
+                    contentDescription =
+                        "Profile icon, ${profileGlyphLabel(uiState.profileGlyph)}. Change icon"
+                },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            KharchaInitialTile(text = uiState.profileGlyph, size = 56.dp)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = "Profile icon", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    text = "Tap to pick the glyph on your avatar.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        if (glyphPickerOpen) {
+            AlertDialog(
+                onDismissRequest = { glyphPickerOpen = false },
+                title = { Text(text = "Profile icon") },
+                text = {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        PROFILE_GLYPHS.forEach { option ->
+                            val selected = uiState.profileGlyph == option.glyph
+                            KharchaPill(
+                                text = option.glyph,
+                                selected = selected,
+                                selectable = true,
+                                onClick = {
+                                    onProfileGlyphChange(option.glyph)
+                                    glyphPickerOpen = false
+                                },
+                                modifier = Modifier.semantics {
+                                    contentDescription = profileGlyphDescription(option.glyph, selected)
+                                },
+                            )
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { glyphPickerOpen = false }) { Text(text = "Done") }
+                },
+            )
+        }
+
         ProfileSearchField(query = query, onQueryChange = { query = it })
         if (query.isNotBlank()) {
             ProfileSearchResults(
@@ -632,6 +720,29 @@ fun ProfileScreen(
                     modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics { contentDescription = "Dark theme" },
                 )
+            }
+            if (dynamicColorAvailable(Build.VERSION.SDK_INT)) {
+                HorizontalDivider(color = extra.hairline)
+                Row(
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Dynamic color", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Matches your wallpaper. Overrides accent and AMOLED black.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Switch(
+                        checked = resolveDynamicColor(uiState.dynamicColor, Build.VERSION.SDK_INT),
+                        onCheckedChange = onDynamicColorChange,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                            .semantics { contentDescription = "Dynamic color" },
+                    )
+                }
             }
             HorizontalDivider(color = extra.hairline)
             Row(

@@ -94,7 +94,9 @@ class MainActivity : ComponentActivity() {
                 .collectAsStateWithLifecycle(initialValue = KharchaAccent.Emerald)
             val amoled by themeVariantStore.amoledFlow()
                 .collectAsStateWithLifecycle(initialValue = false)
-            KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled) {
+            val dynamicColor by themeVariantStore.dynamicColorFlow()
+                .collectAsStateWithLifecycle(initialValue = false)
+            KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled, dynamicColor = dynamicColor) {
                 // App-lock gate sits above the shell (chrome included) and
                 // owns the device-credential activity result. It no-ops while
                 // the lock preference is off.
