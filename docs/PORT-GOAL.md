@@ -116,7 +116,7 @@ Ported: tabs Home/Pulse, Insights (analytics slice), Ledger, Split; profile (set
   | 40 | App files included in backup and transfer | `4bc354e` | none | §7 manifest/permission audit | EXEMPT: XML config only |
   | 41 | Long payment counters rejected at the sanitizer boundary | `618e982` | `StoreHelpersTest.trackedBills_paymentCountersAboveIntRangeAccepted` | §4 `Long` row | CLOSED |
 - [x] Judge fails first: mutating `SettingsSearch.searchSettings` turned `SettingsSearchTest` red, the mutation was reverted (diff 0) and the suite went green again (2026-12-22).
-- [ ] Rulebook stress test re-run (3 files translated twice, diffed into rules, translations discarded).
+- [x] Rulebook stress test re-run (2026-12-22, 3 files translated twice, diffed into rules, translations discarded; 7 table rows + §4b/§4c added, `82c22e0`).
 
 ### E. Module-level quirks (documented, not yet closed)
 - [x] `statementXlsx`: SSF format quirks ported (`dbf2801`); General >11 significant digits stays a documented divergence.
