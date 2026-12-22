@@ -54,5 +54,43 @@
             android:name=".notifications.BillReminderReceiver"
             android:exported="false" />
 
+        <!-- Home-screen widgets (platform RemoteViews; no Glance dependency).
+             exported=true: the launcher/host sends APPWIDGET_UPDATE. -->
+        <receiver
+            android:name=".widget.SpendingSummaryWidgetProvider"
+            android:exported="true"
+            android:label="Spending summary">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/spending_summary_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RecentTransactionsWidgetProvider"
+            android:exported="true"
+            android:label="Recent transactions">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_transactions_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickAddWidgetProvider"
+            android:exported="true"
+            android:label="Quick add">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_add_widget_info" />
+        </receiver>
+
     </application>
 </manifest>
