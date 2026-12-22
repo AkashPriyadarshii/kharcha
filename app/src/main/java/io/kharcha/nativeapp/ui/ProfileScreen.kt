@@ -367,11 +367,22 @@ fun ProfileScreen(
     // owns the back behavior, so no shell/nav route is needed. System back
     // closes the sub-screen instead of leaving the Profile tab.
     var exchangeRatesOpen by rememberSaveable { mutableStateOf(false) }
+    var reimbursementsOpen by rememberSaveable { mutableStateOf(false) }
     if (exchangeRatesOpen) {
         BackHandler { exchangeRatesOpen = false }
         ExchangeRatesRoute(
             settingsStore = settingsStore,
             onBack = { exchangeRatesOpen = false },
+            modifier = modifier,
+        )
+        return
+    }
+    if (reimbursementsOpen) {
+        BackHandler { reimbursementsOpen = false }
+        ReimbursementsRoute(
+            settingsStore = settingsStore,
+            stealth = uiState.stealth,
+            onBack = { reimbursementsOpen = false },
             modifier = modifier,
         )
         return
@@ -544,6 +555,12 @@ fun ProfileScreen(
                 label = "Exchange rates",
                 subtitle = "Manual rates for multi-currency totals",
                 onClick = { exchangeRatesOpen = true },
+            )
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(
+                label = "Reimbursements",
+                subtitle = "Who owes you, and what you owe",
+                onClick = { reimbursementsOpen = true },
             )
         }
 
