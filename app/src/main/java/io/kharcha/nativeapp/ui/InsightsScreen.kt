@@ -8,6 +8,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -20,6 +21,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -81,6 +84,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -1164,7 +1168,7 @@ private fun DonutRing(
     val currentOnSelect by rememberUpdatedState(onSelectCategory)
     val currentOnScrub by rememberUpdatedState(onScrub)
 
-    Box(modifier = Modifier.size(116.dp), contentAlignment = Alignment.Center) {
+    Box(modifier = Modifier.size(132.dp), contentAlignment = Alignment.Center) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
@@ -1244,18 +1248,29 @@ private fun DonutRing(
                 start += sweep
             }
         }
+        val amountText = formatInsightsMoney(centerAmount, stealth)
+        val baseAmountStyle = MaterialTheme.typography.titleSmall.copy(
+            fontWeight = FontWeight.Bold,
+            fontFeatureSettings = "tnum",
+        )
+        var amountFontSize by remember(amountText) { mutableStateOf(baseAmountStyle.fontSize) }
         Column(
-            modifier = Modifier.widthIn(min = 72.dp).padding(horizontal = 8.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = formatInsightsMoney(centerAmount, stealth),
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum",
-                ),
+                text = amountText,
+                style = baseAmountStyle.copy(fontSize = amountFontSize),
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                onTextLayout = { result ->
+                    if (result.didOverflowWidth && amountFontSize.value > 8.5f) {
+                        amountFontSize = (amountFontSize.value - 0.5f).sp
+                    }
+                },
             )
             Text(
                 text = selectedRow?.let { "${it.category} · ${it.pct}%" } ?: periodLabel,
@@ -2218,13 +2233,21 @@ private fun HeatmapCardView(
     var selectedDateKey by remember { mutableStateOf<String?>(null) }
     val accent = MaterialTheme.colorScheme.primary
     val track = MaterialTheme.colorScheme.surfaceVariant
-    val selectedDay = remember(card, selectedDateKey) {
-        card.rows.flatMap { it.cells }.filterNotNull().firstOrNull { it.dateKey == selectedDateKey }
+    val days = remember(card) {
+        card.rows.flatMap { it.cells }.filterNotNull().sortedBy { it.dateKey }.takeLast(30)
+    }
+    val selectedDay = remember(days, selectedDateKey) {
+        days.firstOrNull { it.dateKey == selectedDateKey }
     }
     val trendColor = when (card.trend) {
         io.kharcha.logic.RhythmTrend.UP -> LocalKharchaExtraColors.current.warn
         io.kharcha.logic.RhythmTrend.DOWN -> accent
         io.kharcha.logic.RhythmTrend.STABLE -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    val trendBg = when (card.trend) {
+        io.kharcha.logic.RhythmTrend.UP -> LocalKharchaExtraColors.current.warn.copy(alpha = 0.12f)
+        io.kharcha.logic.RhythmTrend.DOWN -> accent.copy(alpha = 0.12f)
+        io.kharcha.logic.RhythmTrend.STABLE -> track
     }
     KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
         Row(
@@ -2233,13 +2256,22 @@ private fun HeatmapCardView(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(text = card.title, style = MaterialTheme.typography.titleMedium)
-            Text(
-                text = card.trendLabel,
-                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                color = trendColor,
-            )
+            Surface(
+                color = trendBg,
+                shape = CircleShape,
+            ) {
+                Text(
+                    text = card.trendLabel,
+                    style = MaterialTheme.typography.labelSmall.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = trendColor,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+            }
         }
-        if (card.weekCount == 0) {
+        if (card.weekCount == 0 || days.isEmpty()) {
             Text(
                 text = "No rhythm data yet.",
                 style = MaterialTheme.typography.bodySmall,
@@ -2247,53 +2279,54 @@ private fun HeatmapCardView(
                 modifier = Modifier.padding(top = 10.dp),
             )
         } else {
+            val columns = 10
+            val gridRows = remember(days) { days.chunked(columns) }
             Column(
                 modifier = Modifier
-                    .padding(top = 12.dp)
-                    // Seven week columns of 48dp cannot fit a phone width, so the
-                    // grid scrolls horizontally instead of shrinking touch targets.
-                    .horizontalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                card.rows.forEach { row ->
+                gridRows.forEach { rowDays ->
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
-                        Text(
-                            text = row.weekdayLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.widthIn(min = 28.dp),
-                        )
-                        row.cells.forEach { day ->
-                            val isSelected = day != null && day.dateKey == selectedDateKey
-                            val cell = Modifier
-                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(
-                                    if (day == null || day.level == 0) {
-                                        track
-                                    } else {
-                                        accent.copy(alpha = HEATMAP_OPACITY[day.level])
-                                    },
-                                )
+                        rowDays.forEach { day ->
+                            val isSelected = day.dateKey == selectedDateKey
+                            val cellShape = RoundedCornerShape(6.dp)
                             Box(
-                                modifier = if (day != null) {
-                                    cell
-                                        .clickable(role = Role.Button) {
-                                            selectedDateKey =
-                                                if (selectedDateKey == day.dateKey) null else day.dateKey
-                                        }
-                                        .semantics {
-                                            contentDescription = "${day.dateKey}, spent " +
-                                                formatInsightsAmountLabel(day.totalPaise, stealth)
-                                            selected = isSelected
-                                        }
-                                } else {
-                                    cell.clearAndSetSemantics {}
-                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .aspectRatio(1f)
+                                    .clip(cellShape)
+                                    .background(
+                                        if (day.level == 0) {
+                                            track
+                                        } else {
+                                            accent.copy(alpha = HEATMAP_OPACITY[day.level])
+                                        },
+                                    )
+                                    .then(
+                                        if (isSelected) {
+                                            Modifier.border(1.5.dp, accent, cellShape)
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .clickable(role = Role.Button) {
+                                        selectedDateKey =
+                                            if (selectedDateKey == day.dateKey) null else day.dateKey
+                                    }
+                                    .semantics {
+                                        contentDescription = "${day.dateKey}, spent " +
+                                            formatInsightsAmountLabel(day.totalPaise, stealth)
+                                        selected = isSelected
+                                    },
                             )
+                        }
+                        repeat(columns - rowDays.size) {
+                            Spacer(modifier = Modifier.weight(1f))
                         }
                     }
                 }

@@ -8,6 +8,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -38,7 +40,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -48,6 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModel
@@ -517,89 +522,281 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
     KharchaCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)
-            OutlinedTextField(
-                value = state.billRupees,
-                onValueChange = actions.onBillChange,
-                label = { Text("Total (₹)") },
-                placeholder = { Text("100.00") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Decimal,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Total bill amount in rupees" },
-            )
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(
-                    onClick = { actions.onPeopleStep(-1) },
-                    enabled = people > SplitScreenState.MIN_PEOPLE,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
-                ) {
-                    Text("−")
-                }
-                OutlinedTextField(
-                    value = state.peopleInput,
-                    onValueChange = actions.onPeopleChange,
-                    label = { Text("People") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Number,
-                        imeAction = ImeAction.Done,
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .heightIn(min = 48.dp)
-                        .semantics { contentDescription = "Number of people" },
-                )
-                OutlinedButton(
-                    onClick = { actions.onPeopleStep(1) },
-                    enabled = people < SplitScreenState.MAX_PEOPLE,
-                    contentPadding = PaddingValues(0.dp),
-                    modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
-                ) {
-                    Text("+")
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                listOf(2, 3, 4, 5).forEach { preset ->
-                    val selected = people == preset
-                    Surface(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .clip(pillShape)
-                            .selectable(
-                                selected = selected,
-                                role = Role.Button,
-                                onClick = { actions.onPresetPeople(preset) },
-                            ),
-                        shape = pillShape,
-                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                        border = if (selected) null else BorderStroke(1.dp, extra.hairline),
+            val fontScale = LocalDensity.current.fontScale
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val compactSideBySide = maxWidth >= 320.dp && fontScale < 1.3f
+                if (compactSideBySide) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.Top,
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
                             Text(
-                                text = preset.toString(),
-                                style = MaterialTheme.typography.labelLarge.copy(
-                                    fontFeatureSettings = "tnum",
-                                ),
-                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.onPrimary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
+                                text = "Total (₹)",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            OutlinedTextField(
+                                value = state.billRupees,
+                                onValueChange = actions.onBillChange,
+                                placeholder = { Text("100.00") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Decimal,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Total bill amount in rupees" },
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.width(160.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "People",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                Surface(
+                                    onClick = { actions.onPeopleStep(-1) },
+                                    enabled = people > SplitScreenState.MIN_PEOPLE,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, extra.hairline),
+                                    modifier = Modifier
+                                        .width(48.dp)
+                                        .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = "Decrease people" },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "−",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (people > SplitScreenState.MIN_PEOPLE) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            },
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, extra.hairline),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        BasicTextField(
+                                            value = state.peopleInput,
+                                            onValueChange = actions.onPeopleChange,
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.titleMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                textAlign = TextAlign.Center,
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                            keyboardOptions = KeyboardOptions(
+                                                keyboardType = KeyboardType.Number,
+                                                imeAction = ImeAction.Done,
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 4.dp)
+                                                .semantics { contentDescription = "Number of people" },
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    onClick = { actions.onPeopleStep(1) },
+                                    enabled = people < SplitScreenState.MAX_PEOPLE,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant,
+                                    border = BorderStroke(1.dp, extra.hairline),
+                                    modifier = Modifier
+                                        .width(48.dp)
+                                        .heightIn(min = 48.dp)
+                                        .semantics { contentDescription = "Increase people" },
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "+",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (people < SplitScreenState.MAX_PEOPLE) {
+                                                MaterialTheme.colorScheme.onSurface
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                            },
+                                        )
+                                    }
+                                }
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            ) {
+                                listOf(2, 3, 4, 5).forEach { preset ->
+                                    val selected = people == preset
+                                    val presetShape = RoundedCornerShape(12.dp)
+                                    Surface(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .heightIn(min = 40.dp)
+                                            .clip(presetShape)
+                                            .selectable(
+                                                selected = selected,
+                                                role = Role.Button,
+                                                onClick = { actions.onPresetPeople(preset) },
+                                            ),
+                                        shape = presetShape,
+                                        color = if (selected) {
+                                            MaterialTheme.colorScheme.surface
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        },
+                                        border = BorderStroke(
+                                            width = if (selected) 1.5.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary else extra.hairline,
+                                        ),
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = preset.toString(),
+                                                style = MaterialTheme.typography.labelLarge.copy(
+                                                    fontFeatureSettings = "tnum",
+                                                ),
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurface
+                                                },
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        OutlinedTextField(
+                            value = state.billRupees,
+                            onValueChange = actions.onBillChange,
+                            label = { Text("Total (₹)") },
+                            placeholder = { Text("100.00") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Decimal,
+                                imeAction = ImeAction.Done,
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .semantics { contentDescription = "Total bill amount in rupees" },
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            OutlinedButton(
+                                onClick = { actions.onPeopleStep(-1) },
+                                enabled = people > SplitScreenState.MIN_PEOPLE,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+                            ) {
+                                Text("−")
+                            }
+                            OutlinedTextField(
+                                value = state.peopleInput,
+                                onValueChange = actions.onPeopleChange,
+                                label = { Text("People") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    keyboardType = KeyboardType.Number,
+                                    imeAction = ImeAction.Done,
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp)
+                                    .semantics { contentDescription = "Number of people" },
+                            )
+                            OutlinedButton(
+                                onClick = { actions.onPeopleStep(1) },
+                                enabled = people < SplitScreenState.MAX_PEOPLE,
+                                contentPadding = PaddingValues(0.dp),
+                                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+                            ) {
+                                Text("+")
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf(2, 3, 4, 5).forEach { preset ->
+                                val selected = people == preset
+                                val presetShape = RoundedCornerShape(12.dp)
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .clip(presetShape)
+                                        .selectable(
+                                            selected = selected,
+                                            role = Role.Button,
+                                            onClick = { actions.onPresetPeople(preset) },
+                                        ),
+                                    shape = presetShape,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.surface
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    border = BorderStroke(
+                                        width = if (selected) 1.5.dp else 1.dp,
+                                        color = if (selected) MaterialTheme.colorScheme.primary else extra.hairline,
+                                    ),
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = preset.toString(),
+                                            style = MaterialTheme.typography.labelLarge.copy(
+                                                fontFeatureSettings = "tnum",
+                                            ),
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = if (selected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }

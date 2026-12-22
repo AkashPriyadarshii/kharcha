@@ -6,8 +6,10 @@ import androidx.lifecycle.viewModelScope
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.logic.FilterableTransaction
 import io.kharcha.logic.PeriodSeries
 import io.kharcha.logic.PeriodSeriesTx
+import io.kharcha.logic.selectUnsortedQueue
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -94,6 +96,9 @@ data class PulseUiState(
     val daysOver: Int = 0,
     /** Limit remainder spread over the days left, floored, never negative. */
     val dailySafePaise: Long = 0L,
+    val inflowPaise: Long = 0L,
+    val recentTransactions: List<StoredTransaction> = emptyList(),
+    val unsortedCount: Int = 0,
     val error: String? = null,
 ) {
     val hasLimit: Boolean get() = monthlyLimitPaise > 0L
@@ -179,9 +184,9 @@ class PulseViewModel(
                 val snapshot = withContext(ioDispatcher) {
                     val txs = repository.liveTransactions()
                     val nowMs = nowMsProvider()
-                    // Current-month spend via ported PeriodSeries (its counted
+                    // Current-month spend & inflow via ported PeriodSeries (its counted
                     // guards exclude Transfer / TRANSFER / deleted / future).
-                    val monthSpend = PeriodSeries.buildMonthlySeries(
+                    val currentMonth = PeriodSeries.buildMonthlySeries(
                         txs.map {
                             PeriodSeriesTx(
                                 amountPaise = it.amountPaise,
@@ -194,12 +199,38 @@ class PulseViewModel(
                         },
                         nowMs,
                         monthCount = 1,
-                    ).lastOrNull()?.spendPaise ?: 0L
+                    ).lastOrNull()
+                    val monthSpend = currentMonth?.spendPaise ?: 0L
+                    val monthInflow = currentMonth?.incomePaise ?: 0L
+                    val recentTransactions = txs
+                        .filterNot { it.isDeleted }
+                        .sortedByDescending { it.timestampMs }
+                        .take(4)
+                    val unsortedCount = selectUnsortedQueue(
+                        txs.map {
+                            FilterableTransaction(
+                                id = it.id,
+                                merchant = it.merchant,
+                                category = it.category,
+                                amountPaise = it.amountPaise,
+                                isIncome = it.isIncome,
+                                paymentMethod = it.paymentMethod,
+                                needsReview = it.needsReview,
+                                isDeleted = it.isDeleted,
+                                timestampMs = it.timestampMs,
+                                note = it.note,
+                                upiRef = it.upiRef,
+                            )
+                        },
+                    ).size
                     Snapshot(
                         repository.transactionCount(),
                         repository.needsReviewCount(),
                         repository.isNotificationListenerBound(),
                         monthSpend,
+                        monthInflow,
+                        recentTransactions,
+                        unsortedCount,
                         nowMs,
                     )
                 }
@@ -217,6 +248,9 @@ class PulseViewModel(
                         daysLeft = derived.daysLeft,
                         daysOver = derived.daysOver,
                         dailySafePaise = derived.dailySafePaise,
+                        inflowPaise = snapshot.monthInflow,
+                        recentTransactions = snapshot.recentTransactions,
+                        unsortedCount = snapshot.unsortedCount,
                     )
                 }
             } catch (e: CancellationException) {
@@ -237,6 +271,9 @@ class PulseViewModel(
         val needsReviewCount: Int,
         val listenerBound: Boolean,
         val monthSpend: Long,
+        val monthInflow: Long,
+        val recentTransactions: List<StoredTransaction>,
+        val unsortedCount: Int,
         val nowMs: Long,
     )
 }

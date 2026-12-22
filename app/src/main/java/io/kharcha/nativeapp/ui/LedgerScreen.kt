@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -33,6 +35,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -49,11 +52,19 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -640,15 +651,17 @@ fun LedgerScreen(
                     }
                 }
                 FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp, bottom = 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalArrangement = Arrangement.Center,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
                         text = if (uiState.isLoading && transactions.isEmpty()) {
                             "Loading…"
                         } else {
-                            "Transactions  ${filtered.size}"
+                            "${filtered.size} transaction${if (filtered.size == 1) "" else "s"}"
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -656,17 +669,57 @@ fun LedgerScreen(
                             .align(Alignment.CenterVertically)
                             .padding(end = 8.dp),
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.Center,
+                    val extra = LocalKharchaExtraColors.current
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        // Compact circular hairline Select control keeps 360dp uncrowded;
+                        // long-press on any row also enters selection mode.
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, extra.hairline),
+                        ) {
+                            IconButton(
+                                onClick = { selectionMode = true },
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .semantics { contentDescription = "Select transactions" },
+                            ) {
+                                Icon(
+                                    imageVector = LedgerSelectIcon,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
+                        }
                         Box {
-                            TextButton(
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, extra.hairline),
                                 onClick = { sortMenuExpanded = true },
-                                contentPadding = PaddingValues(horizontal = 6.dp),
                                 modifier = Modifier.sizeIn(minHeight = 48.dp),
                             ) {
-                                Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                                Row(
+                                    modifier = Modifier.padding(start = 14.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Text(
+                                        text = "Sort: ${ledgerSortLabel(sortKey)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                    )
+                                    Icon(
+                                        imageVector = LedgerChevronRightIcon,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(14.dp),
+                                    )
+                                }
                             }
                             DropdownMenu(
                                 expanded = sortMenuExpanded,
@@ -688,29 +741,45 @@ fun LedgerScreen(
                                 }
                             }
                         }
-                        TextButton(
-                            onClick = { selectionMode = true },
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        // A CSV of real amounts defeats privacy mode, so the
+                        // export is off while amounts are hidden.
+                        val exportEnabled = sorted.isNotEmpty() && !stealth
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, extra.hairline),
                         ) {
-                            Text(text = "Select")
-                        }
-                        TextButton(
-                            // A CSV of real amounts defeats privacy mode, so the
-                            // export is off while amounts are hidden.
-                            enabled = sorted.isNotEmpty() && !stealth,
-                            contentPadding = PaddingValues(horizontal = 6.dp),
-                            onClick = {
-                                if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
-                                    banner = LedgerBanner(
-                                        message = "Couldn't open a share sheet for the CSV.",
-                                        tone = LedgerBannerTone.WARN,
-                                    )
-                                }
-                            },
-                            modifier = Modifier.sizeIn(minHeight = 48.dp),
-                        ) {
-                            Text(text = if (stealth) "Export (hidden)" else "Export")
+                            IconButton(
+                                enabled = exportEnabled,
+                                onClick = {
+                                    if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
+                                        banner = LedgerBanner(
+                                            message = "Couldn't open a share sheet for the CSV.",
+                                            tone = LedgerBannerTone.WARN,
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .semantics {
+                                        contentDescription = if (stealth) {
+                                            "Export CSV hidden in stealth mode"
+                                        } else {
+                                            "Export CSV"
+                                        }
+                                    },
+                            ) {
+                                Icon(
+                                    imageVector = LedgerExportIcon,
+                                    contentDescription = null,
+                                    tint = if (exportEnabled) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                                    },
+                                    modifier = Modifier.size(18.dp),
+                                )
+                            }
                         }
                     }
                 }
@@ -820,49 +889,97 @@ fun LedgerScreen(
                     onAction = if (hasActiveFilters) clearFilters else null,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                else -> LazyColumn(
-                    modifier = Modifier.fillMaxSize(),
-                    // Bottom inset clears the FAB so the last row stays tappable.
-                    contentPadding = PaddingValues(bottom = 88.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    rows.forEach { row ->
-                        when (row) {
-                            is LedgerDayRow.Header -> stickyHeader(key = row.key) { _ ->
-                                LedgerDayHeader(
-                                    label = ledgerDayDateLabel(row.dateMs),
-                                    daySpendPaise = row.daySpendPaise,
-                                    stealth = stealth,
-                                )
-                            }
-                            is LedgerDayRow.Tx -> {
-                                val stored = byId[row.tx.id] ?: return@forEach
-                                item(key = "tx:${row.tx.id}") {
-                                    TransactionRow(
-                                        tx = stored,
+                else -> {
+                    val groupedRows = remember(rows) { groupLedgerDayRows(rows) }
+                    val extra = LocalKharchaExtraColors.current
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        // Bottom inset clears the FAB so the last row stays tappable.
+                        contentPadding = PaddingValues(bottom = 88.dp),
+                        verticalArrangement = Arrangement.spacedBy(0.dp),
+                    ) {
+                        groupedRows.forEach { group ->
+                            group.header?.let { header ->
+                                stickyHeader(key = header.key) { _ ->
+                                    LedgerDayHeader(
+                                        label = ledgerDayDateLabel(header.dateMs),
+                                        daySpendPaise = header.daySpendPaise,
                                         stealth = stealth,
-                                        selected = stored.id in selectedIds,
-                                        selectionMode = selectionMode,
-                                        onClick = {
-                                            if (selectionMode) {
-                                                val next = LedgerSelection.toggle(selectedIds, stored.id)
-                                                selectedIds = next
-                                                // Emptying the selection leaves the mode.
-                                                if (next.isEmpty()) selectionMode = false
-                                            } else {
-                                                // Normal tap opens the read-only
-                                                // detail; its Edit action opens
-                                                // the editor. Selection mode keeps
-                                                // the row as a checkbox target.
-                                                onOpenDetail(stored)
-                                            }
-                                        },
-                                        onLongClick = {
-                                            // Long-press starts selection (combinedClickable).
-                                            selectionMode = true
-                                            selectedIds = LedgerSelection.add(selectedIds, stored.id)
-                                        },
                                     )
+                                }
+                            }
+                            if (group.txs.isNotEmpty() && group.txs.size <= 30) {
+                                item(key = "card:${group.key}") {
+                                    val cardShape = RoundedCornerShape(18.dp)
+                                    Surface(
+                                        shape = cardShape,
+                                        color = MaterialTheme.colorScheme.surface,
+                                        border = BorderStroke(1.dp, extra.hairline),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(bottom = 12.dp)
+                                            .clip(cardShape),
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            group.txs.forEachIndexed { index, txRow ->
+                                                val stored = byId[txRow.tx.id] ?: return@forEachIndexed
+                                                TransactionRow(
+                                                    tx = stored,
+                                                    stealth = stealth,
+                                                    selected = stored.id in selectedIds,
+                                                    selectionMode = selectionMode,
+                                                    showDivider = index < group.txs.lastIndex,
+                                                    inGroupedCard = true,
+                                                    onClick = {
+                                                        if (selectionMode) {
+                                                            val next = LedgerSelection.toggle(selectedIds, stored.id)
+                                                            selectedIds = next
+                                                            // Emptying the selection leaves the mode.
+                                                            if (next.isEmpty()) selectionMode = false
+                                                        } else {
+                                                            // Normal tap opens the read-only
+                                                            // detail; its Edit action opens
+                                                            // the editor. Selection mode keeps
+                                                            // the row as a checkbox target.
+                                                            onOpenDetail(stored)
+                                                        }
+                                                    },
+                                                    onLongClick = {
+                                                        // Long-press starts selection (combinedClickable).
+                                                        selectionMode = true
+                                                        selectedIds = LedgerSelection.add(selectedIds, stored.id)
+                                                    },
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            } else {
+                                group.txs.forEachIndexed { index, txRow ->
+                                    val stored = byId[txRow.tx.id] ?: return@forEachIndexed
+                                    item(key = "tx:${txRow.tx.id}") {
+                                        TransactionRow(
+                                            tx = stored,
+                                            stealth = stealth,
+                                            selected = stored.id in selectedIds,
+                                            selectionMode = selectionMode,
+                                            showDivider = index < group.txs.lastIndex,
+                                            onClick = {
+                                                if (selectionMode) {
+                                                    val next = LedgerSelection.toggle(selectedIds, stored.id)
+                                                    selectedIds = next
+                                                    // Emptying the selection leaves the mode.
+                                                    if (next.isEmpty()) selectionMode = false
+                                                } else {
+                                                    onOpenDetail(stored)
+                                                }
+                                            },
+                                            onLongClick = {
+                                                selectionMode = true
+                                                selectedIds = LedgerSelection.add(selectedIds, stored.id)
+                                            },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -987,24 +1104,138 @@ fun LedgerScreen(
     }
 }
 
+private data class LedgerDayGroup(
+    val key: String,
+    val header: LedgerDayRow.Header?,
+    val txs: List<LedgerDayRow.Tx>,
+)
+
+private fun groupLedgerDayRows(rows: List<LedgerDayRow>): List<LedgerDayGroup> {
+    val groups = mutableListOf<LedgerDayGroup>()
+    var currentHeader: LedgerDayRow.Header? = null
+    var currentTxs = mutableListOf<LedgerDayRow.Tx>()
+    fun flush() {
+        if (currentHeader != null || currentTxs.isNotEmpty()) {
+            val key = currentHeader?.key ?: "flat:${currentTxs.firstOrNull()?.tx?.id ?: 0L}"
+            groups.add(LedgerDayGroup(key = key, header = currentHeader, txs = currentTxs))
+            currentHeader = null
+            currentTxs = mutableListOf()
+        }
+    }
+    for (row in rows) {
+        when (row) {
+            is LedgerDayRow.Header -> {
+                flush()
+                currentHeader = row
+            }
+            is LedgerDayRow.Tx -> currentTxs.add(row)
+        }
+    }
+    flush()
+    return groups
+}
+
+private val LedgerChevronRightIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LedgerChevronRight",
+        defaultWidth = 16.dp,
+        defaultHeight = 16.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(9f, 6f)
+            lineTo(15f, 12f)
+            lineTo(9f, 18f)
+        }
+    }.build()
+}
+
+private val LedgerExportIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LedgerExport",
+        defaultWidth = 20.dp,
+        defaultHeight = 20.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(12f, 3f)
+            lineTo(12f, 15f)
+            moveTo(8f, 7f)
+            lineTo(12f, 3f)
+            lineTo(16f, 7f)
+            moveTo(4f, 14f)
+            lineTo(4f, 19f)
+            quadTo(4f, 21f, 6f, 21f)
+            lineTo(18f, 21f)
+            quadTo(20f, 21f, 20f, 19f)
+            lineTo(20f, 14f)
+        }
+    }.build()
+}
+
+private val LedgerSelectIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LedgerSelect",
+        defaultWidth = 20.dp,
+        defaultHeight = 20.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(4f, 7f)
+            lineTo(6.2f, 9.2f)
+            lineTo(10f, 5.4f)
+            moveTo(13f, 7.5f)
+            lineTo(20f, 7.5f)
+            moveTo(4f, 16.5f)
+            lineTo(6.2f, 18.7f)
+            lineTo(10f, 14.9f)
+            moveTo(13f, 17f)
+            lineTo(20f, 17f)
+        }
+    }.build()
+}
+
 /** Sticky day header: date label on the left, that day's spend on the right. */
 @Composable
 private fun LedgerDayHeader(label: String, daySpendPaise: Long, stealth: Boolean) {
     Surface(color = MaterialTheme.colorScheme.background) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.titleSmall.copy(fontFeatureSettings = "tnum"),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontFeatureSettings = "tnum",
+                    fontWeight = FontWeight.SemiBold,
+                ),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.weight(1f),
             )
             MoneyText(
                 paise = daySpendPaise,
                 stealth = stealth,
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
@@ -1024,6 +1255,8 @@ internal fun TransactionRow(
     stealth: Boolean = false,
     selected: Boolean = false,
     selectionMode: Boolean = false,
+    showDivider: Boolean = true,
+    inGroupedCard: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
 ) {
@@ -1044,68 +1277,86 @@ internal fun TransactionRow(
     val compactRow = LocalConfiguration.current.screenWidthDp < 360 ||
         LocalDensity.current.fontScale >= 1.5f
     val amountColor = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface
+    val rowBg = when {
+        selected -> MaterialTheme.colorScheme.surfaceVariant
+        inGroupedCard -> Color.Transparent
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val hPad = if (inGroupedCard) 14.dp else 4.dp
+    val vPad = if (inGroupedCard) 12.dp else 8.dp
     Surface(
-        color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
+        color = rowBg,
         modifier = Modifier
             .fillMaxWidth()
             .sizeIn(minHeight = 48.dp)
             .semantics(mergeDescendants = true) {}
             .then(interaction),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                if (selectionMode) {
-                    Checkbox(
-                        checked = selected,
-                        onCheckedChange = { onClick?.invoke() },
-                    )
-                }
-                if (!compactRow) {
-                    MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    // No maxLines: labels wrap at 200% font scale (Doubt pass).
-                    Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        // Missing category must not render a stray separator (break-ui).
-                        text = listOf(tx.category, date).filter { it.isNotBlank() }.joinToString(" · "),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (compactRow) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(horizontal = hPad, vertical = vPad)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (selectionMode) {
+                        Checkbox(
+                            checked = selected,
+                            onCheckedChange = { onClick?.invoke() },
+                        )
+                    }
+                    if (!compactRow) {
+                        MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        // No maxLines: labels wrap at 200% font scale (Doubt pass).
+                        Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            // Missing category must not render a stray separator (break-ui).
+                            text = listOf(tx.category, date).filter { it.isNotBlank() }.joinToString(" · "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (compactRow) {
+                            MoneyText(
+                                paise = signedPaise,
+                                stealth = stealth,
+                                // tnum: tabular figures on all money (Emil rule 6).
+                                style = MaterialTheme.typography.titleMedium,
+                                color = amountColor,
+                                modifier = Modifier.padding(top = 2.dp),
+                            )
+                        }
+                    }
+                    if (!compactRow) {
                         MoneyText(
                             paise = signedPaise,
                             stealth = stealth,
                             // tnum: tabular figures on all money (Emil rule 6).
                             style = MaterialTheme.typography.titleMedium,
                             color = amountColor,
-                            modifier = Modifier.padding(top = 2.dp),
                         )
                     }
                 }
-                if (!compactRow) {
-                    MoneyText(
-                        paise = signedPaise,
-                        stealth = stealth,
-                        // tnum: tabular figures on all money (Emil rule 6).
-                        style = MaterialTheme.typography.titleMedium,
-                        color = amountColor,
+                if (!footerText.isNullOrBlank()) {
+                    Text(
+                        text = footerText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = extra.warn,
+                        modifier = Modifier.padding(top = 6.dp),
                     )
                 }
             }
-            if (!footerText.isNullOrBlank()) {
-                Text(
-                    text = footerText,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = extra.warn,
-                    modifier = Modifier.padding(top = 6.dp),
+            if (showDivider) {
+                HorizontalDivider(
+                    color = extra.hairline,
+                    modifier = if (inGroupedCard) {
+                        Modifier.padding(horizontal = hPad)
+                    } else {
+                        Modifier
+                    },
                 )
             }
-            HorizontalDivider(color = extra.hairline, modifier = Modifier.padding(top = 8.dp))
         }
     }
 }

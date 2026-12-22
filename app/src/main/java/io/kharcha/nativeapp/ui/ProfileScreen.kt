@@ -11,29 +11,33 @@ import android.net.Uri
 import android.os.Build
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,6 +56,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
@@ -552,17 +557,23 @@ fun ProfileScreen(
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            IconButton(
+            Surface(
                 onClick = onBack,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, extra.hairline),
+                modifier = Modifier.size(48.dp),
             ) {
-                Icon(
-                    imageVector = ProfileBackIcon,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = ProfileBackIcon,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
             }
             Text(
                 text = "Profile",
@@ -671,61 +682,128 @@ fun ProfileScreen(
 
         KharchaSectionHeader(title = "Money")
         KharchaCard {
-            ProfileActionRow(label = "Review inbox (${uiState.needsReviewCount})", onClick = onOpenReview)
+            ProfileActionRow(
+                label = "Review inbox (${uiState.needsReviewCount})",
+                onClick = onOpenReview,
+                leadingIcon = ProfileIconInbox,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Plan", onClick = onOpenPlan)
+            ProfileActionRow(
+                label = "Plan",
+                onClick = onOpenPlan,
+                leadingIcon = ProfileIconPlan,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Spending calendar", onClick = onOpenCalendar)
+            ProfileActionRow(
+                label = "Spending calendar",
+                onClick = onOpenCalendar,
+                leadingIcon = ProfileIconCalendar,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Achievements", onClick = onOpenAchievements)
+            ProfileActionRow(
+                label = "Achievements",
+                onClick = onOpenAchievements,
+                leadingIcon = ProfileIconAward,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Reviews", onClick = onOpenReviews)
+            ProfileActionRow(
+                label = "Reviews",
+                onClick = onOpenReviews,
+                leadingIcon = ProfileIconReview,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Share card", onClick = onOpenShareCard)
+            ProfileActionRow(
+                label = "Share card",
+                onClick = onOpenShareCard,
+                leadingIcon = ProfileIconShare,
+            )
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(
                 label = "Exchange rates",
                 subtitle = "Manual rates for multi-currency totals",
                 onClick = { exchangeRatesOpen = true },
+                leadingIcon = ProfileIconSwap,
             )
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(
                 label = "Reimbursements",
                 subtitle = "Who owes you, and what you owe",
                 onClick = { reimbursementsOpen = true },
+                leadingIcon = ProfileIconReceipt,
             )
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(
                 label = "Loans & EMIs",
                 subtitle = "EMI schedule, balance and payments",
                 onClick = { loansOpen = true },
+                leadingIcon = ProfileIconClock,
             )
         }
 
         KharchaSectionHeader(title = "Data")
         KharchaCard {
-            ProfileActionRow(label = "Categories", onClick = onOpenCategories)
+            ProfileActionRow(
+                label = "Categories",
+                onClick = onOpenCategories,
+                leadingIcon = ProfileIconGrid,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Learned categories", onClick = onOpenLearnedCategories)
+            ProfileActionRow(
+                label = "Learned categories",
+                onClick = onOpenLearnedCategories,
+                leadingIcon = ProfileIconTag,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Accounts", onClick = onOpenAccounts)
+            ProfileActionRow(
+                label = "Accounts",
+                onClick = onOpenAccounts,
+                leadingIcon = ProfileIconWallet,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Net worth", onClick = onOpenNetWorth)
+            ProfileActionRow(
+                label = "Net worth",
+                onClick = onOpenNetWorth,
+                leadingIcon = ProfileIconTrend,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Import statement", onClick = onOpenImportStatement)
+            ProfileActionRow(
+                label = "Import statement",
+                onClick = onOpenImportStatement,
+                leadingIcon = ProfileIconUpload,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Encrypted backup", onClick = onOpenBackup)
+            ProfileActionRow(
+                label = "Encrypted backup",
+                onClick = onOpenBackup,
+                leadingIcon = ProfileIconShield,
+            )
         }
 
         KharchaSectionHeader(title = "Capture")
         KharchaCard {
-            ProfileActionRow(label = "Unrecognized messages", onClick = onOpenUnrecognized)
+            ProfileActionRow(
+                label = "Unrecognized messages",
+                onClick = onOpenUnrecognized,
+                leadingIcon = ProfileIconMessage,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Capture status", onClick = onOpenCaptureStatus)
+            ProfileActionRow(
+                label = "Capture status",
+                onClick = onOpenCaptureStatus,
+                leadingIcon = ProfileIconShield,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "SMS check-up", onClick = onOpenSmsCheckup)
+            ProfileActionRow(
+                label = "SMS check-up",
+                onClick = onOpenSmsCheckup,
+                leadingIcon = ProfileIconPulse,
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Smart rules", onClick = onOpenRules)
+            ProfileActionRow(
+                label = "Smart rules",
+                onClick = onOpenRules,
+                leadingIcon = ProfileIconSliders,
+            )
         }
 
         KharchaSectionHeader(title = "Appearance")
@@ -1036,6 +1114,7 @@ private fun ProfileActionRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     subtitle: String? = null,
+    leadingIcon: ImageVector? = null,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -1049,6 +1128,14 @@ private fun ProfileActionRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (leadingIcon != null) {
+            Icon(
+                imageVector = leadingIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp).clearAndSetSemantics { },
+            )
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = label,
@@ -1150,6 +1237,170 @@ private fun ProfileLine(
             ),
             color = valueColor,
         )
+    }
+}
+
+private fun profileIcon(name: String, block: PathBuilder.() -> Unit): ImageVector =
+    ImageVector.Builder(
+        name = name,
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.75f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+            pathBuilder = block,
+        )
+    }.build()
+
+private val ProfileIconInbox: ImageVector by lazy {
+    profileIcon("ProfileInbox") {
+        moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 18f); lineTo(4f, 18f); close()
+        moveTo(4f, 13f); lineTo(9f, 13f); lineTo(10.5f, 15f); lineTo(13.5f, 15f); lineTo(15f, 13f); lineTo(20f, 13f)
+    }
+}
+
+private val ProfileIconPlan: ImageVector by lazy {
+    profileIcon("ProfilePlan") {
+        moveTo(4f, 19f); lineTo(4f, 5f)
+        moveTo(4f, 19f); lineTo(20f, 19f)
+        moveTo(8f, 15f); lineTo(11f, 11f); lineTo(14.5f, 13.5f); lineTo(19f, 8f)
+    }
+}
+
+private val ProfileIconCalendar: ImageVector by lazy {
+    profileIcon("ProfileCalendar") {
+        moveTo(4f, 6f); lineTo(20f, 6f); lineTo(20f, 20f); lineTo(4f, 20f); close()
+        moveTo(4f, 10f); lineTo(20f, 10f)
+        moveTo(8f, 3.5f); lineTo(8f, 7f)
+        moveTo(16f, 3.5f); lineTo(16f, 7f)
+    }
+}
+
+private val ProfileIconAward: ImageVector by lazy {
+    profileIcon("ProfileAward") {
+        moveTo(12f, 4f); lineTo(14.5f, 9f); lineTo(20f, 9.75f); lineTo(16f, 13.6f)
+        lineTo(17f, 19f); lineTo(12f, 16.4f); lineTo(7f, 19f); lineTo(8f, 13.6f)
+        lineTo(4f, 9.75f); lineTo(9.5f, 9f); close()
+    }
+}
+
+private val ProfileIconReview: ImageVector by lazy {
+    profileIcon("ProfileReview") {
+        moveTo(5f, 5f); lineTo(19f, 5f); lineTo(19f, 19f); lineTo(5f, 19f); close()
+        moveTo(8.5f, 10f); lineTo(15.5f, 10f)
+        moveTo(8.5f, 14f); lineTo(13f, 14f)
+    }
+}
+
+private val ProfileIconShare: ImageVector by lazy {
+    profileIcon("ProfileShare") {
+        moveTo(12f, 15f); lineTo(12f, 4f)
+        moveTo(8f, 8f); lineTo(12f, 4f); lineTo(16f, 8f)
+        moveTo(5f, 14f); lineTo(5f, 19f); lineTo(19f, 19f); lineTo(19f, 14f)
+    }
+}
+
+private val ProfileIconSwap: ImageVector by lazy {
+    profileIcon("ProfileSwap") {
+        moveTo(5f, 9f); lineTo(19f, 9f); moveTo(15.5f, 5.5f); lineTo(19f, 9f); lineTo(15.5f, 12.5f)
+        moveTo(19f, 15f); lineTo(5f, 15f); moveTo(8.5f, 11.5f); lineTo(5f, 15f); lineTo(8.5f, 18.5f)
+    }
+}
+
+private val ProfileIconReceipt: ImageVector by lazy {
+    profileIcon("ProfileReceipt") {
+        moveTo(6f, 4f); lineTo(18f, 4f); lineTo(18f, 20f); lineTo(15f, 18f)
+        lineTo(12f, 20f); lineTo(9f, 18f); lineTo(6f, 20f); close()
+        moveTo(9f, 9f); lineTo(15f, 9f)
+        moveTo(9f, 13f); lineTo(13f, 13f)
+    }
+}
+
+private val ProfileIconClock: ImageVector by lazy {
+    profileIcon("ProfileClock") {
+        moveTo(12f, 4f)
+        arcTo(8f, 8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 11.99f, 4f)
+        moveTo(12f, 8f); lineTo(12f, 12f); lineTo(15f, 14f)
+    }
+}
+
+private val ProfileIconGrid: ImageVector by lazy {
+    profileIcon("ProfileGrid") {
+        moveTo(4f, 4f); lineTo(10f, 4f); lineTo(10f, 10f); lineTo(4f, 10f); close()
+        moveTo(14f, 4f); lineTo(20f, 4f); lineTo(20f, 10f); lineTo(14f, 10f); close()
+        moveTo(4f, 14f); lineTo(10f, 14f); lineTo(10f, 20f); lineTo(4f, 20f); close()
+        moveTo(14f, 14f); lineTo(20f, 14f); lineTo(20f, 20f); lineTo(14f, 20f); close()
+    }
+}
+
+private val ProfileIconTag: ImageVector by lazy {
+    profileIcon("ProfileTag") {
+        moveTo(4f, 12f); lineTo(12f, 4f); lineTo(20f, 4f); lineTo(20f, 12f)
+        lineTo(12f, 20f); close()
+        moveTo(15.5f, 8.5f); lineTo(15.51f, 8.5f)
+    }
+}
+
+private val ProfileIconWallet: ImageVector by lazy {
+    profileIcon("ProfileWallet") {
+        moveTo(4f, 7f); lineTo(20f, 7f); lineTo(20f, 19f); lineTo(4f, 19f); close()
+        moveTo(4f, 11f); lineTo(20f, 11f)
+        moveTo(15f, 15f); lineTo(17f, 15f)
+    }
+}
+
+private val ProfileIconTrend: ImageVector by lazy {
+    profileIcon("ProfileTrend") {
+        moveTo(4f, 17f); lineTo(9.5f, 11.5f); lineTo(13.5f, 15f); lineTo(20f, 7.5f)
+        moveTo(15.5f, 7.5f); lineTo(20f, 7.5f); lineTo(20f, 12f)
+    }
+}
+
+private val ProfileIconUpload: ImageVector by lazy {
+    profileIcon("ProfileUpload") {
+        moveTo(12f, 4f); lineTo(12f, 15f)
+        moveTo(8f, 11f); lineTo(12f, 15f); lineTo(16f, 11f)
+        moveTo(5f, 19f); lineTo(19f, 19f)
+    }
+}
+
+private val ProfileIconShield: ImageVector by lazy {
+    profileIcon("ProfileShield") {
+        moveTo(12f, 3.5f); lineTo(19f, 6.5f); lineTo(19f, 12f)
+        curveTo(19f, 16f, 15.8f, 19f, 12f, 20.5f)
+        curveTo(8.2f, 19f, 5f, 16f, 5f, 12f)
+        lineTo(5f, 6.5f); close()
+        moveTo(9f, 12f); lineTo(11f, 14f); lineTo(15f, 10f)
+    }
+}
+
+private val ProfileIconMessage: ImageVector by lazy {
+    profileIcon("ProfileMessage") {
+        moveTo(4f, 5f); lineTo(20f, 5f); lineTo(20f, 15f); lineTo(9f, 15f)
+        lineTo(5f, 19f); lineTo(5f, 15f); lineTo(4f, 15f); close()
+        moveTo(8f, 9f); lineTo(16f, 9f)
+        moveTo(8f, 12f); lineTo(13f, 12f)
+    }
+}
+
+private val ProfileIconPulse: ImageVector by lazy {
+    profileIcon("ProfilePulse") {
+        moveTo(3f, 12f); lineTo(7.5f, 12f); lineTo(10f, 6f); lineTo(14f, 18f)
+        lineTo(16.5f, 12f); lineTo(21f, 12f)
+    }
+}
+
+private val ProfileIconSliders: ImageVector by lazy {
+    profileIcon("ProfileSliders") {
+        moveTo(4f, 7f); lineTo(20f, 7f)
+        moveTo(7f, 12f); lineTo(17f, 12f)
+        moveTo(10f, 17f); lineTo(14f, 17f)
     }
 }
 

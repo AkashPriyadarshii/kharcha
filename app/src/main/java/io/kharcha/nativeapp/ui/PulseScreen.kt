@@ -1,40 +1,67 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.SettingsStore
@@ -42,77 +69,189 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
-import io.kharcha.nativeapp.ui.design.KharchaProgressBar
+import java.time.LocalDate
+import kotlin.math.PI
+import kotlin.math.ceil
+import kotlin.math.sin
 
 /** Single masking boundary for Pulse's inline and hero money text. */
 private fun pulseMoney(paise: Long, stealth: Boolean): String =
     if (stealth) "•••••" else Money.formatPaise(paise)
 
-private val RefreshIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "PulseRefresh",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(20f, 12f)
-            arcTo(8f, 8f, 0f, isMoreThanHalf = true, isPositiveArc = true, 17.66f, 6.34f)
-            lineTo(20f, 8.6f)
-        }
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(20f, 4f)
-            lineTo(20f, 8.6f)
-            lineTo(15.4f, 8.6f)
-        }
-    }.build()
+private fun splitFormattedMoney(formatted: String): Pair<String, String> {
+    val dot = formatted.lastIndexOf('.')
+    return if (dot > 0) formatted.substring(0, dot) to formatted.substring(dot) else formatted to ""
 }
 
-private val ProfileIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "PulseProfile",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(12f, 11.5f)
-            arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 4.5f)
-            arcTo(3.5f, 3.5f, 0f, isMoreThanHalf = true, isPositiveArc = false, 12f, 11.5f)
-            close()
-        }
-        path(
-            fill = null,
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(5f, 19.5f)
-            curveTo(5.8f, 16.2f, 8.6f, 14.5f, 12f, 14.5f)
-            curveTo(15.4f, 14.5f, 18.2f, 16.2f, 19f, 19.5f)
-        }
-    }.build()
+private fun pulseIcon(name: String, block: ImageVector.Builder.() -> Unit): ImageVector =
+    ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).apply(block).build()
+
+private fun ImageVector.Builder.strokePath(d: PathBuilder.() -> Unit, width: Float = 1.9f) {
+    path(
+        fill = null,
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = width,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round,
+        pathBuilder = d,
+    )
+}
+
+private val WalletIcon by lazy {
+    pulseIcon("PulseWallet") {
+        strokePath({
+            moveTo(4f, 7.5f); curveTo(4f, 6.4f, 4.9f, 5.5f, 6f, 5.5f); lineTo(18f, 5.5f)
+            curveTo(19.1f, 5.5f, 20f, 6.4f, 20f, 7.5f); lineTo(20f, 16.5f)
+            curveTo(20f, 17.6f, 19.1f, 18.5f, 18f, 18.5f); lineTo(6f, 18.5f)
+            curveTo(4.9f, 18.5f, 4f, 17.6f, 4f, 16.5f); close()
+        })
+        strokePath({
+            moveTo(15f, 10.5f); lineTo(20f, 10.5f); lineTo(20f, 13.5f); lineTo(15f, 13.5f)
+            curveTo(14.2f, 13.5f, 13.5f, 12.8f, 13.5f, 12f)
+            curveTo(13.5f, 11.2f, 14.2f, 10.5f, 15f, 10.5f); close()
+        })
+    }
+}
+
+private val SearchIcon by lazy {
+    pulseIcon("PulseSearch") {
+        strokePath({
+            moveTo(11f, 18f); arcTo(7f, 7f, 0f, true, false, 11f, 4f)
+            arcTo(7f, 7f, 0f, true, false, 11f, 18f); close()
+        })
+        strokePath({ moveTo(20f, 20f); lineTo(16.2f, 16.2f) })
+    }
+}
+
+private val MoonIcon by lazy {
+    pulseIcon("PulseMoon") {
+        strokePath({
+            moveTo(19.5f, 14.2f); arcTo(7.5f, 7.5f, 0f, true, true, 9.8f, 4.5f)
+            arcTo(5.8f, 5.8f, 0f, false, false, 19.5f, 14.2f); close()
+        })
+    }
+}
+
+private val SunIcon by lazy {
+    pulseIcon("PulseSun") {
+        strokePath({
+            moveTo(12f, 16f); arcTo(4f, 4f, 0f, true, false, 12f, 8f)
+            arcTo(4f, 4f, 0f, true, false, 12f, 16f); close()
+        })
+        strokePath({
+            moveTo(12f, 2.5f); lineTo(12f, 5f); moveTo(12f, 19f); lineTo(12f, 21.5f)
+            moveTo(2.5f, 12f); lineTo(5f, 12f); moveTo(19f, 12f); lineTo(21.5f, 12f)
+            moveTo(5.3f, 5.3f); lineTo(7.1f, 7.1f); moveTo(16.9f, 16.9f); lineTo(18.7f, 18.7f)
+            moveTo(18.7f, 5.3f); lineTo(16.9f, 7.1f); moveTo(7.1f, 16.9f); lineTo(5.3f, 18.7f)
+        })
+    }
+}
+
+private val EyeIcon by lazy {
+    pulseIcon("PulseEye") {
+        strokePath({
+            moveTo(2.5f, 12f); curveTo(5.2f, 7.2f, 8.4f, 5.5f, 12f, 5.5f)
+            curveTo(15.6f, 5.5f, 18.8f, 7.2f, 21.5f, 12f)
+            curveTo(18.8f, 16.8f, 15.6f, 18.5f, 12f, 18.5f)
+            curveTo(8.4f, 18.5f, 5.2f, 16.8f, 2.5f, 12f); close()
+        })
+        strokePath({
+            moveTo(12f, 14.5f); arcTo(2.5f, 2.5f, 0f, true, false, 12f, 9.5f)
+            arcTo(2.5f, 2.5f, 0f, true, false, 12f, 14.5f); close()
+        })
+    }
+}
+
+private val EyeOffIcon by lazy {
+    pulseIcon("PulseEyeOff") {
+        strokePath({
+            moveTo(3.5f, 3.5f); lineTo(20.5f, 20.5f)
+            moveTo(9.9f, 9.9f); arcTo(2.8f, 2.8f, 0f, false, false, 14.1f, 14.1f)
+            moveTo(6.3f, 6.7f); curveTo(4.6f, 8f, 3.4f, 9.7f, 2.5f, 12f)
+            curveTo(5.2f, 16.8f, 8.4f, 18.5f, 12f, 18.5f); curveTo(13.9f, 18.5f, 15.7f, 18f, 17.3f, 17f)
+            moveTo(10.7f, 5.7f); curveTo(11.1f, 5.6f, 11.6f, 5.5f, 12f, 5.5f)
+            curveTo(15.6f, 5.5f, 18.8f, 7.2f, 21.5f, 12f); curveTo(20.9f, 13.1f, 20.2f, 14.1f, 19.4f, 15f)
+        })
+    }
+}
+
+private val TrendDownIcon by lazy {
+    pulseIcon("PulseTrendDown") {
+        strokePath({
+            moveTo(3f, 7f); lineTo(9.5f, 13.5f); lineTo(13.5f, 9.5f); lineTo(21f, 17f)
+            moveTo(16f, 17f); lineTo(21f, 17f); lineTo(21f, 12f)
+        }, 2f)
+    }
+}
+
+private val TrendUpIcon by lazy {
+    pulseIcon("PulseTrendUp") {
+        strokePath({
+            moveTo(3f, 17f); lineTo(9.5f, 10.5f); lineTo(13.5f, 14.5f); lineTo(21f, 7f)
+            moveTo(16f, 7f); lineTo(21f, 7f); lineTo(21f, 12f)
+        }, 2f)
+    }
+}
+
+private val CloseIcon by lazy {
+    pulseIcon("PulseClose") {
+        strokePath({ moveTo(6f, 6f); lineTo(18f, 18f); moveTo(18f, 6f); lineTo(6f, 18f) }, 2f)
+    }
+}
+
+private val AlertIcon by lazy {
+    pulseIcon("PulseAlert") {
+        strokePath({
+            moveTo(12f, 20f); arcTo(8f, 8f, 0f, true, false, 12f, 4f)
+            arcTo(8f, 8f, 0f, true, false, 12f, 20f); close()
+        })
+        strokePath({ moveTo(12f, 8.2f); lineTo(12f, 12.6f); moveTo(12f, 15.8f); lineTo(12f, 16f) }, 2.1f)
+    }
+}
+
+private val TrayIcon by lazy {
+    pulseIcon("PulseUnsorted") {
+        strokePath({
+            moveTo(4f, 13f); lineTo(6.6f, 6.2f); curveTo(6.9f, 5.5f, 7.6f, 5f, 8.4f, 5f)
+            lineTo(15.6f, 5f); curveTo(16.4f, 5f, 17.1f, 5.5f, 17.4f, 6.2f); lineTo(20f, 13f)
+            lineTo(20f, 17.5f); curveTo(20f, 18.3f, 19.3f, 19f, 18.5f, 19f); lineTo(5.5f, 19f)
+            curveTo(4.7f, 19f, 4f, 18.3f, 4f, 17.5f); close()
+        })
+        strokePath({
+            moveTo(4f, 13f); lineTo(8.5f, 13f); lineTo(10f, 15.2f)
+            lineTo(14f, 15.2f); lineTo(15.5f, 13f); lineTo(20f, 13f)
+        })
+    }
+}
+
+private val ReviewsIcon by lazy {
+    pulseIcon("PulseReviews") {
+        strokePath({
+            moveTo(5f, 6f); curveTo(5f, 4.9f, 5.9f, 4f, 7f, 4f); lineTo(17f, 4f)
+            curveTo(18.1f, 4f, 19f, 4.9f, 19f, 6f); lineTo(19f, 18f)
+            curveTo(19f, 19.1f, 18.1f, 20f, 17f, 20f); lineTo(7f, 20f)
+            curveTo(5.9f, 20f, 5f, 19.1f, 5f, 18f); close()
+        })
+        strokePath({ moveTo(8.5f, 9f); lineTo(15.5f, 9f); moveTo(8.5f, 13f); lineTo(15.5f, 13f); moveTo(8.5f, 16.5f); lineTo(12.5f, 16.5f) })
+    }
+}
+
+private val CalendarIcon by lazy {
+    pulseIcon("PulseCalendar") {
+        strokePath({
+            moveTo(4f, 7.5f); curveTo(4f, 6.4f, 4.9f, 5.5f, 6f, 5.5f); lineTo(18f, 5.5f)
+            curveTo(19.1f, 5.5f, 20f, 6.4f, 20f, 7.5f); lineTo(20f, 18.5f)
+            curveTo(20f, 19.6f, 19.1f, 20.5f, 18f, 20.5f); lineTo(6f, 20.5f)
+            curveTo(4.9f, 20.5f, 4f, 19.6f, 4f, 18.5f); close()
+        })
+        strokePath({ moveTo(4f, 10f); lineTo(20f, 10f); moveTo(8.5f, 3.5f); lineTo(8.5f, 7f); moveTo(15.5f, 3.5f); lineTo(15.5f, 7f) })
+    }
+}
+
+private val PlusIcon by lazy {
+    pulseIcon("PulsePlus") {
+        strokePath({ moveTo(12f, 5f); lineTo(12f, 19f); moveTo(5f, 12f); lineTo(19f, 12f) }, 2.4f)
+    }
 }
 
 @Composable
@@ -123,6 +262,15 @@ fun PulseRoute(
     onOpenReview: () -> Unit,
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
+    darkTheme: Boolean = false,
+    onOpenLedger: () -> Unit = {},
+    onOpenUnsorted: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenPlan: () -> Unit = {},
+    onOpenReviews: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onToggleStealth: () -> Unit = {},
+    onAddClick: () -> Unit = {},
 ) {
     val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
@@ -133,6 +281,15 @@ fun PulseRoute(
         onRefresh = viewModel::refresh,
         modifier = modifier,
         stealth = stealth,
+        darkTheme = darkTheme,
+        onOpenLedger = onOpenLedger,
+        onOpenUnsorted = onOpenUnsorted,
+        onOpenCalendar = onOpenCalendar,
+        onOpenPlan = onOpenPlan,
+        onOpenReviews = onOpenReviews,
+        onToggleTheme = onToggleTheme,
+        onToggleStealth = onToggleStealth,
+        onAddClick = onAddClick,
     )
 }
 
@@ -144,196 +301,116 @@ fun PulseScreen(
     modifier: Modifier = Modifier,
     onRefresh: () -> Unit = {},
     stealth: Boolean = false,
+    darkTheme: Boolean = false,
+    onOpenLedger: () -> Unit = {},
+    onOpenUnsorted: () -> Unit = {},
+    onOpenCalendar: () -> Unit = {},
+    onOpenPlan: () -> Unit = {},
+    onOpenReviews: () -> Unit = {},
+    onToggleTheme: () -> Unit = {},
+    onToggleStealth: () -> Unit = {},
+    onAddClick: () -> Unit = {},
 ) {
     val extra = LocalKharchaExtraColors.current
-    val count = uiState.transactionCount
     val needsReview = uiState.needsReviewCount
+    var reviewDismissed by remember { mutableStateOf(false) }
     val overLimit = uiState.hasSnapshot && uiState.remainingPaise < 0L
     val heroLabel = when {
-        !uiState.hasSnapshot -> "Remaining this month"
-        overLimit -> "Above monthly target"
-        else -> "Remaining this month"
+        !uiState.hasSnapshot -> "REMAINING THIS MONTH"
+        overLimit -> "ABOVE MONTHLY TARGET"
+        else -> "REMAINING THIS MONTH"
     }
     val heroPaise = if (overLimit) -uiState.remainingPaise else uiState.remainingPaise
-    val heroText = when {
-        !uiState.hasSnapshot -> "₹—"
-        else -> pulseMoney(heroPaise, stealth)
-    }
-    val paceText = when {
-        uiState.isLoading && !uiState.hasSnapshot -> "Loading your monthly pace…"
-        !uiState.hasLimit -> "Set a monthly limit to see your pace."
-        !uiState.hasSnapshot -> "Pace unavailable until transactions load."
-        uiState.daysOver > 0 -> "${uiState.daysOver} day${if (uiState.daysOver == 1) "" else "s"} over even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
-        uiState.daysOver < 0 -> "${-uiState.daysOver} day${if (uiState.daysOver == -1) "" else "s"} under even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
-        else -> "On even pace · ${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"} left"
-    }
+    val heroFormatted = if (!uiState.hasSnapshot) "₹—" else pulseMoney(heroPaise, stealth)
+    val (heroInt, heroDecimals) = if (stealth || !uiState.hasSnapshot) heroFormatted to "" else splitFormattedMoney(heroFormatted)
     val heroColor = when {
         overLimit -> MaterialTheme.colorScheme.error
-        else -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurface
     }
+    val meterColor = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+    val paceText = when {
+        uiState.isLoading && !uiState.hasSnapshot -> "Loading your monthly pace…"
+        !uiState.hasLimit -> "Set a monthly limit to track your pace"
+        !uiState.hasSnapshot -> "Pace unavailable until transactions load"
+        uiState.daysOver > 0 -> "${uiState.daysOver} day${if (uiState.daysOver == 1) "" else "s"} over even pace · ${uiState.daysLeft}d left"
+        uiState.daysOver < 0 -> "${-uiState.daysOver} day${if (uiState.daysOver == -1) "" else "s"} under even pace · ${uiState.daysLeft}d left"
+        else -> "On even pace · ${uiState.daysLeft}d left"
+    }
+    val today = LocalDate.now()
+    val paceFraction = (today.dayOfMonth.toFloat() / today.lengthOfMonth().toFloat()).coerceIn(0.03f, 0.97f)
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 124.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Kharcha",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "Pulse",
-                    style = MaterialTheme.typography.headlineMedium,
-                )
-            }
-            PulseHeaderIconButton(
-                icon = RefreshIcon,
-                contentDescription = "Refresh summary",
-                borderColor = extra.hairline,
-                onClick = onRefresh,
-            )
-            PulseHeaderIconButton(
-                icon = ProfileIcon,
-                contentDescription = "Profile",
-                borderColor = extra.hairline,
-                onClick = onOpenProfile,
-            )
-        }
-
-        KharchaCard(
-            contentPadding = PaddingValues(20.dp),
-            modifier = Modifier.semantics(mergeDescendants = true) {
-                contentDescription = when {
-                    !uiState.hasSnapshot -> "Remaining this month, unavailable"
-                    stealth -> "$heroLabel, amount hidden"
-                    else -> "$heroLabel $heroText, spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} " +
-                        "of ${Money.formatPaise(uiState.monthlyLimitPaise)} limit this month"
-                }
-            },
-        ) {
+            // 1. Header row
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                Text(
-                    text = heroLabel,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                if (uiState.hasLimit) {
-                    Text(
-                        text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)}",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-
-            // Use a responsive non-ellipsized Text so wide amounts and 200% font
-            // scale never clip to "₹1,0…" on compact phones (320dp+).
-            BoxWithConstraints(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 8.dp),
-            ) {
-                val heroStyle = when {
-                    maxWidth < 260.dp || heroText.length > 12 -> MaterialTheme.typography.headlineLarge
-                    heroText.length > 9 -> MaterialTheme.typography.displayMedium
-                    else -> MaterialTheme.typography.displayLarge
-                }.copy(
-                    fontWeight = FontWeight.Bold,
-                    fontFeatureSettings = "tnum",
-                )
-                Text(
-                    text = heroText,
-                    style = heroStyle,
-                    color = heroColor,
-                    maxLines = 2,
-                    softWrap = true,
-                )
-            }
-
-            Text(
-                text = paceText,
-                style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-
-            if (uiState.hasSnapshot) {
-                KharchaProgressBar(
-                    fraction = uiState.spentPct / 100f,
-                    color = heroColor,
-                    modifier = Modifier
-                        .padding(top = 16.dp)
-                        .semantics {
-                            contentDescription = "${uiState.spentPct} percent of monthly limit spent"
-                        },
-                )
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
+                    Surface(
+                        shape = RoundedCornerShape(9.dp),
+                        color = extra.accentTint,
+                        modifier = Modifier.size(30.dp),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = WalletIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
                     Text(
-                        text = "Spent ${pulseMoney(uiState.monthSpendPaise ?: 0L, stealth)} of " +
-                            "${pulseMoney(uiState.monthlyLimitPaise, stealth)} limit",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Text(
-                        text = "${uiState.spentPct}%",
-                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                        color = heroColor,
+                        text = "Kharcha",
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
-                if (!overLimit) {
-                    Text(
-                        text = "${pulseMoney(uiState.dailySafePaise, stealth)} a day to stay on pace",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
+                PulseHeaderIconButton(SearchIcon, "Search transactions", extra.hairline, onOpenLedger)
+                PulseHeaderIconButton(
+                    if (darkTheme) SunIcon else MoonIcon,
+                    if (darkTheme) "Switch to light mode" else "Switch to dark mode",
+                    extra.hairline,
+                    onToggleTheme,
+                )
+                PulseHeaderIconButton(
+                    if (stealth) EyeOffIcon else EyeIcon,
+                    if (stealth) "Show amounts" else "Hide amounts",
+                    extra.hairline,
+                    onToggleStealth,
+                )
+                PulseAvatarButton(label = "K", borderColor = extra.hairline, onClick = onOpenProfile)
             }
 
-            when {
-                uiState.isLoading -> {
-                    Text(
-                        text = "Loading transactions…",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-                uiState.error == null -> {
-                    Text(
-                        text = "$count transaction${if (count == 1) "" else "s"}",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                }
-            }
-        }
-
-        if (uiState.error != null) {
+            // 2. Hero KharchaCard
             KharchaCard(
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                contentPadding = PaddingValues(16.dp),
+                onClick = if (!uiState.hasLimit) onOpenPlan else null,
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = when {
+                        !uiState.hasSnapshot -> "Remaining this month, unavailable"
+                        stealth -> "$heroLabel, amount hidden"
+                        else -> "$heroLabel $heroFormatted, spent ${Money.formatPaise(uiState.monthSpendPaise ?: 0L)} " +
+                            "of ${Money.formatPaise(uiState.monthlyLimitPaise)} limit, inflow ${Money.formatPaise(uiState.inflowPaise)}"
+                    }
+                },
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -341,32 +418,568 @@ fun PulseScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = uiState.error,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
+                        text = heroLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.8.sp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (uiState.hasLimit) {
+                        Text(
+                            text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)}",
+                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+
+                BoxWithConstraints(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp),
+                ) {
+                    val baseStyle = when {
+                        maxWidth < 260.dp || heroFormatted.length > 12 -> MaterialTheme.typography.headlineLarge
+                        heroFormatted.length > 9 -> MaterialTheme.typography.displayMedium
+                        else -> MaterialTheme.typography.displayLarge
+                    }
+                    val amountText = buildAnnotatedString {
+                        withStyle(SpanStyle(color = heroColor, fontWeight = FontWeight.Bold)) {
+                            append(heroInt)
+                        }
+                        if (heroDecimals.isNotEmpty()) {
+                            withStyle(
+                                SpanStyle(
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = baseStyle.fontSize * 0.62f,
+                                ),
+                            ) {
+                                append(heroDecimals)
+                            }
+                        }
+                    }
+                    Text(
+                        text = amountText,
+                        style = baseStyle.copy(fontFeatureSettings = "tnum"),
+                        maxLines = 2,
+                        softWrap = true,
+                    )
+                }
+
+                Text(
+                    text = paceText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                    color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 4.dp),
+                )
+
+                WavySpendMeter(
+                    progress = if (uiState.hasSnapshot) uiState.spentPct / 100f else 0f,
+                    paceFraction = paceFraction,
+                    activeColor = meterColor,
+                    trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                    dotColor = MaterialTheme.colorScheme.onSurface,
+                    haloColor = MaterialTheme.colorScheme.surface,
+                    modifier = Modifier.padding(top = 12.dp),
+                )
+
+                // 2-up stat boxes inside Hero card
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    val spentText = if (uiState.monthSpendPaise == null && uiState.isLoading) "₹—" else pulseMoney(uiState.monthSpendPaise ?: 0L, stealth)
+                    val inflowText = when {
+                        stealth -> "•••••"
+                        uiState.inflowPaise > 0L -> "+${Money.formatPaise(uiState.inflowPaise)}"
+                        else -> Money.formatPaise(0L)
+                    }
+                    HeroStatBox(
+                        label = "Spent · This Month",
+                        value = spentText,
+                        icon = TrendDownIcon,
+                        iconTint = extra.spendOver,
+                        valueColor = MaterialTheme.colorScheme.onSurface,
+                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        borderColor = extra.hairline,
+                        modifier = Modifier.weight(1f),
+                    )
+                    HeroStatBox(
+                        label = "Inflow · This Month",
+                        value = inflowText,
+                        icon = TrendUpIcon,
+                        iconTint = extra.income,
+                        valueColor = extra.income,
+                        containerColor = extra.accentTint,
+                        borderColor = extra.income.copy(alpha = 0.28f),
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+            }
+
+            if (uiState.error != null) {
+                KharchaCard(contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Text(
+                            text = uiState.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                            Text(text = "Retry")
+                        }
+                    }
+                }
+            }
+
+            // 3. Needs Review warm-tinted card
+            if (needsReview > 0 && !uiState.isLoading && !reviewDismissed) {
+                Surface(
+                    shape = MaterialTheme.shapes.medium,
+                    color = extra.spendOver.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, extra.spendOver.copy(alpha = 0.35f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .clickable(role = Role.Button, onClick = onOpenReview),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = extra.spendOver.copy(alpha = 0.14f),
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = AlertIcon,
+                                        contentDescription = null,
+                                        tint = extra.spendOver,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "Needs Review",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = extra.spendOver,
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            IconButton(
+                                onClick = { reviewDismissed = true },
+                                modifier = Modifier.size(32.dp),
+                            ) {
+                                Icon(
+                                    imageVector = CloseIcon,
+                                    contentDescription = "Dismiss review banner",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(14.dp),
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "$needsReview transaction${if (needsReview == 1) "" else "s"} need${if (needsReview == 1) "s" else ""} review",
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = "Review Now →",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = extra.spendOver,
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 4. 4-tile Quick Actions row
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                QuickActionTile(
+                    icon = TrayIcon,
+                    label = "Unsorted",
+                    badgeCount = uiState.unsortedCount,
+                    borderColor = extra.hairline,
+                    onClick = onOpenUnsorted,
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = SearchIcon,
+                    label = "Search",
+                    badgeCount = 0,
+                    borderColor = extra.hairline,
+                    onClick = onOpenLedger,
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = ReviewsIcon,
+                    label = "Reviews",
+                    badgeCount = 0,
+                    borderColor = extra.hairline,
+                    onClick = onOpenReviews,
+                    modifier = Modifier.weight(1f),
+                )
+                QuickActionTile(
+                    icon = CalendarIcon,
+                    label = "Calendar",
+                    badgeCount = 0,
+                    borderColor = extra.hairline,
+                    onClick = onOpenCalendar,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+
+            // 5. Set a budget card (when no limit configured)
+            if (!uiState.hasLimit && !uiState.isLoading) {
+                KharchaCard(contentPadding = PaddingValues(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = "Set a budget to track spending",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(6.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.55f)
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary),
+                                )
+                            }
+                        }
+                        OutlinedButton(
+                            onClick = onOpenPlan,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = "+ Create Budget",
+                                color = MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 6. Recent Activity grouped KharchaCard
+            if (uiState.recentTransactions.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = "Recent Activity",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.weight(1f),
                     )
                     TextButton(
-                        onClick = onRefresh,
+                        onClick = onOpenLedger,
                         modifier = Modifier.sizeIn(minHeight = 48.dp),
                     ) {
-                        Text(text = "Retry")
+                        Text(
+                            text = "See all ›",
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                KharchaCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
+                    uiState.recentTransactions.forEachIndexed { index, tx ->
+                        TransactionRow(
+                            tx = tx,
+                            stealth = stealth,
+                            onClick = onOpenLedger,
+                        )
+                        if (index < uiState.recentTransactions.lastIndex) {
+                            HorizontalDivider(color = extra.hairline)
+                        }
                     }
                 }
             }
         }
 
-        if (needsReview > 0 && !uiState.isLoading) {
-            Button(
-                onClick = onOpenReview,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .sizeIn(minHeight = 48.dp),
+        // 7. Emerald CircleShape + FAB floating bottom-right
+        FloatingActionButton(
+            onClick = onAddClick,
+            shape = CircleShape,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 18.dp, bottom = 18.dp)
+                .size(56.dp),
+        ) {
+            Icon(
+                imageVector = PlusIcon,
+                contentDescription = "Add transaction",
+                modifier = Modifier.size(24.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun WavySpendMeter(
+    progress: Float,
+    paceFraction: Float,
+    activeColor: Color,
+    trackColor: Color,
+    dotColor: Color,
+    haloColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    val clampedProgress = progress.coerceIn(0f, 1f)
+    val clampedPace = paceFraction.coerceIn(0.03f, 0.97f)
+    Column(modifier = modifier.fillMaxWidth()) {
+        Canvas(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(34.dp)
+                .semantics {
+                    contentDescription = "${(clampedProgress * 100).toInt()} percent of monthly limit spent"
+                },
+        ) {
+            val strokePx = 2.6.dp.toPx()
+            val padX = strokePx / 2f
+            val drawableWidth = (size.width - padX * 2f).coerceAtLeast(0f)
+            val wavelengthPx = 24.dp.toPx()
+            val amplitudePx = 2.4.dp.toPx()
+            val risePx = 12.dp.toPx()
+            val baseBottom = size.height - 2.dp.toPx()
+            val steps = ceil(drawableWidth / 2.dp.toPx()).toInt().coerceAtLeast(4)
+
+            fun waveY(x: Float): Float {
+                val t = (x / drawableWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                val trendY = (size.height * 0.66f) - (t * risePx)
+                return trendY + sin((x / wavelengthPx) * 2.0 * PI).toFloat() * amplitudePx
+            }
+
+            // Full wavy muted track
+            val trackPath = Path()
+            for (i in 0..steps) {
+                val x = (drawableWidth * i) / steps
+                val y = waveY(x)
+                if (i == 0) trackPath.moveTo(padX + x, y) else trackPath.lineTo(padX + x, y)
+            }
+            drawPath(
+                path = trackPath,
+                color = trackColor,
+                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+
+            // Active wavy segment + subtle vertical gradient wash underneath
+            val activeFraction = clampedProgress.coerceAtLeast(0f)
+            if (activeFraction > 0f && drawableWidth > 0f) {
+                val activeSpan = drawableWidth * activeFraction
+                val activeSteps = ceil(activeSpan / 2.dp.toPx()).toInt().coerceAtLeast(2)
+                val activePath = Path()
+                val fillPath = Path()
+                for (i in 0..activeSteps) {
+                    val x = (activeSpan * i) / activeSteps
+                    val y = waveY(x)
+                    if (i == 0) {
+                        activePath.moveTo(padX + x, y)
+                        fillPath.moveTo(padX + x, baseBottom)
+                        fillPath.lineTo(padX + x, y)
+                    } else {
+                        activePath.lineTo(padX + x, y)
+                        fillPath.lineTo(padX + x, y)
+                    }
+                }
+                fillPath.lineTo(padX + activeSpan, baseBottom)
+                fillPath.close()
+                drawPath(
+                    path = fillPath,
+                    brush = Brush.verticalGradient(
+                        colors = listOf(activeColor.copy(alpha = 0.14f), activeColor.copy(alpha = 0f)),
+                        startY = 0f,
+                        endY = baseBottom,
+                    ),
+                )
+                drawPath(
+                    path = activePath,
+                    color = activeColor,
+                    style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
+                )
+            }
+
+            // Today marker dot with soft halo sitting on the wave
+            val dotX = drawableWidth * clampedPace
+            val dotY = waveY(dotX)
+            drawCircle(color = activeColor.copy(alpha = 0.18f), radius = 8.dp.toPx(), center = Offset(padX + dotX, dotY))
+            drawCircle(color = haloColor, radius = 5.dp.toPx(), center = Offset(padX + dotX, dotY))
+            drawCircle(color = activeColor, radius = 3.2.dp.toPx(), center = Offset(padX + dotX, dotY))
+        }
+        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+            val offsetDp = (maxWidth * clampedPace - 16.dp).coerceIn(0.dp, (maxWidth - 36.dp).coerceAtLeast(0.dp))
+            Text(
+                text = "today",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = offsetDp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun HeroStatBox(
+    label: String,
+    value: String,
+    icon: ImageVector,
+    iconTint: Color,
+    valueColor: Color,
+    containerColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = containerColor,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier,
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Review $needsReview transaction${if (needsReview == 1) "" else "s"}",
-                    style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                    text = value,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = valueColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
                 )
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(16.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun QuickActionTile(
+    icon: ImageVector,
+    label: String,
+    badgeCount: Int,
+    borderColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .sizeIn(minHeight = 64.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(role = Role.Button, onClick = onClick),
+    ) {
+        Box(modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp)) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (badgeCount > 0) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .background(MaterialTheme.colorScheme.error, CircleShape)
+                        .sizeIn(minWidth = 18.dp, minHeight = 18.dp)
+                        .padding(horizontal = 4.dp),
+                ) {
+                    Text(
+                        text = if (badgeCount > 99) "99+" else badgeCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = MaterialTheme.colorScheme.onError,
+                    )
+                }
             }
         }
     }
@@ -380,20 +993,46 @@ private fun PulseHeaderIconButton(
     onClick: () -> Unit,
 ) {
     Surface(
-        shape = CircleShape,
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+        modifier = Modifier.size(40.dp),
     ) {
         IconButton(
             onClick = onClick,
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            modifier = Modifier.size(40.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
                 tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(20.dp),
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PulseAvatarButton(
+    label: String,
+    borderColor: Color,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.primaryContainer,
+        modifier = Modifier
+            .size(40.dp)
+            .border(1.dp, borderColor, CircleShape)
+            .clip(CircleShape)
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics { contentDescription = "Open profile" },
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.primary,
             )
         }
     }

@@ -33,6 +33,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,6 +62,8 @@ import io.kharcha.nativeapp.ui.design.composeEasing
 import io.kharcha.nativeapp.ui.design.rememberKharchaHaptics
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.TabIcons
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -94,6 +97,13 @@ fun KharchaAppShell(
     val privacyStore = remember(settingsStore) { PrivacyStore(settingsStore) }
     val stealthFlow = remember(privacyStore) { privacyStore.stealthFlow() }
     val stealth by stealthFlow.collectAsState(initial = false)
+    val scope = rememberCoroutineScope()
+    val systemDark = isSystemInDarkTheme()
+    val themeModeFlow = remember(settingsStore) {
+        settingsStore?.stringFlow(THEME_MODE_KEY) ?: flowOf(null)
+    }
+    val themeMode by themeModeFlow.collectAsState(initial = null)
+    val darkTheme = resolveDarkTheme(themeMode, systemDark)
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute.isTopLevelTabRoute()
     // Haptics come from the root KharchaHapticsProvider (MainActivity reads the
@@ -202,6 +212,26 @@ fun KharchaAppShell(
                     onOpenProfile = { navController.navigate("profile") },
                     onOpenReview = { navController.navigate("review") },
                     stealth = stealth,
+                    darkTheme = darkTheme,
+                    onOpenLedger = { navController.navigate("ledger") },
+                    onOpenUnsorted = { navController.navigate("unsorted-walk") },
+                    onOpenCalendar = { navController.navigate("calendar") },
+                    onOpenPlan = { navController.navigate("plan") },
+                    onOpenReviews = { navController.navigate("reviews") },
+                    onToggleTheme = {
+                        if (settingsStore != null) {
+                            val nextDark = !darkTheme
+                            scope.launch {
+                                settingsStore.setString(THEME_MODE_KEY, if (nextDark) "dark" else "light")
+                            }
+                        }
+                    },
+                    onToggleStealth = {
+                        scope.launch {
+                            privacyStore.setStealth(!stealth)
+                        }
+                    },
+                    onAddClick = { navController.navigate("ledger") },
                 )
             }
             composable(
