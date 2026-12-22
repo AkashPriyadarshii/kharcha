@@ -1,5 +1,7 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,15 +16,20 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -59,6 +66,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 data class ReviewsUiState(
     val isLoading: Boolean = true,
@@ -66,6 +74,8 @@ data class ReviewsUiState(
     val offset: Int = 0,
     val review: PeriodReviewResult? = null,
     val error: String? = null,
+    /** Rows of the current period, filtered for the PDF report. */
+    val reportTransactions: List<ReportTransaction> = emptyList(),
 )
 
 /**
@@ -84,6 +94,7 @@ class ReviewsViewModel(
     val uiState: StateFlow<ReviewsUiState> = _uiState.asStateFlow()
 
     private var transactions: List<PeriodReviewTx> = emptyList()
+    private var reportRows: List<ReportTransaction> = emptyList()
     private var loadJob: Job? = null
 
     init {
@@ -119,9 +130,9 @@ class ReviewsViewModel(
         loadJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null) }
             try {
-                transactions = withContext(ioDispatcher) {
-                    repository.liveTransactions().map { it.toPeriodReviewTx() }
-                }
+                val stored = withContext(ioDispatcher) { repository.liveTransactions() }
+                transactions = stored.map { it.toPeriodReviewTx() }
+                reportRows = stored.map { it.toReportTransaction() }
                 rebuild()
             } catch (e: CancellationException) {
                 throw e
@@ -137,7 +148,15 @@ class ReviewsViewModel(
         val state = _uiState.value
         val anchor = reviewShiftedAnchor(state.period, anchorMs, state.offset)
         val review = PeriodReviews.computePeriodReview(transactions, state.period, anchor)
-        _uiState.update { it.copy(isLoading = false, review = review, error = null) }
+        val reportTransactions = reportRowsForPeriod(reportRows, review.startMs, review.endMs)
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                review = review,
+                error = null,
+                reportTransactions = reportTransactions,
+            )
+        }
     }
 }
 
@@ -151,6 +170,16 @@ private fun StoredTransaction.toPeriodReviewTx(): PeriodReviewTx = PeriodReviewT
     timestampMs = timestampMs,
     isDeleted = isDeleted,
     paymentMethod = paymentMethod,
+)
+
+private fun StoredTransaction.toReportTransaction(): ReportTransaction = ReportTransaction(
+    timestampMs = timestampMs,
+    merchant = merchant,
+    category = category,
+    isIncome = isIncome,
+    amountPaise = amountPaise,
+    paymentMethod = paymentMethod,
+    isDeleted = isDeleted,
 )
 
 /**
@@ -196,6 +225,72 @@ fun ReviewsScreen(
     onRetry: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var pendingPdfReport by remember { mutableStateOf<PeriodReport?>(null) }
+    var confirmPdfExport by remember { mutableStateOf(false) }
+    var pdfBusy by remember { mutableStateOf(false) }
+    var pdfStatus by remember { mutableStateOf<String?>(null) }
+    var pdfError by remember { mutableStateOf<String?>(null) }
+
+    val pdfLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(PERIOD_REPORT_MIME_TYPE),
+    ) { uri ->
+        val report = pendingPdfReport
+        pendingPdfReport = null
+        if (uri == null || report == null) {
+            pdfBusy = false
+            return@rememberLauncherForActivityResult
+        }
+        scope.launch {
+            pdfError = null
+            pdfStatus = null
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    val buffer = ByteArrayOutputStream()
+                    writePeriodReportPdf(report, paginateReport(reportLines(report)), buffer)
+                    buffer.toByteArray()
+                }
+                val written = withContext(Dispatchers.IO) {
+                    val stream = context.contentResolver.openOutputStream(uri)
+                        ?: throw IllegalStateException("Could not open the chosen file for writing.")
+                    stream.use { it.write(bytes) }
+                    bytes.size
+                }
+                val name = uri.lastPathSegment?.substringAfterLast('/')?.takeIf { it.isNotBlank() }
+                    ?: report.fileName
+                pdfStatus = "Saved $name (${formatFileSize(written.toLong())})."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                pdfError = e.message ?: "Could not create the PDF report."
+            } finally {
+                pdfBusy = false
+            }
+        }
+    }
+
+    fun launchPdfExport() {
+        val report = pendingPdfReport ?: return
+        pdfBusy = true
+        pdfLauncher.launch(report.fileName)
+    }
+
+    fun requestPdfExport() {
+        val review = uiState.review ?: return
+        if (pdfBusy) return
+        pdfError = null
+        pdfStatus = null
+        pendingPdfReport = buildPeriodReport(
+            review = review,
+            rows = uiState.reportTransactions,
+            period = uiState.period,
+            generatedAtMs = System.currentTimeMillis(),
+            stealth = stealth,
+        )
+        if (stealth) confirmPdfExport = true else launchPdfExport()
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -225,6 +320,29 @@ fun ReviewsScreen(
                     onNext = onNextPeriod,
                 )
                 ReviewSummaryCard(review = review, period = uiState.period, stealth = stealth)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KharchaPill(
+                        text = if (pdfBusy) "Preparing PDF…" else "Export PDF",
+                        onClick = if (pdfBusy) null else ({ requestPdfExport() }),
+                    )
+                }
+                pdfStatus?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                pdfError?.let { message ->
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
                 ReviewChangesCard(entries = review.entries, stealth = stealth)
                 Text(
                     text = "Based only on transactions recorded in this app. Figures may miss cash or untracked spending.",
@@ -260,6 +378,37 @@ fun ReviewsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
         }
+    }
+
+    if (confirmPdfExport) {
+        AlertDialog(
+            onDismissRequest = {
+                confirmPdfExport = false
+                pendingPdfReport = null
+            },
+            title = { Text("Export PDF with stealth on?") },
+            text = { Text(PERIOD_REPORT_STEALTH_WARNING) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmPdfExport = false
+                        launchPdfExport()
+                    },
+                ) {
+                    Text("Export anyway")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        confirmPdfExport = false
+                        pendingPdfReport = null
+                    },
+                ) {
+                    Text("Cancel")
+                }
+            },
+        )
     }
 }
 
