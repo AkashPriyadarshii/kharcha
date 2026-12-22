@@ -1,36 +1,33 @@
 # HANDOFF — kharcha-native port (for Antigravity / next agent on this phone)
 
-Written 2026-12-20 by the OpenCode orchestrator session. **Read this first, then
-`PORT_PLAN.md`, then `PORTING_RULES.md`** (all in this repo root). Everything below
-is local-only. Owner: Akash Priyadarshi (`AkashPriyadarshii`).
+Written 2026-12-20 by the OpenCode orchestrator session; updated 2026-12-22.
+**Read this first, then `PORT_PLAN.md`, then `PORTING_RULES.md`** (all in this repo
+root). Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 
 ## 0. Mission & standing orders (verbatim intent)
 
 - Goal (owner, ongoing): *"10000000x better than currently, locally everything."*
-- **LOCAL ONLY. NEVER PUSH kharcha-native until the owner explicitly says so.**
-  This repo intentionally has **no git remote** (`git remote -v` = empty). Do not
-  add one. All merges/commits stay on this phone.
+- Local-first, but on 2026-12-22 the owner approved a **private GitHub repo** for
+  `kharcha-native` (`git remote -v` now shows `origin`). Push only to that private
+  remote; never make it public without an explicit owner decision (the port is
+  clean-room from an AGPL-3.0 app - behavior only, no copied code/strings/assets).
 - Work autonomously in subagent waves (worktrees + branches), TDD + spec-driven +
   doubt-review driven. Stop only when everything is done or blocked on the owner.
 - Maker never grades itself: implementer ≠ reviewer. Every wave ends with
   adversarial review(s) in fresh context before "done" is claimed.
 
-## 1. Current state (verified 2026-12-20)
+## 1. Current state (verified 2026-12-22)
 
-- Repo: `~/kharcha-native`, branch `port` (local-only, no remote).
-- **486 tests green** (456 `:logic` + 30 `:data`), 0 failures/errors/skipped.
-- `:app:assembleDebug` + `:app:assembleRelease` both BUILD SUCCESSFUL.
-  APKs: `app/build/outputs/apk/debug/app-debug.apk`,
-  `app/build/outputs/apk/release/app-release-unsigned.apk`.
-- Merged manifest audit: **no INTERNET, no ACCESS_NETWORK_STATE, no FOREGROUND_SERVICE**
+- Repo: `~/kharcha-native`, branch `port` (private remote `origin` after 2026-12-22).
+- **2046+ tests green** (last full gate: 1050 `:logic` + 215 `:data` + 781 `:app`), 0 failures.
+- `:app:assembleDebug` + `:app:assembleRelease` both BUILD SUCCESSFUL (release verified at `2f0d940`).
+- Independent security audits: GO (no critical/high) at `346629c` and `61b2fa8`.
+- **M6 device proof started 2026-12-22** via wireless ADB (`android-tools` on this Linux,
+  phone paired over TLS): first launch crashed on an OEM platform drawable
+  (`ic_lock_lock`) - fixed by bundling `res/drawable/ic_lock.xml` (`ce07adc`).
+  Onboarding renders on-device; the interrupted screen-by-screen walk is the next task.
   (stripped via merger). `WAKE_LOCK` remains (WorkManager's own, harmless).
   `native-code: arm64-v8a x86_64`.
-- All 9 feature branches are **merged into main** and their worktrees can be removed:
-  `feat/logic-parity, feat/data-layer, feat/ui-shell, feat/logic-wave2, feat/ui-wave2,
-  feat/seam-v2, feat/ui-wave3, feat/logic-wave3, feat/interop-m5` (interop branch tip =
-  pre-M5 ancestor; M5 itself committed directly on main as `906be67`).
-  Cleanup when ready: `git worktree remove <path>` ×9, `git branch -d <branch>` ×9.
-  (Not done yet only because the orchestrator paused at handoff.)
 - Sibling repos: `~/kharcha` (Expo original) `main@4d7ee9b` clean/synced — PR #47
   (backlog fixes) merged 2026-12-18, owner-gated pushes already done there;
   `~/kharcha-doc` `main@cc7dfb4` pushed (owner-gated). `~/kharcha-core` untouched
