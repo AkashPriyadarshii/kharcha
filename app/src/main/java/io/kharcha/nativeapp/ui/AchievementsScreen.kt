@@ -19,7 +19,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -52,7 +56,8 @@ import kotlinx.coroutines.withContext
 /**
  * Achievements state: live transactions through the seam, then the ported
  * [io.kharcha.logic.Achievements] detector via [achievementRows]. There is no
- * achievements table and nothing is persisted.
+ * achievements table: rows are derived on each load, and only the
+ * "already celebrated" ids are persisted (by the route, not this ViewModel).
  */
 class AchievementsViewModel(
     private val repository: KharchaRepository,
@@ -89,9 +94,9 @@ fun achievementsViewModelFactory(repository: KharchaRepository): ViewModelProvid
     kharchaViewModelFactory { AchievementsViewModel(repository) }
 
 /**
- * Route wrapper. [settingsStore] is part of the shell's route contract but is
- * never read or written: the JS achievements route has no dismissals or other
- * persisted state, so every row is derived from history on each load.
+ * Route wrapper. Rows stay derived from history; [settingsStore] now holds one
+ * piece of state: the ids already celebrated ([ACHIEVEMENTS_CELEBRATED_SETTINGS_KEY]),
+ * so an unlock is celebrated once and never again.
  */
 @Composable
 fun AchievementsRoute(
@@ -104,12 +109,40 @@ fun AchievementsRoute(
         factory = achievementsViewModelFactory(repository),
     )
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
-    AchievementsScreen(
-        uiState = uiState,
-        onBack = onBack,
-        onRetry = viewModel::refresh,
-        modifier = modifier,
-    )
+    val celebrationStore = remember(settingsStore) { AchievementCelebrationStore(settingsStore) }
+    val unlockedIds = remember(uiState.rows) {
+        uiState.rows.filter { it.unlocked }.map { it.id }
+    }
+    var pendingCelebrations by remember { mutableStateOf<List<String>>(emptyList()) }
+
+    LaunchedEffect(celebrationStore, unlockedIds) {
+        if (unlockedIds.isEmpty()) return@LaunchedEffect
+        pendingCelebrations = celebrationQueue(unlockedIds, celebrationStore.celebratedIds())
+    }
+
+    val celebratingRow = pendingCelebrations.firstOrNull()
+        ?.let { id -> uiState.rows.firstOrNull { it.id == id } }
+
+    // Persist on display, not on dismiss: a rotation or a back press must not
+    // let the same achievement celebrate twice.
+    LaunchedEffect(celebratingRow?.id) {
+        val id = celebratingRow?.id ?: return@LaunchedEffect
+        celebrationStore.markShown(id)
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        AchievementsScreen(
+            uiState = uiState,
+            onBack = onBack,
+            onRetry = viewModel::refresh,
+        )
+        if (celebratingRow != null) {
+            AchievementCelebrationOverlay(
+                row = celebratingRow,
+                onDismiss = { pendingCelebrations = pendingCelebrations.drop(1) },
+            )
+        }
+    }
 }
 
 @Composable
