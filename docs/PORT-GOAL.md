@@ -86,14 +86,14 @@ Reference parity queue (ranked from the read-only reference analysis, 2026-12-22
 - [x] Insights completion (donut share, scan actions, budget-edit dialog, recurring-row nav) - M (`9b5cbbf`, `c786125`).
 - [x] Bill reminders: notification channels, actions and scheduling worker - M (`95d14cd`).
 - [x] Onboarding flow (`1bf9774`; page 3 cannot scan SMS - no inbox reader seam).
-- [x] Home-screen widgets (spending summary, recent 3, quick add) - L (`900346e`, `0926af1`: platform RemoteViews, tap deep-links, refresh on data change).
+- [x] Home-screen widgets - L: spending summary, recent 3, quick add (`900346e`, `0926af1`), budget ring + next bills (`8098781`); platform RemoteViews, tap deep-links, refresh on data change.
 - [x] Reimbursements - M (`d683ff4`).
 - [x] Recurring transactions management - M (`be16738`).
 - [x] Goal detail screen - S (`daf539a`).
 - [x] Budget history drill-down - S/M (`ae1a0dc`, entry `31d0044`).
 - [x] Transaction receipt attach - M (`4193ebe`; transactional attach/revert) and transaction detail overlay - M (`605ffa0`).
-- [x] Balance-history chart, exchange-rates UI - S/M (`6290113`, `3ef9b7c`). Ledger totals conversion + profile search indexing still to wire.
-- [x] Loans + EMIs - L (`88c9f47`; amortization math in `LoansState`, Profile-hosted).
+- [x] Balance-history chart, exchange-rates UI - S/M (`6290113`, `3ef9b7c`, scrub `c914e96`); ledger totals conversion (`605ffa0`) and profile search (`089652c`) wired.
+- [x] Loans + EMIs - L (`88c9f47`; amortization math in `LoansState`, Profile-hosted, searchable `581a545`).
 - Considered and rejected as product surface: paywall, cloud AI chat, webhooks (the port is offline-first).
 
 Visual bar goal: every screen should look and feel **better than the upstream reference app** - richer hierarchy, calmer surfaces, purposeful motion, consistent components - while staying clean-room (behavior and information architecture only, never copied code/assets).
