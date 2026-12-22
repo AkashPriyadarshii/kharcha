@@ -25,9 +25,12 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -45,6 +48,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -541,35 +549,71 @@ fun ProfileScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Back")
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+            ) {
+                Icon(
+                    imageVector = ProfileBackIcon,
+                    contentDescription = "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+            Text(
+                text = "Profile",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.weight(1f),
+            )
         }
-        Text(
-            text = "Profile",
-            style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.padding(bottom = 4.dp),
-        )
+
+        ProfileSearchField(query = query, onQueryChange = { query = it })
+        if (query.isNotBlank()) {
+            ProfileSearchResults(
+                results = profileSearchResults(query),
+                onEntryClick = onSearchEntryClick,
+            )
+            return@Column
+        }
 
         var glyphPickerOpen by rememberSaveable { mutableStateOf(false) }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .sizeIn(minHeight = 56.dp)
-                .clickable { glyphPickerOpen = true }
-                .semantics {
-                    contentDescription =
-                        "Profile icon, ${profileGlyphLabel(uiState.profileGlyph)}. Change icon"
-                },
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            KharchaInitialTile(text = uiState.profileGlyph, size = 56.dp)
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = "Profile icon", style = MaterialTheme.typography.titleMedium)
-                Text(
-                    text = "Tap to pick the glyph on your avatar.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+        KharchaCard {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .sizeIn(minHeight = 56.dp)
+                        .clip(MaterialTheme.shapes.small)
+                        .clickable { glyphPickerOpen = true }
+                        .semantics {
+                            contentDescription =
+                                "Profile icon, ${profileGlyphLabel(uiState.profileGlyph)}. Change icon"
+                        },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    KharchaInitialTile(text = uiState.profileGlyph, size = 56.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "Profile icon", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = if (uiState.listenerBound) "Listener Active" else "Reconnecting…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (uiState.listenerBound) extra.income else extra.warn,
+                        )
+                    }
+                }
+                KharchaPill(
+                    text = "Back up",
+                    selected = true,
+                    onClick = onOpenBackup,
                 )
             }
         }
@@ -606,15 +650,6 @@ fun ProfileScreen(
             )
         }
 
-        ProfileSearchField(query = query, onQueryChange = { query = it })
-        if (query.isNotBlank()) {
-            ProfileSearchResults(
-                results = profileSearchResults(query),
-                onEntryClick = onSearchEntryClick,
-            )
-            return@Column
-        }
-
         if (uiState.accounts.isNotEmpty()) {
             KharchaSectionHeader(title = "Accounts", count = uiState.accounts.size)
             KharchaCard {
@@ -627,12 +662,6 @@ fun ProfileScreen(
 
         KharchaSectionHeader(title = "Status")
         KharchaCard {
-            ProfileLine(
-                label = "Notification listener",
-                value = if (uiState.listenerBound) "Active" else "Reconnecting…",
-                valueColor = if (uiState.listenerBound) extra.income else extra.warn,
-            )
-            HorizontalDivider(color = extra.hairline)
             ProfileLine(
                 label = "Transactions",
                 value = "${uiState.transactionCount}",
@@ -1053,6 +1082,7 @@ private fun ProfileSearchField(
         onValueChange = onQueryChange,
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
+        shape = RoundedCornerShape(999.dp),
         placeholder = { Text(text = "Search settings") },
         trailingIcon = {
             if (query.isNotEmpty()) {
@@ -1121,4 +1151,28 @@ private fun ProfileLine(
             color = valueColor,
         )
     }
+}
+
+private val ProfileBackIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ProfileBackArrow",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(19f, 12f)
+            horizontalLineTo(5f)
+            moveTo(11f, 6f)
+            lineTo(5f, 12f)
+            lineTo(11f, 18f)
+        }
+    }.build()
 }

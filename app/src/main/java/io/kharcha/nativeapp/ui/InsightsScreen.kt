@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -613,9 +615,34 @@ fun InsightsScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 16.dp),
     ) {
-        Text(text = "Insights", style = MaterialTheme.typography.headlineMedium)
-        TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Refresh")
+        val extra = LocalKharchaExtraColors.current
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(text = "Insights", style = MaterialTheme.typography.headlineMedium)
+            if (analytics != null && uiState.error == null) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, extra.hairline),
+                    modifier = Modifier.size(48.dp),
+                ) {
+                    IconButton(
+                        onClick = { onOpenShareCard(shareCardPeriodFor(analytics.period)) },
+                        modifier = Modifier.fillMaxSize(),
+                    ) {
+                        Icon(
+                            imageVector = InsightsShareIcon,
+                            contentDescription = "Share summary",
+                            tint = MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                }
+            }
         }
         when {
             uiState.error != null -> Column(modifier = Modifier.fillMaxWidth()) {
@@ -959,13 +986,51 @@ private fun DonutCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                InsightsPeriod.entries.forEach { option ->
-                    FilterChip(
-                        selected = analytics.period == option,
-                        onClick = { onPeriodSelected(option) },
-                        label = { Text(text = option.label) },
-                    )
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(999.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    InsightsPeriod.entries.forEach { option ->
+                        val isSelected = analytics.period == option
+                        Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .sizeIn(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(999.dp))
+                                .semantics { selected = isSelected }
+                                .clickable(role = Role.Tab) { onPeriodSelected(option) },
+                            shape = RoundedCornerShape(999.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            border = if (isSelected) BorderStroke(1.dp, extra.hairline) else null,
+                            shadowElevation = if (isSelected) 1.dp else 0.dp,
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = option.label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.onSurface
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
                 }
             }
             if (donut.rows.isEmpty()) {
@@ -1934,6 +1999,7 @@ private fun WorthNotingCardView(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CategoryBudgetsCardView(
     card: CategoryBudgetsCard,
@@ -1960,9 +2026,9 @@ private fun CategoryBudgetsCardView(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp, bottom = 6.dp),
             )
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
+            FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 CATEGORY_BUDGET_TEMPLATES.forEach { (category, limitPaise) ->
                     KharchaPill(
@@ -2014,11 +2080,10 @@ private fun CategoryBudgetsCardView(
             }
         }
         if (card.unbudgetedCategories.isNotEmpty()) {
-            Row(
-                modifier = Modifier
-                    .padding(top = 12.dp)
-                    .horizontalScroll(rememberScrollState()),
+            FlowRow(
+                modifier = Modifier.padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 card.unbudgetedCategories.forEach { category ->
                     KharchaPill(text = "+ $category", onClick = { onOpenBudget(category) })

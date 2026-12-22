@@ -3,8 +3,11 @@ package io.kharcha.nativeapp.ui
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -16,16 +19,15 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -34,11 +36,15 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +58,8 @@ import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.MoneyText
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -427,18 +435,10 @@ fun SplitScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text = "Split", style = MaterialTheme.typography.headlineMedium)
-        PrimaryTabRow(selectedTabIndex = uiState.mode.ordinal) {
-            Tab(
-                selected = uiState.mode == SplitMode.SPLIT,
-                onClick = { actions.onModeChange(SplitMode.SPLIT) },
-                text = { Text("Split Bill") },
-            )
-            Tab(
-                selected = uiState.mode == SplitMode.SETTLE,
-                onClick = { actions.onModeChange(SplitMode.SETTLE) },
-                text = { Text("Settle Up") },
-            )
-        }
+        SplitModeCapsule(
+            selectedMode = uiState.mode,
+            onModeChange = actions.onModeChange,
+        )
         when (uiState.mode) {
             SplitMode.SPLIT -> SplitBillCard(uiState, actions, stealth)
             SplitMode.SETTLE -> SettleUpCard(uiState, actions, stealth)
@@ -447,116 +447,264 @@ fun SplitScreen(
 }
 
 @Composable
-private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: Boolean) {
-    val billPaise = Money.parseRupeesToPaise(state.billRupees) ?: 0L
-    val people = SplitScreenState.peopleCount(state.peopleInput)
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)
-        OutlinedTextField(
-            value = state.billRupees,
-            onValueChange = actions.onBillChange,
-            label = { Text("Total (₹)") },
-            placeholder = { Text("100.00") },
-            singleLine = true,
-            keyboardOptions = KeyboardOptions(
-                keyboardType = KeyboardType.Decimal,
-                imeAction = ImeAction.Done,
-            ),
+private fun SplitModeCapsule(
+    selectedMode: SplitMode,
+    onModeChange: (SplitMode) -> Unit,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val pillShape = RoundedCornerShape(999.dp)
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = pillShape,
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extra.hairline),
+    ) {
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 48.dp)
-                .semantics { contentDescription = "Total bill amount in rupees" },
-        )
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            OutlinedButton(
-                onClick = { actions.onPeopleStep(-1) },
-                enabled = people > SplitScreenState.MIN_PEOPLE,
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
-            ) {
-                Text("−")
-            }
-            OutlinedTextField(
-                value = state.peopleInput,
-                onValueChange = actions.onPeopleChange,
-                label = { Text("People") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(
-                    keyboardType = KeyboardType.Number,
-                    imeAction = ImeAction.Done,
-                ),
-                modifier = Modifier
-                    .weight(1f)
-                    .heightIn(min = 48.dp)
-                    .semantics { contentDescription = "Number of people" },
-            )
-            OutlinedButton(
-                onClick = { actions.onPeopleStep(1) },
-                enabled = people < SplitScreenState.MAX_PEOPLE,
-                contentPadding = PaddingValues(0.dp),
-                modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
-            ) {
-                Text("+")
-            }
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf(2, 3, 4, 5).forEach { preset ->
-                FilterChip(
-                    selected = people == preset,
-                    onClick = { actions.onPresetPeople(preset) },
-                    label = { Text(preset.toString()) },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-        }
-        if (state.recentExpenses.isNotEmpty()) {
-            Text(text = "Pick from recent", style = MaterialTheme.typography.labelLarge)
-            Row(
-                modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                state.recentExpenses.forEach { expense ->
-                    FilterChip(
-                        selected = billPaise == expense.amountPaise,
-                        onClick = { actions.onUseRecent(expense) },
-                        label = {
+            listOf(
+                SplitMode.SPLIT to "Split Bill",
+                SplitMode.SETTLE to "Settle Up",
+            ).forEach { (mode, label) ->
+                val selected = selectedMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(pillShape)
+                        .selectable(
+                            selected = selected,
+                            role = Role.Tab,
+                            onClick = { onModeChange(mode) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = pillShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
                             Text(
-                                text = "${expense.merchant} ${splitMoney(expense.amountPaise, stealth)}",
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
-                        },
-                    )
+                        }
+                    }
                 }
             }
         }
-        if (billPaise <= 0L) {
-            Text(
-                text = "Enter a total bill amount to see each person's share.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+    }
+}
+
+@Composable
+private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: Boolean) {
+    val billPaise = Money.parseRupeesToPaise(state.billRupees) ?: 0L
+    val people = SplitScreenState.peopleCount(state.peopleInput)
+    val extra = LocalKharchaExtraColors.current
+    val pillShape = RoundedCornerShape(999.dp)
+    KharchaCard {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)
+            OutlinedTextField(
+                value = state.billRupees,
+                onValueChange = actions.onBillChange,
+                label = { Text("Total (₹)") },
+                placeholder = { Text("100.00") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .semantics { contentDescription = "Total bill amount in rupees" },
             )
-        } else {
-            FlowRow(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                OutlinedButton(
+                    onClick = { actions.onPeopleStep(-1) },
+                    enabled = people > SplitScreenState.MIN_PEOPLE,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+                ) {
+                    Text("−")
+                }
+                OutlinedTextField(
+                    value = state.peopleInput,
+                    onValueChange = actions.onPeopleChange,
+                    label = { Text("People") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Number,
+                        imeAction = ImeAction.Done,
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .semantics { contentDescription = "Number of people" },
+                )
+                OutlinedButton(
+                    onClick = { actions.onPeopleStep(1) },
+                    enabled = people < SplitScreenState.MAX_PEOPLE,
+                    contentPadding = PaddingValues(0.dp),
+                    modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
+                ) {
+                    Text("+")
+                }
+            }
+            Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                state.splitParts.withIndex().forEach { indexed ->
+                listOf(2, 3, 4, 5).forEach { preset ->
+                    val selected = people == preset
                     Surface(
-                        shape = MaterialTheme.shapes.small,
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                    ) {
-                        Text(
-                            text = "P${indexed.index + 1}: ${splitMoney(indexed.value, stealth)}",
-                            style = MaterialTheme.typography.labelMedium.copy(
-                                fontFeatureSettings = "tnum",
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(pillShape)
+                            .selectable(
+                                selected = selected,
+                                role = Role.Button,
+                                onClick = { actions.onPresetPeople(preset) },
                             ),
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        )
+                        shape = pillShape,
+                        color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                        border = if (selected) null else BorderStroke(1.dp, extra.hairline),
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = preset.toString(),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                            )
+                        }
+                    }
+                }
+            }
+            if (state.recentExpenses.isNotEmpty()) {
+                Text(text = "Pick from recent", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    state.recentExpenses.forEach { expense ->
+                        val selected = billPaise == expense.amountPaise
+                        Surface(
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(pillShape)
+                                .clickable(
+                                    role = Role.Button,
+                                    onClick = { actions.onUseRecent(expense) },
+                                ),
+                            shape = pillShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                            border = if (selected) null else BorderStroke(1.dp, extra.hairline),
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = "${expense.merchant} ${splitMoney(expense.amountPaise, stealth)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            if (billPaise <= 0L) {
+                Text(
+                    text = "Enter a total bill amount to see each person's share.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else if (state.splitParts.isNotEmpty()) {
+                val perPerson = state.splitParts.first()
+                Surface(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = MaterialTheme.shapes.small,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, extra.hairline),
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = "${splitMoney(perPerson, stealth)} / person",
+                                style = MaterialTheme.typography.headlineSmall.copy(
+                                    fontFeatureSettings = "tnum",
+                                ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                            Text(
+                                text = "$people people",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            state.splitParts.withIndex().forEach { indexed ->
+                                Surface(
+                                    shape = pillShape,
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, extra.hairline),
+                                ) {
+                                    Text(
+                                        text = "P${indexed.index + 1}: ${splitMoney(indexed.value, stealth)}",
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontFeatureSettings = "tnum",
+                                        ),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }

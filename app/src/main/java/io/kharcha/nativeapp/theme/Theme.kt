@@ -9,14 +9,17 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.kharcha.nativeapp.R
 
-// Token values: ~/kharcha/src/theme/tokens.ts + DESIGN.md. Fonts Allo/SpaceMono
-// are not bundled yet, so FontFamily.Default is used (TODO integration: bundle
-// fonts or keep system sans + tabular figures via fontFeatureSettings).
+// Token values: ~/kharcha/src/theme/tokens.ts + DESIGN.md. Allo (display,
+// headings, titles, amounts, buttons) and SpaceMono (technical/tabular figures)
+// are bundled in res/font/. Dense body/meta/badge slots use FontFamily.SansSerif
+// instead of FontFamily.Default so OEMs cannot inject a Serif fallback.
 
 data class KharchaExtraColors(
     val income: Color,
@@ -64,6 +67,8 @@ val KharchaDarkColorScheme = darkColorScheme(
     onPrimaryContainer = Color(0xFFF4F4F6),
     secondary = Color(0xFFA1A1AA),
     onSecondary = Color(0xFF111115),
+    secondaryContainer = Color(0xFF0B6E4F).copy(alpha = 0.28f),
+    onSecondaryContainer = Color(0xFF34D399),
     tertiary = Color(0xFF34D399),
     onTertiary = Color(0xFF111115),
     error = Color(0xFFFB7185),
@@ -93,6 +98,8 @@ val KharchaLightColorScheme = lightColorScheme(
     onPrimaryContainer = Color(0xFF111114),
     secondary = Color(0xFF52525B),
     onSecondary = Color.White,
+    secondaryContainer = Color(0xFFDFF2E9),
+    onSecondaryContainer = Color(0xFF0B6E4F),
     tertiary = Color(0xFF046C4E),
     onTertiary = Color.White,
     error = Color(0xFFB42318),
@@ -232,23 +239,35 @@ fun kharchaColorScheme(
     )
 }
 
+val AlloFontFamily = FontFamily(
+    Font(R.font.allo_regular, FontWeight.Normal),
+    Font(R.font.allo_medium, FontWeight.Medium),
+    Font(R.font.allo_semibold, FontWeight.SemiBold),
+    Font(R.font.allo_bold, FontWeight.Bold),
+    Font(R.font.allo_extrabold, FontWeight.ExtraBold),
+)
+
+val SpaceMonoFontFamily = FontFamily(
+    Font(R.font.space_mono_regular, FontWeight.Normal),
+)
+
 // Type scale from tokens.ts Type (heroRupees 44/700, display 34/700, screenTitle
 // 28/700, cardTitle 18/700, rowTitle/amount 15/600, body 14/400, rowSub/meta
 // 12, badge 11/600). No lineHeight is pinned: TextStyle defaults leave it
 // Unspecified so text scales and wraps cleanly at 200% font scale.
 val KharchaTypography = Typography(
-    displayLarge = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 44.sp, letterSpacing = (-1.8).sp),
-    displayMedium = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = (-0.8).sp),
-    headlineMedium = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
-    titleLarge = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = (-0.3).sp),
-    titleMedium = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.2).sp),
-    titleSmall = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = (-0.1).sp),
-    bodyLarge = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal, fontSize = 16.sp),
-    bodyMedium = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal, fontSize = 14.sp),
-    bodySmall = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Normal, fontSize = 12.sp),
-    labelLarge = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Bold, fontSize = 14.sp),
-    labelMedium = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.Medium, fontSize = 12.sp),
-    labelSmall = TextStyle(fontFamily = FontFamily.Default, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.2.sp),
+    displayLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 44.sp, letterSpacing = (-1.8).sp),
+    displayMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = (-0.8).sp),
+    headlineMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
+    titleLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = (-0.3).sp),
+    titleMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.2).sp),
+    titleSmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = (-0.1).sp),
+    bodyLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Normal, fontSize = 16.sp),
+    bodyMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Normal, fontSize = 14.sp),
+    bodySmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Normal, fontSize = 12.sp),
+    labelLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 14.sp),
+    labelMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Medium, fontSize = 12.sp),
+    labelSmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.2.sp),
 )
 
 // Radius tokens: sm 10, md 16, lg 22, xl 26, pill 999.
