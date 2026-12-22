@@ -15,13 +15,13 @@ class ProfileSearchStateTest {
     fun catalogueHasUniqueIds() {
         val ids = PROFILE_SEARCH_ENTRIES.map { it.id }
         assertEquals(ids.size, ids.distinct().size)
-        assertEquals(27, ids.size)
+        assertEquals(29, ids.size)
     }
 
     @Test
     fun everyRouteEntryMapsToADestination() {
         val routed = PROFILE_SEARCH_ENTRIES.filter { it.action is SettingsAction.Route }
-        assertEquals(15, routed.size)
+        assertEquals(17, routed.size)
         routed.forEach { entry ->
             assertNotNull("unmapped route on ${entry.id}", profileDestinationFor(entry))
         }
@@ -88,6 +88,10 @@ class ProfileSearchStateTest {
         assertTrue("net-worth" in ids("net worth"))
         assertTrue("import-statement" in ids("csv"))
         assertTrue("share-card" in ids("export"))
+        assertTrue("exchange-rates" in ids("exchange"))
+        assertTrue("exchange-rates" in ids("currency"))
+        assertTrue("reimbursements" in ids("reimburse"))
+        assertTrue("reimbursements" in ids("owed"))
         assertTrue("sms-checkup" in ids("sms"))
         assertTrue("categories" in ids("custom category"))
         assertTrue("report-an-issue" in ids("bug"))
@@ -97,6 +101,19 @@ class ProfileSearchStateTest {
         assertTrue("source-code" in ids("github"))
         assertTrue("copy-diagnostics" in ids("diagnostics"))
         assertTrue("built-by" in ids("akash"))
+    }
+
+    @Test
+    fun inPlaceSubScreensResolveToTheirDestinations() {
+        // ProfileScreen hosts these in place; the hit must map to the same toggle.
+        assertEquals(
+            ProfileDestination.EXCHANGE_RATES,
+            profileDestinationFor(PROFILE_SEARCH_ENTRIES.first { it.id == "exchange-rates" }),
+        )
+        assertEquals(
+            ProfileDestination.REIMBURSEMENTS,
+            profileDestinationFor(PROFILE_SEARCH_ENTRIES.first { it.id == "reimbursements" }),
+        )
     }
 
     @Test

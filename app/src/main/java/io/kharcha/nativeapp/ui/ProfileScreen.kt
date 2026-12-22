@@ -473,6 +473,9 @@ fun ProfileScreen(
             ProfileDestination.ACCOUNTS -> onOpenAccounts()
             ProfileDestination.NET_WORTH -> onOpenNetWorth()
             ProfileDestination.IMPORT_STATEMENT -> onOpenImportStatement()
+            // In-place sub-screens: same toggles the Money rows flip.
+            ProfileDestination.EXCHANGE_RATES -> exchangeRatesOpen = true
+            ProfileDestination.REIMBURSEMENTS -> reimbursementsOpen = true
         }
     }
 
