@@ -213,6 +213,32 @@ class ShareCardStateTest {
     }
 
     @Test
+    fun yearPeriodLabelAndRangeMatchTheJs() {
+        val yearTxs = listOf(
+            tx(1_000, ms(2026, 1, 1)),
+            tx(2_000, ms(2026, 6, 15)),
+            tx(3_000, ms(2026, 12, 31)),
+        )
+        val model = buildShareCard(
+            yearTxs,
+            ShareCardPeriod.YEAR,
+            ms(2026, 6, 15),
+            zoneId = zone,
+        )!!
+        assertEquals("2026", model.periodLabel)
+        assertEquals("1 Jan 2026 – 31 Dec 2026", model.rangeLabel)
+    }
+
+    @Test
+    fun periodOptionsMatchTheJsShareStudioSet() {
+        // The JS share studio (app/share-card.tsx PERIODS) has exactly one card
+        // kind with three period options, in this order. There is no second kind
+        // to port; this pins the full option surface.
+        assertEquals(listOf("week", "month", "year"), ShareCardPeriod.entries.map { it.key })
+        assertEquals(listOf("Week", "Month", "Year"), ShareCardPeriod.entries.map { it.label })
+    }
+
+    @Test
     fun realAmountsUseIndianDigitGrouping() {
         val anchor = ms(2026, 1, 15)
         val txs = listOf(
