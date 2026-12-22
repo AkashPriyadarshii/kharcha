@@ -323,4 +323,59 @@ class ShareCardStateTest {
         assertEquals(SHARE_CARD_HIDDEN_AMOUNTS_EMPTY_COPY, shareCardEmptyCopy(stealth = true))
         assertTrue(shareCardEmptyCopy(stealth = true).contains(SHARE_CARD_HIDDEN_AMOUNTS_COPY))
     }
+
+    @Test
+    fun pngFileNameIsPrefixTimestampAndExtension() {
+        assertEquals("share-card-1700000000123.png", shareCardPngFileName(1_700_000_000_123))
+        assertTrue(isShareCardPngName(shareCardPngFileName(1)))
+        assertFalse(isShareCardPngName("share-card-abc.png"))
+        assertFalse(isShareCardPngName("share-card--1.png"))
+        assertFalse(isShareCardPngName("share-card-1.jpg"))
+        assertFalse(isShareCardPngName("unrelated-1.png"))
+    }
+
+    @Test
+    fun mimeTypeIsPngOnlyForOurCaptures() {
+        assertEquals(SHARE_CARD_PNG_MIME, shareCardMimeType(shareCardPngFileName(42)))
+        assertEquals("text/plain", shareCardMimeType("notes.txt"))
+        assertEquals("text/plain", shareCardMimeType(null))
+    }
+
+    @Test
+    fun stalePngsKeepNewestAndIgnoreForeignFiles() {
+        val files = listOf(
+            ShareCardPngFile("share-card-1.png", lastModifiedMs = 100),
+            ShareCardPngFile("share-card-2.png", lastModifiedMs = 200),
+            ShareCardPngFile("share-card-3.png", lastModifiedMs = 300),
+            ShareCardPngFile("share-card-4.png", lastModifiedMs = 400),
+            ShareCardPngFile("keep-me.txt", lastModifiedMs = 1),
+        )
+        assertEquals(
+            listOf("share-card-2.png", "share-card-1.png"),
+            shareCardStalePngs(files, keep = 2),
+        )
+        assertEquals(
+            listOf("share-card-4.png", "share-card-3.png", "share-card-2.png", "share-card-1.png"),
+            shareCardStalePngs(files, keep = 0),
+        )
+    }
+
+    @Test
+    fun stalePngsDeleteNothingUnderTheLimit() {
+        val files = listOf(
+            ShareCardPngFile("share-card-1.png", lastModifiedMs = 100),
+            ShareCardPngFile("share-card-2.png", lastModifiedMs = 200),
+        )
+        assertTrue(shareCardStalePngs(files, keep = SHARE_CARD_PNG_KEEP).isEmpty())
+        assertTrue(shareCardStalePngs(emptyList()).isEmpty())
+    }
+
+    @Test
+    fun stalePngsTieBreakOnNameDescending() {
+        val files = listOf(
+            ShareCardPngFile("share-card-1.png", lastModifiedMs = 100),
+            ShareCardPngFile("share-card-2.png", lastModifiedMs = 100),
+        )
+        assertEquals(listOf("share-card-1.png"), shareCardStalePngs(files, keep = 1))
+    }
 }

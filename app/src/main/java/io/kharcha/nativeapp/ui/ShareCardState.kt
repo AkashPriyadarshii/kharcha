@@ -292,3 +292,49 @@ fun shareCardFootnote(stealth: Boolean): String =
 
 fun shareCardEmptyCopy(stealth: Boolean): String =
     if (stealth) SHARE_CARD_HIDDEN_AMOUNTS_EMPTY_COPY else SHARE_CARD_REAL_AMOUNTS_EMPTY_COPY
+
+// ---- Captured PNG share (cache file naming, mime, cleanup) ----
+
+const val SHARE_CARD_PNG_MIME = "image/png"
+const val SHARE_CARD_PNG_PREFIX = "share-card-"
+const val SHARE_CARD_PNG_KEEP = 3
+
+/** One file in the share-card cache dir: its name plus the lastModified stamp used for ordering. */
+data class ShareCardPngFile(val name: String, val lastModifiedMs: Long)
+
+/**
+ * Cache file name for one capture. The millisecond timestamp keeps every share
+ * distinct and lets [shareCardStalePngs] order them without reading content.
+ */
+fun shareCardPngFileName(timestampMs: Long): String = "$SHARE_CARD_PNG_PREFIX$timestampMs.png"
+
+/** Only our own captures match: prefix + non-negative numeric timestamp + `.png`. */
+fun isShareCardPngName(name: String): Boolean {
+    if (!name.startsWith(SHARE_CARD_PNG_PREFIX) || !name.endsWith(".png")) return false
+    val stamp = name.removePrefix(SHARE_CARD_PNG_PREFIX).removeSuffix(".png")
+    return stamp.toLongOrNull()?.let { it >= 0L } == true
+}
+
+/**
+ * Mime for the share intent: a captured PNG shares as an image, anything else
+ * falls back to the plain-text summary type.
+ */
+fun shareCardMimeType(fileName: String?): String =
+    if (fileName != null && isShareCardPngName(fileName)) SHARE_CARD_PNG_MIME else "text/plain"
+
+/**
+ * Names to delete before writing a new capture so at most [keep] newest files
+ * remain. Foreign files in the cache dir are never listed for deletion.
+ */
+fun shareCardStalePngs(
+    files: List<ShareCardPngFile>,
+    keep: Int = SHARE_CARD_PNG_KEEP,
+): List<String> =
+    files
+        .filter { isShareCardPngName(it.name) }
+        .sortedWith(
+            compareByDescending<ShareCardPngFile> { it.lastModifiedMs }
+                .thenByDescending { it.name },
+        )
+        .drop(keep.coerceAtLeast(0))
+        .map { it.name }

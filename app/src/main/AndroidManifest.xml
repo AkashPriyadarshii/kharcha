@@ -48,6 +48,20 @@
             </intent-filter>
         </activity>
 
+        <!-- grants content:// URIs for cacheDir/shared (share-card PNGs) and
+             filesDir/receipts (attached receipts). Authority is the runtime
+             package name + ".fileprovider" (see FileProvider.getUriForFile
+             callers); exported=false + per-URI read grants only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Bill-reminder "Mark paid" action. Not exported: only our own
              PendingIntent broadcasts target it. -->
         <receiver

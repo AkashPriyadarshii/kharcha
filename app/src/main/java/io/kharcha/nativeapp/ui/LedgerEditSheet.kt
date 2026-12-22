@@ -1,5 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.Context
+import android.content.Intent
 import android.graphics.BitmapFactory
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -22,6 +27,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +51,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -53,9 +61,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.FileProvider
 import io.kharcha.data.ReceiptRef
 import io.kharcha.data.ReceiptSaveResult
 import io.kharcha.data.ReceiptStore
+import io.kharcha.data.receiptMimeForExtension
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.CategoryEntry
@@ -607,12 +617,14 @@ private fun ReceiptThumbnail(file: File?, contentDescription: String?) {
 }
 
 /**
- * In-app receipt viewer. This app's manifest declares no FileProvider, so a
- * cross-app ACTION_VIEW has nothing to grant; a full-screen dialog is the
- * honest alternative and keeps the image private.
+ * In-app receipt viewer. The image stays private by default; the share action
+ * hands the file to another app through the app's FileProvider with a
+ * read-only URI grant. Nothing is copied out of app storage.
  */
 @Composable
 private fun ReceiptViewerDialog(file: File?, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    var shareFailed by remember(file) { mutableStateOf(false) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
@@ -633,12 +645,29 @@ private fun ReceiptViewerDialog(file: File?, onDismiss: () -> Unit) {
                         style = MaterialTheme.typography.headlineSmall,
                         modifier = Modifier.weight(1f),
                     )
+                    IconButton(
+                        onClick = { file?.let { shareFailed = !shareReceiptFile(context, it) } },
+                        enabled = file != null,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Icon(
+                            painter = painterResource(android.R.drawable.ic_menu_share),
+                            contentDescription = "Share receipt",
+                        )
+                    }
                     TextButton(
                         onClick = onDismiss,
                         modifier = Modifier.sizeIn(minHeight = 48.dp),
                     ) {
                         Text(text = "Close")
                     }
+                }
+                if (shareFailed) {
+                    Text(
+                        text = "Couldn't open the share sheet.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
                 }
                 val bitmap by produceState<ImageBitmap?>(initialValue = null, key1 = file) {
                     value = withContext(Dispatchers.IO) {
@@ -668,6 +697,35 @@ private fun ReceiptViewerDialog(file: File?, onDismiss: () -> Unit) {
                 }
             }
         }
+    }
+}
+
+/**
+ * Hands [file] to another app through the app's FileProvider with a read-only
+ * URI grant (flag + ClipData for the stream extra). True when a chooser opened.
+ * The receipt dir is a `files-path` root, so the URI is the only thing exposed.
+ */
+private fun shareReceiptFile(context: Context, file: File): Boolean {
+    return try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = receiptMimeForExtension(file.extension) ?: "image/*"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newUri(context.contentResolver, "Receipt", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, "Share receipt").apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }
 

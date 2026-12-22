@@ -2,8 +2,10 @@ package io.kharcha.nativeapp.ui
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,16 +30,24 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -51,6 +61,9 @@ import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import java.io.File
+import java.io.IOException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -65,6 +78,9 @@ import kotlinx.coroutines.withContext
 private const val SHARE_SUMMARY_TITLE = "Kharcha period summary"
 private const val SHARE_DIALOG_TITLE = "Share summary"
 private const val SHARE_ERROR_COPY = "Couldn't open the share sheet."
+
+/** Cache subdirectory (under cacheDir) exposed by the FileProvider as `shared`. */
+private const val SHARE_CARD_PNG_DIR = "shared"
 
 data class ShareCardUiState(
     val isLoading: Boolean = true,
@@ -181,13 +197,13 @@ fun ShareCardRoute(
 
 /**
  * Share-card screen: period tabs, the rendered card preview and the share
- * action. The plain-text summary is shared through `Intent.ACTION_SEND`.
+ * action. The preview is captured through a [GraphicsLayer] and shared as a
+ * PNG (`Intent.ACTION_SEND` + FileProvider URI); when capture or encoding
+ * fails the plain-text summary is shared instead.
  *
- * PNG gap: the JS route captures the preview to a PNG and shares it when image
- * sharing is available. This app's manifest declares no FileProvider (and this
- * file may not edit it), so there is no shareable `content://` URI for a cached
- * bitmap; only the text fallback is shared. A FileProvider in the manifest
- * would be the enabling seam.
+ * The capture records exactly what is drawn, so stealth masking applies to
+ * the PNG for free: every money figure on the preview already goes through
+ * [formatShareMoney], and the text fallback is the model's masked share text.
  */
 @Composable
 fun ShareCardScreen(
@@ -199,6 +215,9 @@ fun ShareCardScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val cardLayer = rememberGraphicsLayer()
+    var sharing by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(uiState.period) { shareError = null }
 
@@ -228,16 +247,32 @@ fun ShareCardScreen(
                 ShareCardPreview(
                     model = model,
                     stealth = stealth,
-                    modifier = Modifier.align(Alignment.CenterHorizontally),
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .drawWithContent {
+                            cardLayer.record(
+                                density = this,
+                                layoutDirection = layoutDirection,
+                                size = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                block = { this@drawWithContent.drawContent() },
+                            )
+                            drawLayer(cardLayer)
+                        },
                 )
                 KharchaPill(
-                    text = "Share",
+                    text = if (sharing) "Preparing…" else "Share",
                     selected = true,
+                    enabled = !sharing,
                     onClick = {
-                        shareError = if (shareSummaryText(context, model.shareText)) {
-                            null
-                        } else {
-                            SHARE_ERROR_COPY
+                        sharing = true
+                        shareError = null
+                        scope.launch {
+                            try {
+                                val shared = shareCardImageOrText(context, cardLayer, model.shareText)
+                                if (!shared) shareError = SHARE_ERROR_COPY
+                            } finally {
+                                sharing = false
+                            }
                         }
                     },
                     modifier = Modifier
@@ -446,6 +481,90 @@ private fun ShareStat(
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+    }
+}
+
+/**
+ * Shares the rendered card as a PNG, falling back to the text summary when the
+ * layer has nothing drawn yet, capture fails, or the file cannot be written.
+ * Runs on the composition's main dispatcher; only encoding touches IO.
+ */
+private suspend fun shareCardImageOrText(
+    context: Context,
+    graphicsLayer: GraphicsLayer,
+    shareText: String,
+): Boolean {
+    val file = captureShareCardPng(context, graphicsLayer, System.currentTimeMillis())
+    if (file != null && sharePngFile(context, file)) return true
+    return shareSummaryText(context, shareText)
+}
+
+/**
+ * Captures [graphicsLayer] into `cacheDir/shared/share-card-<timestamp>.png`.
+ * Old captures are pruned before writing (the newest [SHARE_CARD_PNG_KEEP]
+ * survive). Returns null when the layer is empty or the write fails.
+ */
+private suspend fun captureShareCardPng(
+    context: Context,
+    graphicsLayer: GraphicsLayer,
+    timestampMs: Long,
+): File? {
+    if (graphicsLayer.size.width <= 0 || graphicsLayer.size.height <= 0) return null
+    val bitmap = try {
+        graphicsLayer.toImageBitmap()
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        return null
+    } catch (_: OutOfMemoryError) {
+        return null
+    }
+    return withContext(Dispatchers.IO) {
+        try {
+            val dir = File(context.cacheDir, SHARE_CARD_PNG_DIR)
+            if (!dir.isDirectory && !dir.mkdirs()) return@withContext null
+            shareCardStalePngs(
+                dir.listFiles().orEmpty().map { ShareCardPngFile(it.name, it.lastModified()) },
+            ).forEach { stale -> File(dir, stale).delete() }
+            val file = File(dir, shareCardPngFileName(timestampMs))
+            val written = file.outputStream().use { output ->
+                bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            file.takeIf { written }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        }
+    }
+}
+
+/**
+ * `ACTION_SEND` for a captured PNG through the app's FileProvider, with a
+ * read-only URI grant (flag + ClipData). True when a chooser opened.
+ */
+private fun sharePngFile(context: Context, file: File): Boolean {
+    return try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = shareCardMimeType(file.name)
+            putExtra(Intent.EXTRA_SUBJECT, SHARE_SUMMARY_TITLE)
+            putExtra(Intent.EXTRA_STREAM, uri)
+            clipData = ClipData.newRawUri("Share card", uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = Intent.createChooser(send, SHARE_DIALOG_TITLE).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            if (context !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
+    } catch (_: ActivityNotFoundException) {
+        false
+    } catch (_: SecurityException) {
+        false
     }
 }
 
