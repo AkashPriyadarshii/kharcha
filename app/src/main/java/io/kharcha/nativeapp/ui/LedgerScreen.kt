@@ -4,11 +4,15 @@ import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,7 +22,9 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -56,6 +62,8 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.engine.api.isValidAmountPaise
 import io.kharcha.logic.AccountIdentityInput
 import io.kharcha.logic.AccountKey
+import io.kharcha.logic.CategoryEntry
+import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.CornerBadgeInput
 import io.kharcha.logic.FilterableTransaction
 import io.kharcha.logic.LedgerDayRow
@@ -129,7 +137,8 @@ fun LedgerRoute(
     var editTx by remember { mutableStateOf<StoredTransaction?>(null) }
     // One softDelete per selected id, off the main thread; every id lands in
     // exactly one bucket so the batch report can't overstate success. The ids
-    // that went through are kept for the single-level Undo action.
+    // that went through are kept for the single-level Undo action. The caller
+    // passes ids in visible-list order, so the undo list is deterministic.
     val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteOutcome = { ids ->
         withContext(Dispatchers.IO) {
             var deleted = 0
@@ -152,6 +161,33 @@ fun LedgerRoute(
             )
         }
     }
+    // Bulk category change keeps each row's merchant/note/income flag and only
+    // swaps the category. PreservingReview is the editor-save policy: a bulk
+    // category fix must not silently clear a pending review flag.
+    val onSetCategory: suspend (List<StoredTransaction>, String) -> BatchCategoryResult =
+        { rows, category ->
+            withContext(Dispatchers.IO) {
+                var updated = 0
+                var failed = 0
+                for (tx in rows) {
+                    try {
+                        val ok = repository.updateTransactionPreservingReview(
+                            id = tx.id,
+                            merchant = tx.merchant,
+                            category = category,
+                            note = tx.note,
+                            isIncome = tx.isIncome,
+                        )
+                        if (ok) updated++ else failed++
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        failed++
+                    }
+                }
+                BatchCategoryResult(updated = updated, failed = failed)
+            }
+        }
     // Undo runs restoreTransaction per id; a false return means that id was not
     // a soft-deleted row, so it is reported as failed instead of retried blindly.
     val onRestoreDeleted: suspend (List<Long>) -> BatchRestoreResult = { ids ->
@@ -180,6 +216,8 @@ fun LedgerRoute(
         initialFilter = parseInitialLedgerFilter(initialFilter),
         onDeleteSelected = onDeleteSelected,
         onRestoreDeleted = onRestoreDeleted,
+        onSetCategory = onSetCategory,
+        categoryEntries = categoryEntries,
         onOpenUnsortedWalk = onOpenUnsortedWalk,
     )
     editTx?.let { tx ->
@@ -222,6 +260,9 @@ fun LedgerScreen(
     onRestoreDeleted: suspend (List<Long>) -> BatchRestoreResult = { ids ->
         BatchRestoreResult(failedIds = ids)
     },
+    onSetCategory: suspend (List<StoredTransaction>, String) -> BatchCategoryResult =
+        { _, _ -> BatchCategoryResult(updated = 0, failed = 0) },
+    categoryEntries: List<CategoryEntry> = CategoryRegistry.BUILTIN_CATEGORIES,
     onOpenUnsortedWalk: () -> Unit = {},
 ) {
     val transactions = uiState.transactions
@@ -237,6 +278,12 @@ fun LedgerScreen(
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     var batchResult by remember { mutableStateOf<BatchDeleteOutcome?>(null) }
+    // Bulk category change (picker + honest outcome) and the SAF CSV export.
+    var categoryPickerOpen by remember { mutableStateOf(false) }
+    var categoryApplying by remember { mutableStateOf(false) }
+    var categoryResult by remember { mutableStateOf<BatchCategoryResult?>(null) }
+    var pendingCsv by remember { mutableStateOf<String?>(null) }
+    var exportStatus by remember { mutableStateOf<String?>(null) }
     // Single-level undo for the last batch: ids still restorable, plus the
     // reported outcome of the last attempt (never a silent success).
     var lastDeletedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
@@ -258,6 +305,19 @@ fun LedgerScreen(
     // One list path: NEWEST groups by day, every other sort is flat.
     val rows = remember(sorted, sortKey) { ledgerDayRows(sorted, sortKey) }
     val totals = remember(filtered) { ledgerFilteredTotals(filtered) }
+    val categoryOptions = remember(categoryEntries) {
+        ledgerEditCategoryOptions(categoryEntries, current = "")
+    }
+    // Selected rows in pick order: the same list feeds the toolbar total, the
+    // bulk category change and the CSV export.
+    val selectedRows = remember(selectedIds, byId) { LedgerSelection.exportRows(selectedIds, byId) }
+    val selectedNetPaise = remember(selectedRows) {
+        selectedRows.sumOf { if (it.isIncome) it.amountPaise else -it.amountPaise }
+    }
+    // The one category every selected row shares, if any: the picker preselects it.
+    val commonCategory = remember(selectedRows) {
+        selectedRows.map { it.category }.distinct().singleOrNull()
+    }
 
     val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter)
     val clearFilters: () -> Unit = {
@@ -270,11 +330,75 @@ fun LedgerScreen(
         selectedIds = emptySet()
     }
 
+    // Back leaves selection mode before it leaves the screen, but an open
+    // dialog (or an in-flight category change) owns back first.
+    BackHandler(
+        enabled = selectionMode && !confirmBatchDelete && !categoryPickerOpen && !categoryApplying,
+    ) { exitSelection() }
+
+    // SAF CreateDocument for the selected rows' CSV (the Backup plain-export
+    // pattern): the launcher owns the chosen file, the pending text waits for it.
+    val csvExportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("text/csv"),
+    ) { uri ->
+        val csv = pendingCsv
+        pendingCsv = null
+        if (uri != null && csv != null) {
+            scope.launch {
+                try {
+                    val bytes = csv.toByteArray(Charsets.UTF_8)
+                    withContext(Dispatchers.IO) {
+                        val stream = context.contentResolver.openOutputStream(uri)
+                            ?: throw IllegalStateException("Could not open the chosen file for writing.")
+                        stream.use { it.write(bytes) }
+                    }
+                    exportStatus = "Exported the selected transactions."
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    shareMessage = e.message ?: "Couldn't export the selected transactions."
+                }
+            }
+        }
+    }
+
+    val applyCategory: (String) -> Unit = { category ->
+        if (!categoryApplying && selectedIds.isNotEmpty()) {
+            val rows = selectedRows
+            scope.launch {
+                categoryApplying = true
+                val result = try {
+                    onSetCategory(rows, category)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    BatchCategoryResult(updated = 0, failed = rows.size)
+                }
+                categoryApplying = false
+                categoryResult = result
+                categoryPickerOpen = false
+                selectionMode = false
+                selectedIds = emptySet()
+                onRefresh()
+            }
+        }
+    }
+
+    val launchSelectedExport: () -> Unit = {
+        if (selectedIds.isNotEmpty() && !stealth) {
+            pendingCsv = ledgerCsv(selectedRows.map { it.toFilterable() })
+            csvExportLauncher.launch("kharcha-selected.csv")
+        }
+    }
+
     // JS reconciles the selection whenever the filtered set changes, so a
     // hidden row can never be batch-deleted by accident.
     LaunchedEffect(filtered) {
         selectedIds = reconcileLedgerSelection(selectedIds, filtered)
-        if (selectedIds.isEmpty() && confirmBatchDelete) confirmBatchDelete = false
+        if (selectedIds.isEmpty()) {
+            if (confirmBatchDelete) confirmBatchDelete = false
+            if (selectionMode) selectionMode = false
+        }
     }
 
     val trailingClear: (@Composable () -> Unit)? = if (query.isNotEmpty()) {
@@ -303,89 +427,162 @@ fun LedgerScreen(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 trailingIcon = trailingClear,
             )
-            LazyRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                contentPadding = PaddingValues(vertical = 4.dp),
-            ) {
-                items(LedgerFilterChips, key = { it.id.name }) { chip ->
-                    KharchaPill(
-                        text = chip.label,
-                        selected = activeFilter == chip.id,
-                        selectable = true,
-                        onClick = { activeFilter = chip.id },
+            if (selectionMode) {
+                // Selection toolbar: replaces the filter/count/export rows while
+                // selecting. Count and net stay stealth-aware; actions never
+                // claim success before the repository reports it.
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = LedgerSelection.countLabel(selectedIds.size),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
                     )
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = when {
-                        uiState.isLoading && transactions.isEmpty() -> "Loading…"
-                        selectionMode -> "${selectedIds.size} selected"
-                        else -> ledgerCountLabel(filtered.size)
-                    },
-                    style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text(text = "Refresh")
-                }
-                Box {
+                    MoneyText(
+                        paise = selectedNetPaise,
+                        stealth = stealth,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     TextButton(
-                        onClick = { sortMenuExpanded = true },
+                        onClick = exitSelection,
                         modifier = Modifier.sizeIn(minHeight = 48.dp),
                     ) {
-                        Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                        Text(text = "Close")
                     }
-                    DropdownMenu(
-                        expanded = sortMenuExpanded,
-                        onDismissRequest = { sortMenuExpanded = false },
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    TextButton(
+                        enabled = filtered.isNotEmpty(),
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        onClick = {
+                            // Clearing everything leaves selection mode.
+                            if (allFilteredSelected) {
+                                exitSelection()
+                            } else {
+                                selectedIds = selectAllFiltered(filtered)
+                            }
+                        },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
                     ) {
-                        LedgerSortOrder.forEach { key ->
-                            DropdownMenuItem(
-                                text = { Text(text = ledgerSortLabel(key)) },
-                                onClick = {
-                                    sortKey = key
-                                    sortMenuExpanded = false
-                                },
-                                trailingIcon = if (key == sortKey) {
-                                    { Text(text = "✓") }
-                                } else {
-                                    null
-                                },
-                            )
+                        Text(text = if (allFilteredSelected) "Clear all" else "Select all")
+                    }
+                    TextButton(
+                        enabled = selectedIds.isNotEmpty() && !deleting,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        onClick = { confirmBatchDelete = true },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Delete")
+                    }
+                    TextButton(
+                        enabled = selectedIds.isNotEmpty() && !categoryApplying,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        onClick = { categoryPickerOpen = true },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Category")
+                    }
+                    TextButton(
+                        // A CSV of real amounts defeats privacy mode.
+                        enabled = selectedIds.isNotEmpty() && !stealth,
+                        contentPadding = PaddingValues(horizontal = 6.dp),
+                        onClick = launchSelectedExport,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Export CSV")
+                    }
+                }
+            } else {
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(vertical = 4.dp),
+                ) {
+                    items(LedgerFilterChips, key = { it.id.name }) { chip ->
+                        KharchaPill(
+                            text = chip.label,
+                            selected = activeFilter == chip.id,
+                            selectable = true,
+                            onClick = { activeFilter = chip.id },
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (uiState.isLoading && transactions.isEmpty()) {
+                            "Loading…"
+                        } else {
+                            ledgerCountLabel(filtered.size)
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                        Text(text = "Refresh")
+                    }
+                    Box {
+                        TextButton(
+                            onClick = { sortMenuExpanded = true },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                        }
+                        DropdownMenu(
+                            expanded = sortMenuExpanded,
+                            onDismissRequest = { sortMenuExpanded = false },
+                        ) {
+                            LedgerSortOrder.forEach { key ->
+                                DropdownMenuItem(
+                                    text = { Text(text = ledgerSortLabel(key)) },
+                                    onClick = {
+                                        sortKey = key
+                                        sortMenuExpanded = false
+                                    },
+                                    trailingIcon = if (key == sortKey) {
+                                        { Text(text = "✓") }
+                                    } else {
+                                        null
+                                    },
+                                )
+                            }
                         }
                     }
                 }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(
-                    // A CSV of real amounts defeats privacy mode, so the
-                    // export is off while amounts are hidden.
-                    enabled = sorted.isNotEmpty() && !stealth,
-                    onClick = {
-                        if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
-                            shareMessage = "Couldn't open a share sheet for the CSV."
-                        }
-                    },
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(text = if (stealth) "Export CSV (hidden)" else "Export CSV")
-                }
-                TextButton(
-                    onClick = {
-                        if (selectionMode) exitSelection() else selectionMode = true
-                    },
-                    modifier = Modifier.sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(text = if (selectionMode) "Cancel" else "Select")
+                    TextButton(
+                        // A CSV of real amounts defeats privacy mode, so the
+                        // export is off while amounts are hidden.
+                        enabled = sorted.isNotEmpty() && !stealth,
+                        onClick = {
+                            if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
+                                shareMessage = "Couldn't open a share sheet for the CSV."
+                            }
+                        },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = if (stealth) "Export CSV (hidden)" else "Export CSV")
+                    }
+                    TextButton(
+                        onClick = { selectionMode = true },
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Select")
+                    }
                 }
             }
             if (hasActiveFilters && filtered.isNotEmpty()) {
@@ -463,33 +660,22 @@ fun LedgerScreen(
                     modifier = Modifier.padding(bottom = 4.dp),
                 )
             }
-            if (selectionMode) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = "${selectedIds.size} selected",
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    TextButton(
-                        enabled = filtered.isNotEmpty(),
-                        onClick = {
-                            selectedIds = if (allFilteredSelected) emptySet() else selectAllFiltered(filtered)
-                        },
-                    ) {
-                        Text(text = if (allFilteredSelected) "Clear all" else "Select all")
-                    }
-                    TextButton(
-                        enabled = selectedIds.isNotEmpty() && !deleting,
-                        onClick = { confirmBatchDelete = true },
-                    ) {
-                        Text(text = "Delete")
-                    }
-                }
+            exportStatus?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
+            }
+            categoryResult?.let { result ->
+                Text(
+                    text = batchCategoryMessage(result),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (result.failed > 0) LocalKharchaExtraColors.current.warn
+                    else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 4.dp),
+                )
             }
             when {
                 uiState.error != null -> ExpressiveEmptyState(
@@ -541,7 +727,10 @@ fun LedgerScreen(
                                         selectionMode = selectionMode,
                                         onClick = {
                                             if (selectionMode) {
-                                                selectedIds = toggleLedgerSelection(selectedIds, stored.id)
+                                                val next = LedgerSelection.toggle(selectedIds, stored.id)
+                                                selectedIds = next
+                                                // Emptying the selection leaves the mode.
+                                                if (next.isEmpty()) selectionMode = false
                                             } else {
                                                 // Normal tap opens the editor; selection
                                                 // mode keeps the row as a checkbox target.
@@ -549,8 +738,9 @@ fun LedgerScreen(
                                             }
                                         },
                                         onLongClick = {
+                                            // Long-press starts selection (combinedClickable).
                                             selectionMode = true
-                                            selectedIds = selectedIds + stored.id
+                                            selectedIds = LedgerSelection.add(selectedIds, stored.id)
                                         },
                                     )
                                 }
@@ -584,7 +774,11 @@ fun LedgerScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val ids = selectedIds
+                        // Visible-list order keeps the delete/undo report stable;
+                        // LinkedHashSet carries that order through the Set seam.
+                        val ids = LinkedHashSet(
+                            LedgerSelection.deleteOrder(selectedIds, visible.map { it.id }),
+                        )
                         confirmBatchDelete = false
                         scope.launch {
                             deleting = true
@@ -610,6 +804,55 @@ fun LedgerScreen(
             },
             dismissButton = {
                 TextButton(onClick = { confirmBatchDelete = false }) {
+                    Text(text = "Cancel")
+                }
+            },
+        )
+    }
+
+    if (categoryPickerOpen) {
+        AlertDialog(
+            onDismissRequest = { if (!categoryApplying) categoryPickerOpen = false },
+            title = { Text(text = "Set category") },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(
+                        text = "Apply to ${selectedIds.size} selected " +
+                            "transaction${if (selectedIds.size == 1) "" else "s"}.",
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
+                    if (categoryApplying) {
+                        Text(
+                            text = "Applying…",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        categoryOptions.forEach { name ->
+                            KharchaPill(
+                                text = name,
+                                selected = name == commonCategory,
+                                selectable = true,
+                                enabled = !categoryApplying,
+                                onClick = { applyCategory(name) },
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = !categoryApplying,
+                    onClick = { categoryPickerOpen = false },
+                ) {
                     Text(text = "Cancel")
                 }
             },
