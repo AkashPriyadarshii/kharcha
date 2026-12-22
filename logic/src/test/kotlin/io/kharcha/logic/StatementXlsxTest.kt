@@ -309,6 +309,74 @@ class StatementXlsxTest {
         return out.toByteArray()
     }
 
+    /**
+     * Rewrites the declared uncompressed size of [entryName] in both its local
+     * header and central directory record, leaving the actual data untouched.
+     * The declared size is metadata only, so this exercises the read path's
+     * bound on what a zip claims it expands to.
+     */
+    private fun patchDeclaredUncompressedSize(zip: ByteArray, entryName: String, declared: Long): ByteArray {
+        val out = zip.copyOf()
+        fun u16(at: Int): Int = (out[at].toInt() and 0xFF) or ((out[at + 1].toInt() and 0xFF) shl 8)
+        fun u32(at: Int): Long = u16(at).toLong() or (u16(at + 2).toLong() shl 16)
+        fun putU32(at: Int, value: Long) {
+            out[at] = (value and 0xFF).toByte()
+            out[at + 1] = ((value ushr 8) and 0xFF).toByte()
+            out[at + 2] = ((value ushr 16) and 0xFF).toByte()
+            out[at + 3] = ((value ushr 24) and 0xFF).toByte()
+        }
+        var eocd = out.size - 22
+        while (eocd >= 0 && u32(eocd) != 0x06054b50L) eocd--
+        check(eocd >= 0) { "EOCD not found" }
+        val count = u16(eocd + 10)
+        var pos = u32(eocd + 16).toInt()
+        repeat(count) {
+            check(u32(pos) == 0x02014b50L) { "central directory record expected" }
+            val nameLen = u16(pos + 28)
+            if (String(out, pos + 46, nameLen, Charsets.UTF_8) == entryName) {
+                putU32(pos + 24, declared)
+                putU32(u32(pos + 42).toInt() + 22, declared)
+                return out
+            }
+            pos += 46 + nameLen + u16(pos + 30) + u16(pos + 32)
+        }
+        error("zip entry $entryName not found")
+    }
+
+    @Test fun declaredHugeZipEntryIsUnreadableInsteadOfDecompressed() {
+        // The sheet data stays small; only the declared uncompressed size lies.
+        // Without the central-directory gate fastexcel would parse this fine.
+        val huge = patchDeclaredUncompressedSize(
+            resourceBytes("statement-xlsx/multi-sheet.xlsx"),
+            "xl/worksheets/sheet1.xml",
+            1L shl 30,
+        )
+        assertEquals(XlsxToCsvResult.Failure(XlsxError.UNREADABLE), StatementXlsx.xlsxArrayBufferToCsvText(huge))
+        try {
+            StatementXlsx.workbookSheetCsvTexts(huge)
+            org.junit.Assert.fail("expected IOException for an oversized declared entry")
+        } catch (_: java.io.IOException) {
+            // Same contract as any other unreadable package.
+        }
+    }
+
+    @Test fun declaredEntrySizeAtTheCapIsStillRead() {
+        // The cap is inclusive: exactly 32 MB declared must pass the gate and
+        // leave the workbook readable (the actual data is unchanged).
+        val atCap = patchDeclaredUncompressedSize(
+            resourceBytes("statement-xlsx/multi-sheet.xlsx"),
+            "xl/worksheets/sheet1.xml",
+            32L * 1024 * 1024,
+        )
+        assertEquals(
+            listOf(
+                "First" to "Date,Description,Debit\n01/02/2026,From first,10.00",
+                "Second" to "Date,Description,Debit\n02/02/2026,From second,99.00",
+            ),
+            StatementXlsx.workbookSheetCsvTexts(atCap),
+        )
+    }
+
     @Test fun oversizedWorkbookPartIsUnreadableInsteadOfHeldWhole() {
         // 8 MB + 1 in a single workbook.xml: past the per-entry cap, so the
         // dimension pass refuses it and the import contract says unreadable.

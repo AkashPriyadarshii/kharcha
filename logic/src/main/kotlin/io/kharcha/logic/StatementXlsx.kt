@@ -3,6 +3,7 @@ package io.kharcha.logic
 import org.dhatim.fastexcel.reader.Cell
 import org.dhatim.fastexcel.reader.ReadableWorkbook
 import org.dhatim.fastexcel.reader.ReadingOptions
+import org.dhatim.fastexcel.reader.Row
 import org.dhatim.fastexcel.reader.Sheet
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
@@ -94,19 +95,32 @@ object StatementXlsx {
      * `org.dhatim.fastexcel.reader.ExcelReaderException` (or an
      * `IOException`), so callers can map it to `unreadable` rather than
      * conflating it with `no-sheet`.
+     *
+     * Untrusted input is bounded, never trusted: the zip central directory's
+     * declared sizes are capped before the package is opened
+     * ([checkDeclaredEntrySizes]) and every sheet is streamed with row, cell
+     * and CSV-char budgets ([sheetToCsv]). Past a cap the package is
+     * unreadable - an [IOException] is thrown, never a truncated result.
      */
     fun workbookSheetCsvTexts(buf: ByteArray): List<Pair<String, String>> {
         if (buf.isEmpty()) return emptyList()
+        checkDeclaredEntrySizes(buf)
         val dimensions = readSheetDimensions(buf)
         // withCellFormat=true: number formats are needed to render cells.
         return ReadableWorkbook(ByteArrayInputStream(buf), ReadingOptions(true, false)).use { workbook ->
             val date1904 = workbook.isDate1904
             val sheets = workbook.sheets.iterator()
             var index = 0
+            var csvChars = 0L
             val result = mutableListOf<Pair<String, String>>()
             while (sheets.hasNext()) {
                 val sheet = sheets.next()
-                result.add(sheet.name to sheetToCsv(sheet, dimensions.getOrNull(index++), date1904))
+                val csvText = sheetToCsv(sheet, dimensions.getOrNull(index++), date1904)
+                csvChars += csvText.length
+                if (csvChars > MAX_WORKBOOK_CSV_CHARS) {
+                    throw SheetTooLargeException("workbook CSV text exceeds $MAX_WORKBOOK_CSV_CHARS chars")
+                }
+                result.add(sheet.name to csvText)
             }
             result
         }
@@ -201,15 +215,125 @@ object StatementXlsx {
     private const val MAX_ZIP_TOTAL_BYTES = 32 * 1024 * 1024
     private const val DIMENSION_PREFIX_BYTES = 64 * 1024
 
+    /**
+     * Decompressed-size bounds for the real read path. fastexcel decompresses
+     * whole package parts (shared strings, styles, each sheet's XML), so a
+     * 16 MB zip at a few hundred times deflate ratio could otherwise expand to
+     * multiple GB. Declared central-directory sizes are capped before the
+     * package is opened ([checkDeclaredEntrySizes]) and sheet rows are streamed
+     * under their own budgets ([sheetToCsv]).
+     */
+    private const val MAX_READ_ENTRY_BYTES = 32 * 1024 * 1024
+    private const val MAX_READ_TOTAL_BYTES = 128 * 1024 * 1024
+    private const val MAX_SHEET_CELLS_READ = 2_000_000L
+    private const val MAX_SHEET_CSV_CHARS = 32 * 1024 * 1024
+    private const val MAX_WORKBOOK_CSV_CHARS = 64 * 1024 * 1024
+
     /** An untrusted zip part past the read caps; callers map it to `unreadable`. */
     private class ZipEntryTooLargeException(entryName: String) :
         IOException("XLSX zip entry exceeds the read cap: $entryName")
+
+    /** An untrusted sheet past the streaming read caps; callers map it to `unreadable`. */
+    private class SheetTooLargeException(detail: String) :
+        IOException("XLSX sheet exceeds the read cap: $detail")
 
     /** [readPrefix] that refuses an entry larger than [limit] instead of truncating it. */
     private fun ZipInputStream.readCapped(limit: Int): ByteArray? {
         val bytes = readPrefix(limit + 1)
         return if (bytes.size > limit) null else bytes
     }
+
+    /**
+     * Rejects a package whose central directory declares an entry (or the
+     * archive as a whole) past [MAX_READ_ENTRY_BYTES]/[MAX_READ_TOTAL_BYTES],
+     * before fastexcel can materialize it. Declared sizes alone cannot prove
+     * safety (a hostile zip may understate them), but they are the only bound
+     * available for parts fastexcel decompresses whole; worksheet rows are
+     * additionally bounded while streamed ([sheetToCsv]).
+     *
+     * A buffer that is not a readable zip is left for the real reader to
+     * reject, so malformed input keeps its existing error contract.
+     */
+    private fun checkDeclaredEntrySizes(buf: ByteArray) {
+        val eocd = findEndOfCentralDirectory(buf) ?: return
+        var cdOffset = readU32(buf, eocd + 16)
+        var cdSize = readU32(buf, eocd + 12)
+        if (cdOffset == U32_MAX || cdSize == U32_MAX) {
+            // ZIP64: the 20-byte locator sits immediately before the EOCD.
+            val locator = eocd - 20
+            if (locator < 0 || readU32(buf, locator) != ZIP64_LOCATOR_SIGNATURE) {
+                throw ZipEntryTooLargeException("zip64")
+            }
+            val z64 = readU64(buf, locator + 8)
+            if (z64 < 0 || z64 > buf.size - 56 || readU32(buf, z64.toInt()) != ZIP64_EOCD_SIGNATURE) {
+                throw ZipEntryTooLargeException("zip64")
+            }
+            cdSize = readU64(buf, z64.toInt() + 40)
+            cdOffset = readU64(buf, z64.toInt() + 48)
+        }
+        if (cdOffset < 0 || cdSize < 0 || cdOffset + cdSize > buf.size) return
+        var pos = cdOffset.toInt()
+        val end = (cdOffset + cdSize).toInt()
+        var total = 0L
+        while (pos + 46 <= end) {
+            if (readU32(buf, pos) != CENTRAL_DIRECTORY_SIGNATURE) return
+            val nameLen = readU16(buf, pos + 28)
+            val extraLen = readU16(buf, pos + 30)
+            val commentLen = readU16(buf, pos + 32)
+            val next = pos + 46 + nameLen + extraLen + commentLen
+            if (next <= pos || next > end) return
+            var size = readU32(buf, pos + 24)
+            if (size == U32_MAX) size = zip64UncompressedSize(buf, pos + 46 + nameLen, extraLen)
+            val name = String(buf, pos + 46, nameLen, Charsets.UTF_8)
+            if (size < 0 || size > MAX_READ_ENTRY_BYTES) throw ZipEntryTooLargeException(name)
+            total += size
+            if (total > MAX_READ_TOTAL_BYTES) throw ZipEntryTooLargeException(name)
+            pos = next
+        }
+    }
+
+    /** Offset of the end-of-central-directory record, or null when absent. */
+    private fun findEndOfCentralDirectory(buf: ByteArray): Int? {
+        if (buf.size < 22) return null
+        val first = maxOf(0, buf.size - 22 - 0xFFFF)
+        for (pos in buf.size - 22 downTo first) {
+            if (readU32(buf, pos) != EOCD_SIGNATURE) continue
+            // A trailing comment may contain the signature; the length must line up.
+            if (readU16(buf, pos + 20) == buf.size - pos - 22) return pos
+        }
+        return null
+    }
+
+    /** Uncompressed size from a central-directory entry's ZIP64 extra field. */
+    private fun zip64UncompressedSize(buf: ByteArray, extraStart: Int, extraLen: Int): Long {
+        var at = extraStart
+        val end = minOf(extraStart + extraLen, buf.size)
+        while (at + 4 <= end) {
+            val id = readU16(buf, at)
+            val len = readU16(buf, at + 2)
+            val data = at + 4
+            if (data + len > end) break
+            if (id == 0x0001 && len >= 8) return readU64(buf, data)
+            at = data + len
+        }
+        // No usable size: treat the entry as oversized, never as small.
+        return U32_MAX
+    }
+
+    private fun readU16(buf: ByteArray, at: Int): Int =
+        (buf[at].toInt() and 0xFF) or ((buf[at + 1].toInt() and 0xFF) shl 8)
+
+    private fun readU32(buf: ByteArray, at: Int): Long =
+        readU16(buf, at).toLong() or (readU16(buf, at + 2).toLong() shl 16)
+
+    private fun readU64(buf: ByteArray, at: Int): Long =
+        readU32(buf, at) or (readU32(buf, at + 4) shl 32)
+
+    private const val U32_MAX = 0xFFFFFFFFL
+    private const val EOCD_SIGNATURE = 0x06054b50L
+    private const val CENTRAL_DIRECTORY_SIGNATURE = 0x02014b50L
+    private const val ZIP64_EOCD_SIGNATURE = 0x06064b50L
+    private const val ZIP64_LOCATOR_SIGNATURE = 0x07064b50L
 
     private fun attr(tag: String, name: String): String? =
         Regex("\\b$name=\"([^\"]*)\"").find(tag)?.groupValues?.get(1)
@@ -267,37 +391,101 @@ object StatementXlsx {
      * the union of every present row/cell element (empty styled cells count).
      * Merged cells need no special handling: XLSX stores the value only in the
      * top-left cell, which is exactly what SheetJS emits too.
+     *
+     * Rows are streamed from fastexcel, never materialized as a whole list: at
+     * most [MAX_SHEET_ROWS] rows and [MAX_SHEET_CELLS_READ] cells are read per
+     * sheet, and the CSV text is capped at [MAX_SHEET_CSV_CHARS] chars. A sheet
+     * past a cap is unreadable ([SheetTooLargeException], an [IOException]),
+     * so a zip bomb cannot expand into multi-GB rows or strings.
      */
     private fun sheetToCsv(sheet: Sheet, dimension: UsedRange?, date1904: Boolean): String {
-        val rows = sheet.read()
-        val range = dimension ?: run {
-            var minRow = Int.MAX_VALUE
-            var maxRow = -1
-            var minCol = Int.MAX_VALUE
-            var maxCol = -1
-            for (row in rows) {
-                val r = row.rowNum - 1
-                minRow = minOf(minRow, r)
-                maxRow = maxOf(maxRow, r)
-                for (c in 0 until row.cellCount) {
-                    if (row.getCell(c) == null) continue
-                    minCol = minOf(minCol, c)
-                    maxCol = maxOf(maxCol, c)
-                }
-            }
-            if (maxRow < 0 || minCol > maxCol) null else UsedRange(minRow, maxRow, minCol, maxCol)
-        } ?: return ""
-        val byRow = rows.associateBy { it.rowNum - 1 }
+        val range = dimension ?: usedRangeOf(sheet) ?: return ""
         val sb = StringBuilder()
-        for (r in range.minRow..range.maxRow) {
-            if (r > range.minRow) sb.append('\n')
-            val row = byRow[r]
-            for (c in range.minCol..range.maxCol) {
-                if (c > range.minCol) sb.append(',')
-                sb.append(csvField(cellText(row?.getOptionalCell(c)?.orElse(null), date1904)))
+        var next = range.minRow
+        forEachRow(sheet) { row ->
+            val r = row.rowNum - 1
+            if (r < range.minRow) return@forEachRow true
+            if (r > range.maxRow) return@forEachRow false
+            while (next < r) {
+                appendCsvRow(sb, next, range, null, date1904)
+                next++
             }
+            if (next == r) {
+                appendCsvRow(sb, next, range, row, date1904)
+                next++
+            }
+            true
+        }
+        while (next <= range.maxRow) {
+            appendCsvRow(sb, next, range, null, date1904)
+            next++
         }
         return sb.toString()
+    }
+
+    /** Union of every present row/cell element, SheetJS `!ref` without a dimension. */
+    private fun usedRangeOf(sheet: Sheet): UsedRange? {
+        var minRow = Int.MAX_VALUE
+        var maxRow = -1
+        var minCol = Int.MAX_VALUE
+        var maxCol = -1
+        forEachRow(sheet) { row ->
+            val r = row.rowNum - 1
+            minRow = minOf(minRow, r)
+            maxRow = maxOf(maxRow, r)
+            for (c in 0 until row.cellCount) {
+                if (row.getCell(c) == null) continue
+                minCol = minOf(minCol, c)
+                maxCol = maxOf(maxCol, c)
+            }
+            true
+        }
+        return if (maxRow < 0 || minCol > maxCol) null else UsedRange(minRow, maxRow, minCol, maxCol)
+    }
+
+    /**
+     * Streams a sheet's rows lazily and stops when [onRow] returns false. The
+     * row and cell budgets are enforced before a row is handed over, so a
+     * hostile sheet cannot make the caller hold an unbounded row list.
+     */
+    private fun forEachRow(sheet: Sheet, onRow: (Row) -> Boolean) {
+        val stream = sheet.openStream()
+        try {
+            val rows = stream.iterator()
+            var rowCount = 0
+            var cellCount = 0L
+            while (rows.hasNext()) {
+                val row = rows.next()
+                rowCount++
+                if (rowCount > MAX_SHEET_ROWS) {
+                    throw SheetTooLargeException("more than $MAX_SHEET_ROWS rows")
+                }
+                cellCount += row.cellCount
+                if (cellCount > MAX_SHEET_CELLS_READ) {
+                    throw SheetTooLargeException("more than $MAX_SHEET_CELLS_READ cells")
+                }
+                if (!onRow(row)) return
+            }
+        } finally {
+            stream.close()
+        }
+    }
+
+    private fun appendCsvRow(
+        sb: StringBuilder,
+        r: Int,
+        range: UsedRange,
+        row: Row?,
+        date1904: Boolean,
+    ) {
+        if (r > range.minRow) sb.append('\n')
+        for (c in range.minCol..range.maxCol) {
+            if (c > range.minCol) sb.append(',')
+            sb.append(csvField(cellText(row?.getOptionalCell(c)?.orElse(null), date1904)))
+        }
+        if (sb.length > MAX_SHEET_CSV_CHARS) {
+            throw SheetTooLargeException("CSV text exceeds $MAX_SHEET_CSV_CHARS chars")
+        }
     }
 
     /** SheetJS `make_csv_row` field quoting (including the `ID` quirk). */
