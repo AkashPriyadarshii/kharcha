@@ -93,7 +93,7 @@ Reference parity queue (ranked from the read-only reference analysis, 2026-12-22
 - [x] Budget history drill-down - S/M (`ae1a0dc`, entry `31d0044`).
 - [x] Transaction receipt attach - M (`4193ebe`; transactional attach/revert) and transaction detail overlay - M (`605ffa0`).
 - [x] Balance-history chart, exchange-rates UI - S/M (`6290113`, `3ef9b7c`). Ledger totals conversion + profile search indexing still to wire.
-- [ ] Loans + EMIs - L.
+- [x] Loans + EMIs - L (`88c9f47`; amortization math in `LoansState`, Profile-hosted).
 - Considered and rejected as product surface: paywall, cloud AI chat, webhooks (the port is offline-first).
 
 Visual bar goal: every screen should look and feel **better than the upstream reference app** - richer hierarchy, calmer surfaces, purposeful motion, consistent components - while staying clean-room (behavior and information architecture only, never copied code/assets).
