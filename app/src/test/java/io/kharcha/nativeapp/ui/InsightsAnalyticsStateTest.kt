@@ -286,4 +286,148 @@ class InsightsAnalyticsStateTest {
         assertEquals("hidden amount", formatInsightsAmountLabel(12_345, stealth = true))
         assertEquals(Money.formatPaise(12_345), formatInsightsAmountLabel(12_345, stealth = false))
     }
+
+    // ---- Group-by / top merchants / trend ----
+
+    private fun monthWindow(): InsightsWindow = monthToDateInsightsWindow(ms(2026, 12, 21), zone)
+
+    @Test
+    fun groupByCategoryReusesBreakdownBuckets() {
+        val txs = listOf(
+            tx(1, 100, ms(2026, 12, 2), category = "Food"),
+            tx(2, 300, ms(2026, 12, 3), category = "Transport"),
+            tx(3, 50, ms(2026, 12, 4), category = ""),
+            tx(4, 999, ms(2026, 12, 5), isIncome = true),
+            tx(5, 999, ms(2026, 12, 6), category = "Transfer"),
+        )
+        val grouped = buildGroupedSpend(txs, monthWindow(), InsightsGroupBy.CATEGORY)
+        assertEquals(450L, grouped.totalPaise)
+        assertEquals(listOf("Transport", "Food", "Uncategorised"), grouped.rows.map { it.label })
+        assertEquals(listOf(66L, 22L, 11L), grouped.rows.map { it.sharePctFloored })
+        assertEquals(InsightsGroupBy.CATEGORY, grouped.groupBy)
+    }
+
+    @Test
+    fun groupByMerchantRanksBySpendTrimsAndLabelsUnknown() {
+        val txs = listOf(
+            tx(1, 200, ms(2026, 12, 2), merchant = " Cafe "),
+            tx(2, 100, ms(2026, 12, 3), merchant = "Cafe"),
+            tx(3, 500, ms(2026, 12, 4), merchant = "Shop"),
+            tx(4, 50, ms(2026, 12, 5), merchant = "  "),
+        )
+        val grouped = buildGroupedSpend(txs, monthWindow(), InsightsGroupBy.MERCHANT)
+        assertEquals(850L, grouped.totalPaise)
+        assertEquals(listOf("Shop", "Cafe", INSIGHTS_UNKNOWN_MERCHANT), grouped.rows.map { it.label })
+        assertEquals(listOf(58L, 35L, 5L), grouped.rows.map { it.sharePctFloored })
+        assertEquals(2, grouped.rows[1].txCount)
+    }
+
+    @Test
+    fun groupByDayBucketsByLocalDate() {
+        val txs = listOf(
+            tx(1, 100, ms(2026, 12, 2), merchant = "A"),
+            tx(2, 50, ms(2026, 12, 2, hour = 18), merchant = "B"),
+            tx(3, 25, ms(2026, 12, 3), merchant = "C"),
+        )
+        val grouped = buildGroupedSpend(txs, monthWindow(), InsightsGroupBy.DAY)
+        assertEquals(listOf("2026-12-02", "2026-12-03"), grouped.rows.map { it.key })
+        assertEquals(listOf("2 Dec", "3 Dec"), grouped.rows.map { it.label })
+        assertEquals(listOf(150L, 25L), grouped.rows.map { it.spendPaise })
+        assertEquals(listOf(85L, 14L), grouped.rows.map { it.sharePctFloored })
+    }
+
+    @Test
+    fun groupingCapFoldsRemainderIntoEverythingElse() {
+        val txs = listOf(
+            tx(1, 50, ms(2026, 12, 2), merchant = "A"),
+            tx(2, 40, ms(2026, 12, 3), merchant = "B"),
+            tx(3, 30, ms(2026, 12, 4), merchant = "C"),
+            tx(4, 20, ms(2026, 12, 5), merchant = "D"),
+            tx(5, 10, ms(2026, 12, 6), merchant = "E"),
+        )
+        val grouped = buildGroupedSpend(txs, monthWindow(), InsightsGroupBy.MERCHANT, topCount = 3)
+        assertEquals(4, grouped.rows.size)
+        assertEquals(listOf("A", "B", "C"), grouped.rows.take(3).map { it.label })
+        val aggregate = grouped.rows.last()
+        assertTrue(aggregate.isAggregate)
+        assertEquals(INSIGHTS_GROUP_AGGREGATE_KEY, aggregate.key)
+        assertEquals("Everything else", aggregate.label)
+        assertEquals(30L, aggregate.spendPaise)
+        assertEquals(20L, aggregate.sharePctFloored) // floor(30 * 100 / 150)
+        assertEquals(2, aggregate.txCount)
+    }
+
+    @Test
+    fun groupingExcludesRowsTheBreakdownRejects() {
+        val window = monthWindow()
+        val txs = listOf(
+            tx(1, 100, ms(2026, 12, 2)),
+            tx(2, 100, ms(2026, 11, 30)), // before month
+            tx(3, 100, ms(2026, 12, 3), isDeleted = true),
+            tx(4, 100, ms(2026, 12, 4), paymentMethod = "TRANSFER"),
+            tx(5, 100, ms(2026, 12, 5), isIncome = true),
+        )
+        val grouped = buildGroupedSpend(txs, window, InsightsGroupBy.MERCHANT)
+        assertEquals(100L, grouped.totalPaise)
+        assertEquals(1, grouped.rows.single().txCount)
+    }
+
+    @Test
+    fun topMerchantsTakesCapWithoutAggregateRow() {
+        val txs = (1..6).map { index ->
+            tx(index.toLong(), index * 100L, ms(2026, 12, index), merchant = "M$index")
+        }
+        val top = buildTopMerchants(txs, monthWindow())
+        assertEquals(INSIGHTS_MERCHANT_TOP_COUNT, top.size)
+        assertEquals(listOf("M6", "M5", "M4", "M3", "M2"), top.map { it.label })
+        assertTrue(top.none { it.isAggregate })
+    }
+
+    @Test
+    fun trendBucketsDailySpendAndFillsZeroDays() {
+        val from = ms(2026, 12, 1, hour = 0)
+        val to = ms(2026, 12, 4, hour = 0)
+        val txs = listOf(
+            tx(1, 100, ms(2026, 12, 1)),
+            tx(2, 50, ms(2026, 12, 3)),
+        )
+        val trend = buildSpendTrend(txs, from, to, zone)
+        assertEquals(3, trend.size)
+        assertEquals(listOf("1 Dec", "2 Dec", "3 Dec"), trend.map { it.label })
+        assertEquals(listOf(100L, 0L, 50L), trend.map { it.spendPaise })
+        assertEquals(from, trend.first().dayStartMs)
+    }
+
+    @Test
+    fun trendExcludesUncountedRows() {
+        val from = ms(2026, 12, 1, hour = 0)
+        val to = ms(2026, 12, 2, hour = 0)
+        val txs = listOf(
+            tx(1, 100, ms(2026, 12, 1)),
+            tx(2, 100, ms(2026, 12, 1), isIncome = true),
+            tx(3, 100, ms(2026, 12, 1), category = "Transfer"),
+            tx(4, 100, ms(2026, 12, 1), isDeleted = true),
+            tx(5, 100, ms(2026, 11, 30, hour = 23)), // before window
+        )
+        val trend = buildSpendTrend(txs, from, to, zone)
+        assertEquals(listOf(100L), trend.map { it.spendPaise })
+    }
+
+    @Test
+    fun trendIsEmptyForInvalidRange() {
+        val txs = listOf(tx(1, 100, ms(2026, 12, 1)))
+        assertTrue(buildSpendTrend(txs, ms(2026, 12, 2), ms(2026, 12, 1), zone).isEmpty())
+        assertTrue(buildSpendTrend(txs, ms(2026, 12, 1), ms(2026, 12, 1), zone).isEmpty())
+    }
+
+    @Test
+    fun trendStaysSparseBeyondTheDayCap() {
+        // ~17 months > MAX_TREND_DAYS: only days with spend survive.
+        val from = ms(2024, 1, 1, hour = 0)
+        val to = ms(2025, 6, 1, hour = 0)
+        val txs = listOf(tx(1, 100, ms(2024, 6, 1)))
+        val trend = buildSpendTrend(txs, from, to, zone)
+        assertEquals(1, trend.size)
+        assertEquals(100L, trend.single().spendPaise)
+    }
 }

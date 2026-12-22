@@ -8,8 +8,10 @@ import io.kharcha.logic.CategoryColors
 import io.kharcha.logic.Money
 import java.math.BigInteger
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 import java.util.Locale
 
 /**
@@ -371,3 +373,214 @@ fun formatInsightsMoney(paise: Long, stealth: Boolean): String =
 /** TalkBack-friendly variant: a mask is read as words, not bullets. */
 fun formatInsightsAmountLabel(paise: Long, stealth: Boolean): String =
     if (stealth) "hidden amount" else Money.formatPaise(paise)
+
+// ---- Group-by, top merchants, spend trend ----
+
+/** Individually rendered group-by rows; the remainder folds into one aggregate row. */
+const val INSIGHTS_GROUP_TOP_COUNT = 8
+
+/** Cap on the top-merchants spotlight. */
+const val INSIGHTS_MERCHANT_TOP_COUNT = 5
+
+const val INSIGHTS_GROUP_AGGREGATE_KEY = "__group_everything_else__"
+const val INSIGHTS_UNKNOWN_MERCHANT = "Unknown merchant"
+
+/** Longest day range the trend line expands day-by-day; longer ranges stay sparse. */
+private const val MAX_TREND_DAYS = 366L
+
+/** Which dimension the breakdown ranks by. */
+enum class InsightsGroupBy(val label: String) {
+    CATEGORY("Category"),
+    MERCHANT("Merchant"),
+    DAY("Day"),
+}
+
+/** One ranked breakdown row; [sharePctFloored] is the bar width, never above 100. */
+data class InsightsGroupRow(
+    val key: String,
+    val label: String,
+    val spendPaise: Long,
+    val sharePctFloored: Long,
+    val txCount: Int,
+    val isAggregate: Boolean = false,
+)
+
+data class InsightsGrouped(
+    val groupBy: InsightsGroupBy,
+    val rows: List<InsightsGroupRow>,
+    val totalPaise: Long,
+)
+
+/** One daily point on the spend trend line. */
+data class InsightsTrendPoint(
+    val dayStartMs: Long,
+    val label: String,
+    val spendPaise: Long,
+)
+
+/**
+ * What a tapped ranked row asks the ledger to filter by. The shell does not
+ * wire this yet: [InsightsScreen]'s `onOpenLedgerFilter` defaults to a no-op.
+ */
+data class InsightsLedgerFilter(
+    val groupBy: InsightsGroupBy,
+    val key: String,
+    val label: String,
+)
+
+private fun InsightsTx.toBreakdownLike() = BreakdownTxLike(
+    amountPaise = amountPaise,
+    isIncome = isIncome,
+    category = category,
+    paymentMethod = paymentMethod,
+    isDeleted = isDeleted,
+    timestampMs = timestampMs,
+)
+
+/**
+ * A row counts when the shared [Breakdown] rules accept it on its own - the same
+ * per-row classification the drill-down map uses, so grouping can never drift
+ * from the donut/where-list counting (income, Transfer guards, deleted, range).
+ */
+private fun countsTowardSpend(tx: InsightsTx, window: InsightsWindow): Boolean =
+    Breakdown.buildCategoryBreakdown(
+        txs = listOf(tx.toBreakdownLike()),
+        fromMs = window.startMs,
+        toMs = window.endExclusiveMs,
+    ).rows.isNotEmpty()
+
+private fun capGroupRows(
+    rows: List<InsightsGroupRow>,
+    totalPaise: Long,
+    topCount: Int,
+): List<InsightsGroupRow> {
+    if (topCount <= 0 || rows.size <= topCount) return rows
+    val top = rows.take(topCount)
+    val rest = rows.drop(topCount)
+    val spend = rest.sumOf { it.spendPaise }
+    val count = rest.sumOf { it.txCount }
+    return top + InsightsGroupRow(
+        key = INSIGHTS_GROUP_AGGREGATE_KEY,
+        label = "Everything else",
+        spendPaise = spend,
+        sharePctFloored = minOf(100L, flooredSharePct(spend, totalPaise)),
+        txCount = count,
+        isAggregate = true,
+    )
+}
+
+/**
+ * Ranks spend over [window] by [groupBy]. Category reuses [Breakdown] verbatim;
+ * merchant and day bucket the rows that pass the same per-row guard, then sort
+ * spend desc with a label tiebreak. [topCount] caps the list and folds the tail
+ * into one "Everything else" row.
+ */
+fun buildGroupedSpend(
+    txs: List<InsightsTx>,
+    window: InsightsWindow,
+    groupBy: InsightsGroupBy,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    topCount: Int = INSIGHTS_GROUP_TOP_COUNT,
+): InsightsGrouped {
+    if (groupBy == InsightsGroupBy.CATEGORY) {
+        val breakdown = insightsBreakdown(txs, window)
+        val rows = breakdown.rows.map {
+            InsightsGroupRow(
+                key = it.category,
+                label = insightsCategoryLabel(it.category, it.isUncategorized),
+                spendPaise = it.spendPaise,
+                sharePctFloored = minOf(100L, it.sharePctFloored),
+                txCount = it.txCount,
+            )
+        }
+        return InsightsGrouped(groupBy, capGroupRows(rows, breakdown.totalPaise, topCount), breakdown.totalPaise)
+    }
+
+    val totals = LinkedHashMap<String, LongArray>() // [0]=spend, [1]=count
+    val labels = HashMap<String, String>()
+    var totalPaise = 0L
+    for (tx in txs) {
+        if (!countsTowardSpend(tx, window)) continue
+        val date = Instant.ofEpochMilli(tx.timestampMs).atZone(zoneId).toLocalDate()
+        val key = when (groupBy) {
+            InsightsGroupBy.MERCHANT -> tx.merchant.trim().ifEmpty { INSIGHTS_UNKNOWN_MERCHANT }
+            InsightsGroupBy.DAY -> date.toString()
+            InsightsGroupBy.CATEGORY -> continue
+        }
+        val label = when (groupBy) {
+            InsightsGroupBy.MERCHANT -> key
+            InsightsGroupBy.DAY -> SHORT_DAY_MONTH.format(date)
+            InsightsGroupBy.CATEGORY -> continue
+        }
+        val acc = totals.getOrPut(key) { LongArray(2) }
+        acc[0] += tx.amountPaise
+        acc[1] += 1L
+        labels[key] = label
+        totalPaise += tx.amountPaise
+    }
+
+    val rows = totals.entries.map { (key, acc) ->
+        InsightsGroupRow(
+            key = key,
+            label = labels.getValue(key),
+            spendPaise = acc[0],
+            sharePctFloored = minOf(100L, flooredSharePct(acc[0], totalPaise)),
+            txCount = acc[1].toInt(),
+        )
+    }.sortedWith(
+        compareByDescending<InsightsGroupRow> { it.spendPaise }.thenBy { it.label },
+    )
+    return InsightsGrouped(groupBy, capGroupRows(rows, totalPaise, topCount), totalPaise)
+}
+
+/** Top merchants over [window], no aggregate row - a pure spotlight of the leaders. */
+fun buildTopMerchants(
+    txs: List<InsightsTx>,
+    window: InsightsWindow,
+    topCount: Int = INSIGHTS_MERCHANT_TOP_COUNT,
+): List<InsightsGroupRow> =
+    buildGroupedSpend(txs, window, InsightsGroupBy.MERCHANT, topCount = Int.MAX_VALUE)
+        .rows
+        .take(topCount)
+
+/**
+ * Daily spend buckets over `[fromMs, toMs)`, in local time. Every day in the
+ * range is emitted (zero-spend days keep the line continuous) unless the span
+ * exceeds [MAX_TREND_DAYS], where only days with spend are kept to stay bounded.
+ */
+fun buildSpendTrend(
+    txs: List<InsightsTx>,
+    fromMs: Long,
+    toMs: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+): List<InsightsTrendPoint> {
+    if (toMs <= fromMs) return emptyList()
+    val window = InsightsWindow(fromMs, toMs)
+    val startDate: LocalDate = Instant.ofEpochMilli(fromMs).atZone(zoneId).toLocalDate()
+    val endExclusiveMs = if (toMs == Long.MIN_VALUE) toMs else toMs - 1
+    val endDate: LocalDate = Instant.ofEpochMilli(endExclusiveMs).atZone(zoneId).toLocalDate()
+    val spanDays = ChronoUnit.DAYS.between(startDate, endDate) + 1
+    val sparse = spanDays > MAX_TREND_DAYS
+
+    val spendByDay = HashMap<LocalDate, Long>()
+    for (tx in txs) {
+        if (!countsTowardSpend(tx, window)) continue
+        val date = Instant.ofEpochMilli(tx.timestampMs).atZone(zoneId).toLocalDate()
+        spendByDay[date] = (spendByDay[date] ?: 0L) + tx.amountPaise
+    }
+
+    val points = ArrayList<InsightsTrendPoint>()
+    var date = startDate
+    while (!date.isAfter(endDate)) {
+        val spend = spendByDay[date] ?: 0L
+        if (!sparse || spend > 0L) {
+            points += InsightsTrendPoint(
+                dayStartMs = date.atStartOfDay(zoneId).toInstant().toEpochMilli(),
+                label = SHORT_DAY_MONTH.format(date),
+                spendPaise = spend,
+            )
+        }
+        date = date.plusDays(1L)
+    }
+    return points
+}

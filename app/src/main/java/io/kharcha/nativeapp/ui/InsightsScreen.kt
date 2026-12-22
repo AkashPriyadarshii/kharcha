@@ -106,6 +106,7 @@ import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaProgressBar
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
+import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
 import io.kharcha.nativeapp.ui.icons.IconMath
 import kotlinx.coroutines.CancellationException
@@ -134,6 +135,12 @@ data class InsightsAnalytics(
     val whereItWent: InsightsWhereItWent = InsightsWhereItWent(),
     /** Calendar-month transactions per category, feeding the drill-down sheet. */
     val txsByCategory: Map<String, List<InsightsDetailTx>> = emptyMap(),
+    /** Ranked breakdown per group-by dimension, precomputed once per period. */
+    val groupings: Map<InsightsGroupBy, InsightsGrouped> = emptyMap(),
+    /** Merchant spotlight over the trailing period. */
+    val topMerchants: List<InsightsGroupRow> = emptyList(),
+    /** Daily spend for the trailing period, feeding the trend line. */
+    val trend: List<InsightsTrendPoint> = emptyList(),
 )
 
 data class InsightsUiState(
@@ -264,7 +271,13 @@ class InsightsViewModel(
         }
         val monthWindow = monthToDateInsightsWindow(now)
         val monthBreakdown = insightsBreakdown(txs, monthWindow)
-        val trailingBreakdown = insightsBreakdown(txs, trailingInsightsWindow(now, period.days))
+        val trailingWindow = trailingInsightsWindow(now, period.days)
+        val trailingBreakdown = insightsBreakdown(txs, trailingWindow)
+        val groupings = InsightsGroupBy.entries.associateWith { groupBy ->
+            buildGroupedSpend(txs, trailingWindow, groupBy)
+        }
+        val trendEnd = if (now == Long.MAX_VALUE) now else now + 1
+        val trend = buildSpendTrend(txs, now - period.days.toLong() * 86_400_000L, trendEnd)
 
         _uiState.value = InsightsUiState(
             isLoading = false,
@@ -282,6 +295,9 @@ class InsightsViewModel(
                 ),
                 whereItWent = buildWhereItWent(monthBreakdown),
                 txsByCategory = insightsDetailMap(txs, monthWindow),
+                groupings = groupings,
+                topMerchants = buildTopMerchants(txs, trailingWindow),
+                trend = trend,
             ),
             cardTxs = cardTxs,
             recurring = recurring,
@@ -502,10 +518,13 @@ fun InsightsScreen(
     onOpenShareCard: (ShareCardPeriod) -> Unit = {},
     onOpenLedger: () -> Unit = {},
     onOpenLedgerForMerchant: (String) -> Unit = { onOpenLedger() },
+    /** Ranked-row drill. The shell does not wire this yet, so it defaults to a no-op. */
+    onOpenLedgerFilter: (InsightsLedgerFilter) -> Unit = {},
     onSaveBudget: (BudgetRow) -> Unit = {},
     onDeleteBudget: (String) -> Unit = {},
 ) {
     var selectedCategory by remember { mutableStateOf<String?>(null) }
+    var groupBy by rememberSaveable { mutableStateOf(InsightsGroupBy.CATEGORY) }
     var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
     var editingBudgetCategory by remember { mutableStateOf<String?>(null) }
     var managingRecurring by rememberSaveable { mutableStateOf(false) }
@@ -635,6 +654,18 @@ fun InsightsScreen(
                             periodTotalPaise = analytics.whereItWent.totalPaise,
                         )
                     },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                AnalyticsBreakdownCard(
+                    grouped = analytics.groupings[groupBy]
+                        ?: InsightsGrouped(groupBy, emptyList(), 0L),
+                    selected = groupBy,
+                    onSelectGroupBy = { groupBy = it },
+                    topMerchants = analytics.topMerchants,
+                    trend = analytics.trend,
+                    stealth = stealth,
+                    onOpenFilter = onOpenLedgerFilter,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -1266,6 +1297,242 @@ private fun WhereItWentRow(
                 modifier = Modifier.widthIn(min = 36.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun AnalyticsBreakdownCard(
+    grouped: InsightsGrouped,
+    selected: InsightsGroupBy,
+    onSelectGroupBy: (InsightsGroupBy) -> Unit,
+    topMerchants: List<InsightsGroupRow>,
+    trend: List<InsightsTrendPoint>,
+    stealth: Boolean,
+    onOpenFilter: (InsightsLedgerFilter) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    KharchaCard(modifier = modifier.padding(bottom = 18.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            Text(
+                text = "Breakdown",
+                style = MaterialTheme.typography.titleLarge,
+                modifier = Modifier.weight(1f),
+            )
+            MoneyText(
+                paise = grouped.totalPaise,
+                stealth = stealth,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        Row(
+            modifier = Modifier
+                .padding(top = 10.dp)
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            InsightsGroupBy.entries.forEach { option ->
+                KharchaPill(
+                    text = option.label,
+                    selected = selected == option,
+                    selectable = true,
+                    onClick = { onSelectGroupBy(option) },
+                )
+            }
+        }
+        if (grouped.rows.isEmpty()) {
+            Text(
+                text = "No spend in this period.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 12.dp),
+            )
+        } else {
+            Column(modifier = Modifier.padding(top = 6.dp)) {
+                grouped.rows.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(color = extra.hairline)
+                    GroupedSpendRow(
+                        row = row,
+                        stealth = stealth,
+                        onClick = if (row.isAggregate) {
+                            null
+                        } else {
+                            { onOpenFilter(InsightsLedgerFilter(selected, row.key, row.label)) }
+                        },
+                    )
+                }
+            }
+        }
+
+        if (topMerchants.isNotEmpty()) {
+            Text(
+                text = "Top merchants",
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 16.dp),
+            )
+            Column(modifier = Modifier.padding(top = 4.dp)) {
+                topMerchants.forEachIndexed { index, row ->
+                    if (index > 0) HorizontalDivider(color = extra.hairline)
+                    GroupedSpendRow(
+                        row = row,
+                        stealth = stealth,
+                        onClick = {
+                            onOpenFilter(InsightsLedgerFilter(InsightsGroupBy.MERCHANT, row.key, row.label))
+                        },
+                    )
+                }
+            }
+        }
+
+        Text(
+            text = "Daily spend",
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.padding(top = 16.dp),
+        )
+        if (trend.isEmpty()) {
+            Text(
+                text = "No spend in this period.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 6.dp),
+            )
+        } else {
+            SpendTrendChart(points = trend, stealth = stealth, modifier = Modifier.padding(top = 8.dp))
+        }
+    }
+}
+
+/** Ranked row: label + stealth-aware amount over a share bar. Tappable unless an aggregate. */
+@Composable
+private fun GroupedSpendRow(
+    row: InsightsGroupRow,
+    stealth: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val clickModifier = if (onClick != null) {
+        Modifier.clickable(role = Role.Button, onClick = onClick)
+    } else {
+        Modifier
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(clickModifier)
+            .padding(vertical = 9.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = row.label,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            MoneyText(
+                paise = row.spendPaise,
+                stealth = stealth,
+                style = MaterialTheme.typography.titleSmall,
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            KharchaProgressBar(
+                fraction = row.sharePctFloored / 100f,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "${row.sharePctFloored}%",
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.End,
+                modifier = Modifier.widthIn(min = 36.dp),
+            )
+        }
+    }
+}
+
+/** Simple polyline of daily spend normalised to the window's peak, with a baseline. */
+@Composable
+private fun SpendTrendChart(
+    points: List<InsightsTrendPoint>,
+    stealth: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val lineColor = MaterialTheme.colorScheme.primary
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val peak = points.maxOf { it.spendPaise }
+    val maxSpend = peak.coerceAtLeast(1L)
+    Canvas(modifier = modifier.fillMaxWidth().height(88.dp)) {
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = trackColor,
+            start = Offset(0f, h),
+            end = Offset(w, h),
+            strokeWidth = 1.dp.toPx(),
+        )
+        if (points.size == 1) {
+            val y = h - (points[0].spendPaise.toFloat() / maxSpend.toFloat()) * h
+            drawCircle(color = lineColor, radius = 3.dp.toPx(), center = Offset(w / 2f, y))
+        } else {
+            for (index in 1 until points.size) {
+                val x0 = (index - 1).toFloat() / (points.size - 1).toFloat() * w
+                val x1 = index.toFloat() / (points.size - 1).toFloat() * w
+                val y0 = h - (points[index - 1].spendPaise.toFloat() / maxSpend.toFloat()) * h
+                val y1 = h - (points[index].spendPaise.toFloat() / maxSpend.toFloat()) * h
+                drawLine(
+                    color = lineColor,
+                    start = Offset(x0, y0),
+                    end = Offset(x1, y1),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round,
+                )
+            }
+        }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = points.first().label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "Peak",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            MoneyText(
+                paise = peak,
+                stealth = stealth,
+                style = MaterialTheme.typography.labelSmall,
+            )
+        }
+        Text(
+            text = points.last().label,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 
