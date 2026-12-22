@@ -17,7 +17,7 @@ is local-only. Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 
 ## 1. Current state (verified 2026-12-20)
 
-- Repo: `/root/kharcha-native`, branch `main` @ `fc16c51` (+ this HANDOFF commit).
+- Repo: `~/kharcha-native`, branch `main` @ `fc16c51` (+ this HANDOFF commit).
 - **486 tests green** (456 `:logic` + 30 `:data`), 0 failures/errors/skipped.
 - `:app:assembleDebug` + `:app:assembleRelease` both BUILD SUCCESSFUL.
   APKs: `app/build/outputs/apk/debug/app-debug.apk`,
@@ -43,7 +43,7 @@ is local-only. Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 mise install java@21 gradle@8.13        # user-local; NOT activated in config, use explicit paths
 export JAVA_HOME=$(mise where java@21)  # /root/.local/share/mise/installs/java/21.0.13.1+2.0.LTS
 export GRADLE_USER_HOME=/tmp/opencode/gradle-home
-export ANDROID_HOME=/root/Android/Sdk
+export ANDROID_HOME=$HOME/Android/Sdk
 cd ~/kharcha-native && ./gradlew :logic:test :data:testDebugUnitTest :app:assembleDebug --no-daemon
 ```
 
@@ -123,7 +123,7 @@ kharcha-native/
    report entry. Paragraph-long workaround-justifying comment = code is wrong, fix code.
 7. **Mechanical parity first**, idiomatic refactor after (Bun). Quirks preserved+listed.
 8. **Emil Kowalski rules** for all UI/motion (skill `emil-design-eng`,
-   `/root/.agents/skills/emil-design-eng/SKILL.md` + deep ref
+   `~/.agents/skills/emil-design-eng/SKILL.md` + deep ref
    `~/workspace/akash-priyadarshi-coding/skills/premium-app-craft-kit/references/03-micro-craft-and-physics.md`):
    animate only feedback/continuity/character; frequency gate (0ms for 100+/day actions);
    100–150ms micro / 125–200ms popover / 200–300ms sheet, exits ~20% faster;
@@ -237,7 +237,7 @@ WorkManager glue (logic decisions ported; scheduling glue not), share-card.
 ## 8. Verification cheat-sheet
 
 ```bash
-export JAVA_HOME=$(mise where java@21) GRADLE_USER_HOME=/tmp/opencode/gradle-home ANDROID_HOME=/root/Android/Sdk
+export JAVA_HOME=$(mise where java@21) GRADLE_USER_HOME=/tmp/opencode/gradle-home ANDROID_HOME=$HOME/Android/Sdk
 ./gradlew :logic:test :data:testDebugUnitTest :app:assembleDebug :app:assembleRelease --no-daemon
 python3 -c "import glob,xml.etree.ElementTree as ET; ..."
 ~/Android/arm64-tools/extracted/build-tools/aapt2 dump permissions app/build/outputs/apk/debug/app-debug.apk
