@@ -42,6 +42,7 @@ import io.kharcha.data.MAX_LOAN_TENURE_MONTHS
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.nextLoanId
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -198,22 +199,18 @@ private fun LoanListScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text(text = "Back")
-            }
-            Text(
-                text = "Loans & EMIs",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            KharchaPill(
-                text = "+",
-                selected = true,
-                onClick = onAdd,
-                modifier = Modifier.semantics { contentDescription = "Add loan" },
-            )
-        }
+        KharchaBackHeader(
+            title = "Loans & EMIs",
+            onBack = onBack,
+            trailing = {
+                KharchaPill(
+                    text = "+",
+                    selected = true,
+                    onClick = onAdd,
+                    modifier = Modifier.semantics { contentDescription = "Add loan" },
+                )
+            },
+        )
 
         if (ordered.isEmpty()) {
             KharchaEmptyState(
@@ -395,18 +392,10 @@ private fun LoanDetailScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text(text = "Back")
-                }
-                Text(
-                    text = loan.name,
-                    style = MaterialTheme.typography.headlineMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            KharchaBackHeader(
+                title = loan.name,
+                onBack = onBack,
+            )
             Text(
                 text = listOfNotNull(
                     loan.lender,

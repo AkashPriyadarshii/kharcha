@@ -34,6 +34,7 @@ import io.kharcha.data.ReimbursementDirection
 import io.kharcha.data.ReimbursementStore
 import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -117,12 +118,9 @@ fun ReimbursementsScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Back")
-        }
-        Text(
-            text = "Reimbursements",
-            style = MaterialTheme.typography.headlineMedium,
+        KharchaBackHeader(
+            title = "Reimbursements",
+            onBack = onBack,
         )
         Text(
             text = "Track money you lent or borrowed outside the ledger. " +

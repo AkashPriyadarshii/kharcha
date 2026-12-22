@@ -46,6 +46,7 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.AccountMergeTarget
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -307,20 +308,11 @@ fun AccountsScreen(
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Back")
-                }
-                Text(
-                    text = "Accounts",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            KharchaBackHeader(
+                title = "Accounts",
+                onBack = onBack,
+                modifier = Modifier.padding(top = 8.dp),
+            )
             mergeNotice?.let { message ->
                 Text(
                     text = message,

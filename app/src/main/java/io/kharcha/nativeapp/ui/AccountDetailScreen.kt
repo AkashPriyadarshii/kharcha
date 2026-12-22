@@ -20,7 +20,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -50,6 +49,7 @@ import io.kharcha.logic.AccountBalance
 import io.kharcha.logic.AccountMergeTarget
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -234,15 +234,11 @@ fun AccountDetailScreen(
     var confirmRemove by rememberSaveable(accountRow?.key) { mutableStateOf(false) }
     var mergeVisible by rememberSaveable { mutableStateOf(false) }
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-        }
+        KharchaBackHeader(
+            title = uiState.label,
+            onBack = onBack,
+            modifier = Modifier.padding(top = 8.dp),
+        )
         when {
             uiState.error != null -> KharchaEmptyState(
                 title = "Account unavailable",

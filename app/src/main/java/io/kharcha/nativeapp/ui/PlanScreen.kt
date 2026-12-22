@@ -43,7 +43,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -705,7 +710,7 @@ private fun BudgetCard(
             )
             IconButton(onClick = onHistory, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)) {
                 Icon(
-                    painter = painterResource(android.R.drawable.ic_menu_recent_history),
+                    imageVector = BudgetHistoryIcon,
                     contentDescription = "Budget history for ${budget.category}",
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -1469,4 +1474,35 @@ private fun GoalLinkTxRow(
             style = MaterialTheme.typography.titleSmall,
         )
     }
+}
+
+private val BudgetHistoryIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "BudgetHistory",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            // Outer arc (counter-clockwise arrow stopping top-left)
+            moveTo(4f, 12f)
+            arcTo(8f, 8f, 0f, true, false, 6.3f, 6.3f)
+            lineTo(4f, 8.6f)
+            // Arrowhead
+            moveTo(4f, 4.5f)
+            verticalLineTo(8.6f)
+            horizontalLineTo(8.1f)
+            // Clock hands
+            moveTo(12f, 8f)
+            verticalLineTo(12f)
+            lineTo(14.8f, 13.8f)
+        }
+    }.build()
 }

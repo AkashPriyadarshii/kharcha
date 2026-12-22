@@ -47,11 +47,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -651,7 +656,7 @@ private fun ReceiptViewerDialog(file: File?, onDismiss: () -> Unit) {
                         modifier = Modifier.sizeIn(minHeight = 48.dp),
                     ) {
                         Icon(
-                            painter = painterResource(android.R.drawable.ic_menu_share),
+                            imageVector = ReceiptShareIcon,
                             contentDescription = "Share receipt",
                         )
                     }
@@ -738,4 +743,40 @@ private fun decodeReceiptBitmap(file: File, targetMaxPx: Int): ImageBitmap? = tr
     BitmapFactory.decodeFile(file.absolutePath, options)?.asImageBitmap()
 } catch (_: OutOfMemoryError) {
     null
+}
+
+private val ReceiptShareIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "ReceiptShare",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            // Top-right node
+            moveTo(20.5f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 15.5f, 5.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 20.5f, 5.5f)
+            // Left node
+            moveTo(8.5f, 12f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 3.5f, 12f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 8.5f, 12f)
+            // Bottom-right node
+            moveTo(20.5f, 18.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 15.5f, 18.5f)
+            arcTo(2.5f, 2.5f, 0f, true, true, 20.5f, 18.5f)
+            // Connecting segments
+            moveTo(8.2f, 10.8f)
+            lineTo(15.8f, 6.7f)
+            moveTo(8.2f, 13.2f)
+            lineTo(15.8f, 17.3f)
+        }
+    }.build()
 }

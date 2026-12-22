@@ -55,6 +55,7 @@ import io.kharcha.logic.ExportData
 import io.kharcha.logic.ExportRange
 import io.kharcha.logic.ExportTxLike
 import io.kharcha.logic.NumberGrouping
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -383,10 +384,10 @@ fun BackupRoute(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text("Back")
-        }
-        Text(text = "Backup", style = MaterialTheme.typography.headlineMedium)
+        KharchaBackHeader(
+            title = "Backup",
+            onBack = onBack,
+        )
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             KharchaPill(

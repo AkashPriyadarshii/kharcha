@@ -56,6 +56,7 @@ import io.kharcha.logic.ColumnRole
 import io.kharcha.logic.StatementSheetPick
 import io.kharcha.logic.StatementTable
 import io.kharcha.logic.StatementVerdict
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -225,16 +226,11 @@ fun ImportStatementScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item(key = "header") {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text("Back")
-                }
-                Text(text = "Import statement", style = MaterialTheme.typography.headlineMedium)
-            }
+            KharchaBackHeader(
+                title = "Import statement",
+                onBack = onBack,
+                modifier = Modifier.padding(top = 8.dp),
+            )
         }
 
         if (done != null) {

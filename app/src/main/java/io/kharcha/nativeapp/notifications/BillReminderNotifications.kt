@@ -15,6 +15,7 @@ import androidx.core.content.ContextCompat
 import io.kharcha.logic.BillReminderIntent
 import io.kharcha.logic.BillReminderKind
 import io.kharcha.nativeapp.MainActivity
+import io.kharcha.nativeapp.R
 
 /** Channel configuration, mirroring the JS `BILL_REMINDER_CHANNEL_*` constants. */
 data class BillReminderChannelConfig(
@@ -185,7 +186,7 @@ object BillReminderNotifications {
         ensureChannel(context)
         if (!canPost(context)) return false
         val builder = NotificationCompat.Builder(context, BillReminderNotificationState.CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_notif_bill)
             .setContentTitle(content.title)
             .setContentText(content.body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(content.body))
@@ -197,13 +198,13 @@ object BillReminderNotifications {
             when (action.id) {
                 BillReminderNotificationState.ACTION_MARK_PAID ->
                     builder.addAction(
-                        android.R.drawable.ic_menu_save,
+                        R.drawable.ic_notif_check,
                         action.label,
                         markPaidPendingIntent(context, intent),
                     )
                 BillReminderNotificationState.ACTION_OPEN_PLAN ->
                     builder.addAction(
-                        android.R.drawable.ic_menu_agenda,
+                        R.drawable.ic_notif_agenda,
                         action.label,
                         openPlanPendingIntent(context, intent),
                     )
