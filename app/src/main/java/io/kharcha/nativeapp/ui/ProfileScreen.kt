@@ -59,10 +59,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -80,6 +82,7 @@ import io.kharcha.logic.SettingsAction
 import io.kharcha.logic.SettingsEntry
 import io.kharcha.logic.SupportLinks
 import io.kharcha.nativeapp.BuildConfig
+import io.kharcha.nativeapp.R
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.theme.dynamicColorAvailable
@@ -619,6 +622,30 @@ fun ProfileScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = if (uiState.listenerBound) extra.income else extra.warn,
                         )
+                        Surface(
+                            shape = RoundedCornerShape(999.dp),
+                            color = extra.accentTint,
+                            modifier = Modifier.padding(top = 6.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_lock),
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp).clearAndSetSemantics { },
+                                )
+                                Text(
+                                    text = "Local-only · On this device",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
                     }
                 }
                 KharchaPill(
@@ -678,6 +705,46 @@ fun ProfileScreen(
                 value = "${uiState.transactionCount}",
                 tnum = true,
             )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ProfileBentoTile(
+                    label = "Accounts",
+                    icon = ProfileIconWallet,
+                    onClick = onOpenAccounts,
+                    modifier = Modifier.weight(1f),
+                )
+                ProfileBentoTile(
+                    label = "Smart rules",
+                    icon = ProfileIconSliders,
+                    onClick = onOpenRules,
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                ProfileBentoTile(
+                    label = "Categories",
+                    icon = ProfileIconGrid,
+                    onClick = onOpenCategories,
+                    modifier = Modifier.weight(1f),
+                )
+                ProfileBentoTile(
+                    label = "Import statement",
+                    icon = ProfileIconUpload,
+                    onClick = onOpenImportStatement,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
         KharchaSectionHeader(title = "Money")
@@ -743,33 +810,15 @@ fun ProfileScreen(
         KharchaSectionHeader(title = "Data")
         KharchaCard {
             ProfileActionRow(
-                label = "Categories",
-                onClick = onOpenCategories,
-                leadingIcon = ProfileIconGrid,
-            )
-            HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(
                 label = "Learned categories",
                 onClick = onOpenLearnedCategories,
                 leadingIcon = ProfileIconTag,
             )
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(
-                label = "Accounts",
-                onClick = onOpenAccounts,
-                leadingIcon = ProfileIconWallet,
-            )
-            HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(
                 label = "Net worth",
                 onClick = onOpenNetWorth,
                 leadingIcon = ProfileIconTrend,
-            )
-            HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(
-                label = "Import statement",
-                onClick = onOpenImportStatement,
-                leadingIcon = ProfileIconUpload,
             )
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(
@@ -797,12 +846,6 @@ fun ProfileScreen(
                 label = "SMS check-up",
                 onClick = onOpenSmsCheckup,
                 leadingIcon = ProfileIconPulse,
-            )
-            HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(
-                label = "Smart rules",
-                onClick = onOpenRules,
-                leadingIcon = ProfileIconSliders,
             )
         }
 
@@ -1052,25 +1095,45 @@ fun ProfileScreen(
             HorizontalDivider(color = extra.hairline)
             ProfileLine(label = "Built by", value = "Akash Priyadarshi")
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Report an issue", onClick = {
-                openExternal { SupportLinks.buildIssueUrl(versionLabel, buildDiagnostics()) }
-            })
+            ProfileActionRow(
+                label = "Report an issue",
+                isExternal = true,
+                onClick = {
+                    openExternal { SupportLinks.buildIssueUrl(versionLabel, buildDiagnostics()) }
+                },
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Email the developer", onClick = {
-                openExternal { SupportLinks.buildMailto(versionLabel, buildDiagnostics()) }
-            })
+            ProfileActionRow(
+                label = "Email the developer",
+                isExternal = true,
+                onClick = {
+                    openExternal { SupportLinks.buildMailto(versionLabel, buildDiagnostics()) }
+                },
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Support this project", onClick = {
-                openExternal { SupportLinks.SUPPORT_PROJECT_URL }
-            })
+            ProfileActionRow(
+                label = "Support this project",
+                isExternal = true,
+                onClick = {
+                    openExternal { SupportLinks.SUPPORT_PROJECT_URL }
+                },
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Website", onClick = {
-                openExternal { SupportLinks.WEBSITE_URL }
-            })
+            ProfileActionRow(
+                label = "Website",
+                isExternal = true,
+                onClick = {
+                    openExternal { SupportLinks.WEBSITE_URL }
+                },
+            )
             HorizontalDivider(color = extra.hairline)
-            ProfileActionRow(label = "Source code", onClick = {
-                openExternal { SupportLinks.REPO_URL }
-            })
+            ProfileActionRow(
+                label = "Source code",
+                isExternal = true,
+                onClick = {
+                    openExternal { SupportLinks.REPO_URL }
+                },
+            )
         }
 
         if (uiState.error != null) {
@@ -1079,6 +1142,57 @@ fun ProfileScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
+            )
+        }
+
+        Text(
+            text = "Kharcha · v${BuildConfig.VERSION_NAME}",
+            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp, bottom = 8.dp),
+        )
+    }
+}
+
+@Composable
+private fun ProfileBentoTile(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val interaction = remember { MutableInteractionSource() }
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, extra.hairline),
+        modifier = modifier
+            .clip(RoundedCornerShape(18.dp))
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .pressScale(interactionSource = interaction)
+            .sizeIn(minHeight = 56.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp).clearAndSetSemantics { },
+            )
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
             )
         }
     }
@@ -1115,6 +1229,7 @@ private fun ProfileActionRow(
     modifier: Modifier = Modifier,
     subtitle: String? = null,
     leadingIcon: ImageVector? = null,
+    isExternal: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
     Row(
@@ -1149,12 +1264,21 @@ private fun ProfileActionRow(
                 )
             }
         }
-        Text(
-            text = "›",
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.clearAndSetSemantics { },
-        )
+        if (isExternal) {
+            Icon(
+                imageVector = ProfileExternalIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp).clearAndSetSemantics { },
+            )
+        } else {
+            Text(
+                text = "›",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.clearAndSetSemantics { },
+            )
+        }
     }
 }
 
@@ -1401,6 +1525,13 @@ private val ProfileIconSliders: ImageVector by lazy {
         moveTo(4f, 7f); lineTo(20f, 7f)
         moveTo(7f, 12f); lineTo(17f, 12f)
         moveTo(10f, 17f); lineTo(14f, 17f)
+    }
+}
+
+private val ProfileExternalIcon: ImageVector by lazy {
+    profileIcon("ProfileExternal") {
+        moveTo(7f, 17f); lineTo(17f, 7f)
+        moveTo(9f, 7f); lineTo(17f, 7f); lineTo(17f, 15f)
     }
 }
 

@@ -66,6 +66,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
@@ -898,12 +899,27 @@ fun LedgerScreen(
                         contentPadding = PaddingValues(bottom = 88.dp),
                         verticalArrangement = Arrangement.spacedBy(0.dp),
                     ) {
+                        item(key = "kpi-strip") {
+                            LedgerKpiStrip(
+                                spentPaise = totals.spentPaise,
+                                incomePaise = totals.incomePaise,
+                                stealth = stealth,
+                            )
+                        }
                         groupedRows.forEach { group ->
                             group.header?.let { header ->
+                                val dayInPaise = group.txs.sumOf {
+                                    if (it.tx.isDeleted != true && it.tx.isIncome == true) it.tx.amountPaise else 0L
+                                }
+                                val dayOutPaise = group.txs.sumOf {
+                                    if (it.tx.isDeleted != true && it.tx.isIncome != true) it.tx.amountPaise else 0L
+                                }
                                 stickyHeader(key = header.key) { _ ->
                                     LedgerDayHeader(
                                         label = ledgerDayDateLabel(header.dateMs),
                                         daySpendPaise = header.daySpendPaise,
+                                        dayInPaise = dayInPaise,
+                                        dayOutPaise = dayOutPaise,
                                         stealth = stealth,
                                     )
                                 }
@@ -1213,31 +1229,155 @@ private val LedgerSelectIcon: ImageVector by lazy {
     }.build()
 }
 
-/** Sticky day header: date label on the left, that day's spend on the right. */
+/** Compact 2-up Spent / Money in KPI strip scrolled as the first LazyColumn item. */
 @Composable
-private fun LedgerDayHeader(label: String, daySpendPaise: Long, stealth: Boolean) {
+private fun LedgerKpiStrip(
+    spentPaise: Long,
+    incomePaise: Long,
+    stealth: Boolean,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val cardShape = RoundedCornerShape(16.dp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 4.dp, bottom = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Surface(
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, extra.hairline),
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Spent",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MoneyText(
+                    paise = spentPaise,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        Surface(
+            shape = cardShape,
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, extra.hairline),
+            modifier = Modifier.weight(1f),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "Money in",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                MoneyText(
+                    paise = incomePaise,
+                    stealth = stealth,
+                    showPlus = incomePaise > 0L,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = extra.income,
+                )
+            }
+        }
+    }
+}
+
+/** Sticky day header: date label on the left, net spend on the right, optional In/Out line. */
+@Composable
+private fun LedgerDayHeader(
+    label: String,
+    daySpendPaise: Long,
+    dayInPaise: Long = 0L,
+    dayOutPaise: Long = 0L,
+    stealth: Boolean,
+) {
+    val extra = LocalKharchaExtraColors.current
     Surface(color = MaterialTheme.colorScheme.background) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(start = 4.dp, end = 4.dp, top = 8.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleSmall.copy(
-                    fontFeatureSettings = "tnum",
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-            )
-            MoneyText(
-                paise = daySpendPaise,
-                stealth = stealth,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleSmall.copy(
+                        fontFeatureSettings = "tnum",
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f),
+                )
+                MoneyText(
+                    paise = daySpendPaise,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (dayInPaise > 0L && dayOutPaise > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "In",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        MoneyText(
+                            paise = dayInPaise,
+                            stealth = stealth,
+                            showPlus = true,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = extra.income,
+                        )
+                    }
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "Out",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        MoneyText(
+                            paise = dayOutPaise,
+                            stealth = stealth,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -1309,8 +1449,13 @@ internal fun TransactionRow(
                         MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
                     }
                     Column(modifier = Modifier.weight(1f)) {
-                        // No maxLines: labels wrap at 200% font scale (Doubt pass).
-                        Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
+                        // Single-line truncation prevents long raw UPI/merchant strings from blowing up row height.
+                        Text(
+                            text = tx.merchant,
+                            style = MaterialTheme.typography.titleMedium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                         Text(
                             // Missing category must not render a stray separator (break-ui).
                             text = listOf(tx.category, date).filter { it.isNotBlank() }.joinToString(" · "),

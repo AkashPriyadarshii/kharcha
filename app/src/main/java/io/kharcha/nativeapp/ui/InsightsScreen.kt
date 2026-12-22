@@ -733,7 +733,11 @@ fun InsightsScreen(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
-                    MonthBars(series = uiState.series, modifier = Modifier.fillMaxWidth())
+                    MonthBars(
+                        series = uiState.series,
+                        stealth = stealth,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
                     uiState.spendDeltaPct?.let { delta ->
                         Text(
                             text = buildString {
@@ -1396,6 +1400,7 @@ private fun WhereItWentRow(
     stealth: Boolean,
     onSelect: () -> Unit,
 ) {
+    val extra = LocalKharchaExtraColors.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -1429,11 +1434,12 @@ private fun WhereItWentRow(
             BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
-                    .height(6.dp)
-                    .background(MaterialTheme.colorScheme.surfaceVariant, CircleShape),
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(extra.hairline, CircleShape),
             ) {
                 val fill = if (row.sharePct == 0L && row.spendPaise > 0L) {
-                    Modifier.width(2.dp)
+                    Modifier.width(4.dp)
                 } else {
                     Modifier.fillMaxWidth((row.sharePct / 100f).coerceIn(0f, 1f))
                 }
@@ -1816,28 +1822,76 @@ private fun MonthBarsLoadingReserve(modifier: Modifier = Modifier) {
     }
 }
 
+private fun formatCompactBarValue(paise: Long, stealth: Boolean): String {
+    if (stealth) return INSIGHTS_STEALTH_MASK
+    val rupees = paise / 100L
+    return when {
+        rupees >= 100_000L -> {
+            val tenths = (rupees + 5_000L) / 10_000L
+            if (tenths >= 100L || tenths % 10L == 0L) "₹${tenths / 10L}L" else "₹${tenths / 10L}.${tenths % 10L}L"
+        }
+        rupees >= 1_000L -> {
+            val tenths = (rupees + 50L) / 100L
+            if (tenths >= 100L || tenths % 10L == 0L) "₹${tenths / 10L}k" else "₹${tenths / 10L}.${tenths % 10L}k"
+        }
+        else -> "₹$rupees"
+    }
+}
+
 @Composable
-private fun MonthBars(series: List<PeriodSeriesEntry>, modifier: Modifier = Modifier) {
+private fun MonthBars(
+    series: List<PeriodSeriesEntry>,
+    stealth: Boolean = false,
+    modifier: Modifier = Modifier,
+) {
     val maxSpend = series.maxOf { it.spendPaise }.coerceAtLeast(1L)
+    var selectedIndex by remember(series) { mutableStateOf(series.lastIndex) }
+    val activeIndex = selectedIndex.coerceIn(0, series.lastIndex)
+    val barShape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp)
     BoxWithConstraints(modifier = modifier.height(168.dp)) {
-        val chartHeight = maxHeight
+        val barMaxHeight = (maxHeight - 22.dp).coerceAtLeast(0.dp)
         Row(
             modifier = Modifier.fillMaxSize(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.Bottom,
         ) {
-            series.forEach { entry ->
+            series.forEachIndexed { index, entry ->
+                val isActive = index == activeIndex
                 val fraction = entry.spendPaise.toFloat() / maxSpend.toFloat()
                 Column(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clickable(role = Role.Button) { selectedIndex = index },
                     verticalArrangement = Arrangement.Bottom,
+                    horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    // Chart geometry only — labels below wrap freely, no fixed text heights.
+                    if (isActive && entry.spendPaise > 0L) {
+                        Text(
+                            text = formatCompactBarValue(entry.spendPaise, stealth),
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontFeatureSettings = "tnum",
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = MaterialTheme.colorScheme.primary,
+                            maxLines = 1,
+                            softWrap = false,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(if (entry.spendPaise == 0L) 0.dp else (chartHeight * fraction).coerceAtLeast(4.dp))
-                            .background(MaterialTheme.colorScheme.primary, shape = MaterialTheme.shapes.extraSmall),
+                            .height(if (entry.spendPaise == 0L) 0.dp else (barMaxHeight * fraction).coerceAtLeast(4.dp))
+                            .background(
+                                color = if (isActive) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                },
+                                shape = barShape,
+                            ),
                     )
                 }
             }
@@ -1847,11 +1901,19 @@ private fun MonthBars(series: List<PeriodSeriesEntry>, modifier: Modifier = Modi
         modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        series.forEach { entry ->
+        series.forEachIndexed { index, entry ->
+            val isActive = index == activeIndex
             Text(
                 text = entry.label,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontWeight = if (isActive) FontWeight.SemiBold else FontWeight.Normal,
+                ),
+                color = if (isActive) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
         }

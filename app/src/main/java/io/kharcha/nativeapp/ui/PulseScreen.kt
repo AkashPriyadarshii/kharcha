@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -23,16 +24,19 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -65,11 +69,18 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.SettingsStore
+import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.MoneyText
+import io.kharcha.nativeapp.ui.icons.CategoryBadge
+import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.sin
@@ -254,6 +265,18 @@ private val PlusIcon by lazy {
     }
 }
 
+private val ChevronRightIcon by lazy {
+    pulseIcon("PulseChevronRight") {
+        strokePath({ moveTo(9.5f, 6.5f); lineTo(15f, 12f); lineTo(9.5f, 17.5f) }, 2f)
+    }
+}
+
+private val pulseDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("d MMM", Locale.forLanguageTag("en-IN"))
+
+private fun pulseFormatDate(timestampMs: Long): String =
+    Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).toLocalDate().format(pulseDateFormatter)
+
 @Composable
 fun PulseRoute(
     repository: KharchaRepository,
@@ -314,7 +337,9 @@ fun PulseScreen(
     val extra = LocalKharchaExtraColors.current
     val needsReview = uiState.needsReviewCount
     var reviewDismissed by remember { mutableStateOf(false) }
+    var showPaceMathSheet by remember { mutableStateOf(false) }
     val overLimit = uiState.hasSnapshot && uiState.remainingPaise < 0L
+    val showDailySafePill = uiState.hasSnapshot && !overLimit && uiState.daysLeft > 0
     val heroLabel = when {
         !uiState.hasSnapshot -> "REMAINING THIS MONTH"
         overLimit -> "ABOVE MONTHLY TARGET"
@@ -403,7 +428,9 @@ fun PulseScreen(
             KharchaCard(
                 contentPadding = PaddingValues(16.dp),
                 onClick = if (!uiState.hasLimit) onOpenPlan else null,
-                modifier = Modifier.semantics(mergeDescendants = true) {
+                modifier = Modifier
+                    .animateContentSize()
+                    .semantics(mergeDescendants = true) {
                     contentDescription = when {
                         !uiState.hasSnapshot -> "Remaining this month, unavailable"
                         stealth -> "$heroLabel, amount hidden"
@@ -472,6 +499,18 @@ fun PulseScreen(
                     color = if (overLimit) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
                 )
+
+                if (showDailySafePill) {
+                    DailySafePacePill(
+                        dailySafePaise = uiState.dailySafePaise,
+                        daysLeft = uiState.daysLeft,
+                        stealth = stealth,
+                        accentTint = extra.accentTint,
+                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                        onClick = { showPaceMathSheet = true },
+                        modifier = Modifier.padding(top = 10.dp),
+                    )
+                }
 
                 WavySpendMeter(
                     progress = if (uiState.hasSnapshot) uiState.spentPct / 100f else 0f,
@@ -732,13 +771,16 @@ fun PulseScreen(
                 }
                 KharchaCard(contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)) {
                     uiState.recentTransactions.forEachIndexed { index, tx ->
-                        TransactionRow(
+                        PulseRecentRow(
                             tx = tx,
                             stealth = stealth,
                             onClick = onOpenLedger,
                         )
                         if (index < uiState.recentTransactions.lastIndex) {
-                            HorizontalDivider(color = extra.hairline)
+                            HorizontalDivider(
+                                color = extra.hairline,
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
                         }
                     }
                 }
@@ -763,6 +805,260 @@ fun PulseScreen(
                 modifier = Modifier.size(24.dp),
             )
         }
+    }
+
+    if (showPaceMathSheet && showDailySafePill) {
+        SafePaceMathSheet(
+            uiState = uiState,
+            stealth = stealth,
+            onDismiss = { showPaceMathSheet = false },
+        )
+    }
+}
+
+@Composable
+private fun DailySafePacePill(
+    dailySafePaise: Long,
+    daysLeft: Int,
+    stealth: Boolean,
+    accentTint: Color,
+    borderColor: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val label = "${pulseMoney(dailySafePaise, stealth)} a day · ${daysLeft}d left"
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = accentTint,
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .semantics {
+                contentDescription = if (stealth) {
+                    "Daily safe pace, amount hidden, $daysLeft days left. Tap for math breakdown."
+                } else {
+                    "$label. Tap for math breakdown."
+                }
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Icon(
+                imageVector = ChevronRightIcon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp),
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SafePaceMathSheet(
+    uiState: PulseUiState,
+    stealth: Boolean,
+    onDismiss: () -> Unit,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(
+                    text = "Safe daily pace",
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Text(
+                    text = "How your remaining budget is split evenly through the end of the month, including today.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                border = BorderStroke(1.dp, extra.hairline),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    MathBreakdownRow(
+                        label = "Monthly limit",
+                        value = pulseMoney(uiState.monthlyLimitPaise, stealth),
+                    )
+                    MathBreakdownRow(
+                        label = "− Spent this month",
+                        value = pulseMoney(uiState.monthSpendPaise ?: 0L, stealth),
+                        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(color = extra.hairline)
+                    MathBreakdownRow(
+                        label = "= Remaining",
+                        value = pulseMoney(uiState.remainingPaise, stealth),
+                        emphasized = true,
+                    )
+                    MathBreakdownRow(
+                        label = "÷ Days left",
+                        value = "${uiState.daysLeft} day${if (uiState.daysLeft == 1) "" else "s"}",
+                        valueColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    HorizontalDivider(color = extra.hairline)
+                    MathBreakdownRow(
+                        label = "= Daily safe pace",
+                        value = pulseMoney(uiState.dailySafePaise, stealth),
+                        valueColor = MaterialTheme.colorScheme.primary,
+                        emphasized = true,
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+            ) {
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(
+                        text = "Done",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MathBreakdownRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    emphasized: Boolean = false,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = label,
+            style = if (emphasized) {
+                MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold)
+            } else {
+                MaterialTheme.typography.bodyMedium
+            },
+            color = if (emphasized) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = if (emphasized) {
+                MaterialTheme.typography.titleMedium.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontFeatureSettings = "tnum",
+                )
+            } else {
+                MaterialTheme.typography.bodyMedium.copy(
+                    fontWeight = FontWeight.Medium,
+                    fontFeatureSettings = "tnum",
+                )
+            },
+            color = valueColor,
+            maxLines = 1,
+            softWrap = false,
+        )
+    }
+}
+
+@Composable
+private fun PulseRecentRow(
+    tx: StoredTransaction,
+    stealth: Boolean,
+    onClick: () -> Unit,
+) {
+    val extra = LocalKharchaExtraColors.current
+    val merchantTitle = tx.merchant.ifBlank { tx.category.ifBlank { "Transaction" } }
+    val subtitle = listOf(tx.category, pulseFormatDate(tx.timestampMs))
+        .filter { it.isNotBlank() }
+        .joinToString(" · ")
+    val signedPaise = if (tx.isIncome) tx.amountPaise else -tx.amountPaise
+    val amountColor = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 56.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(role = Role.Button, onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        CategoryBadge(
+            category = tx.category,
+            size = 38.dp,
+            contentDescription = null,
+        )
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            Text(
+                text = merchantTitle,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (subtitle.isNotEmpty()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        MoneyText(
+            paise = signedPaise,
+            stealth = stealth,
+            showPlus = tx.isIncome,
+            isIncome = tx.isIncome,
+            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+            color = amountColor,
+            maxLines = 1,
+        )
     }
 }
 
