@@ -59,6 +59,7 @@ import io.kharcha.data.DEFAULT_EXCHANGE_RATES
 import io.kharcha.data.ExchangeRateStore
 import io.kharcha.data.ExchangeRates
 import io.kharcha.data.SettingsStore
+import io.kharcha.engine.SoftDeleteOutcome
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
@@ -153,30 +154,22 @@ fun LedgerRoute(
     // The read view sits above the ledger (which stays composed, so filters
     // survive back); Edit from it hands the row to the sheet below.
     var detailTx by remember { mutableStateOf<StoredTransaction?>(null) }
-    // One softDelete per selected id, off the main thread; every id lands in
-    // exactly one bucket so the batch report can't overstate success. The ids
-    // that went through are kept for the single-level Undo action. The caller
-    // passes ids in visible-list order, so the undo list is deterministic.
+    // One softDeleteAll transaction off the main thread: the engine reports
+    // which ids really changed, so the success count and the single-level Undo
+    // set only ever contain rows Undo can restore. Missing or already-deleted
+    // ids are reported as failed, never silently counted as success. The
+    // caller passes ids in visible-list order, so the report is deterministic.
     val onDeleteSelected: suspend (Set<Long>) -> BatchDeleteOutcome = { ids ->
         withContext(Dispatchers.IO) {
-            var deleted = 0
-            var failed = 0
-            val deletedIds = mutableListOf<Long>()
-            for (id in ids) {
-                try {
-                    repository.softDelete(id)
-                    deleted++
-                    deletedIds += id
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                    failed++
-                }
+            try {
+                batchDeleteOutcome(repository.softDeleteAll(ids.toList()))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // The batch is one transaction: a throw means it rolled back,
+                // so no id was deleted and none is offered to Undo.
+                BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = ids.size))
             }
-            BatchDeleteOutcome(
-                result = BatchDeleteResult(deleted = deleted, failed = failed),
-                deletedIds = deletedIds,
-            )
         }
     }
     // Bulk category change keeps each row's merchant/note/income flag and only
@@ -285,6 +278,21 @@ fun LedgerRoute(
         )
     }
 }
+
+/**
+ * Maps the engine's honest soft-delete outcome onto the ledger's batch report:
+ * only ids the database actually changed count as deleted (and only those are
+ * offered to Undo); unchanged ids are reported as failed instead of inflating
+ * the success count.
+ */
+fun batchDeleteOutcome(outcome: SoftDeleteOutcome): BatchDeleteOutcome =
+    BatchDeleteOutcome(
+        result = BatchDeleteResult(
+            deleted = outcome.changedCount,
+            failed = outcome.unchangedCount,
+        ),
+        deletedIds = outcome.deletedIds,
+    )
 
 @Composable
 fun LedgerScreen(
@@ -1129,6 +1137,20 @@ class FakeKharchaRepository : KharchaRepository {
     override fun softDelete(id: Long) {
         val index = rows.indexOfFirst { it.id == id }
         if (index >= 0) rows[index] = rows[index].copy(isDeleted = true)
+    }
+    override fun softDeleteAll(ids: List<Long>): SoftDeleteOutcome {
+        val deleted = mutableListOf<Long>()
+        val unchanged = mutableListOf<Long>()
+        for (id in ids) {
+            val index = rows.indexOfFirst { it.id == id && !it.isDeleted }
+            if (index >= 0) {
+                rows[index] = rows[index].copy(isDeleted = true)
+                deleted += id
+            } else {
+                unchanged += id
+            }
+        }
+        return SoftDeleteOutcome(deletedIds = deleted, unchangedIds = unchanged)
     }
     override fun restoreTransaction(id: Long): Boolean {
         val index = rows.indexOfFirst { it.id == id && it.isDeleted }

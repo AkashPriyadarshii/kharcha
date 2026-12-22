@@ -5,6 +5,7 @@ import io.kharcha.engine.InboxItem
 import io.kharcha.engine.InboxQueue
 import io.kharcha.engine.KharchaDb
 import io.kharcha.engine.KharchaNotificationListenerService
+import io.kharcha.engine.SoftDeleteOutcome
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
@@ -136,6 +137,9 @@ class KharchaRepositoryImpl(
     override fun softDelete(id: Long) {
         db.softDelete(id)
     }
+
+    /** One transaction in [KharchaDb.softDeleteAll]; the outcome is already honest. */
+    override fun softDeleteAll(ids: List<Long>): SoftDeleteOutcome = db.softDeleteAll(ids)
 
     override fun wipeAll() = db.wipeAllTransactions()
 

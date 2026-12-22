@@ -1,5 +1,7 @@
 package io.kharcha.engine
 
+import io.kharcha.nativeapp.ui.BatchDeleteResult
+import io.kharcha.nativeapp.ui.batchDeleteOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -44,5 +46,15 @@ class SoftDeleteOutcomeTest {
         assertTrue(outcome.deletedIds.isEmpty())
         assertTrue(outcome.unchangedIds.isEmpty())
         assertEquals(0, outcome.changedCount)
+    }
+
+    @Test
+    fun ledgerMappingCountsOnlyReallyDeletedIds() {
+        // LedgerScreen reports the engine outcome as-is: a no-op id is a
+        // failure, never a success, and Undo only gets the ids that changed.
+        val outcome = softDeleteOutcome(linkedMapOf(7L to 1, 8L to 0, 9L to 1))
+        val batch = batchDeleteOutcome(outcome)
+        assertEquals(BatchDeleteResult(deleted = 2, failed = 1), batch.result)
+        assertEquals(listOf(7L, 9L), batch.deletedIds)
     }
 }

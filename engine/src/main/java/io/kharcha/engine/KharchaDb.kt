@@ -825,10 +825,10 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
      * Soft-deletes one live row. Returns the number of rows actually changed
      * (0 or 1): the WHERE pins `is_deleted = 0`, so a missing id or a repeated
      * delete is an honest no-op instead of a phantom success that Undo cannot
-     * restore. The `KharchaRepository.softDelete` seam still returns Unit
-     * (LedgerScreen is outside this change), so the ledger's batch report
-     * counts every call as success until the seam widens; [softDeleteAll]
-     * already returns the honest aggregate for batch callers.
+     * restore. `KharchaRepository.softDelete` exposes only the throw/no-throw
+     * result for single-row callers; batch callers use [softDeleteAll] through
+     * the seam, so the ledger's batch report and its Undo set come from the
+     * honest per-id aggregate.
      */
     fun softDelete(id: Long): Int = synchronized(writeLock) {
         val cv = ContentValues().apply { put("is_deleted", 1) }

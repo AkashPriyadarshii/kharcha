@@ -1,6 +1,7 @@
 package io.kharcha.engine.api
 
 import io.kharcha.engine.InboxItem
+import io.kharcha.engine.SoftDeleteOutcome
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
 
@@ -107,7 +108,22 @@ interface KharchaRepository {
      */
     fun setInboxStatus(id: Long, status: String)
 
+    /**
+     * Soft-deletes one live row. A missing or already-deleted id is a no-op:
+     * this returns Unit, so it carries no success signal. Batch callers that
+     * must report honestly use [softDeleteAll].
+     */
     fun softDelete(id: Long)
+
+    /**
+     * Batch soft-delete in one transaction. Returns the real outcome, never
+     * the requested count: [SoftDeleteOutcome.deletedIds] are the rows that
+     * actually changed (the only ids Undo can restore) and missing/already
+     * deleted ids land in [SoftDeleteOutcome.unchangedIds]. A repeated id
+     * cannot inflate the total. Any storage failure rolls the batch back and
+     * throws.
+     */
+    fun softDeleteAll(ids: List<Long>): SoftDeleteOutcome
 
     fun wipeAll()
 
