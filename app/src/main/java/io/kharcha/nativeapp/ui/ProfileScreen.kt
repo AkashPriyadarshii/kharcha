@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -327,6 +328,7 @@ fun ProfileRoute(
         onOpenImportStatement = onOpenImportStatement,
         onOpenBackup = onOpenBackup,
         onBack = onBack,
+        settingsStore = settingsStore,
         modifier = modifier,
     )
 }
@@ -357,9 +359,23 @@ fun ProfileScreen(
     onOpenImportStatement: () -> Unit,
     onOpenBackup: () -> Unit,
     onBack: () -> Unit,
+    settingsStore: SettingsStore? = null,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
+    // Exchange rates is a settings sub-screen hosted in place: the Profile hub
+    // owns the back behavior, so no shell/nav route is needed. System back
+    // closes the sub-screen instead of leaving the Profile tab.
+    var exchangeRatesOpen by rememberSaveable { mutableStateOf(false) }
+    if (exchangeRatesOpen) {
+        BackHandler { exchangeRatesOpen = false }
+        ExchangeRatesRoute(
+            settingsStore = settingsStore,
+            onBack = { exchangeRatesOpen = false },
+            modifier = modifier,
+        )
+        return
+    }
     val context = LocalContext.current
     val clipboard = context.getSystemService(ClipboardManager::class.java)
     val deviceSecure = rememberDeviceSecure()
@@ -523,6 +539,12 @@ fun ProfileScreen(
             ProfileActionRow(label = "Reviews", onClick = onOpenReviews)
             HorizontalDivider(color = extra.hairline)
             ProfileActionRow(label = "Share card", onClick = onOpenShareCard)
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(
+                label = "Exchange rates",
+                subtitle = "Manual rates for multi-currency totals",
+                onClick = { exchangeRatesOpen = true },
+            )
         }
 
         KharchaSectionHeader(title = "Data")
