@@ -368,6 +368,7 @@ fun ProfileScreen(
     // closes the sub-screen instead of leaving the Profile tab.
     var exchangeRatesOpen by rememberSaveable { mutableStateOf(false) }
     var reimbursementsOpen by rememberSaveable { mutableStateOf(false) }
+    var loansOpen by rememberSaveable { mutableStateOf(false) }
     if (exchangeRatesOpen) {
         BackHandler { exchangeRatesOpen = false }
         ExchangeRatesRoute(
@@ -383,6 +384,16 @@ fun ProfileScreen(
             settingsStore = settingsStore,
             stealth = uiState.stealth,
             onBack = { reimbursementsOpen = false },
+            modifier = modifier,
+        )
+        return
+    }
+    if (loansOpen) {
+        BackHandler { loansOpen = false }
+        LoansRoute(
+            settingsStore = settingsStore,
+            stealth = uiState.stealth,
+            onBack = { loansOpen = false },
             modifier = modifier,
         )
         return
@@ -564,6 +575,12 @@ fun ProfileScreen(
                 label = "Reimbursements",
                 subtitle = "Who owes you, and what you owe",
                 onClick = { reimbursementsOpen = true },
+            )
+            HorizontalDivider(color = extra.hairline)
+            ProfileActionRow(
+                label = "Loans & EMIs",
+                subtitle = "EMI schedule, balance and payments",
+                onClick = { loansOpen = true },
             )
         }
 
