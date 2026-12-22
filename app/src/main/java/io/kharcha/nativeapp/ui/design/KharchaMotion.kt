@@ -34,8 +34,8 @@ object KharchaMotion {
      */
     enum class Duration(val millis: Int) {
         Short(120),
-        Medium(220),
-        Long(400),
+        Medium(160),
+        Long(260),
         Ambient(900),
     }
 

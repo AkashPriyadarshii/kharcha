@@ -1,8 +1,6 @@
 package io.kharcha.nativeapp.ui
 
-import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -33,10 +31,12 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaMotion
+import io.kharcha.nativeapp.ui.design.composeEasing
+import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -167,26 +167,12 @@ fun confettiParticles(seed: Int, count: Int = 48): List<ConfettiParticle> {
     }
 }
 
-/** True when the system animation scale is zero (the Android reduced-motion signal). */
-@Composable
-private fun rememberReducedMotion(): Boolean {
-    val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.TRANSITION_ANIMATION_SCALE,
-                1f,
-            ) == 0f
-        }.getOrDefault(false)
-    }
-}
-
 /**
  * Full-screen dim overlay with a celebratory card for one unlocked [row].
  *
- * Confetti is skipped when the system animation scale is zero; the progress
- * bar still reaches its final value so the card never looks half-finished.
+ * Confetti is skipped when the system animator duration scale is zero; the
+ * progress bar still reaches its final value so the card never looks
+ * half-finished.
  */
 @Composable
 fun AchievementCelebrationOverlay(
@@ -211,7 +197,16 @@ fun AchievementCelebrationOverlay(
             barProgress.snapTo(1f)
         } else {
             launch { confettiProgress.animateTo(1f, tween(1500, easing = LinearEasing)) }
-            barProgress.animateTo(1f, tween(900, easing = FastOutSlowInEasing))
+            barProgress.animateTo(
+                1f,
+                tween(
+                    durationMillis = KharchaMotion.durationMillis(
+                        KharchaMotion.Duration.Long,
+                        reducedMotion,
+                    ),
+                    easing = KharchaMotion.Easing.Decelerate.composeEasing,
+                ),
+            )
         }
     }
 

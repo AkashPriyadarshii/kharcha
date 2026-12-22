@@ -27,13 +27,14 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -53,9 +54,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
@@ -63,7 +67,6 @@ import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
-import io.kharcha.nativeapp.ui.design.KharchaStatTile
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.design.pressScale
 
@@ -124,33 +127,18 @@ fun QuickAddSheet(
             Text(text = "Add transaction", style = MaterialTheme.typography.headlineMedium)
 
             val paise = state.amountPaise
+            val previewPaise = remember(state.amountText, paise) {
+                if (paise == null && state.amountText.isNotBlank()) {
+                    (QuickAddExpression.evaluate(state.amountText) as? QuickAddExpression.Result.Success)?.paise
+                } else {
+                    null
+                }
+            }
             val amountColor = if (state.error != null) {
                 MaterialTheme.colorScheme.error
             } else {
                 MaterialTheme.colorScheme.primary
             }
-            KharchaStatTile(
-                label = "Amount",
-                value = "",
-                accent = amountColor,
-                valueContent = {
-                    if (paise != null) {
-                        MoneyText(
-                            paise = paise,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = amountColor,
-                        )
-                    } else {
-                        Text(
-                            text = state.amountText.ifBlank { "₹0" },
-                            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
-                            color = amountColor,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 KharchaPill(
@@ -168,71 +156,96 @@ fun QuickAddSheet(
             }
 
             KharchaCard {
-                OutlinedTextField(
-                    value = state.amountText,
-                    onValueChange = onAmountChange,
-                    label = { Text("Amount (₹)") },
-                    placeholder = { Text("0.00") },
-                    singleLine = true,
-                    isError = state.error != null,
-                    supportingText = {
-                        Text(
-                            text = when {
-                                state.error != null -> state.error
-                                paise != null -> Money.formatPaise(paise)
-                                else -> "Use the keypad or type rupees, then tap ="
-                            },
+                // Read-only amount display driven by the custom Keypad so the OS
+                // decimal keyboard never pops over the sheet buttons.
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    if (paise != null) {
+                        MoneyText(
+                            paise = paise,
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = amountColor,
                         )
-                    },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Keypad(onKey = onKey, modifier = Modifier.padding(top = 8.dp))
+                    } else {
+                        Text(
+                            text = state.amountText.ifBlank { "₹0" },
+                            style = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum"),
+                            color = amountColor,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = when {
+                            state.error != null -> state.error
+                            previewPaise != null -> "= ${Money.formatPaise(previewPaise)}"
+                            paise != null -> Money.formatPaise(paise)
+                            state.amountText.isBlank() -> "Use the keypad, then tap ="
+                            else -> "Tap = to evaluate"
+                        },
+                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                        color = if (state.error != null) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        },
+                    )
+                }
+                Keypad(onKey = onKey)
             }
 
             if (onVoiceEntry != null) {
                 VoiceQuickAdd(onEntry = onVoiceEntry, modifier = Modifier.fillMaxWidth())
             }
 
-            KharchaCard {
-                OutlinedTextField(
-                    value = state.merchant,
-                    onValueChange = onMerchantChange,
-                    label = { Text("Merchant") },
-                    placeholder = { Text("Optional") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-            }
+            OutlinedTextField(
+                value = state.merchant,
+                onValueChange = onMerchantChange,
+                label = { Text("Merchant") },
+                placeholder = { Text("Optional") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
 
-            KharchaCard {
-                Text(text = "Category", style = MaterialTheme.typography.labelLarge)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CategoryRegistry.BUILTIN_CATEGORIES.forEach { entry ->
-                        KharchaPill(
-                            text = entry.name,
-                            selected = state.category == entry.name,
-                            selectable = true,
-                            onClick = { onCategoryChange(entry.name) },
-                        )
-                    }
+            Text(
+                text = "Category",
+                style = MaterialTheme.typography.labelLarge,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                CategoryRegistry.BUILTIN_CATEGORIES.forEach { entry ->
+                    KharchaPill(
+                        text = entry.name,
+                        selected = state.category == entry.name,
+                        selectable = true,
+                        onClick = { onCategoryChange(entry.name) },
+                    )
                 }
             }
 
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                KharchaPill(text = "Cancel", onClick = onDismiss)
-                KharchaPill(
-                    text = if (state.isSaving) "Saving…" else "Save",
-                    selected = true,
-                    enabled = state.canSave,
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Cancel")
+                }
+                Button(
                     onClick = onSave,
-                )
+                    enabled = state.canSave,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = if (state.isSaving) "Saving…" else "Save")
+                }
             }
         }
     }
@@ -266,13 +279,27 @@ private fun KeypadKey(
     primary: Boolean = false,
 ) {
     val interaction = remember { MutableInteractionSource() }
+    val keyDescription = when (label) {
+        "⌫" -> "Backspace"
+        "÷" -> "Divide"
+        "×" -> "Multiply"
+        "-" -> "Minus"
+        "+" -> "Plus"
+        "=" -> "Equals"
+        "." -> "Decimal point"
+        else -> null
+    }
     Box(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
             .clip(MaterialTheme.shapes.small)
             .background(if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button) { onKey(label) }
+            .clickable(interactionSource = interaction, role = Role.Button) { onKey(label) }
             .pressScale(interactionSource = interaction)
+            .then(
+                if (keyDescription != null) Modifier.semantics { contentDescription = keyDescription }
+                else Modifier,
+            )
             .padding(vertical = 12.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -308,6 +335,17 @@ private fun VoiceQuickAdd(
     var message by remember { mutableStateOf<String?>(null) }
     var startWhenGranted by remember { mutableStateOf(false) }
     val currentOnEntry by rememberUpdatedState(onEntry)
+
+    // Re-check permission when returning from app settings.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        val nowGranted = context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        granted = nowGranted
+        if (nowGranted) {
+            denied = false
+            message = null
+        }
+    }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
@@ -487,7 +525,7 @@ private fun VoiceButton(
             .clip(RoundedCornerShape(999.dp))
             .background(background)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
-            .clickable(interactionSource = interaction, indication = null, role = Role.Button, onClick = onClick)
+            .clickable(interactionSource = interaction, role = Role.Button, onClick = onClick)
             .pressScale(interactionSource = interaction)
             .sizeIn(minHeight = 48.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),

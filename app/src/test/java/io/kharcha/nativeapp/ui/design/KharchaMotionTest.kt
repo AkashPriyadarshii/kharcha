@@ -15,7 +15,7 @@ class KharchaMotionTest {
     @Test
     fun durationTokensAreStableAndOrdered() {
         val values = KharchaMotion.Duration.values().map { it.millis }
-        assertEquals(listOf(120, 220, 400, 900), values)
+        assertEquals(listOf(120, 160, 260, 900), values)
         assertEquals(values.sorted(), values)
         assertEquals(values.distinct(), values)
     }

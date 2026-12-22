@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -31,6 +32,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -46,7 +48,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
@@ -294,6 +298,14 @@ fun batchDeleteOutcome(outcome: SoftDeleteOutcome): BatchDeleteOutcome =
         deletedIds = outcome.deletedIds,
     )
 
+private enum class LedgerBannerTone { NEUTRAL, PRIMARY, WARN }
+
+private data class LedgerBanner(
+    val message: String,
+    val tone: LedgerBannerTone = LedgerBannerTone.NEUTRAL,
+    val canUndo: Boolean = false,
+)
+
 @Composable
 fun LedgerScreen(
     uiState: LedgerUiState,
@@ -331,25 +343,46 @@ fun LedgerScreen(
     var sortKey by rememberSaveable { mutableStateOf(LedgerSortKey.NEWEST) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
+    // Keep saved filter state in sync only when route deep-link args genuinely change
+    // (never overwrite user edits on rotation/recreation or tab re-entry).
+    var lastAppliedQuery by rememberSaveable { mutableStateOf(initialQuery) }
+    var lastAppliedFilter by rememberSaveable { mutableStateOf(initialFilter) }
+    var lastAppliedCategory by rememberSaveable { mutableStateOf(initialCategory.orEmpty()) }
+    LaunchedEffect(initialQuery) {
+        if (initialQuery != lastAppliedQuery) {
+            query = initialQuery
+            lastAppliedQuery = initialQuery
+        }
+    }
+    LaunchedEffect(initialFilter) {
+        if (initialFilter != lastAppliedFilter) {
+            activeFilter = initialFilter
+            lastAppliedFilter = initialFilter
+        }
+    }
+    LaunchedEffect(initialCategory) {
+        val normalized = initialCategory.orEmpty()
+        if (normalized != lastAppliedCategory) {
+            activeCategory = normalized
+            lastAppliedCategory = normalized
+        }
+    }
+
     // Selection lives outside the saved state: ids are cheap to re-derive and
     // must never survive a process restart pointing at rows that changed.
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
-    var batchResult by remember { mutableStateOf<BatchDeleteOutcome?>(null) }
     // Bulk category change (picker + honest outcome) and the SAF CSV export.
     var categoryPickerOpen by remember { mutableStateOf(false) }
     var categoryApplying by remember { mutableStateOf(false) }
-    var categoryResult by remember { mutableStateOf<BatchCategoryResult?>(null) }
     var pendingCsv by remember { mutableStateOf<String?>(null) }
-    var exportStatus by remember { mutableStateOf<String?>(null) }
-    // Single-level undo for the last batch: ids still restorable, plus the
-    // reported outcome of the last attempt (never a silent success).
+    // Single-level undo for the last batch: ids still restorable.
     var lastDeletedIds by remember { mutableStateOf<List<Long>>(emptyList()) }
     var restoring by remember { mutableStateOf(false) }
-    var restoreResult by remember { mutableStateOf<BatchRestoreResult?>(null) }
-    var shareMessage by remember { mutableStateOf<String?>(null) }
+    // Single dismissible banner slot replaces five stacked status lines.
+    var banner by remember { mutableStateOf<LedgerBanner?>(null) }
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
@@ -413,11 +446,17 @@ fun LedgerScreen(
                             ?: throw IllegalStateException("Could not open the chosen file for writing.")
                         stream.use { it.write(bytes) }
                     }
-                    exportStatus = "Exported the selected transactions."
+                    banner = LedgerBanner(
+                        message = "Exported the selected transactions.",
+                        tone = LedgerBannerTone.PRIMARY,
+                    )
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    shareMessage = e.message ?: "Couldn't export the selected transactions."
+                    banner = LedgerBanner(
+                        message = e.message ?: "Couldn't export the selected transactions.",
+                        tone = LedgerBannerTone.WARN,
+                    )
                 }
             }
         }
@@ -436,7 +475,10 @@ fun LedgerScreen(
                     BatchCategoryResult(updated = 0, failed = rows.size)
                 }
                 categoryApplying = false
-                categoryResult = result
+                banner = LedgerBanner(
+                    message = batchCategoryMessage(result),
+                    tone = if (result.failed > 0) LedgerBannerTone.WARN else LedgerBannerTone.NEUTRAL,
+                )
                 categoryPickerOpen = false
                 selectionMode = false
                 selectedIds = emptySet()
@@ -464,8 +506,13 @@ fun LedgerScreen(
 
     val trailingClear: (@Composable () -> Unit)? = if (query.isNotEmpty()) {
         {
-            TextButton(onClick = { query = "" }, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text(text = "Clear")
+            IconButton(
+                onClick = { query = "" },
+                modifier = Modifier
+                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                    .semantics { contentDescription = "Clear search" },
+            ) {
+                Text(text = "✕", style = MaterialTheme.typography.titleMedium)
             }
         }
     } else {
@@ -477,14 +524,15 @@ fun LedgerScreen(
             Text(
                 text = "Ledger",
                 style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(top = 16.dp, bottom = 4.dp),
+                modifier = Modifier.padding(top = 12.dp, bottom = 4.dp),
             )
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
                 modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
-                placeholder = { Text(text = "Search merchant, #tag, UPI ref, or amount") },
+                placeholder = { Text(text = "Search merchant, #tag, ref…") },
                 singleLine = true,
+                shape = RoundedCornerShape(999.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 trailingIcon = trailingClear,
             )
@@ -515,10 +563,10 @@ fun LedgerScreen(
                         Text(text = "Close")
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp),
                 ) {
                     TextButton(
                         enabled = filtered.isNotEmpty(),
@@ -590,74 +638,79 @@ fun LedgerScreen(
                         )
                     }
                 }
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.Center,
                 ) {
                     Text(
                         text = if (uiState.isLoading && transactions.isEmpty()) {
                             "Loading…"
                         } else {
-                            ledgerCountLabel(filtered.size)
+                            "Transactions  ${filtered.size}"
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier
+                            .align(Alignment.CenterVertically)
+                            .padding(end = 8.dp),
                     )
-                    TextButton(onClick = onRefresh, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                        Text(text = "Refresh")
-                    }
-                    Box {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Box {
+                            TextButton(
+                                onClick = { sortMenuExpanded = true },
+                                contentPadding = PaddingValues(horizontal = 6.dp),
+                                modifier = Modifier.sizeIn(minHeight = 48.dp),
+                            ) {
+                                Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                            }
+                            DropdownMenu(
+                                expanded = sortMenuExpanded,
+                                onDismissRequest = { sortMenuExpanded = false },
+                            ) {
+                                LedgerSortOrder.forEach { key ->
+                                    DropdownMenuItem(
+                                        text = { Text(text = ledgerSortLabel(key)) },
+                                        onClick = {
+                                            sortKey = key
+                                            sortMenuExpanded = false
+                                        },
+                                        trailingIcon = if (key == sortKey) {
+                                            { Text(text = "✓") }
+                                        } else {
+                                            null
+                                        },
+                                    )
+                                }
+                            }
+                        }
                         TextButton(
-                            onClick = { sortMenuExpanded = true },
+                            onClick = { selectionMode = true },
+                            contentPadding = PaddingValues(horizontal = 6.dp),
                             modifier = Modifier.sizeIn(minHeight = 48.dp),
                         ) {
-                            Text(text = "Sort: ${ledgerSortLabel(sortKey)}")
+                            Text(text = "Select")
                         }
-                        DropdownMenu(
-                            expanded = sortMenuExpanded,
-                            onDismissRequest = { sortMenuExpanded = false },
+                        TextButton(
+                            // A CSV of real amounts defeats privacy mode, so the
+                            // export is off while amounts are hidden.
+                            enabled = sorted.isNotEmpty() && !stealth,
+                            contentPadding = PaddingValues(horizontal = 6.dp),
+                            onClick = {
+                                if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
+                                    banner = LedgerBanner(
+                                        message = "Couldn't open a share sheet for the CSV.",
+                                        tone = LedgerBannerTone.WARN,
+                                    )
+                                }
+                            },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
                         ) {
-                            LedgerSortOrder.forEach { key ->
-                                DropdownMenuItem(
-                                    text = { Text(text = ledgerSortLabel(key)) },
-                                    onClick = {
-                                        sortKey = key
-                                        sortMenuExpanded = false
-                                    },
-                                    trailingIcon = if (key == sortKey) {
-                                        { Text(text = "✓") }
-                                    } else {
-                                        null
-                                    },
-                                )
-                            }
+                            Text(text = if (stealth) "Export (hidden)" else "Export")
                         }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    TextButton(
-                        // A CSV of real amounts defeats privacy mode, so the
-                        // export is off while amounts are hidden.
-                        enabled = sorted.isNotEmpty() && !stealth,
-                        onClick = {
-                            if (!shareLedgerCsv(context, ledgerCsv(sorted), sorted.size)) {
-                                shareMessage = "Couldn't open a share sheet for the CSV."
-                            }
-                        },
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(text = if (stealth) "Export CSV (hidden)" else "Export CSV")
-                    }
-                    TextButton(
-                        onClick = { selectionMode = true },
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(text = "Select")
                     }
                 }
             }
@@ -679,79 +732,67 @@ fun LedgerScreen(
                     Text(text = "Categorize walk ›")
                 }
             }
-            batchResult?.let { outcome ->
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+            banner?.let { current ->
+                val textColor = when (current.tone) {
+                    LedgerBannerTone.WARN -> LocalKharchaExtraColors.current.warn
+                    LedgerBannerTone.PRIMARY -> MaterialTheme.colorScheme.primary
+                    LedgerBannerTone.NEUTRAL -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
                 ) {
-                    Text(
-                        text = batchDeleteMessage(outcome.result),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = if (outcome.result.failed > 0) LocalKharchaExtraColors.current.warn
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (lastDeletedIds.isNotEmpty()) {
-                        TextButton(
-                            enabled = !restoring,
-                            onClick = {
-                                val ids = lastDeletedIds
-                                scope.launch {
-                                    restoring = true
-                                    val restored = try {
-                                        onRestoreDeleted(ids)
-                                    } catch (e: CancellationException) {
-                                        throw e
-                                    } catch (_: Exception) {
-                                        BatchRestoreResult(failedIds = ids)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(
+                            text = current.message,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = textColor,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (current.canUndo && lastDeletedIds.isNotEmpty()) {
+                            TextButton(
+                                enabled = !restoring,
+                                onClick = {
+                                    val ids = lastDeletedIds
+                                    scope.launch {
+                                        restoring = true
+                                        val restored = try {
+                                            onRestoreDeleted(ids)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: Exception) {
+                                            BatchRestoreResult(failedIds = ids)
+                                        }
+                                        restoring = false
+                                        lastDeletedIds = restored.failedIds
+                                        banner = LedgerBanner(
+                                            message = batchRestoreMessage(restored),
+                                            tone = if (restored.failedIds.isNotEmpty()) LedgerBannerTone.WARN
+                                            else LedgerBannerTone.NEUTRAL,
+                                            canUndo = restored.failedIds.isNotEmpty(),
+                                        )
+                                        onRefresh()
                                     }
-                                    restoring = false
-                                    restoreResult = restored
-                                    lastDeletedIds = restored.failedIds
-                                    if (restored.failedIds.isEmpty()) batchResult = null
-                                    onRefresh()
-                                }
-                            },
+                                },
+                            ) {
+                                Text(text = if (restoring) "Restoring…" else "Undo")
+                            }
+                        }
+                        IconButton(
+                            onClick = { banner = null },
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .semantics { contentDescription = "Dismiss message" },
                         ) {
-                            Text(text = if (restoring) "Restoring…" else "Undo")
+                            Text(text = "✕", style = MaterialTheme.typography.bodyMedium)
                         }
                     }
                 }
-            }
-            restoreResult?.let { result ->
-                Text(
-                    text = batchRestoreMessage(result),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (result.failedIds.isNotEmpty()) LocalKharchaExtraColors.current.warn
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            shareMessage?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = LocalKharchaExtraColors.current.warn,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            exportStatus?.let { message ->
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
-            }
-            categoryResult?.let { result ->
-                Text(
-                    text = batchCategoryMessage(result),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (result.failed > 0) LocalKharchaExtraColors.current.warn
-                    else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(bottom = 4.dp),
-                )
             }
             when {
                 uiState.error != null -> ExpressiveEmptyState(
@@ -868,9 +909,13 @@ fun LedgerScreen(
                                 BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = ids.size))
                             }
                             deleting = false
-                            batchResult = outcome
                             lastDeletedIds = outcome.deletedIds
-                            restoreResult = null
+                            banner = LedgerBanner(
+                                message = batchDeleteMessage(outcome.result),
+                                tone = if (outcome.result.failed > 0) LedgerBannerTone.WARN
+                                else LedgerBannerTone.NEUTRAL,
+                                canUndo = outcome.deletedIds.isNotEmpty(),
+                            )
                             selectedIds = emptySet()
                             selectionMode = false
                             onRefresh()
@@ -992,11 +1037,15 @@ internal fun TransactionRow(
     } else {
         Modifier
     }
+    val compactRow = LocalConfiguration.current.screenWidthDp < 360 ||
+        LocalDensity.current.fontScale >= 1.5f
+    val amountColor = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface
     Surface(
         color = if (selected) MaterialTheme.colorScheme.surfaceVariant else MaterialTheme.colorScheme.surface,
         modifier = Modifier
             .fillMaxWidth()
             .sizeIn(minHeight = 48.dp)
+            .semantics(mergeDescendants = true) {}
             .then(interaction),
     ) {
         Column(modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp)) {
@@ -1011,7 +1060,9 @@ internal fun TransactionRow(
                         onCheckedChange = { onClick?.invoke() },
                     )
                 }
-                MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
+                if (!compactRow) {
+                    MerchantAvatarWithBadge(name = tx.merchant, badge = cornerBadge)
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     // No maxLines: labels wrap at 200% font scale (Doubt pass).
                     Text(text = tx.merchant, style = MaterialTheme.typography.titleMedium)
@@ -1021,14 +1072,26 @@ internal fun TransactionRow(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
+                    if (compactRow) {
+                        MoneyText(
+                            paise = signedPaise,
+                            stealth = stealth,
+                            // tnum: tabular figures on all money (Emil rule 6).
+                            style = MaterialTheme.typography.titleMedium,
+                            color = amountColor,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
-                MoneyText(
-                    paise = signedPaise,
-                    stealth = stealth,
-                    // tnum: tabular figures on all money (Emil rule 6).
-                    style = MaterialTheme.typography.titleMedium,
-                    color = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface,
-                )
+                if (!compactRow) {
+                    MoneyText(
+                        paise = signedPaise,
+                        stealth = stealth,
+                        // tnum: tabular figures on all money (Emil rule 6).
+                        style = MaterialTheme.typography.titleMedium,
+                        color = amountColor,
+                    )
+                }
             }
             if (!footerText.isNullOrBlank()) {
                 Text(

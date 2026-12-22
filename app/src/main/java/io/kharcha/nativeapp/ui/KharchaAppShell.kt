@@ -2,15 +2,29 @@ package io.kharcha.nativeapp.ui
 
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -19,9 +33,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavDestination.Companion.hierarchy
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -30,25 +50,34 @@ import androidx.navigation.navArgument
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.navigation.compose.rememberNavController
 import android.net.Uri
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaHaptic
+import io.kharcha.nativeapp.ui.design.KharchaMotion
+import io.kharcha.nativeapp.ui.design.composeEasing
 import io.kharcha.nativeapp.ui.design.rememberKharchaHaptics
+import io.kharcha.nativeapp.ui.design.rememberReducedMotion
+import io.kharcha.nativeapp.ui.icons.TabIcons
 
-// Icons: verified platform drawables (android.R.drawable.ic_menu_*), tinted by
-// Material3. No material-icons-extended dependency added. Phosphor/Material
-// Symbols decision is the M4 spike (PORT_PLAN §6) — swap painterResource here.
-private data class Tab(val route: String, val label: String, val iconRes: Int)
+private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
 private val Tabs = listOf(
-    Tab("pulse", "Pulse", android.R.drawable.ic_menu_today),
-    Tab("ledger", "Ledger", android.R.drawable.ic_menu_agenda),
-    Tab("insights", "Insights", android.R.drawable.ic_menu_recent_history),
-    Tab("split", "Split", android.R.drawable.ic_menu_share),
+    Tab("pulse", "Pulse", TabIcons.Pulse),
+    Tab("ledger", "Ledger", TabIcons.Ledger),
+    Tab("insights", "Insights", TabIcons.Insights),
+    Tab("split", "Split", TabIcons.Split),
 )
+
+private val TabRoutes: Set<String> = Tabs.mapTo(HashSet()) { it.route }
+
+private fun String?.isTopLevelTabRoute(): Boolean =
+    this != null && substringBefore('?') in TabRoutes
+
+private fun isTabTransition(initialRoute: String?, targetRoute: String?): Boolean =
+    initialRoute.isTopLevelTabRoute() && targetRoute.isTopLevelTabRoute()
 
 @Composable
 fun KharchaAppShell(
@@ -66,9 +95,15 @@ fun KharchaAppShell(
     val stealthFlow = remember(privacyStore) { privacyStore.stealthFlow() }
     val stealth by stealthFlow.collectAsState(initial = false)
     val currentRoute = backStackEntry?.destination?.route
+    val showBottomBar = currentRoute.isTopLevelTabRoute()
     // Haptics come from the root KharchaHapticsProvider (MainActivity reads the
     // persisted prefs.hapticsEnabled once); no local re-collection here.
     val haptics = rememberKharchaHaptics()
+    val reducedMotion = rememberReducedMotion()
+    val enterMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Medium, reducedMotion)
+    val exitMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Short, reducedMotion)
+    val enterEasing = KharchaMotion.Easing.Decelerate.composeEasing
+    val exitEasing = KharchaMotion.Easing.Accelerate.composeEasing
 
     // Each ACTION_SEND delivery opens the intake route exactly once. The
     // screen's session guard + content hash keep re-delivery of the same
@@ -83,42 +118,28 @@ fun KharchaAppShell(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
         bottomBar = {
-            // Intake and the categorize walk are stack screens, not tabs: no bottom bar there.
-            if (currentRoute == "share-intake" || currentRoute == "unsorted-walk") return@Scaffold
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface) {
-                Tabs.forEach { tab ->
-                    // Compare the base route: destinations with optional query
-                    // args (ledger?filter=…) still belong to their tab.
-                    val selected = currentRoute?.substringBefore('?') == tab.route ||
+            if (!showBottomBar) return@Scaffold
+            KharchaFloatingTabBar(
+                tabs = Tabs,
+                isSelected = { tab ->
+                    currentRoute?.substringBefore('?') == tab.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            haptics.perform(KharchaHaptic.TabSwitch)
-                            navController.navigate(tab.route) {
-                                popUpTo(navController.graph.findStartDestination().id) { saveState = true }
-                                launchSingleTop = true
-                                restoreState = true
-                            }
-                        },
-                        icon = {
-                            Icon(
-                                painter = painterResource(tab.iconRes),
-                                contentDescription = tab.label,
-                            )
-                        },
-                        label = { Text(text = tab.label, style = MaterialTheme.typography.labelSmall) },
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    )
-                }
-            }
+                },
+                onSelect = { tab ->
+                    haptics.perform(KharchaHaptic.TabSwitch)
+                    navController.navigate(tab.route) {
+                        popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                        launchSingleTop = true
+                        restoreState = true
+                    }
+                },
+            )
         },
     ) { paddingValues ->
-        // Emil frequency gate: tab switches are 100+/day chores in steady use,
-        // so they get 0ms (Enter/ExitTransition.None) — never animate chores
-        // into delays. This also yields zero motion under reduced-motion /
-        // battery-saver animator settings. State updates immediately on tap;
-        // no input lock while any transition would run.
+        // Emil frequency gate: tab switches are 100+/day chores, so they get
+        // 0ms (Enter/ExitTransition.None). Pushed stack routes get a brief
+        // decelerate enter and faster accelerate exit, collapsed to 0ms when
+        // reduced motion is active.
         Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
             if (isPreviewData) {
                 Surface(
@@ -136,10 +157,36 @@ fun KharchaAppShell(
         NavHost(
             navController = navController,
             startDestination = "pulse",
-            enterTransition = { EnterTransition.None },
-            exitTransition = { ExitTransition.None },
-            popEnterTransition = { EnterTransition.None },
-            popExitTransition = { ExitTransition.None },
+            enterTransition = {
+                if (reducedMotion || isTabTransition(initialState.destination.route, targetState.destination.route)) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(enterMillis, easing = enterEasing)) +
+                        slideInHorizontally(tween(enterMillis, easing = enterEasing)) { it / 16 }
+                }
+            },
+            exitTransition = {
+                if (reducedMotion || isTabTransition(initialState.destination.route, targetState.destination.route)) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(exitMillis, easing = exitEasing))
+                }
+            },
+            popEnterTransition = {
+                if (reducedMotion || isTabTransition(initialState.destination.route, targetState.destination.route)) {
+                    EnterTransition.None
+                } else {
+                    fadeIn(tween(enterMillis, easing = enterEasing))
+                }
+            },
+            popExitTransition = {
+                if (reducedMotion || isTabTransition(initialState.destination.route, targetState.destination.route)) {
+                    ExitTransition.None
+                } else {
+                    fadeOut(tween(exitMillis, easing = exitEasing)) +
+                        slideOutHorizontally(tween(exitMillis, easing = exitEasing)) { it / 16 }
+                }
+            },
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f),
@@ -402,6 +449,92 @@ fun KharchaAppShell(
                 )
             }
         }
+        }
+    }
+}
+
+/**
+ * Floating capsule pill bottom bar for the 4 top-level tabs.
+ * Uses [LocalKharchaExtraColors.tabBarBg], hairline border, subtle shadow,
+ * and an active accent-tinted pill with `Role.Tab` / `selected` semantics.
+ */
+@Composable
+private fun KharchaFloatingTabBar(
+    tabs: List<Tab>,
+    isSelected: (Tab) -> Boolean,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Surface(
+            shape = RoundedCornerShape(percent = 50),
+            color = extra.tabBarBg,
+            tonalElevation = 0.dp,
+            shadowElevation = 8.dp,
+            border = BorderStroke(1.dp, extra.hairline),
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                tabs.forEach { tab ->
+                    val selected = isSelected(tab)
+                    val contentColor = if (selected) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    }
+                    val pillColor = if (selected) extra.accentTint else Color.Transparent
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(pillColor)
+                            .selectable(
+                                selected = selected,
+                                onClick = { onSelect(tab) },
+                                role = Role.Tab,
+                            )
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = contentColor,
+                                modifier = Modifier.size(20.dp),
+                            )
+                            Text(
+                                text = tab.label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = contentColor,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -6,6 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -107,6 +108,7 @@ fun KharchaCard(
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
+                            role = Role.Button,
                             onClick = {
                                 haptics.perform(KharchaHaptic.ButtonPress)
                                 onClick()
@@ -169,6 +171,9 @@ fun MoneyText(
     style: TextStyle = MaterialTheme.typography.titleMedium,
     color: Color = Color.Unspecified,
     isIncome: Boolean = false,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    softWrap: Boolean = false,
 ) {
     val text = when {
         stealth -> "•••••"
@@ -179,8 +184,9 @@ fun MoneyText(
         modifier = modifier,
         style = style.copy(fontFeatureSettings = "tnum"),
         color = if (isIncome) LocalKharchaExtraColors.current.income else color,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
+        maxLines = maxLines,
+        overflow = overflow,
+        softWrap = softWrap,
     )
 }
 
@@ -200,7 +206,7 @@ fun KharchaProgressBar(
                 KharchaMotion.Duration.Long,
                 reducedMotion,
             ),
-            easing = KharchaMotion.Easing.Standard.composeEasing,
+            easing = KharchaMotion.Easing.Decelerate.composeEasing,
         ),
         label = "progress",
     )
@@ -252,7 +258,7 @@ fun KharchaPill(
         selectable -> Modifier.selectable(
             selected = selected,
             interactionSource = interaction,
-            indication = null,
+            indication = LocalIndication.current,
             role = Role.Tab,
             onClick = {
                 haptics.perform(KharchaHaptic.TabSwitch)
@@ -276,7 +282,7 @@ fun KharchaPill(
             .background(bg)
             .border(1.dp, if (selected && enabled) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
             .then(semantics)
-            .then(if (active) Modifier.pressScale(interactionSource = interaction) else Modifier)
+            .then(if (active && !selectable) Modifier.pressScale(interactionSource = interaction) else Modifier)
             .sizeIn(minHeight = if (onClick != null) 48.dp else 32.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -328,19 +334,28 @@ fun KharchaSkeleton(
     modifier: Modifier = Modifier,
     height: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
-    val transition = rememberInfiniteTransition(label = "skeleton")
-    val alpha by transition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 0.75f,
-        animationSpec = infiniteRepeatable(
-            tween(
-                durationMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Ambient),
-                easing = KharchaMotion.Easing.Standard.composeEasing,
+    val reducedMotion = rememberReducedMotion()
+    val alpha = if (reducedMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "skeleton")
+        val animated by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                tween(
+                    durationMillis = KharchaMotion.durationMillis(
+                        KharchaMotion.Duration.Ambient,
+                        reducedMotion = false,
+                    ),
+                    easing = KharchaMotion.Easing.Standard.composeEasing,
+                ),
+                RepeatMode.Reverse,
             ),
-            RepeatMode.Reverse,
-        ),
-        label = "skeletonAlpha",
-    )
+            label = "skeletonAlpha",
+        )
+        animated
+    }
     Box(
         modifier = modifier
             .fillMaxWidth()
