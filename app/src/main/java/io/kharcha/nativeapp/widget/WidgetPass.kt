@@ -23,7 +23,14 @@ import io.kharcha.logic.EffectiveBudgetTxLike
 import io.kharcha.nativeapp.ui.PlanStore
 import io.kharcha.nativeapp.ui.PrivacyStore
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 
 /**
@@ -149,6 +156,15 @@ object WidgetScheduling {
     // without waking the device more than a widget needs.
     private const val PERIOD_MINUTES = 30L
 
+    /**
+     * A settings write can touch several DataStore keys (one budget save
+     * rewrites the whole plan array); this quiet window collapses the burst
+     * into one refresh pass.
+     */
+    internal const val CHANGE_DEBOUNCE_MS = 1_500L
+
+    private var changeJob: Job? = null
+
     /** One immediate pass (widget added/resized/app event). REPLACE: newest data wins. */
     fun refreshNow(context: Context) {
         val appContext = context.applicationContext
@@ -157,6 +173,49 @@ object WidgetScheduling {
             ExistingWorkPolicy.REPLACE,
             OneTimeWorkRequestBuilder<WidgetUpdateWorker>().build(),
         )
+    }
+
+    /** Refresh only when a widget is actually placed (skips a pointless worker). */
+    fun refreshNowIfAny(context: Context) {
+        if (WidgetPass.hasAnyWidget(context)) refreshNow(context)
+    }
+
+    /**
+     * Watches the same DataStore-backed flows the widgets render (plan rows,
+     * stealth) and enqueues one debounced refresh per burst. The ledger has no
+     * change Flow - the repository is plain synchronous reads - so transaction
+     * writes are covered by the caller's onStop pass instead.
+     *
+     * Idempotent: re-subscribing cancels the previous collector. The initial
+     * DataStore emissions are dropped, since they are not changes.
+     */
+    fun observeChanges(context: Context, scope: CoroutineScope) {
+        val appContext = context.applicationContext
+        changeJob?.cancel()
+        if (!WidgetPass.hasAnyWidget(appContext)) {
+            changeJob = null
+            return
+        }
+        changeJob = scope.launch {
+            val settings = SettingsStore(appContext)
+            combine(
+                PlanStore(settings).dataFlow(),
+                PrivacyStore(settings).stealthFlow(),
+            ) { _, _ -> Unit }
+                .drop(1)
+                // collectLatest cancels the pending delay on the next change,
+                // i.e. a trailing debounce without an experimental operator.
+                .collectLatest {
+                    delay(CHANGE_DEBOUNCE_MS)
+                    if (WidgetPass.hasAnyWidget(appContext)) refreshNow(appContext)
+                }
+        }
+    }
+
+    /** Drop the change collector (last widget removed, or app stopping). */
+    fun stopObservingChanges() {
+        changeJob?.cancel()
+        changeJob = null
     }
 
     /** KEEP: re-asserting on every add must not reset the next-run time. */
@@ -172,6 +231,7 @@ object WidgetScheduling {
     /** Called from onDisabled: only stop the periodic pass when nothing is left. */
     fun cancelPeriodicIfNone(context: Context) {
         if (WidgetPass.hasAnyWidget(context)) return
+        stopObservingChanges()
         WorkManager.getInstance(context.applicationContext).cancelUniqueWork(WORK_PERIODIC)
     }
 }

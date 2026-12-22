@@ -3,13 +3,20 @@ package io.kharcha.nativeapp
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
@@ -17,13 +24,23 @@ import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
 import io.kharcha.nativeapp.ui.FakeKharchaRepository
+import io.kharcha.nativeapp.ui.InsightsRoute
 import io.kharcha.nativeapp.ui.KharchaAppShell
+import io.kharcha.nativeapp.ui.LedgerRoute
 import io.kharcha.nativeapp.ui.OnboardingGate
+import io.kharcha.nativeapp.ui.PrivacyStore
+import io.kharcha.nativeapp.ui.QuickAddRoute
+import io.kharcha.nativeapp.ui.ShareCardRoute
 import io.kharcha.nativeapp.ui.SharedTextDelivery
 import io.kharcha.nativeapp.ui.THEME_MODE_KEY
 import io.kharcha.nativeapp.ui.ThemeVariantStore
+import io.kharcha.nativeapp.ui.UnsortedWalkRoute
+import io.kharcha.nativeapp.widget.EXTRA_WIDGET_TARGET
+import io.kharcha.nativeapp.widget.WidgetScheduling
+import io.kharcha.nativeapp.widget.WidgetTarget
 
 private const val KEY_SHARE_TEXT = "share_intake_text"
+private const val KEY_WIDGET_TARGET = "widget_target"
 
 // Debug builds may use the fake preview repository (badged on-screen);
 // release builds always use the real KharchaDb-backed implementation.
@@ -32,6 +49,10 @@ class MainActivity : ComponentActivity() {
     // screen is done. `sequence` makes an identical re-share a distinct event.
     private val shareDelivery = mutableStateOf<SharedTextDelivery?>(null)
     private var shareSequence = 0L
+
+    // Widget tap destination. The intent extra is consumed once so a task
+    // relaunch cannot replay it; rotation restores it from saved state.
+    private val widgetTarget = mutableStateOf<WidgetTarget?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +65,14 @@ class MainActivity : ComponentActivity() {
                 shareDelivery.value = SharedTextDelivery(it, ++shareSequence)
             }
         }
+        widgetTarget.value = if (savedInstanceState == null) {
+            WidgetTarget.fromExtra(intent?.getStringExtra(EXTRA_WIDGET_TARGET))
+        } else {
+            // Recreation replays the original intent; trust the saved state so a
+            // dismissed destination cannot come back.
+            WidgetTarget.fromExtra(savedInstanceState.getString(KEY_WIDGET_TARGET))
+        }
+        intent?.removeExtra(EXTRA_WIDGET_TARGET)
         val useFakePreview = BuildConfig.DEBUG
         val repository: KharchaRepository =
             if (useFakePreview) FakeKharchaRepository() else KharchaRepositoryImpl(applicationContext)
@@ -71,10 +100,11 @@ class MainActivity : ComponentActivity() {
                 // the lock preference is off.
                 AppLockGate(settingsStore = settingsStore) {
                     OnboardingGate(settingsStore = settingsStore) {
-                        KharchaAppShell(
-                            repository,
+                        WidgetEntry(
+                            target = widgetTarget.value,
+                            onTarget = { widgetTarget.value = it },
+                            repository = repository,
                             settingsStore = settingsStore,
-                            isPreviewData = repository is FakeKharchaRepository,
                             shareDelivery = shareDelivery.value,
                             onShareConsumed = {
                                 shareDelivery.value = null
@@ -82,6 +112,7 @@ class MainActivity : ComponentActivity() {
                                 // replay an already-finished share.
                                 setIntent(Intent(Intent.ACTION_MAIN))
                             },
+                            onRefreshWidgets = { WidgetScheduling.refreshNow(applicationContext) },
                         )
                     }
                 }
@@ -89,22 +120,167 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // Widgets follow in-app DataStore writes while the app is in front.
+        WidgetScheduling.observeChanges(applicationContext, lifecycleScope)
+    }
+
+    override fun onStop() {
+        // Ledger writes have no change Flow (the repository is synchronous), so
+        // one pass on leaving the app keeps the widget current without waiting
+        // for the 30-minute periodic tick.
+        WidgetScheduling.refreshNowIfAny(applicationContext)
+        WidgetScheduling.stopObservingChanges()
+        super.onStop()
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         shareDelivery.value?.let { outState.putString(KEY_SHARE_TEXT, it.text) }
+        widgetTarget.value?.let { outState.putString(KEY_WIDGET_TARGET, it.extraValue) }
     }
 
-    // The manifest's singleTask launch mode routes a share while the app is
-    // open here instead of stacking a second MainActivity.
+    // The manifest's singleTask launch mode routes a share or widget tap while
+    // the app is open here instead of stacking a second MainActivity.
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        deliverShareIntent(intent)
+        val target = WidgetTarget.fromExtra(intent.getStringExtra(EXTRA_WIDGET_TARGET))
+        intent.removeExtra(EXTRA_WIDGET_TARGET)
+        if (target != null) {
+            widgetTarget.value = target
+        } else {
+            deliverShareIntent(intent)
+        }
     }
 
     private fun deliverShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND || intent.type != "text/plain") return
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString() ?: return
         shareDelivery.value = SharedTextDelivery(text, ++shareSequence)
+        // A share owns the foreground; a stale widget destination must not
+        // cover the intake route.
+        widgetTarget.value = null
+    }
+}
+
+/**
+ * The destination a widget tap asked for, or the normal shell.
+ *
+ * KharchaAppShell has no start-route parameter (it hard-codes "pulse"), so
+ * MainActivity hosts the target screen itself instead of navigating the
+ * shell's NavHost. Quick add stays an overlay on the shell; the other two are
+ * full screens with a back handler returning to the shell.
+ */
+@Composable
+private fun WidgetEntry(
+    target: WidgetTarget?,
+    onTarget: (WidgetTarget?) -> Unit,
+    repository: KharchaRepository,
+    settingsStore: SettingsStore,
+    shareDelivery: SharedTextDelivery?,
+    onShareConsumed: () -> Unit,
+    onRefreshWidgets: () -> Unit,
+) {
+    if (target != null && target != WidgetTarget.QUICK_ADD) {
+        BackHandler { onTarget(null) }
+        Box(modifier = Modifier.fillMaxSize().safeDrawingPadding()) {
+            val stealth by remember(settingsStore) { PrivacyStore(settingsStore) }
+                .stealthFlow()
+                .collectAsStateWithLifecycle(initialValue = false)
+            when (target) {
+                WidgetTarget.SUMMARY -> InsightsHost(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    stealth = stealth,
+                    onOpenLedger = { onTarget(WidgetTarget.RECENT) },
+                )
+                WidgetTarget.RECENT -> LedgerHost(
+                    repository = repository,
+                    settingsStore = settingsStore,
+                    stealth = stealth,
+                )
+                else -> Unit
+            }
+        }
+    } else {
+        Box(modifier = Modifier.fillMaxSize()) {
+            KharchaAppShell(
+                repository,
+                settingsStore = settingsStore,
+                isPreviewData = repository is FakeKharchaRepository,
+                shareDelivery = shareDelivery,
+                onShareConsumed = onShareConsumed,
+            )
+            if (target == WidgetTarget.QUICK_ADD) {
+                QuickAddRoute(
+                    repository = repository,
+                    onDismiss = { onTarget(null) },
+                    onSaved = {
+                        onTarget(null)
+                        onRefreshWidgets()
+                    },
+                )
+            }
+        }
+    }
+}
+
+/** Ledger plus the unsorted walk it can open, without the shell's NavHost. */
+@Composable
+private fun LedgerHost(
+    repository: KharchaRepository,
+    settingsStore: SettingsStore,
+    stealth: Boolean,
+) {
+    var showUnsortedWalk by remember { mutableStateOf(false) }
+    BackHandler(enabled = showUnsortedWalk) { showUnsortedWalk = false }
+    if (showUnsortedWalk) {
+        UnsortedWalkRoute(
+            repository = repository,
+            onBack = { showUnsortedWalk = false },
+            settingsStore = settingsStore,
+            stealth = stealth,
+        )
+    } else {
+        LedgerRoute(
+            repository = repository,
+            stealth = stealth,
+            onOpenUnsortedWalk = { showUnsortedWalk = true },
+            settingsStore = settingsStore,
+        )
+    }
+}
+
+/** Insights plus the share card it can open, without the shell's NavHost. */
+@Composable
+private fun InsightsHost(
+    repository: KharchaRepository,
+    settingsStore: SettingsStore,
+    stealth: Boolean,
+    onOpenLedger: () -> Unit,
+) {
+    var sharePeriod by remember { mutableStateOf<String?>(null) }
+    var showShareCard by remember { mutableStateOf(false) }
+    BackHandler(enabled = showShareCard) { showShareCard = false }
+    if (showShareCard) {
+        ShareCardRoute(
+            repository = repository,
+            initialPeriod = sharePeriod,
+            onBack = { showShareCard = false },
+            stealth = stealth,
+        )
+    } else {
+        InsightsRoute(
+            repository = repository,
+            stealth = stealth,
+            settingsStore = settingsStore,
+            onOpenShareCard = { period ->
+                sharePeriod = period.key
+                showShareCard = true
+            },
+            onOpenLedger = onOpenLedger,
+        )
     }
 }

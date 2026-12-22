@@ -22,12 +22,6 @@ import io.kharcha.nativeapp.R
  */
 object WidgetViews {
 
-    // Distinct request codes so the three widgets never overwrite each other's
-    // PendingIntent extras when FLAG_UPDATE_CURRENT is used.
-    private const val RC_SUMMARY = 10
-    private const val RC_RECENT = 11
-    private const val RC_QUICK_ADD = 12
-
     fun summary(context: Context, state: SummaryWidgetState, stealth: Boolean): RemoteViews =
         RemoteViews(context.packageName, R.layout.widget_summary).apply {
             setTextViewText(R.id.widget_summary_today, todaySpendText(state, stealth))
@@ -38,7 +32,7 @@ object WidgetViews {
                 if (state.hasBudget) state.budgetPercent else 0,
                 false,
             )
-            setOnClickPendingIntent(R.id.widget_summary_root, openApp(context, RC_SUMMARY))
+            setOnClickPendingIntent(R.id.widget_summary_root, openApp(context, WidgetTarget.SUMMARY))
         }
 
     fun recent(context: Context, rows: List<WidgetTx>, stealth: Boolean): RemoteViews {
@@ -55,13 +49,13 @@ object WidgetViews {
                 }
             }
             setViewVisibility(R.id.widget_recent_empty, if (visible.isEmpty()) View.VISIBLE else View.GONE)
-            setOnClickPendingIntent(R.id.widget_recent_root, openApp(context, RC_RECENT))
+            setOnClickPendingIntent(R.id.widget_recent_root, openApp(context, WidgetTarget.RECENT))
         }
     }
 
     fun quickAdd(context: Context): RemoteViews =
         RemoteViews(context.packageName, R.layout.widget_quick_add).apply {
-            setOnClickPendingIntent(R.id.widget_quick_add_root, openApp(context, RC_QUICK_ADD))
+            setOnClickPendingIntent(R.id.widget_quick_add_root, openApp(context, WidgetTarget.QUICK_ADD))
         }
 
     private data class RowSlots(val container: Int, val merchant: Int, val amount: Int)
@@ -73,18 +67,19 @@ object WidgetViews {
     )
 
     /**
-     * Opens the app. MainActivity handles only ACTION_SEND (share intake) and
-     * has no deep-link/extras handling, so a widget tap cannot target a screen
-     * yet - it launches the app like the launcher icon (the Quick Settings
-     * tile does the same). Adding a nav extra here would be dead code.
+     * Opens the app with the tap's destination attached. MainActivity resolves
+     * [EXTRA_WIDGET_TARGET] and hosts the matching screen; the distinct
+     * [WidgetTarget.requestCode] per widget keeps the PendingIntents (and their
+     * extras) from overwriting each other.
      */
-    private fun openApp(context: Context, requestCode: Int): PendingIntent {
+    private fun openApp(context: Context, target: WidgetTarget): PendingIntent {
         val launch = context.packageManager.getLaunchIntentForPackage(context.packageName)
             ?: Intent(context, MainActivity::class.java)
+        launch.putExtra(EXTRA_WIDGET_TARGET, target.extraValue)
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         return PendingIntent.getActivity(
             context,
-            requestCode,
+            target.requestCode,
             launch,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
