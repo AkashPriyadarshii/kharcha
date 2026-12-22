@@ -55,6 +55,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.data.DEFAULT_EXCHANGE_RATES
+import io.kharcha.data.ExchangeRateStore
+import io.kharcha.data.ExchangeRates
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
@@ -124,6 +127,11 @@ fun LedgerRoute(
     val categoryEntries = remember(registry) {
         mergeCategoryRegistry(registry.custom, registry.hiddenIds)
     }
+    // Exchange rates feed the totals line: the aggregate is converted once in
+    // convertedTotalsLabel, and with no saved rates the line is unchanged.
+    val exchangeStore = remember(settingsStore) { ExchangeRateStore(settingsStore) }
+    val exchangeRates by remember(exchangeStore) { exchangeStore.ratesFlow() }
+        .collectAsStateWithLifecycle(initialValue = DEFAULT_EXCHANGE_RATES)
     // Coming back from the unsorted walk (or any stack screen) re-reads the
     // table; the ViewModel already refreshes once in init, so skip the first
     // resume instead of loading twice on entry.
@@ -135,6 +143,9 @@ fun LedgerRoute(
     // Null when the editor is closed; the sheet is mounted only while a row is
     // selected for editing (same conditional-mount rule as quick add).
     var editTx by remember { mutableStateOf<StoredTransaction?>(null) }
+    // The read view sits above the ledger (which stays composed, so filters
+    // survive back); Edit from it hands the row to the sheet below.
+    var detailTx by remember { mutableStateOf<StoredTransaction?>(null) }
     // One softDelete per selected id, off the main thread; every id lands in
     // exactly one bucket so the batch report can't overstate success. The ids
     // that went through are kept for the single-level Undo action. The caller
@@ -206,20 +217,41 @@ fun LedgerRoute(
             BatchRestoreResult(restoredIds = restored, failedIds = failed)
         }
     }
-    LedgerScreen(
-        uiState = uiState,
-        onRefresh = viewModel::refresh,
-        onAddClick = { showQuickAdd = true },
-        onEditClick = { editTx = it },
-        modifier = modifier,
-        stealth = stealth,
-        initialFilter = parseInitialLedgerFilter(initialFilter),
-        onDeleteSelected = onDeleteSelected,
-        onRestoreDeleted = onRestoreDeleted,
-        onSetCategory = onSetCategory,
-        categoryEntries = categoryEntries,
-        onOpenUnsortedWalk = onOpenUnsortedWalk,
-    )
+    Box(modifier = modifier.fillMaxSize()) {
+        LedgerScreen(
+            uiState = uiState,
+            onRefresh = viewModel::refresh,
+            onAddClick = { showQuickAdd = true },
+            onEditClick = { editTx = it },
+            onOpenDetail = { detailTx = it },
+            rates = exchangeRates,
+            modifier = Modifier.fillMaxSize(),
+            stealth = stealth,
+            initialFilter = parseInitialLedgerFilter(initialFilter),
+            onDeleteSelected = onDeleteSelected,
+            onRestoreDeleted = onRestoreDeleted,
+            onSetCategory = onSetCategory,
+            categoryEntries = categoryEntries,
+            onOpenUnsortedWalk = onOpenUnsortedWalk,
+        )
+        detailTx?.let { detail ->
+            TransactionDetailScreen(
+                tx = detail,
+                repository = repository,
+                stealth = stealth,
+                onBack = { detailTx = null },
+                onEdit = {
+                    detailTx = null
+                    editTx = detail
+                },
+                onDeleted = {
+                    detailTx = null
+                    viewModel.refresh()
+                },
+                onDuplicated = { viewModel.refresh() },
+            )
+        }
+    }
     editTx?.let { tx ->
         LedgerEditSheet(
             tx = tx,
@@ -254,6 +286,11 @@ fun LedgerScreen(
     stealth: Boolean = false,
     initialFilter: LedgerFilterId = LedgerFilterId.ALL,
     onEditClick: (StoredTransaction) -> Unit = {},
+    // Normal row tap opens the read view; defaulting to the editor keeps any
+    // caller that only wired onEditClick behaving as before.
+    onOpenDetail: (StoredTransaction) -> Unit = onEditClick,
+    // Exchange rates for the totals line (the aggregate is converted once).
+    rates: ExchangeRates = DEFAULT_EXCHANGE_RATES,
     onDeleteSelected: suspend (Set<Long>) -> BatchDeleteOutcome = { ids ->
         BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = ids.size))
     },
@@ -587,7 +624,7 @@ fun LedgerScreen(
             }
             if (hasActiveFilters && filtered.isNotEmpty()) {
                 Text(
-                    text = ledgerTotalsLabel(totals, stealth),
+                    text = convertedTotalsLabel(totals, rates, stealth),
                     style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(bottom = 4.dp),
@@ -732,9 +769,11 @@ fun LedgerScreen(
                                                 // Emptying the selection leaves the mode.
                                                 if (next.isEmpty()) selectionMode = false
                                             } else {
-                                                // Normal tap opens the editor; selection
-                                                // mode keeps the row as a checkbox target.
-                                                onEditClick(stored)
+                                                // Normal tap opens the read-only
+                                                // detail; its Edit action opens
+                                                // the editor. Selection mode keeps
+                                                // the row as a checkbox target.
+                                                onOpenDetail(stored)
                                             }
                                         },
                                         onLongClick = {
