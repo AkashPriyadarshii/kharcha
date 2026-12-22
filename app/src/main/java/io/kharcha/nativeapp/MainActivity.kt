@@ -27,7 +27,6 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
-import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.HAPTICS_SETTINGS_KEY
 import io.kharcha.nativeapp.ui.InsightsRoute
 import io.kharcha.nativeapp.ui.KharchaAppShell
@@ -90,9 +89,7 @@ class MainActivity : ComponentActivity() {
             WidgetTarget.fromExtra(savedInstanceState.getString(KEY_WIDGET_TARGET))
         }
         intent?.removeExtra(EXTRA_WIDGET_TARGET)
-        val useFakePreview = BuildConfig.DEBUG
-        val repository: KharchaRepository =
-            if (useFakePreview) FakeKharchaRepository() else KharchaRepositoryImpl(applicationContext)
+        val repository: KharchaRepository = KharchaRepositoryImpl(applicationContext)
         val settingsStore = SettingsStore(applicationContext)
         val themeVariantStore = ThemeVariantStore(settingsStore)
         setContent {
@@ -239,7 +236,7 @@ private fun WidgetEntry(
             KharchaAppShell(
                 repository,
                 settingsStore = settingsStore,
-                isPreviewData = repository is FakeKharchaRepository,
+                isPreviewData = false,
                 shareDelivery = shareDelivery,
                 onShareConsumed = onShareConsumed,
             )

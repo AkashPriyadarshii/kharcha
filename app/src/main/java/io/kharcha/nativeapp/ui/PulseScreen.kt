@@ -76,6 +76,8 @@ import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
+import io.kharcha.nativeapp.ui.icons.MerchantAvatar
+import io.kharcha.nativeapp.ui.icons.rememberBrandLogoBitmap
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -1069,11 +1071,19 @@ private fun PulseRecentRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        CategoryBadge(
-            category = tx.category,
-            size = 38.dp,
-            contentDescription = null,
-        )
+        val hasBrandLogo = rememberBrandLogoBitmap(tx.merchant) != null
+        if (hasBrandLogo) {
+            MerchantAvatar(
+                name = tx.merchant,
+                size = 38.dp,
+            )
+        } else {
+            CategoryBadge(
+                category = tx.category,
+                size = 38.dp,
+                contentDescription = null,
+            )
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(2.dp),

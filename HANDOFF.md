@@ -141,23 +141,28 @@ kharcha-native/
 
 **Test & build status (`port`, 2046+ tests green, 0 failures):**
 - Full counts: **1050 `:logic` + 215 `:data` + 781 `:app`** unit tests.
-- Builds: `:app:assembleDebug` green (at `728fd5a`); `:app:assembleRelease` green (at `2f0d940`).
+- Builds: `:app:assembleDebug` green (781/781 `:app` tests pass at `b8e99f5` + real-DB/logo wave); `:app:assembleRelease` green (at `2f0d940`, not re-run since).
 - Security audits: GO (no critical/high) at `346629c` and `61b2fa8`.
 - Merged manifest: no `INTERNET`, no `ACCESS_NETWORK_STATE`, no `FOREGROUND_SERVICE`.
+- `android.R.drawable.*` across `app/src/main/`: **0 matches**.
 
-**Completed slices (2026-12-22):**
+**Completed slices (2026-12-22, all pushed to private `origin/port`):**
 - **Wave 1–3 core (`logic/` & `data/`):** full core utilities, repository impl, `SettingsStore`,
   sanitizers, BackupCrypto (AES-256-GCM/PBKDF2 byte-identical vs JS golden fixture),
   v7 schema fixture tests.
-- **Slice A (`b0dd623`):** committed and green.
-- **Slice B+C (`728fd5a`):** committed and green (781 `:app` tests + `:app:assembleDebug`
-  BUILD SUCCESSFUL); `UnsortedWalk` & `SupportLinks` wired.
-- **On-device fix (`ce07adc`):** replaced OEM `ic_lock_lock` drawable with bundled
-  `res/drawable/ic_lock.xml` after first wireless-ADB launch crash.
+- **On-device fix (`ce07adc`):** bundled `res/drawable/ic_lock.xml` for OEM crash.
+- **Slice A (`b0dd623`):** OEM drawables, stealth leaks, debug text leaks, `CalendarDayBox` `isDue` dot, `rekeyAccount` on merge.
+- **Slice B+C (`728fd5a`):** floating capsule pill tab bar (`TabIcons.kt`), tabs-only bar, reduced-motion fixes, `QuickAddSheet` keyboard/mic fixes.
+- **Slice D (`3302fff`):** `RuleEditScreen` ₹ input, built-in category limits, expandable import rows, `Insights`/`Split`/`Accounts` overflow fixes, `HANDOFF.md` refresh.
+- **RN Visual Wave (`e9c62da`):** bundled `Allo` + `SpaceMono` (`100% AlloFontFamily`), killed ActionBar, `enableEdgeToEdge()`, fixed M3 lavender `secondaryContainer` chip leaks, inline headers.
+- **Full RN Parity (`a15df6e`):** Pulse 7-section redesign (`WavySpendMeter`, `Spent/Inflow`, `Needs Review`, 4-tile shortcuts, `Recent Activity`), Ledger grouped day cards, Insights `132dp` `DonutRing` + `10×3` rhythm grid, Split side-by-side `Total (₹)` + `People`, Profile leading icons.
+- **Inspo Appliers (`fb2efa8`):** safe-pace math `ModalBottomSheet`, Ledger 2-up KPI strip + single-line merchants, Insights capsule `MonthBars` + `4dp` bars, Profile trust pill + `2×2` bento + `↗` icons + version footer.
+- **4-Tab RN+ (`acdeec2`):** Ledger tab review badge (`1`..`9+`), Pulse `Bank Accounts · Manage ›` + `30-Day Rhythm`, chip scroll caret, wavy `Consistency` stroke.
+- **Zero OEM Drawables + `KharchaBackHeader` (`b8e99f5`):** `android.R.drawable.*` reduced to **0**, `KharchaBackHeader` rolled out across 8 secondary screens.
+- **Real DB + 242 Brand/Bank Logos (HEAD):** switched `MainActivity` to always wire real `KharchaRepositoryImpl(applicationContext)` (`isPreviewData = false`, no `PREVIEW DATA` banner) and wired 242 offline PNG logos (`app/src/main/assets/logos/`, `BrandLogo.kt`, `LruCache(64)`) into `MerchantAvatar`, `AccountBadge`, and `PulseRecentRow`.
 
-**In progress:**
-- **Slice D:** D4 refreshes `HANDOFF.md` §§5–6 and documents the closed-route `NavHost`
-  invariant in `KharchaAppShell.kt` (no URI deep links; `startDestination = "pulse"`).
+**Live device proof (`192.168.29.8:35073`, debug APK):**
+- Visually verified `Pulse`, `Ledger`, `Insights`, `Split`, `Profile`, `Review`, and `TransactionDetail` — **`CRASHES: NONE`**.
 
 **Known gaps/quirks (do not rediscover):**
 - Seam lacks: amount-edit learning (`userEdited` is TS-only, no DB column).
@@ -170,18 +175,14 @@ kharcha-native/
 - Kotlin `Regex \s` is ASCII-only vs JS Unicode (statement cells) — documented quirk.
 - `localeCompare` = lowercase-codepoint approximation (matches JS on ASCII names;
   accented collation diverges — accepted, documented in code).
+- Trademarked PNG logos in `app/src/main/assets/logos/` are for private/local use only — review before ever making repo public.
 
 ## 6. IMMEDIATE next steps (in order)
 
-1. **Finish Slice D** — commit remaining Slice D edits after verification (including
-   this `HANDOFF.md` refresh and the `KharchaAppShell.kt` closed-route invariant note).
-2. **Complete M6 device walk** (wireless ADB paired 2026-12-22; onboarding renders):
-   walk every screen at 320dp + 200% font, run TalkBack walk, verify capture-pipeline
-   smoke (listener bound state), and measure cold-start/jank/PSS vs v1.0.7 baselines
-   (cold median 510ms, Ledger jank 1.3–1.8%, PSS 170MB). Record results in
-   `docs/verification.md` style (`Verified` vs `Not verified`).
-3. **Fresh-context review & release gate** — run adversarial review on Slice D diff
-   and re-verify `:app:assembleRelease` before tagging or pushing to private `origin`.
+1. **Install & verify HEAD on device** (real `KharchaDb` + 242 brand/bank logos, no `PREVIEW DATA` banner).
+2. **Finish `KharchaBackHeader` rollout** onto the remaining secondary screens (e.g. `TransactionDetailScreen`, `RulesScreen`, `CategoriesScreen`, `AchievementsScreen`, `ReviewsScreen`, `SettingsSmsCheckupScreen`, `SettingsTrackingScreen`, `ShareCardScreen`).
+3. **Move `FakeKharchaRepository`** out of `src/main/.../LedgerScreen.kt` into `app/src/debug/` or remove it (0 tests import it).
+4. **Release APK + M6 closeout:** run `:app:assembleRelease`, walk 320dp + 200% font + TalkBack, record cold-start/jank/PSS vs v1.0.7 (`510ms` cold median, `1.3–1.8%` Ledger jank, `170MB` PSS).
 
 ## 7. Quota / cuts chronology (this session, so you can plan around it)
 

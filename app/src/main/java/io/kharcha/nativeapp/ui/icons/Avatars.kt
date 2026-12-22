@@ -1,9 +1,11 @@
 package io.kharcha.nativeapp.ui.icons
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -20,6 +22,7 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -62,8 +65,9 @@ fun categoryAvatarTone(category: String): AvatarTone {
 }
 
 /**
- * Merchant monogram avatar: a 40dp circle with a deterministic hue and
- * contrast-checked initials. Purely geometric, no brand assets.
+ * Merchant avatar: renders a bundled brand PNG logo inside a crisp white circle
+ * with a hairline border ring when matched, otherwise falls back to a
+ * deterministic monogram circle with contrast-checked initials.
  */
 @Composable
 fun MerchantAvatar(
@@ -71,6 +75,28 @@ fun MerchantAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 40.dp,
 ) {
+    val logo = rememberBrandLogoBitmap(name)
+    if (logo != null) {
+        val hairline = LocalKharchaExtraColors.current.hairline
+        Box(
+            modifier = modifier
+                .size(size)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(1.dp, hairline, CircleShape)
+                .padding(4.dp)
+                .clearAndSetSemantics {},
+            contentAlignment = Alignment.Center,
+        ) {
+            Image(
+                bitmap = logo,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.size(size - 8.dp),
+            )
+        }
+        return
+    }
     val monogram = remember(name) { merchantMonogram(name) }
     Box(
         modifier = modifier
