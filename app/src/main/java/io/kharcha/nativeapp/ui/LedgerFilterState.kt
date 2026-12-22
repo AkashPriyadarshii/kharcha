@@ -13,6 +13,7 @@ import io.kharcha.logic.TotalableTransaction
 import io.kharcha.logic.buildDayRows
 import io.kharcha.logic.computeFilteredTotals
 import io.kharcha.logic.reconcileSelectedIds
+import java.net.URLEncoder
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -42,11 +43,39 @@ val LedgerSortOrder: List<LedgerSortKey> = listOf(
 )
 
 /**
- * Route-param parsing for the ledger deep link. Only `review` selects a
- * non-default chip; an absent or unknown value falls back to All.
+ * Route params for the ledger deep link, parsed once on entry: chip filter,
+ * free-text search and an exact category match. Every field has a neutral
+ * default so a caller that knows only one arg still compiles.
  */
-fun parseInitialLedgerFilter(raw: String?): LedgerFilterId =
-    if (raw == "review") LedgerFilterId.REVIEW else LedgerFilterId.ALL
+data class LedgerInitialFilter(
+    val filter: LedgerFilterId = LedgerFilterId.ALL,
+    val query: String = "",
+    val category: String? = null,
+)
+
+/**
+ * Route-param parsing for the ledger deep link. Only `review` selects a
+ * non-default chip; an absent or unknown value falls back to All. Query and
+ * category are trimmed, and blank values are dropped instead of filtering on
+ * an empty string. All three can combine (chip AND query AND category).
+ */
+fun parseInitialLedgerFilter(
+    raw: String?,
+    query: String? = null,
+    category: String? = null,
+): LedgerInitialFilter = LedgerInitialFilter(
+    filter = if (raw == "review") LedgerFilterId.REVIEW else LedgerFilterId.ALL,
+    query = query?.trim().orEmpty(),
+    category = category?.trim()?.takeIf { it.isNotEmpty() },
+)
+
+/**
+ * Percent-encodes one optional ledger route arg (UTF-8). Space becomes %20,
+ * not '+', because Navigation decodes query values with Uri.decode, which
+ * leaves a literal '+' untouched.
+ */
+fun encodeLedgerRouteArg(value: String?): String =
+    if (value.isNullOrEmpty()) "" else URLEncoder.encode(value, "UTF-8").replace("+", "%20")
 
 /** JS ledger.tsx SORT_LABELS. */
 fun ledgerSortLabel(key: LedgerSortKey): String = when (key) {
@@ -61,9 +90,13 @@ fun ledgerSortLabel(key: LedgerSortKey): String = when (key) {
 fun ledgerCountLabel(count: Int): String =
     "$count transaction${if (count == 1) "" else "s"}"
 
-/** True when the search field or a non-default chip is narrowing the list. */
-fun hasActiveLedgerFilters(query: String, filter: LedgerFilterId): Boolean =
-    query.isNotBlank() || filter != LedgerFilterId.ALL
+/** True when the search field, a non-default chip or a category is narrowing the list. */
+fun hasActiveLedgerFilters(
+    query: String,
+    filter: LedgerFilterId,
+    category: String? = null,
+): Boolean =
+    query.isNotBlank() || filter != LedgerFilterId.ALL || !category.isNullOrBlank()
 
 // ---- Selection -----------------------------------------------------------
 

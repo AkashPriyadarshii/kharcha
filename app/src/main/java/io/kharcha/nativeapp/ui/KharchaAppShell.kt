@@ -154,15 +154,21 @@ fun KharchaAppShell(
                 )
             }
             composable(
-                route = "ledger?filter={filter}",
+                // Every arg is optional: "ledger" still matches, and the
+                // Insights drill-down can add a query/category on top.
+                route = "ledger?filter={filter}&query={query}&category={category}",
                 arguments = listOf(
                     navArgument("filter") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("query") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("category") { type = NavType.StringType; defaultValue = "" },
                 ),
             ) { entry ->
                 LedgerRoute(
                     repository = repository,
                     stealth = stealth,
                     initialFilter = entry.arguments?.getString("filter")?.takeIf { it.isNotBlank() },
+                    initialQuery = entry.arguments?.getString("query"),
+                    initialCategory = entry.arguments?.getString("category"),
                     onOpenUnsortedWalk = { navController.navigate("unsorted-walk") },
                     settingsStore = settingsStore,
                 )
@@ -183,14 +189,21 @@ fun KharchaAppShell(
                         navController.navigate("share-card?period=${period.key}")
                     },
                     onOpenLedger = { navController.navigate("ledger") },
-                    // The ledger route carries only a chip filter string, and
-                    // parseInitialLedgerFilter understands just "review", so a
-                    // category/merchant/day breakdown row has no chip, query or
-                    // date argument to land on: open the ledger at All. The
-                    // ledger's search field can express merchant/category text
-                    // and filterTransactions() accepts category/dateKey, but
-                    // LedgerRoute exposes neither yet.
-                    onOpenLedgerFilter = { navController.navigate("ledger") },
+                    // Category rows filter exactly; merchant rows prefill the
+                    // search. Day rows and the "Everything else" aggregate have
+                    // no honest ledger filter, so they open the unfiltered list.
+                    onOpenLedgerFilter = { filter ->
+                        val route = when {
+                            filter.key == INSIGHTS_GROUP_AGGREGATE_KEY -> "ledger"
+                            filter.groupBy == InsightsGroupBy.CATEGORY ->
+                                "ledger?category=${encodeLedgerRouteArg(filter.key)}"
+                            filter.groupBy == InsightsGroupBy.MERCHANT &&
+                                filter.key != INSIGHTS_UNKNOWN_MERCHANT ->
+                                "ledger?query=${encodeLedgerRouteArg(filter.key)}"
+                            else -> "ledger"
+                        }
+                        navController.navigate(route)
+                    },
                 )
             }
             composable("split") { SplitRoute(repository, stealth = stealth) }

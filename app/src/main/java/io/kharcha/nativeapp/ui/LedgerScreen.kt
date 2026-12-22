@@ -114,9 +114,16 @@ fun LedgerRoute(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     initialFilter: String? = null,
+    initialQuery: String? = null,
+    initialCategory: String? = null,
     onOpenUnsortedWalk: () -> Unit = {},
     settingsStore: SettingsStore? = null,
 ) {
+    // Route args are parsed once per entry: chip, search text and category all
+    // come from the deep link, and each is optional.
+    val initial = remember(initialFilter, initialQuery, initialCategory) {
+        parseInitialLedgerFilter(initialFilter, initialQuery, initialCategory)
+    }
     val viewModel: LedgerViewModel = viewModel(factory = ledgerViewModelFactory(repository))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     // The edit sheet offers the same merged registry as the Categories screen:
@@ -227,7 +234,9 @@ fun LedgerRoute(
             rates = exchangeRates,
             modifier = Modifier.fillMaxSize(),
             stealth = stealth,
-            initialFilter = parseInitialLedgerFilter(initialFilter),
+            initialFilter = initial.filter,
+            initialQuery = initial.query,
+            initialCategory = initial.category,
             onDeleteSelected = onDeleteSelected,
             onRestoreDeleted = onRestoreDeleted,
             onSetCategory = onSetCategory,
@@ -285,6 +294,10 @@ fun LedgerScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     initialFilter: LedgerFilterId = LedgerFilterId.ALL,
+    // Search text and exact category from a deep link (Insights drill-down);
+    // both are neutral by default so existing callers are unchanged.
+    initialQuery: String = "",
+    initialCategory: String? = null,
     onEditClick: (StoredTransaction) -> Unit = {},
     // Normal row tap opens the read view; defaulting to the editor keeps any
     // caller that only wired onEditClick behaving as before.
@@ -303,8 +316,10 @@ fun LedgerScreen(
     onOpenUnsortedWalk: () -> Unit = {},
 ) {
     val transactions = uiState.transactions
-    var query by rememberSaveable { mutableStateOf("") }
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
     var activeFilter by rememberSaveable { mutableStateOf(initialFilter) }
+    // Empty string is the saved form of "no category" (Bundle-friendly).
+    var activeCategory by rememberSaveable { mutableStateOf(initialCategory.orEmpty()) }
     var sortKey by rememberSaveable { mutableStateOf(LedgerSortKey.NEWEST) }
     var sortMenuExpanded by remember { mutableStateOf(false) }
 
@@ -333,8 +348,8 @@ fun LedgerScreen(
     // Search/chip/sort all go through the ported logic layer; this screen only
     // maps stored rows to its input shape and back to rows by id.
     val filterable = remember(transactions) { transactions.map { it.toFilterable() } }
-    val filtered = remember(filterable, query, activeFilter) {
-        filterTransactions(filterable, query, activeFilter)
+    val filtered = remember(filterable, query, activeFilter, activeCategory) {
+        filterTransactions(filterable, query, activeFilter, category = activeCategory.takeIf { it.isNotEmpty() })
     }
     val sorted = remember(filtered, sortKey) { sortTransactions(filtered, sortKey) }
     val byId = remember(transactions) { transactions.associateBy { it.id } }
@@ -356,10 +371,11 @@ fun LedgerScreen(
         selectedRows.map { it.category }.distinct().singleOrNull()
     }
 
-    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter)
+    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter, activeCategory)
     val clearFilters: () -> Unit = {
         query = ""
         activeFilter = LedgerFilterId.ALL
+        activeCategory = ""
     }
     val allFilteredSelected = isAllFilteredSelected(selectedIds, filtered)
     val exitSelection: () -> Unit = {
@@ -548,6 +564,21 @@ fun LedgerScreen(
                             selected = activeFilter == chip.id,
                             selectable = true,
                             onClick = { activeFilter = chip.id },
+                        )
+                    }
+                }
+                // The category filter has no chip in the row above (the filter
+                // model is a fixed enum), so an active deep-link category gets
+                // its own dismissible pill instead of an invisible filter.
+                if (activeCategory.isNotEmpty()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        KharchaPill(
+                            text = "Category: $activeCategory ✕",
+                            selected = true,
+                            onClick = { activeCategory = "" },
                         )
                     }
                 }

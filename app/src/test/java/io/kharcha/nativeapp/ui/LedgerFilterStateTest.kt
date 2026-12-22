@@ -4,6 +4,7 @@ import io.kharcha.logic.FilterableTransaction
 import io.kharcha.logic.LedgerDayRow
 import io.kharcha.logic.LedgerFilterId
 import io.kharcha.logic.LedgerSortKey
+import java.net.URLDecoder
 import java.time.LocalDate
 import java.time.ZoneId
 import org.junit.Assert.assertEquals
@@ -43,16 +44,69 @@ class LedgerFilterStateTest {
 
     @Test
     fun `review param selects the review chip`() {
-        assertEquals(LedgerFilterId.REVIEW, parseInitialLedgerFilter("review"))
+        assertEquals(LedgerFilterId.REVIEW, parseInitialLedgerFilter("review").filter)
     }
 
     @Test
     fun `absent or unknown params fall back to all`() {
-        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter(null))
-        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter(""))
-        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter("debit"))
+        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter(null).filter)
+        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter("").filter)
+        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter("debit").filter)
         // JS params are lowercase ids; "REVIEW" is not a match.
-        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter("REVIEW"))
+        assertEquals(LedgerFilterId.ALL, parseInitialLedgerFilter("REVIEW").filter)
+    }
+
+    @Test
+    fun `chip query and category combine in one parsed filter`() {
+        val parsed = parseInitialLedgerFilter("review", "  Swiggy  ", " Food ")
+        assertEquals(LedgerFilterId.REVIEW, parsed.filter)
+        assertEquals("Swiggy", parsed.query)
+        assertEquals("Food", parsed.category)
+    }
+
+    @Test
+    fun `query and category alone keep the all chip`() {
+        val merchant = parseInitialLedgerFilter(null, "Uber")
+        assertEquals(LedgerFilterId.ALL, merchant.filter)
+        assertEquals("Uber", merchant.query)
+        assertEquals(null, merchant.category)
+
+        val category = parseInitialLedgerFilter(null, null, "Travel")
+        assertEquals(LedgerFilterId.ALL, category.filter)
+        assertEquals("", category.query)
+        assertEquals("Travel", category.category)
+    }
+
+    @Test
+    fun `no params yield the neutral filter`() {
+        assertEquals(LedgerInitialFilter(), parseInitialLedgerFilter(null))
+    }
+
+    @Test
+    fun `blank and junk param values are ignored`() {
+        val parsed = parseInitialLedgerFilter("nonsense", "   ", "  ")
+        assertEquals(LedgerFilterId.ALL, parsed.filter)
+        assertEquals("", parsed.query)
+        assertEquals(null, parsed.category)
+    }
+
+    @Test
+    fun `route arg encoding round-trips through percent decoding`() {
+        val samples = listOf(
+            "Swiggy Inc",
+            "Food & Drink",
+            "50% off",
+            "a+b",
+            "café",
+            "UPI/Ref#1?x=2",
+        )
+        for (value in samples) {
+            assertEquals(value, URLDecoder.decode(encodeLedgerRouteArg(value), "UTF-8"))
+        }
+        // Space is %20, not '+': Navigation's Uri.decode leaves '+' literal.
+        assertEquals("Swiggy%20Inc", encodeLedgerRouteArg("Swiggy Inc"))
+        assertEquals("", encodeLedgerRouteArg(null))
+        assertEquals("", encodeLedgerRouteArg(""))
     }
 
     @Test
@@ -107,11 +161,13 @@ class LedgerFilterStateTest {
     }
 
     @Test
-    fun `active filters track query and chip`() {
+    fun `active filters track query chip and category`() {
         assertFalse(hasActiveLedgerFilters("", LedgerFilterId.ALL))
         assertFalse(hasActiveLedgerFilters("   ", LedgerFilterId.ALL))
+        assertFalse(hasActiveLedgerFilters("", LedgerFilterId.ALL, "  "))
         assertTrue(hasActiveLedgerFilters("swiggy", LedgerFilterId.ALL))
         assertTrue(hasActiveLedgerFilters("", LedgerFilterId.REVIEW))
+        assertTrue(hasActiveLedgerFilters("", LedgerFilterId.ALL, "Food"))
     }
 
     @Test
