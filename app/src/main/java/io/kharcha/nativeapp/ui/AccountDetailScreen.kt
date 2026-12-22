@@ -206,6 +206,10 @@ fun AccountDetailRoute(
                         fromKey = key,
                         to = AccountMergeTarget(bankName = target.bankName, accountMask = target.accountMask),
                     )
+                    withContext(Dispatchers.IO) {
+                        repository.rekeyAccount(key, target.key)
+                    }
+                    viewModel.refresh()
                 }
             }
         },

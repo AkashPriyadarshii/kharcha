@@ -23,7 +23,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.kharcha.data.AccountType
@@ -54,9 +53,8 @@ data class AccountDraft(
 private val STATEMENT_PRESETS = listOf(1 to "1st", 15 to "15th")
 
 /**
- * Add-account sheet. Validation and the canonical key preview are the same
- * pure rules as the JS screen ([accountKeyPreview], [validateAccountInput],
- * [parseStatementDayInput]). [onSave] persists the draft through
+ * Add-account sheet. Validation uses the same pure rules as the JS screen
+ * ([accountKeyPreview], [validateAccountInput], [parseStatementDayInput]). [onSave] persists the draft through
  * [AccountStore] and returns an error message to display, or null when the
  * draft was accepted (the sheet then dismisses).
  */
@@ -75,7 +73,6 @@ fun AccountAddSheet(
     var error by rememberSaveable { mutableStateOf<String?>(null) }
 
     val isCardLoan = type == AccountFormType.CARD || type == AccountFormType.LOAN
-    val preview = accountKeyPreview(bankName, mask)
     val liveValidation = validateAccountInput(bankName, mask, existingKeys)
 
     fun submit() {
@@ -138,24 +135,6 @@ fun AccountAddSheet(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 modifier = Modifier.fillMaxWidth(),
-            )
-
-            Text(
-                text = "Canonical key preview",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Text(
-                text = preview ?: "Add a bank name or last digits",
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontFamily = FontFamily.Monospace,
-                    fontFeatureSettings = "tnum",
-                ),
-                color = if (preview != null) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
-                },
             )
 
             Text(text = "Type", style = MaterialTheme.typography.labelLarge)

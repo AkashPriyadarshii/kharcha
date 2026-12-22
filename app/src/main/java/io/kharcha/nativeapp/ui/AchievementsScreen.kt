@@ -28,6 +28,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -289,8 +293,8 @@ private fun AchievementCard(row: AchievementRow) {
 }
 
 /**
- * Badge tile: platform drawables (star / lock) tinted by Material3, matching
- * the shell's no-material-icons dependency decision.
+ * Badge tile: bundled lock drawable and inline star vector tinted by
+ * Material3, matching the shell's no-material-icons dependency decision.
  */
 @Composable
 private fun AchievementTile(unlocked: Boolean) {
@@ -317,12 +321,44 @@ private fun AchievementTile(unlocked: Boolean) {
             .border(1.dp, tileBorder, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(
-            painter = painterResource(
-                if (unlocked) android.R.drawable.btn_star_big_on else android.R.drawable.ic_lock_lock,
-            ),
-            contentDescription = null,
-            tint = tint,
-        )
+        if (unlocked) {
+            Icon(
+                imageVector = StarIcon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        } else {
+            Icon(
+                painter = painterResource(io.kharcha.nativeapp.R.drawable.ic_lock),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(22.dp),
+            )
+        }
     }
+}
+
+private val StarIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaStar",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(12f, 2f)
+            lineTo(14.9f, 8.6f)
+            lineTo(22f, 9.3f)
+            lineTo(16.6f, 14f)
+            lineTo(18.2f, 21f)
+            lineTo(12f, 17.3f)
+            lineTo(5.8f, 21f)
+            lineTo(7.4f, 14f)
+            lineTo(2f, 9.3f)
+            lineTo(9.1f, 8.6f)
+            close()
+        }
+    }.build()
 }

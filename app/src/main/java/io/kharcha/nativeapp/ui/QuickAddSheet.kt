@@ -179,7 +179,7 @@ fun QuickAddSheet(
                         Text(
                             text = when {
                                 state.error != null -> state.error
-                                paise != null -> "${Money.formatPaise(paise)} = $paise paise"
+                                paise != null -> Money.formatPaise(paise)
                                 else -> "Use the keypad or type rupees, then tap ="
                             },
                         )

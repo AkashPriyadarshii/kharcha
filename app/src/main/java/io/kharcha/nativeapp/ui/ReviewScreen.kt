@@ -454,6 +454,7 @@ fun ReviewScreen(
                                             onFix(tx, merchant, category, note)
                                         },
                                         onNotATransaction = { onNotATransaction(tx) },
+                                        stealth = uiState.stealth,
                                     )
                                 } else {
                                     MergedInboxRow(
@@ -619,6 +620,7 @@ private fun ReviewItemCard(
     onApprove: () -> Unit,
     onFix: (merchant: String, category: String, note: String?) -> Unit,
     onNotATransaction: () -> Unit,
+    stealth: Boolean = false,
 ) {
     var editing by remember(item.tx.id) { mutableStateOf(false) }
     var merchant by remember(item.tx.id) { mutableStateOf(item.tx.merchant) }
@@ -630,7 +632,7 @@ private fun ReviewItemCard(
         modifier = Modifier.semantics { contentDescription = "Review $merchantDescription" },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            TransactionRow(tx = item.tx, footerText = item.reasonLabel)
+            TransactionRow(tx = item.tx, footerText = item.reasonLabel, stealth = stealth)
             if (!actionsAvailable) {
                 Text(
                     text = "Approve and Fix aren't available in this build yet.",

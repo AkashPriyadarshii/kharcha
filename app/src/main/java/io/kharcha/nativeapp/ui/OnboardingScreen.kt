@@ -45,6 +45,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -258,7 +264,7 @@ private fun OnboardingHeader(
             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
         ) {
             Icon(
-                painter = painterResource(android.R.drawable.ic_menu_close_clear_cancel),
+                imageVector = CloseIcon,
                 contentDescription = "Close onboarding",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -284,12 +290,7 @@ private fun OnboardingPageBody(index: Int) {
                 .background(extra.accentTint),
             contentAlignment = Alignment.Center,
         ) {
-            Icon(
-                painter = painterResource(ONBOARDING_ICONS[clampOnboardingPage(index)]),
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
+            OnboardingPageIcon(index = clampOnboardingPage(index))
         }
         Text(
             text = page.title,
@@ -311,12 +312,115 @@ private fun OnboardingPageBody(index: Int) {
     }
 }
 
-private val ONBOARDING_ICONS = listOf(
-    io.kharcha.nativeapp.R.drawable.ic_lock,
-    android.R.drawable.ic_popup_reminder,
-    android.R.drawable.ic_menu_send,
-    android.R.drawable.ic_menu_agenda,
-)
+@Composable
+private fun OnboardingPageIcon(index: Int) {
+    val tint = MaterialTheme.colorScheme.primary
+    val iconModifier = Modifier.size(24.dp)
+    when (index) {
+        0 -> Icon(
+            painter = painterResource(io.kharcha.nativeapp.R.drawable.ic_lock),
+            contentDescription = null,
+            tint = tint,
+            modifier = iconModifier,
+        )
+        1 -> Icon(imageVector = BellIcon, contentDescription = null, tint = tint, modifier = iconModifier)
+        2 -> Icon(imageVector = SendIcon, contentDescription = null, tint = tint, modifier = iconModifier)
+        else -> Icon(imageVector = CheckIcon, contentDescription = null, tint = tint, modifier = iconModifier)
+    }
+}
+
+private val CloseIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaClose",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(6f, 6f)
+            lineTo(18f, 18f)
+            moveTo(18f, 6f)
+            lineTo(6f, 18f)
+        }
+    }.build()
+}
+
+private val BellIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaBell",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(18f, 8f)
+            arcTo(6f, 6f, 0f, false, false, 6f, 8f)
+            curveTo(6f, 15f, 3f, 17f, 3f, 17f)
+            lineTo(21f, 17f)
+            curveTo(21f, 17f, 18f, 15f, 18f, 8f)
+            close()
+            moveTo(13.73f, 21f)
+            arcTo(2f, 2f, 0f, false, true, 10.27f, 21f)
+        }
+    }.build()
+}
+
+private val SendIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaSend",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(22f, 2f)
+            lineTo(11f, 13f)
+            moveTo(22f, 2f)
+            lineTo(15f, 22f)
+            lineTo(11f, 13f)
+            lineTo(2f, 9f)
+            close()
+        }
+    }.build()
+}
+
+private val CheckIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaCheck",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(20f, 6f)
+            lineTo(9f, 17f)
+            lineTo(4f, 12f)
+        }
+    }.build()
+}
 
 @Composable
 private fun DisclosureBox(text: String) {

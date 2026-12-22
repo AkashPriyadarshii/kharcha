@@ -457,13 +457,18 @@ private fun CalendarDayBox(
             color = textColor,
         )
         if (isDue) {
+            val dotColor = if (isSelected || cell.level == 3) {
+                MaterialTheme.colorScheme.onPrimary
+            } else {
+                MaterialTheme.colorScheme.primary
+            }
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 4.dp)
                     .size(5.dp)
                     .clip(CircleShape)
-                    .background(MaterialTheme.colorScheme.primary),
+                    .background(dotColor),
             )
         }
     }

@@ -169,9 +169,9 @@ private fun StoredTransaction.toShareCardTx(): ShareCardTx = ShareCardTx(
  * Route wrapper for the share card. [initialPeriod] is the raw nav argument
  * (`week` / `month` / `year`); unknown values fall back to Month.
  *
- * Stealth is a parameter rather than a store read: there is no native stealth
- * setting wired yet, so it defaults to false. When true every money figure on
- * the preview and in the shared text is masked by [formatShareMoney].
+ * Stealth is supplied by the caller (it defaults to false when omitted).
+ * When true every money figure on the preview and in the shared text is masked
+ * by [formatShareMoney].
  */
 @Composable
 fun ShareCardRoute(
@@ -461,7 +461,7 @@ private fun ShareCardPreview(
                 Text(
                     text = model.privacyNote,
                     style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.outline,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
