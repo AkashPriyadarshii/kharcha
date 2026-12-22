@@ -77,4 +77,10 @@ class BalanceGapsTest {
         assertNull(BalanceGaps.balanceGapDismissalKey(null))
         assertNull(BalanceGaps.balanceGapDismissalKey(BalanceGap("", 1L, 2L, -1000L, 2)))
     }
+    @Test fun extremeDeltasAreNotGaps() {
+        // abs(Long.MIN_VALUE) is still negative: the range check must reject it.
+        assertTrue(BalanceGaps.findBalanceGaps(listOf(d(deltaPaise = Long.MIN_VALUE), d(deltaPaise = Long.MIN_VALUE))).isEmpty())
+        assertTrue(BalanceGaps.findBalanceGaps(listOf(d(deltaPaise = BalanceGaps.MAX_GAP_DELTA_PAISE + 1), d(deltaPaise = BalanceGaps.MAX_GAP_DELTA_PAISE + 1))).isEmpty())
+        assertEquals(1, BalanceGaps.findBalanceGaps(listOf(d(deltaPaise = BalanceGaps.MAX_GAP_DELTA_PAISE), d(deltaPaise = BalanceGaps.MAX_GAP_DELTA_PAISE))).size)
+    }
 }

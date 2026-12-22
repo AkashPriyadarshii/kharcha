@@ -12,6 +12,11 @@ data class BalanceDiscrepancy(
 object BalanceDiscrepancies {
     const val DEFAULT_TOLERANCE_PAISE: Long = 100L
 
+    private fun satSub(a: Long, b: Long): Long {
+        val r = a - b
+        return if (((a xor b) and (a xor r)) < 0) { if (a > 0) Long.MAX_VALUE else Long.MIN_VALUE } else r
+    }
+
     fun findBalanceDiscrepancies(
         txs: List<BalanceTxLike>,
         tolerancePaise: Long = DEFAULT_TOLERANCE_PAISE,
@@ -43,10 +48,18 @@ object BalanceDiscrepancies {
             for (i in anchorPos + 1 until pos) {
                 val cand = rows[i].first
                 if (AccountBalance.accountKeyOf(cand) != key) continue
-                expected += AccountBalance.signedEffectPaise(cand)
+                val effect = AccountBalance.signedEffectPaise(cand)
+                // A crafted ledger can overflow the running anchor; skipping the
+                // row keeps `expected` a real balance instead of a wrapped one.
+                expected = try {
+                    Math.addExact(expected, effect)
+                } catch (_: ArithmeticException) {
+                    continue
+                }
             }
-            val delta = reported - expected
-            if (kotlin.math.abs(delta) <= tolerance) return@forEachIndexed
+            val delta = satSub(reported, expected)
+            // MIN-safe: abs(Long.MIN_VALUE) is still negative and would pass the tolerance.
+            if (delta in -tolerance..tolerance) return@forEachIndexed
             out.add(BalanceDiscrepancy(reporter.id, key, expected, reported, delta, reporter.timestampMs))
         }
         return out.mapIndexed { i, d -> d to i }

@@ -196,4 +196,13 @@ class BalanceDiscrepancyTest {
         assertEquals(1, out.size)
         assertEquals(BalanceDiscrepancy("s2", "bank a|1234", 50000L, 30000L, -20000L, 2000L), out[0])
     }
+
+    @Test fun overflowInTheRunningAnchorIsSkippedNotWrapped() {
+        val out = BalanceDiscrepancies.findBalanceDiscrepancies(listOf(
+            t(id = "anchor", timestampMs = 1000L, balancePaise = Long.MAX_VALUE, amountPaise = 0L),
+            t(id = "big", timestampMs = 2000L, balancePaise = null, amountPaise = Long.MAX_VALUE, isIncome = true),
+            t(id = "reporter", timestampMs = 3000L, balancePaise = Long.MAX_VALUE, amountPaise = 0L),
+        ))
+        assertTrue(out.isEmpty())
+    }
 }

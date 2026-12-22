@@ -45,7 +45,10 @@ object BalanceGaps {
                 if (!continues) {
                     val count = i - runStart
                     val delta = rows[runStart].second
-                    if (count >= min && kotlin.math.abs(delta) > tolerance && kotlin.math.abs(delta) <= MAX_GAP_DELTA_PAISE) {
+                    // MIN-safe: abs(Long.MIN_VALUE) is still negative, so compare ranges.
+                    val overTolerance = delta > tolerance || delta < -tolerance
+                    val inGapRange = delta >= -MAX_GAP_DELTA_PAISE && delta <= MAX_GAP_DELTA_PAISE
+                    if (count >= min && overTolerance && inGapRange) {
                         gaps.add(BalanceGap(key, rows[runStart].first, rows[i - 1].first, delta, count))
                     }
                     runStart = i

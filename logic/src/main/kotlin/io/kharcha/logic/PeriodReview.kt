@@ -33,6 +33,17 @@ data class PeriodReviewResult(
 object PeriodReviews {
     private val zone: ZoneId get() = ZoneId.systemDefault()
 
+    // Sums here can exceed Long on crafted rows; saturate like LedgerDays.
+    private fun satAdd(a: Long, b: Long): Long {
+        val r = a + b
+        return if (((a xor r) and (b xor r)) < 0) { if (a > 0) Long.MAX_VALUE else Long.MIN_VALUE } else r
+    }
+
+    private fun satSub(a: Long, b: Long): Long {
+        val r = a - b
+        return if (((a xor b) and (a xor r)) < 0) { if (a > 0) Long.MAX_VALUE else Long.MIN_VALUE } else r
+    }
+
     private fun localDateTime(ms: Long): LocalDateTime = LocalDateTime.ofInstant(Instant.ofEpochMilli(ms), zone)
     private fun startOfDayMs(date: LocalDate): Long = date.atStartOfDay(zone).toInstant().toEpochMilli()
 
@@ -100,18 +111,18 @@ object PeriodReviews {
             if (!inCurrent && !inPrevious) continue
             if (t.isIncome) {
                 if (inCurrent) {
-                    incomePaise += t.amountPaise
+                    incomePaise = satAdd(incomePaise, t.amountPaise)
                     count += 1
                 }
                 continue
             }
             if (inCurrent) {
-                spentPaise += t.amountPaise
+                spentPaise = satAdd(spentPaise, t.amountPaise)
                 count += 1
-                currentByCategory[t.category] = (currentByCategory[t.category] ?: 0L) + t.amountPaise
+                currentByCategory[t.category] = satAdd(currentByCategory[t.category] ?: 0L, t.amountPaise)
             } else {
-                prevSpentPaise += t.amountPaise
-                previousByCategory[t.category] = (previousByCategory[t.category] ?: 0L) + t.amountPaise
+                prevSpentPaise = satAdd(prevSpentPaise, t.amountPaise)
+                previousByCategory[t.category] = satAdd(previousByCategory[t.category] ?: 0L, t.amountPaise)
             }
         }
 
@@ -122,7 +133,7 @@ object PeriodReviews {
         val entries = categories.map { category ->
             val spent = currentByCategory[category] ?: 0L
             val previous = previousByCategory[category] ?: 0L
-            PeriodReviewEntry(category, spent, spent - previous)
+            PeriodReviewEntry(category, spent, satSub(spent, previous))
         }.sortedWith { a, b ->
             val byAbs = kotlin.math.abs(b.deltaPaise).compareTo(kotlin.math.abs(a.deltaPaise))
             if (byAbs != 0) byAbs else JsCompat.localeCompare(a.category, b.category)
@@ -130,7 +141,7 @@ object PeriodReviews {
 
         // JS Math.round(x): floor(x + 0.5) — ties go toward +infinity.
         val spentDeltaPct: Long? = if (prevSpentPaise > 0L) {
-            val pct = (spentPaise - prevSpentPaise).toDouble() / prevSpentPaise.toDouble() * 100.0
+            val pct = satSub(spentPaise, prevSpentPaise).toDouble() / prevSpentPaise.toDouble() * 100.0
             floor(pct + 0.5).toLong()
         } else null
 

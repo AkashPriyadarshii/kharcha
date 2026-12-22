@@ -144,4 +144,17 @@ class PeriodReviewTest {
         assertNull(r.spentDeltaPct)
         assertEquals(listOf(PeriodReviewEntry("Food", 2000, 2000)), r.entries)
     }
+
+    @Test fun sumsSaturateInsteadOfWrapping() {
+        val huge = Long.MAX_VALUE / 2
+        val txs = listOf(
+            tx(huge, false, "Food", at(2026, 11, 5)),
+            tx(huge, false, "Food", at(2026, 11, 6)),
+            tx(huge, false, "Food", at(2026, 11, 7)),
+        )
+        val r = PeriodReviews.computePeriodReview(txs, PeriodKind.MONTH, at(2026, 11, 15))
+        assertEquals(Long.MAX_VALUE, r.spentPaise)
+        assertEquals(Long.MAX_VALUE, r.entries.single().spentPaise)
+        assertEquals(Long.MAX_VALUE, r.entries.single().deltaPaise)
+    }
 }
