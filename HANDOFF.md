@@ -26,6 +26,7 @@ root). Owner: Akash Priyadarshi (`AkashPriyadarshii`).
   phone paired over TLS): first launch crashed on an OEM platform drawable
   (`ic_lock_lock`) - fixed by bundling `res/drawable/ic_lock.xml` (`ce07adc`).
   Onboarding renders on-device; the interrupted screen-by-screen walk is the next task.
+- Merged manifest audit: **no INTERNET, no ACCESS_NETWORK_STATE, no FOREGROUND_SERVICE**
   (stripped via merger). `WAKE_LOCK` remains (WorkManager's own, harmless).
   `native-code: arm64-v8a x86_64`.
 - Sibling repos: `~/kharcha` (Expo original) `main@4d7ee9b` clean/synced — PR #47
