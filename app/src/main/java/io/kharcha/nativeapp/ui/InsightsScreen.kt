@@ -51,6 +51,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -432,6 +433,14 @@ fun InsightsRoute(
                 )
             }
         },
+        onRestoreRecurring = { sub ->
+            scope.launch {
+                store.setString(
+                    RECURRING_DISMISSALS_SETTINGS_KEY,
+                    encodeRecurringDismissals(withoutRecurringDismissal(dismissedRecurring, sub)),
+                )
+            }
+        },
         onDismissFact = { dismissKey ->
             val now = System.currentTimeMillis()
             val next = dismissInsight(mergedDismissals, dismissKey, now)
@@ -488,16 +497,24 @@ fun InsightsScreen(
     onApplyBudgetTemplate: ((String, Long) -> Unit)? = null,
     onToggleBillReminders: (Boolean) -> Unit = {},
     onDismissRecurring: (String) -> Unit = {},
+    onRestoreRecurring: (InsightsRecurring) -> Unit = {},
     onOpenShareCard: (ShareCardPeriod) -> Unit = {},
     onOpenLedger: () -> Unit = {},
+    onOpenLedgerForMerchant: (String) -> Unit = { onOpenLedger() },
     onSaveBudget: (BudgetRow) -> Unit = {},
     onDeleteBudget: (String) -> Unit = {},
 ) {
     var selectedCategory by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<InsightsCategoryDetail?>(null) }
     var editingBudgetCategory by remember { mutableStateOf<String?>(null) }
+    var managingRecurring by rememberSaveable { mutableStateOf(false) }
     val analytics = uiState.analytics
     val cardTxs = uiState.cardTxs
+    val priceTxs = remember(cardTxs) {
+        cardTxs.map {
+            PriceChangeTxLike(it.merchant, it.amountPaise, it.isIncome, it.timestampMs, it.isDeleted)
+        }
+    }
     val budgetCard = remember(cardTxs, budgets, categoryLimitsPaise, nowMs) {
         buildCategoryBudgetsCard(budgets, categoryLimitsPaise, cardTxs, nowMs)
     }
@@ -539,16 +556,30 @@ fun InsightsScreen(
             nowMs,
         )
     }
-    val recurringSection = remember(uiState.recurring, cardTxs, nowMs, dismissedRecurring, stealth) {
+    val recurringSection = remember(uiState.recurring, priceTxs, nowMs, dismissedRecurring, stealth) {
         buildRecurringSection(
             subs = uiState.recurring,
             nowMs = nowMs,
-            txs = cardTxs.map {
-                PriceChangeTxLike(it.merchant, it.amountPaise, it.isIncome, it.timestampMs, it.isDeleted)
-            },
+            txs = priceTxs,
             dismissedKeys = dismissedRecurring,
             stealth = stealth,
         )
+    }
+
+    if (managingRecurring) {
+        RecurringScreen(
+            subs = uiState.recurring,
+            dismissedKeys = dismissedRecurring,
+            txs = priceTxs,
+            nowMs = nowMs,
+            stealth = stealth,
+            onBack = { managingRecurring = false },
+            onDismiss = onDismissRecurring,
+            onRestore = onRestoreRecurring,
+            onOpenLedger = onOpenLedgerForMerchant,
+            modifier = modifier,
+        )
+        return
     }
 
     Column(
@@ -684,6 +715,7 @@ fun InsightsScreen(
                     section = recurringSection,
                     onDismiss = onDismissRecurring,
                     onOpen = { onOpenLedger() },
+                    onManage = { managingRecurring = true },
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -1863,17 +1895,28 @@ private fun RecurringSectionView(
     section: RecurringSection,
     onDismiss: (String) -> Unit,
     onOpen: (RecurringRow) -> Unit = {},
+    onManage: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.padding(top = 8.dp)) {
         KharchaSectionHeader(
             title = "Recurring",
             trailing = {
-                Text(
-                    text = section.countLabel,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = section.countLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (onManage != null) {
+                        TextButton(
+                            onClick = onManage,
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text("Manage")
+                        }
+                    }
+                }
             },
         )
         if (section.rows.isEmpty()) {
