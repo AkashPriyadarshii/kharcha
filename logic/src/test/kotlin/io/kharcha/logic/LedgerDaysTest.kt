@@ -188,4 +188,23 @@ class LedgerDaysTest {
         assertSame(b, (rows[2] as Tx).tx)
         assertEquals(listOf(a, b), input)
     }
+
+    @Test
+    fun `buildDayRows - day spend sum saturates at Long MAX and MIN instead of wrapping`() {
+        val positive = buildDayRows(
+            listOf(
+                tx(id = 2, timestampMs = at(5, 10), amountPaise = Long.MAX_VALUE),
+                tx(id = 1, timestampMs = at(5, 9), amountPaise = 1L),
+            ),
+        )
+        assertEquals(Long.MAX_VALUE, positive.filterIsInstance<Header>().single().daySpendPaise)
+
+        val negative = buildDayRows(
+            listOf(
+                tx(id = 2, timestampMs = at(5, 10), amountPaise = Long.MIN_VALUE),
+                tx(id = 1, timestampMs = at(5, 9), amountPaise = -1L),
+            ),
+        )
+        assertEquals(Long.MIN_VALUE, negative.filterIsInstance<Header>().single().daySpendPaise)
+    }
 }

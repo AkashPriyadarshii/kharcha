@@ -27,7 +27,8 @@ import java.time.ZoneId
  *
  * Unrepresentable JS-only inputs (no JS test covers them): NaN/Infinity
  * timestampMs, amountPaise or days; fractional days (Long maps JS safe-int
- * numbers, Math.floor is then the identity). Documented divergences are
+ * numbers, Math.floor is then the identity). `nowMs` is nullable: null models
+ * JS non-finite nowMs and falls back to the clock. Documented divergences are
  * listed in Rhythm.kt's KDoc.
  */
 class RhythmTest {
@@ -242,6 +243,37 @@ class RhythmTest {
         assertEquals(800L, res.last7Paise)
         assertEquals(500L, res.prior7Paise)
         assertEquals(60L, res.deltaPct)
+        assertEquals(RhythmTrend.UP, res.trend)
+    }
+
+    @Test
+    fun `nowMs null falls back to the current clock like JS non-finite nowMs`() {
+        val res = Rhythm.computeSpendingRhythm(emptyList(), 30L, null)
+        assertEquals(30, res.cells.size)
+        assertEquals(0L, res.last7Paise)
+        assertEquals(0L, res.prior7Paise)
+        assertEquals(0L, res.deltaPct)
+        assertEquals(RhythmTrend.STABLE, res.trend)
+    }
+
+    @Test
+    fun `characterization - paise sums saturate at Long MAX instead of wrapping`() {
+        val now = nowMs()
+        val res = Rhythm.computeSpendingRhythm(
+            listOf(
+                tx(now, Long.MAX_VALUE),
+                tx(now, Long.MAX_VALUE),
+                tx(now - 1 * dayMs, Long.MAX_VALUE),
+            ),
+            30L,
+            now,
+        )
+        assertEquals(Long.MAX_VALUE, res.cells.last().totalPaise)
+        assertEquals(Long.MAX_VALUE, res.cells[res.cells.size - 2].totalPaise)
+        // last7 sums three saturated days -> clamps at MAX, never flips sign.
+        assertEquals(Long.MAX_VALUE, res.last7Paise)
+        assertEquals(0L, res.prior7Paise)
+        assertEquals(100L, res.deltaPct)
         assertEquals(RhythmTrend.UP, res.trend)
     }
 }

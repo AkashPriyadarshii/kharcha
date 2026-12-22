@@ -40,16 +40,20 @@ data class SpendingRhythm(
  *    overflow and normalize, and the JS year 0..99 -> 1900+year constructor
  *    quirk is reproduced. When `nowMs` is outside the JS Date range every
  *    field is NaN, so every cell key is "NaN-NaN-NaN".
- *  - `Number.isFinite(timestampMs/days/nowMs)` cannot trigger: all are Long
+ *  - `Number.isFinite(timestampMs/days)` cannot trigger: all are Long
  *    (NaN/Infinity unrepresentable). `Math.floor(days)` is the identity for
  *    Long, so fractional days are the only lost input class.
+ *  - `nowMs` is nullable: null stands for JS `!Number.isFinite(nowMs)` (NaN,
+ *    Infinity, undefined) and falls back to the current clock, exactly like
+ *    `Number.isFinite(nowMs) ? nowMs : Date.now()`.
  *  - `Math.round` is [java.lang.Math.round] (floor(x + 0.5), same as JS except
  *    negative zero); Kotlin `round()` (ties-to-even) is not used.
  *  - deltaPct does double subtraction/division like JS, so Long subtraction
  *    overflow is impossible; prior7Paise == 0 yields 100 (recent spend) or 0.
  *  - Paise sums use Long (exact past 2^53 where JS doubles round; documented
- *    divergence, unreachable for real paise data). Long overflow wraps where
- *    JS would go to a double.
+ *    divergence, unreachable for real paise data). A sum past the Long range
+ *    saturates at [Long.MAX_VALUE]/[Long.MIN_VALUE] via [saturatingAdd]
+ *    instead of wrapping to the opposite sign (JS doubles never wrap).
  *  - slices: last7 = slice(-7), prior7 = slice(-14, -7) = dropLast(7).takeLast(7).
  */
 object Rhythm {
@@ -97,17 +101,19 @@ object Rhythm {
     fun computeSpendingRhythm(
         transactions: List<RhythmTx>,
         days: Long = 30L,
-        nowMs: Long = System.currentTimeMillis(),
+        nowMs: Long? = null,
     ): SpendingRhythm {
         val totalsByDay = HashMap<String, Long>()
         for (tx in transactions) {
             if (tx.isIncome || tx.amountPaise <= 0L) continue
             val key = toDateKey(tx.timestampMs)
-            totalsByDay[key] = (totalsByDay[key] ?: 0L) + tx.amountPaise
+            totalsByDay[key] = saturatingAdd(totalsByDay[key] ?: 0L, tx.amountPaise)
         }
 
         val safeDays = if (days > 0L) days else 0L
-        val nowDate = localDateOrNull(nowMs)
+        // JS: Number.isFinite(nowMs) ? nowMs : Date.now(); null models the
+        // non-finite/absent case (Long itself cannot hold NaN/Infinity).
+        val nowDate = localDateOrNull(nowMs ?: System.currentTimeMillis())
 
         val rawKeys = ArrayList<String>()
         val rawTotals = ArrayList<Long>()
@@ -134,8 +140,8 @@ object Rhythm {
             )
         }
 
-        val last7Paise = cells.takeLast(7).sumOf { it.totalPaise }
-        val prior7Paise = cells.dropLast(7).takeLast(7).sumOf { it.totalPaise }
+        val last7Paise = cells.takeLast(7).fold(0L) { acc, c -> saturatingAdd(acc, c.totalPaise) }
+        val prior7Paise = cells.dropLast(7).takeLast(7).fold(0L) { acc, c -> saturatingAdd(acc, c.totalPaise) }
 
         val deltaPct = if (prior7Paise == 0L) {
             if (last7Paise > 0L) 100L else 0L
@@ -166,5 +172,20 @@ object Rhythm {
             scaled == 3.0 -> 3
             else -> 4
         }
+    }
+}
+
+/**
+ * Adds two paise values, clamping to [Long.MAX_VALUE]/[Long.MIN_VALUE] on
+ * overflow instead of wrapping. JS sums are doubles that never wrap; a Long
+ * sum past 2^63 would flip sign, so saturation is the closest mapping.
+ */
+private fun saturatingAdd(a: Long, b: Long): Long {
+    val sum = a + b
+    // Overflow iff both operands share a sign opposite to the result's.
+    return if (((a xor sum) and (b xor sum)) < 0L) {
+        if (a < 0L) Long.MIN_VALUE else Long.MAX_VALUE
+    } else {
+        sum
     }
 }

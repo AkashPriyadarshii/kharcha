@@ -7,6 +7,18 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 
+/**
+ * Port of src/utils/safeToSpend.test.mjs (31 JS tests).
+ *
+ * Representable JS cases are merged into focused native tests (the JS file
+ * splits some assertions across separate `test(...)` blocks). Excluded because
+ * Kotlin's [Long] types make them unrepresentable: NaN/Infinity for any paise
+ * field, fractional paise (100.5, 10.5, 99.5), `undefined` input, and
+ * non-object/string detail entries ('junk'). `-0` has no Long equivalent, so
+ * positiveZero is an identity here. Invalid limits are still exercised through
+ * an out-of-safe-range Long (MAX_SAFE + 1), which [isSafePaise] rejects exactly
+ * like JS rejects NaN/Infinity/fractional values.
+ */
 class SafeToSpendTest {
     private val maxSafe = 9_007_199_254_740_991L
     private val minSafe = -9_007_199_254_740_991L
@@ -356,6 +368,37 @@ class SafeToSpendTest {
         assertEquals("20 Apr", billNote(-8_640_000_000_000_000L))
         assertEquals("13 Sept", billNote(8_640_000_000_000_000L))
         assertNull(billNote(8_640_000_000_000_001L))
+    }
+
+    @Test
+    fun `pure oracle repeated calls agree`() {
+        val input = SafeToSpendLiteInput(10000L, 3000L, 5000L)
+        val first = computeSafeToSpendLite(input)
+        assertEquals(SafeToSpendLite(5000L, SafeToSpendCap.LIMIT, false), first)
+        assertEquals(first, computeSafeToSpendLite(input))
+    }
+
+    @Test
+    fun `breakdown repeated calls agree and detail lists are not consumed`() {
+        val accountLines = listOf(SafeToSpendAccountLineInput("Bank A", 11000L, true))
+        val billLines = listOf(
+            SafeToSpendBillLineInput("Rent", 4000L, localMs(2026, 0, 10, 12)),
+            SafeToSpendBillLineInput("Power", 2000L, localMs(2026, 0, 5, 12)),
+        )
+        val input = SafeToSpendBreakdownInput(11000L, 6000L, null, accountLines, billLines)
+        val first = computeSafeToSpendBreakdown(input)
+        assertNotNull(first)
+        assertEquals("Power", first!!.lines[1].label)
+        assertEquals(2, billLines.size)
+        assertEquals(1, accountLines.size)
+        assertEquals(first, computeSafeToSpendBreakdown(input))
+    }
+
+    @Test
+    fun `breakdown cap line is absent for an out-of-safe-range limit`() {
+        val bd = computeSafeToSpendBreakdown(SafeToSpendBreakdownInput(10000L, 1000L, maxSafe + 1L))
+        assertNotNull(bd)
+        assertNull(bd!!.lines.find { it.kind == SafeToSpendLineKind.CAP })
     }
 
     // Excluded JS cases: NaN/Infinity/fractional paise (100.5, 10.5, 99.5) are unrepresentable as Kotlin Long.

@@ -55,9 +55,9 @@ sealed interface LedgerDayRow {
  *    but the output order is driven entirely by the input loop, never by map
  *    iteration.
  *  - Sort stability: irrelevant by construction, nothing is sorted.
- *  - Paise sums use Long: exact past 2^53 where JS doubles round, and Long
- *    overflow wraps where JS would go to a double (documented divergence,
- *    unreachable for real paise data; matches Rhythm/LedgerTotals).
+ *  - Paise sums use Long: exact past 2^53 where JS doubles round, and a sum
+ *    past the Long range saturates at [Long.MAX_VALUE]/[Long.MIN_VALUE] via
+ *    [saturatingAdd] instead of wrapping (JS would go to a double).
  *  - A day with only excluded rows still gets a header with zero spend.
  */
 private const val MAX_JS_DATE_MS = 8_640_000_000_000_000L
@@ -112,7 +112,7 @@ fun buildDayRows(txs: List<DayGroupableTransaction>): List<LedgerDayRow> {
             continue
         }
         val key = dayKeyOf(tx.timestampMs).key
-        daySpendByKey[key] = (daySpendByKey[key] ?: 0L) + tx.amountPaise
+        daySpendByKey[key] = saturatingAdd(daySpendByKey[key] ?: 0L, tx.amountPaise)
     }
 
     val rows = ArrayList<LedgerDayRow>()
@@ -136,5 +136,20 @@ fun buildDayRows(txs: List<DayGroupableTransaction>): List<LedgerDayRow> {
         } else {
             row
         }
+    }
+}
+
+/**
+ * Adds two paise values, clamping to [Long.MAX_VALUE]/[Long.MIN_VALUE] on
+ * overflow instead of wrapping. JS sums are doubles that never wrap; a Long
+ * sum past 2^63 would flip sign, so saturation is the closest mapping.
+ */
+private fun saturatingAdd(a: Long, b: Long): Long {
+    val sum = a + b
+    // Overflow iff both operands share a sign opposite to the result's.
+    return if (((a xor sum) and (b xor sum)) < 0L) {
+        if (a < 0L) Long.MIN_VALUE else Long.MAX_VALUE
+    } else {
+        sum
     }
 }
