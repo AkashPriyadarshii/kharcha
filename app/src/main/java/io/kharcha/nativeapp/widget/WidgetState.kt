@@ -131,6 +131,21 @@ fun recentTransactions(txs: List<WidgetTx>, limit: Int = RECENT_WIDGET_LIMIT): L
 fun budgetRingPercent(spentPaise: Long, limitPaise: Long): Int =
     CategoryBudgets.computeCategoryBudgetStatus(spentPaise, limitPaise).barPct.toInt()
 
+/** Ring centre label. Clamped like the meter; stealth hides the number, never the state. */
+fun ringPercentText(percent: Int, stealth: Boolean): String =
+    if (stealth) MASKED_AMOUNT else "${percent.coerceIn(0, 100)}%"
+
+/**
+ * Ring caption under the circle. Same precedence as [summaryBudgetText]:
+ * "no budget" is a fact worth naming even when amounts are hidden.
+ */
+fun budgetRingCaption(slice: WidgetBudgetSlice, stealth: Boolean): String {
+    if (slice.limitPaise <= 0L) return "No budget set"
+    if (stealth) return "Budget hidden"
+    return "${widgetWholeAmount(slice.spentPaise, false)} of " +
+        widgetWholeAmount(slice.limitPaise, false)
+}
+
 /** Sums active slices; non-positive limits are ignored so empty budgets stay empty. */
 fun aggregateBudgets(slices: List<WidgetBudgetSlice>): WidgetBudgetSlice {
     var spent = 0L

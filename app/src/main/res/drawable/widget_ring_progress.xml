@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Circular budget meter. A ring shape with useLevel=true draws an arc
+     proportional to the ProgressBar's level; the 270 rotation starts the arc
+     at 12 o'clock. RemoteViews only supports ProgressBar (no custom drawing),
+     so this layer-list is the honest ring: no Canvas, no Compose.
+     Not render-verified in this environment (no Gradle/emulator). -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:id="@android:id/background">
+        <shape
+            android:innerRadiusRatio="3"
+            android:shape="ring"
+            android:thicknessRatio="8"
+            android:useLevel="false">
+            <solid android:color="#22FFFFFF" />
+        </shape>
+    </item>
+    <item android:id="@android:id/progress">
+        <rotate
+            android:fromDegrees="270"
+            android:toDegrees="270">
+            <shape
+                android:innerRadiusRatio="3"
+                android:shape="ring"
+                android:thicknessRatio="8"
+                android:useLevel="true">
+                <solid android:color="#22C58B" />
+            </shape>
+        </rotate>
+    </item>
+</layer-list>

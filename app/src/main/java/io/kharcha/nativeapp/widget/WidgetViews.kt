@@ -9,16 +9,22 @@ import io.kharcha.nativeapp.MainActivity
 import io.kharcha.nativeapp.R
 
 /**
- * RemoteViews builders for the three widgets.
+ * RemoteViews builders for the five widgets.
  *
  * RemoteViews only supports a small view set (TextView/ImageView/ProgressBar
  * inside Linear/Frame layouts) and no Compose, so every widget is a plain XML
  * layout whose texts are pushed from here.
  *
- * Budget meter: a horizontal [android.widget.ProgressBar] rather than a ring.
- * A circular determinate ring needs a rotate+ring layer-list with useLevel,
- * which cannot be verified without rendering; the horizontal bar is the
- * documented, reliable RemoteViews choice (the task allows either).
+ * Budget meters: the summary uses a horizontal [android.widget.ProgressBar];
+ * the ring widget drives the same ProgressBar over a ring-shaped layer-list
+ * (`widget_ring_progress`), where a level-driven ring shape draws the arc. No
+ * custom drawing exists in RemoteViews, so a ring shape is the honest circular
+ * option; it is not render-verified here (no Gradle/emulator), the horizontal
+ * fallback is one drawable swap away.
+ *
+ * Taps reuse MainActivity's existing destinations (the two widgets have no new
+ * screen): budget ring -> [WidgetTarget.SUMMARY] (Insights), next bills ->
+ * [WidgetTarget.RECENT] (Ledger).
  */
 object WidgetViews {
 
@@ -34,6 +40,41 @@ object WidgetViews {
             )
             setOnClickPendingIntent(R.id.widget_summary_root, openApp(context, WidgetTarget.SUMMARY))
         }
+
+    fun budgetRing(context: Context, state: SummaryWidgetState, stealth: Boolean): RemoteViews =
+        RemoteViews(context.packageName, R.layout.widget_budget_ring).apply {
+            setTextViewText(R.id.widget_budget_ring_percent, ringPercentText(state.budgetPercent, stealth))
+            setTextViewText(R.id.widget_budget_ring_caption, budgetRingCaption(state.budget, stealth))
+            setProgressBar(
+                R.id.widget_budget_ring_bar,
+                100,
+                if (state.hasBudget) state.budgetPercent else 0,
+                false,
+            )
+            setOnClickPendingIntent(R.id.widget_budget_ring_root, openApp(context, WidgetTarget.SUMMARY))
+        }
+
+    fun nextBills(context: Context, bills: List<WidgetBill>, stealth: Boolean): RemoteViews {
+        val visible = bills.take(NEXT_BILLS_WIDGET_LIMIT)
+        return RemoteViews(context.packageName, R.layout.widget_next_bills).apply {
+            for ((index, slots) in BILL_SLOTS.withIndex()) {
+                val bill = visible.getOrNull(index)
+                if (bill == null) {
+                    setViewVisibility(slots.container, View.GONE)
+                } else {
+                    setViewVisibility(slots.container, View.VISIBLE)
+                    setTextViewText(slots.name, bill.merchant)
+                    setTextViewText(slots.due, bill.dueLabel)
+                    setTextViewText(slots.amount, widgetAmount(bill.amountPaise, stealth))
+                }
+            }
+            setViewVisibility(
+                R.id.widget_next_bills_empty,
+                if (visible.isEmpty()) View.VISIBLE else View.GONE,
+            )
+            setOnClickPendingIntent(R.id.widget_next_bills_root, openApp(context, WidgetTarget.RECENT))
+        }
+    }
 
     fun recent(context: Context, rows: List<WidgetTx>, stealth: Boolean): RemoteViews {
         val visible = rows.take(RECENT_WIDGET_LIMIT)
@@ -64,6 +105,29 @@ object WidgetViews {
         RowSlots(R.id.widget_recent_row1, R.id.widget_recent_row1_merchant, R.id.widget_recent_row1_amount),
         RowSlots(R.id.widget_recent_row2, R.id.widget_recent_row2_merchant, R.id.widget_recent_row2_amount),
         RowSlots(R.id.widget_recent_row3, R.id.widget_recent_row3_merchant, R.id.widget_recent_row3_amount),
+    )
+
+    private data class BillSlots(val container: Int, val name: Int, val due: Int, val amount: Int)
+
+    private val BILL_SLOTS = listOf(
+        BillSlots(
+            R.id.widget_next_bills_row1,
+            R.id.widget_next_bills_row1_name,
+            R.id.widget_next_bills_row1_due,
+            R.id.widget_next_bills_row1_amount,
+        ),
+        BillSlots(
+            R.id.widget_next_bills_row2,
+            R.id.widget_next_bills_row2_name,
+            R.id.widget_next_bills_row2_due,
+            R.id.widget_next_bills_row2_amount,
+        ),
+        BillSlots(
+            R.id.widget_next_bills_row3,
+            R.id.widget_next_bills_row3_name,
+            R.id.widget_next_bills_row3_due,
+            R.id.widget_next_bills_row3_amount,
+        ),
     )
 
     /**

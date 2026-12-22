@@ -46,6 +46,8 @@ object WidgetPass {
         SpendingSummaryWidgetProvider::class.java,
         RecentTransactionsWidgetProvider::class.java,
         QuickAddWidgetProvider::class.java,
+        BudgetRingWidgetProvider::class.java,
+        NextBillsWidgetProvider::class.java,
     )
 
     suspend fun refresh(context: Context) {
@@ -81,6 +83,18 @@ object WidgetPass {
             manager,
             QuickAddWidgetProvider::class.java,
             WidgetViews.quickAdd(appContext),
+        )
+        updateAll(
+            appContext,
+            manager,
+            BudgetRingWidgetProvider::class.java,
+            WidgetViews.budgetRing(appContext, summary, stealth),
+        )
+        updateAll(
+            appContext,
+            manager,
+            NextBillsWidgetProvider::class.java,
+            WidgetViews.nextBills(appContext, nextBills(plan.trackedBills, nowMs), stealth),
         )
     }
 

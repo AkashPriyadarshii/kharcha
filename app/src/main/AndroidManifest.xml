@@ -108,5 +108,29 @@
                 android:resource="@xml/quick_add_widget_info" />
         </receiver>
 
+        <receiver
+            android:name=".widget.BudgetRingWidgetProvider"
+            android:exported="true"
+            android:label="Budget ring">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/budget_ring_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.NextBillsWidgetProvider"
+            android:exported="true"
+            android:label="Next bills">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_bills_widget_info" />
+        </receiver>
+
     </application>
 </manifest>

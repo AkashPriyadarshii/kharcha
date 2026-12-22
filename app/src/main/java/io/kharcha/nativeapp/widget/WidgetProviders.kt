@@ -44,3 +44,7 @@ class SpendingSummaryWidgetProvider : KharchaWidgetProvider()
 class RecentTransactionsWidgetProvider : KharchaWidgetProvider()
 
 class QuickAddWidgetProvider : KharchaWidgetProvider()
+
+class BudgetRingWidgetProvider : KharchaWidgetProvider()
+
+class NextBillsWidgetProvider : KharchaWidgetProvider()
