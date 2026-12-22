@@ -12,6 +12,10 @@ import org.junit.Test
  * The .xlsx fixtures under `src/test/resources/statement-xlsx/` are the
  * workbooks the JS test builds at run time with SheetJS, written out with the
  * same code (fixtures are test data, not AGPL code).
+ *
+ * The exotic-format tests below mirror `SSF.format` (the engine behind
+ * `statementXlsx.ts`); the JS suite has no dedicated test for them, so their
+ * goldens were recorded from SSF 0.20.2 directly.
  */
 class StatementXlsxTest {
 
@@ -193,6 +197,120 @@ class StatementXlsxTest {
         assertTrue(
             "aalto-xml StAX implementation missing from the packaged classpath",
             onClasspath("com/fasterxml/aalto/stax/InputFactoryImpl.class"),
+        )
+    }
+
+    private data class SsfCase(val fmt: String, val value: Double, val date1904: Boolean, val want: String)
+
+    @Test fun exoticFormatQuirksMatchSsfOracle() {
+        // Goldens recorded from SheetJS SSF 0.20.2 (the engine
+        // statementXlsx.ts delegates to). Covers the quirks the file KDoc
+        // used to list as unmodeled: fractions, scientific, phone masks,
+        // conditional sections, elapsed time, Buddhist era, serial 60, day 0
+        // and the 1904 date system.
+        val cases = listOf(
+            SsfCase("yyyy-mm-dd", 60.0, false, "1900-02-29"),
+            SsfCase("yyyy-mm-dd", 0.0, false, "1900-01-00"),
+            SsfCase("h:mm", 0.5, false, "12:00"),
+            SsfCase("yyyy-mm-dd hh:mm", 60.75, false, "1900-02-29 18:00"),
+            SsfCase("[h]:mm:ss", 60.5, false, "1452:00:00"),
+            SsfCase("[h]:mm", 45658.5, false, "1095804:00"),
+            SsfCase("[m]", 0.5, false, "720"),
+            SsfCase("[s]", 0.00001, false, "1"),
+            SsfCase("bbbb", 45658.0, false, "2568"),
+            SsfCase("d/m/bbbb", 45658.0, false, "1/1/2568"),
+            SsfCase("B1 yyyy-mm-dd", 45658.0, false, " 2025-01-01"),
+            SsfCase("B2 yyyy-mm-dd", 45658.0, false, " 1444-01-01"),
+            SsfCase("[$-107041E]d/m/bbbb", 45658.0, false, "1/1/2568"),
+            SsfCase("mm:ss.0", 45658.123456789, false, "57:46.7"),
+            SsfCase("h:mm:ss", 0.9999999, false, "0:00:00"),
+            SsfCase("m/d/yy", 60.0, false, "2/29/00"),
+            SsfCase("ddd", 60.0, false, "Wed"),
+            SsfCase("ddd", 0.0, false, "Sat"),
+            SsfCase("ddd", 1.0, false, "Sun"),
+            SsfCase("# ?/?", 1.5, false, "1 1/2"),
+            SsfCase("# ?/?", 0.25, false, " 1/4"),
+            SsfCase("# ??/??", 3.14159, false, "3  1/7 "),
+            SsfCase("?/?", 0.5, false, "1/2"),
+            SsfCase("# ?/8", 1.375, false, "1 3/8"),
+            SsfCase("# ??/16", 2.1, false, "2  2/16"),
+            SsfCase("# ?/?", 0.0, false, "0    "),
+            SsfCase("# ?/?", -1.5, false, "-1 1/2"),
+            SsfCase("0.00E+00", 1234.5, false, "1.23E+03"),
+            SsfCase("0.00E+00", 0.000123, false, "1.23E-04"),
+            SsfCase("##0.0E+0", 1234.0, false, "1.2E+3"),
+            SsfCase("0.00E-00", 1234.5, false, "1.23E3"),
+            SsfCase("0.00E+00", 0.0, false, "0.00E+00"),
+            SsfCase("0.0E+00%", 0.1234, false, "1.2E+01%"),
+            SsfCase("(###) ###-####", 1234567890.0, false, "(123) 456-7890"),
+            SsfCase("###-####", 5551234.0, false, "555-1234"),
+            SsfCase("[<=9999999]###-####;(###) ###-####", 5551234.0, false, "555-1234"),
+            SsfCase("[<=9999999]###-####;(###) ###-####", 1234567890.0, false, "(123) 456-7890"),
+            SsfCase("000-00-0000", 123456789.0, false, "123-45-6789"),
+            SsfCase("[>100]0.0;[<=100]0.00", 50.0, false, "50.00"),
+            SsfCase("[>100]0.0;[<=100]0.00", 150.0, false, "150.0"),
+            SsfCase("[Red][<0]0;[Blue][>=0]0.0", -5.0, false, "5"),
+            SsfCase("[=0]0.00;0", 0.0, false, "0.00"),
+            SsfCase("yyyy-mm-dd", 0.0, true, "1904-01-01"),
+            SsfCase("yyyy-mm-dd", 1462.0, true, "1908-01-02"),
+            SsfCase("h:mm", 0.5, true, "12:00"),
+            SsfCase("[h]", 0.0, true, "0"),
+            SsfCase("yyyy-mm-dd", 46054.0, true, "2030-02-02"),
+            SsfCase("yyyy-mm-dd", 46066.0, true, "2030-02-14"),
+        )
+        for (case in cases) {
+            assertEquals(
+                "fmt=${case.fmt} value=${case.value} date1904=${case.date1904}",
+                case.want,
+                StatementXlsx.ssfFormat(case.fmt, case.value, case.date1904),
+            )
+        }
+    }
+
+    /**
+     * Rewrites one entry of an in-memory zip (xlsx package), keeping every
+     * other entry byte-for-byte.
+     */
+    private fun patchZipEntry(bytes: ByteArray, entryName: String, transform: (String) -> String): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        java.util.zip.ZipInputStream(bytes.inputStream()).use { zip ->
+            java.util.zip.ZipOutputStream(out).use { zout ->
+                while (true) {
+                    val entry = zip.nextEntry ?: break
+                    zout.putNextEntry(java.util.zip.ZipEntry(entry.name))
+                    if (!entry.isDirectory) {
+                        val content = zip.readBytes()
+                        zout.write(
+                            if (entry.name == entryName) {
+                                transform(content.toString(Charsets.UTF_8)).toByteArray(Charsets.UTF_8)
+                            } else {
+                                content
+                            },
+                        )
+                    }
+                    zout.closeEntry()
+                    zip.closeEntry()
+                }
+            }
+        }
+        return out.toByteArray()
+    }
+
+    @Test fun workbookDate1904ShiftsDateSerialsLikeOracle() {
+        // numeric-dates.xlsx patched to declare date1904, as a 1904 workbook
+        // does. SheetJS (and this port) shift every date serial by 1462 days;
+        // the golden is the same workbook read by SheetJS with date1904.
+        val patched = patchZipEntry(resourceBytes("statement-xlsx/numeric-dates.xlsx"), "xl/workbook.xml") { xml ->
+            val replaced = xml.replace(Regex("<workbookPr\\b"), "<workbookPr date1904=\"1\"")
+            check(replaced != xml) { "workbookPr element missing from workbook.xml" }
+            replaced
+        }
+        val result = success(StatementXlsx.xlsxArrayBufferToCsvText(patched))
+        assertEquals(
+            "Date,Description,Debit\n" +
+                "2030-02-02,Feb one,1000\n" +
+                "2030-02-14,Feb thirteen,2000",
+            result.csvText,
         )
     }
 }
