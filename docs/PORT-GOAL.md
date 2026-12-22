@@ -3,8 +3,9 @@
 Goal: a complete, fully native Android port of kharcha (Kotlin + Compose + Rust core),
 proven by tests, with every JS feature either ported or documented as a justified skip.
 
-Status: `logic` porting complete (975 `:logic` tests green, `a3d8130`); UI, interop and
-device proof open. Branch `port`, local-only, no remote.
+Status: `logic` porting complete (`a3d8130`, now 1031 executed `:logic` tests green); UI, interop and
+device proof open. Branch `port`, local-only, no remote. Latest full gate (2026-12-22):
+logic 1031 · data 202 · app 649, 0 failures.
 
 ## Done criteria
 - [x] Every portable TS logic module ported with the JS oracle test suite (78/78 portable; 10 RN-only justified skips).
