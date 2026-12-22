@@ -312,7 +312,7 @@ private fun OnboardingPageBody(index: Int) {
 }
 
 private val ONBOARDING_ICONS = listOf(
-    android.R.drawable.ic_lock_lock,
+    io.kharcha.nativeapp.R.drawable.ic_lock,
     android.R.drawable.ic_popup_reminder,
     android.R.drawable.ic_menu_send,
     android.R.drawable.ic_menu_agenda,
@@ -331,7 +331,7 @@ private fun DisclosureBox(text: String) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Icon(
-            painter = painterResource(android.R.drawable.ic_lock_lock),
+            painter = painterResource(io.kharcha.nativeapp.R.drawable.ic_lock),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
             modifier = Modifier.size(18.dp),

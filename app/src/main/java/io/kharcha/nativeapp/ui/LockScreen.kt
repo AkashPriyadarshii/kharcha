@@ -486,7 +486,7 @@ private fun LockGlyph() {
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(android.R.drawable.ic_lock_lock),
+            painter = painterResource(io.kharcha.nativeapp.R.drawable.ic_lock),
             contentDescription = null,
             tint = MaterialTheme.colorScheme.primary,
         )

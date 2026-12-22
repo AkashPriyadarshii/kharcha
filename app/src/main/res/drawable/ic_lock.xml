@@ -1,0 +1,16 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Shackle -->
+    <path
+        android:pathData="M7,10 V7.5 a5,5 0 0 1,10 0 V10"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="2"
+        android:fillColor="#00000000" />
+    <!-- Body -->
+    <path
+        android:pathData="M6,10 h12 a1.5,1.5 0 0 1,1.5 1.5 v8 a1.5,1.5 0 0 1,-1.5 1.5 H6 a1.5,1.5 0 0 1,-1.5 -1.5 v-8 A1.5,1.5 0 0 1,6 10 z"
+        android:fillColor="#FF000000" />
+</vector>
