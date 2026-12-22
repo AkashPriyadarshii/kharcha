@@ -28,6 +28,20 @@ class MoneyTest {
         assertNull(Money.parseRupeesToPaise("90071992547410.00"))
     }
 
+    @Test fun absOverflowIsOutOfDomain() {
+        // PORTING_RULES §4 abs rule: abs(Long.MIN_VALUE) overflows and stays negative
+        // (JS Math.abs has no such cliff), so a Long must be bounded before abs.
+        val maxSafe = 9007199254740991L
+        assertTrue(kotlin.math.abs(Long.MIN_VALUE) < 0)
+        assertEquals(maxSafe, kotlin.math.abs(-maxSafe))
+        // The ported boundary never yields a value outside the abs-safe range.
+        for (input in listOf("90071992547409.91", "-90071992547409.91", "0", "-0.00")) {
+            val paise = Money.parseSignedRupeesToPaise(input)
+            assertTrue("$input -> $paise", paise != null && paise in -maxSafe..maxSafe)
+        }
+        assertNull(Money.parseSignedRupeesToPaise("90071992547410.00"))
+    }
+
     @Test fun parseSigned() {
         assertEquals(150000L, Money.parseSignedRupeesToPaise("1500"))
         assertEquals(150000L, Money.parseSignedRupeesToPaise("+1500"))
@@ -80,6 +94,31 @@ class MoneyTest {
         assertEquals("₹0", Money.formatPaiseWithGrouping(0L, NumberGrouping.IN, true))
         assertEquals("₹0", Money.formatPaiseWithGrouping(Double.NaN, NumberGrouping.INTL))
         assertEquals("₹0", Money.formatPaiseWithGrouping(Double.POSITIVE_INFINITY, NumberGrouping.IN))
+    }
+
+    @Test fun groupingGoldenFixture() {
+        // PORTING_RULES §4: en-IN grouping is mandated - pin exact strings per
+        // boundary, not just "contains a comma". Values are rupees; *100 -> paise.
+        fun inr(rupees: Long): Long = rupees * 100L
+        val cases = listOf(
+            Triple(0L, "₹0", "₹0"),
+            Triple(999L, "₹999", "₹999"),
+            Triple(1_000L, "₹1,000", "₹1,000"),
+            Triple(99_999L, "₹99,999", "₹99,999"),
+            Triple(1_00_000L, "₹1,00,000", "₹100,000"),
+            Triple(1_23_45_678L, "₹1,23,45,678", "₹12,345,678"),
+        )
+        for ((rupees, expectedIn, expectedIntl) in cases) {
+            assertEquals("IN $rupees", expectedIn, Money.formatPaiseWithGrouping(inr(rupees), NumberGrouping.IN))
+            assertEquals("INTL $rupees", expectedIntl, Money.formatPaiseWithGrouping(inr(rupees), NumberGrouping.INTL))
+        }
+        assertEquals("-₹1,00,000", Money.formatPaiseWithGrouping(inr(-1_00_000), NumberGrouping.IN))
+        assertEquals("-₹100,000", Money.formatPaiseWithGrouping(inr(-1_00_000), NumberGrouping.INTL))
+        assertEquals("-₹1,23,45,678", Money.formatPaiseWithGrouping(inr(-1_23_45_678), NumberGrouping.IN))
+        assertEquals("-₹12,345,678", Money.formatPaiseWithGrouping(inr(-1_23_45_678), NumberGrouping.INTL))
+        // Grouping and paise decimals together.
+        assertEquals("₹1,23,45,678.95", Money.formatPaiseWithGrouping(inr(1_23_45_678) + 95, NumberGrouping.IN))
+        assertEquals("₹12,345,678.95", Money.formatPaiseWithGrouping(inr(1_23_45_678) + 95, NumberGrouping.INTL))
     }
 
     @Test fun groupingConfig() {

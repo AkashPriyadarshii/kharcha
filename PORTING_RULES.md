@@ -47,6 +47,7 @@ behavioral quirks are preserved and listed, never silently fixed. Fixes to legac
 | `Math.round` (half-up) | `java.lang.Math.round(x)` | Kotlin `round()` ties-to-even DIFFERS; `floor(x + 0.5)` has IEEE-754 odd-int `[2^52, 2^53-1]` & `0.49999999999999994` bugs |
 | `parseInt(x, 10)` | `toIntOrNull()` | radix/whitespace semantics differ; validate first |
 | `Number.isSafeInteger` | range check vs 9_007_199_254_740_991 | Double path: reject `>= 2^53` (rounds up) |
+| `Math.abs(x)` on a `Long` | `kotlin.math.abs(x)` only after bounding to ±MAX_SAFE_INTEGER | `abs(Long.MIN_VALUE) == Long.MIN_VALUE` (still negative; JS has no such cliff). Bound at the boundary, or use `BigInteger.abs` when a true magnitude is needed |
 | `Date.parse` | explicit format list, STRICT | leniency differs per format; widen deliberately + test |
 | object key order | data class field order | JSON byte-identity where fixtures demand it |
 | regex `\d` etc | same syntax, verify anchoring | JS `$` vs Kotlin `matches()` (full-match) |
@@ -71,6 +72,13 @@ behavioral quirks are preserved and listed, never silently fixed. Fixes to legac
 - `useDeferredValue` has no equivalent: dropping it is accepted when it only changes timing (debounce
   must not change results). `rememberSaveable` only where the JS persists/restores state (route params);
   otherwise `remember` for parity. FlashList `keyExtractor`/`getItemType` → `LazyColumn` `key`/`contentType`.
+- `useSyncExternalStore(subscribe, getSnapshot, getServerSnapshot)` → `produceState(getSnapshot()) {
+  val unsub = subscribe { value = it }; awaitDispose(unsub) }` (or `DisposableEffect` + a `mutableStateOf`
+  when the store pushes the new value). The unsubscribe returned by `subscribe` MUST run in
+  `awaitDispose`/`onDispose` - never dropped. Read the snapshot during composition and keep `getSnapshot`
+  referentially stable (same value when unchanged) or Compose tears down and re-subscribes every
+  recomposition. No server snapshot in an app: omit it. The store side obeys §4c (thread-safe listener
+  set, per-listener exception isolation, notification order).
 
 ### 4c. Module singletons, threading, boundaries
 
