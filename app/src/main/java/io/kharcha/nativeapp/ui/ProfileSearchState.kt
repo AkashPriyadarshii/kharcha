@@ -39,6 +39,7 @@ enum class ProfileDestination {
     IMPORT_STATEMENT,
     EXCHANGE_RATES,
     REIMBURSEMENTS,
+    LOANS,
 }
 
 /** Route name -> destination; mirrors the nav callbacks wired in KharchaAppShell. */
@@ -61,6 +62,7 @@ val PROFILE_ROUTE_DESTINATIONS: Map<String, ProfileDestination> = mapOf(
     // Hosted in place by ProfileScreen (no shell route); see openDestination there.
     "exchange-rates" to ProfileDestination.EXCHANGE_RATES,
     "reimbursements" to ProfileDestination.REIMBURSEMENTS,
+    "loans" to ProfileDestination.LOANS,
 )
 
 fun profileDestinationForRoute(route: String): ProfileDestination? =
@@ -168,6 +170,13 @@ val PROFILE_SEARCH_ENTRIES: List<SettingsEntry> = listOf(
         section = "Money",
         route = "reimbursements",
         keywords = listOf("reimburse", "reimbursement", "owed", "owe", "settle", "person"),
+    ),
+    routeEntry(
+        id = "loans",
+        title = "Loans & EMIs",
+        section = "Money",
+        route = "loans",
+        keywords = listOf("loan", "emi", "interest", "amortization", "borrow", "lender", "installment"),
     ),
     routeEntry(
         id = "categories",

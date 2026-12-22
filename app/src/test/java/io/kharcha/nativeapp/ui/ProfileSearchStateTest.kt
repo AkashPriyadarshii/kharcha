@@ -15,13 +15,13 @@ class ProfileSearchStateTest {
     fun catalogueHasUniqueIds() {
         val ids = PROFILE_SEARCH_ENTRIES.map { it.id }
         assertEquals(ids.size, ids.distinct().size)
-        assertEquals(29, ids.size)
+        assertEquals(30, ids.size)
     }
 
     @Test
     fun everyRouteEntryMapsToADestination() {
         val routed = PROFILE_SEARCH_ENTRIES.filter { it.action is SettingsAction.Route }
-        assertEquals(17, routed.size)
+        assertEquals(18, routed.size)
         routed.forEach { entry ->
             assertNotNull("unmapped route on ${entry.id}", profileDestinationFor(entry))
         }
@@ -92,6 +92,8 @@ class ProfileSearchStateTest {
         assertTrue("exchange-rates" in ids("currency"))
         assertTrue("reimbursements" in ids("reimburse"))
         assertTrue("reimbursements" in ids("owed"))
+        assertTrue("loans" in ids("emi"))
+        assertTrue("loans" in ids("loan"))
         assertTrue("sms-checkup" in ids("sms"))
         assertTrue("categories" in ids("custom category"))
         assertTrue("report-an-issue" in ids("bug"))
@@ -113,6 +115,10 @@ class ProfileSearchStateTest {
         assertEquals(
             ProfileDestination.REIMBURSEMENTS,
             profileDestinationFor(PROFILE_SEARCH_ENTRIES.first { it.id == "reimbursements" }),
+        )
+        assertEquals(
+            ProfileDestination.LOANS,
+            profileDestinationFor(PROFILE_SEARCH_ENTRIES.first { it.id == "loans" }),
         )
     }
 
