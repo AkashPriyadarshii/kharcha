@@ -1280,11 +1280,15 @@ private fun DonutRing(
                 },
             )
             Text(
-                text = selectedRow?.let { "${it.category} · ${it.pct}%" } ?: periodLabel,
+                // The donut hole shows the date range only: "Last N days" is
+                // already the trailing label above, and the full string does
+                // not fit the hole at any font size.
+                text = selectedRow?.let { "${it.category} · ${it.pct}%" }
+                    ?: periodLabel.substringAfter("· ", periodLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                maxLines = 1,
+                maxLines = if (selectedRow != null) 1 else 2,
                 overflow = TextOverflow.Ellipsis,
             )
         }
