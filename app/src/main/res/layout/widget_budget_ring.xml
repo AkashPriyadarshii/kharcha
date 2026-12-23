@@ -14,9 +14,9 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Budget"
+        android:text="@string/widget_budget_title"
         android:textColor="#A1A1AA"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 
     <FrameLayout
         android:layout_width="match_parent"
@@ -39,7 +39,7 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:maxLines="1"
-            android:text="0%"
+            android:text="@string/widget_percent_placeholder"
             android:textColor="#F4F4F6"
             android:textSize="13sp"
             android:textStyle="bold" />
@@ -53,7 +53,7 @@
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
-        android:text="No budget set"
+        android:text="@string/widget_budget_empty"
         android:textColor="#A1A1AA"
-        android:textSize="10sp" />
+        android:textSize="11sp" />
 </LinearLayout>

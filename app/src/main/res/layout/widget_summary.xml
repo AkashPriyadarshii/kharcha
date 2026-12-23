@@ -13,7 +13,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Today"
+        android:text="@string/widget_summary_today_label"
         android:textColor="#A1A1AA"
         android:textSize="11sp" />
 
@@ -22,7 +22,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:maxLines="1"
-        android:text="₹0"
+        android:text="@string/widget_amount_placeholder"
         android:textColor="#F4F4F6"
         android:textSize="24sp"
         android:textStyle="bold" />
@@ -43,7 +43,7 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
         android:maxLines="1"
-        android:text="No budget set"
+        android:text="@string/widget_budget_empty"
         android:textColor="#A1A1AA"
         android:textSize="11sp" />
 </LinearLayout>

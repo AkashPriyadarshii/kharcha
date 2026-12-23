@@ -12,7 +12,7 @@
     <TextView
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
-        android:text="Upcoming bills"
+        android:text="@string/widget_next_bills_title"
         android:textColor="#A1A1AA"
         android:textSize="11sp" />
 
@@ -126,7 +126,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:text="No upcoming bills"
+        android:text="@string/widget_next_bills_empty"
         android:textColor="#A1A1AA"
         android:textSize="13sp" />
 </LinearLayout>

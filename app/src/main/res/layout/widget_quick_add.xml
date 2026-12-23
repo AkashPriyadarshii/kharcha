@@ -13,7 +13,7 @@
     <ImageView
         android:layout_width="24dp"
         android:layout_height="24dp"
-        android:contentDescription="Add expense"
+        android:contentDescription="@string/widget_quick_add_label"
         android:src="@android:drawable/ic_input_add" />
 
     <TextView
@@ -21,7 +21,7 @@
         android:layout_height="wrap_content"
         android:layout_marginStart="8dp"
         android:maxLines="1"
-        android:text="Add expense"
+        android:text="@string/widget_quick_add_label"
         android:textColor="#F4F4F6"
         android:textSize="14sp"
         android:textStyle="bold" />
