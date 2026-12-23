@@ -556,7 +556,9 @@ private fun BillCard(
             horizontalArrangement = Arrangement.End,
         ) {
             TextButton(onClick = onMarkPaid) { Text("Mark paid") }
-            TextButton(onClick = onEdit) { Text("Edit") }
+            TextButton(onClick = onEdit) {
+                Text("Edit", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }
