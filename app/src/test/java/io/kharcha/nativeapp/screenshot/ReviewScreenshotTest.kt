@@ -17,11 +17,11 @@ import org.robolectric.annotation.GraphicsMode
  * Review inbox visual contracts: an item under review, honest empty inbox, load
  * error, busy save, action failure, and stealth masking.
  *
- * Clock-dependent rows are deliberately not captured: [ReviewScreen] computes
- * `nowMs` from System.currentTimeMillis() with no injectable clock, so balance
- * mismatch rows, unrecognized message rows and balance-gap cards (all of which
- * print relative time) would produce drifting goldens. NeedsReview rows backed
- * by a live transaction, the empty state and the error state are clock-free.
+ * Clock-dependent rows: every capture pins `nowMs` explicitly ([ReviewScreen]
+ * takes an injected `nowMs`), so relative-time labels are deterministic.
+ * Balance mismatch rows, unrecognized message rows and balance-gap cards are
+ * still not captured (richer fixtures needed), but nothing here depends on the
+ * wall clock.
  *
  * Record: gradlew.bat recordRoborazziDebug --tests "*ReviewScreenshotTest*"
  */

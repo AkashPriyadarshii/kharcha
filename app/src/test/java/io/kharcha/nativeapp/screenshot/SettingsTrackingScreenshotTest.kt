@@ -15,10 +15,10 @@ import org.robolectric.annotation.GraphicsMode
  * Capture-status settings visual contracts: healthy/bound, permission-missing,
  * nothing-available, and the load-error card.
  *
- * Determinism: the screen derives its "Last scan" relative label from
- * System.currentTimeMillis() (no injectable clock), so every capture keeps
- * latest = null and renders "No scan recorded yet". Scan-record states stay
- * uncaptured until the screen takes a nowMs parameter.
+ * Determinism: every capture pins `nowMs` explicitly ([SettingsTrackingScreen]
+ * takes an injected `nowMs`). These captures keep latest = null and render
+ * "No scan recorded yet"; scan-record states are not captured yet, but nothing
+ * here depends on the wall clock.
  *
  * Record: gradlew.bat recordRoborazziDebug --tests "*SettingsTrackingScreenshotTest*"
  */

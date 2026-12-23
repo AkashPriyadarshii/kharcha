@@ -32,6 +32,18 @@ import org.robolectric.annotation.GraphicsMode
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
 class ImportStatementScreenshotTest {
 
+    private val originalZone: java.util.TimeZone = java.util.TimeZone.getDefault()
+
+    @org.junit.Before
+    fun pinZone() {
+        java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Kolkata"))
+    }
+
+    @org.junit.After
+    fun restoreZone() {
+        java.util.TimeZone.setDefault(originalZone)
+    }
+
     @get:Rule
     val composeRule = createComposeRule()
 

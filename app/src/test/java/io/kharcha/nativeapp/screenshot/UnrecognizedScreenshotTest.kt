@@ -6,11 +6,14 @@ import io.kharcha.engine.InboxItem
 import io.kharcha.nativeapp.ui.InboxFilter
 import io.kharcha.nativeapp.ui.UnrecognizedScreen
 import io.kharcha.nativeapp.ui.UnrecognizedUiState
+import org.junit.After
+import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
+import java.util.TimeZone
 
 /**
  * Unrecognized-inbox visual contracts: review queue, honest empty state,
@@ -21,6 +24,18 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-xxhdpi")
 class UnrecognizedScreenshotTest {
+
+    private val originalZone: TimeZone = TimeZone.getDefault()
+
+    @Before
+    fun pinZone() {
+        TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+    }
+
+    @After
+    fun restoreZone() {
+        TimeZone.setDefault(originalZone)
+    }
 
     @get:Rule
     val composeRule = createComposeRule()
@@ -129,12 +144,17 @@ class UnrecognizedScreenshotTest {
         UnrecognizedScreen(
             uiState = UnrecognizedUiState(isLoading = false, items = queue),
             onBack = {},
+                nowMs = 1_766_000_500_000L,
         )
     }
 
     @Test
     fun unrecognized_empty_light() = composeRule.captureGolden("unrecognized-empty-light", dark = false) {
-        UnrecognizedScreen(uiState = UnrecognizedUiState(isLoading = false), onBack = {})
+        UnrecognizedScreen(
+            uiState = UnrecognizedUiState(isLoading = false),
+            onBack = {},
+            nowMs = 1_766_000_500_000L,
+        )
     }
 
     @Test
@@ -149,6 +169,7 @@ class UnrecognizedScreenshotTest {
                     actionError = "Saved outcome as expense, but couldn't move it out of Waiting. Please refresh and try again.",
                 ),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
             )
         }
 
@@ -163,6 +184,7 @@ class UnrecognizedScreenshotTest {
                     actionNotice = "Message dismissed.",
                 ),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
             )
         }
 }

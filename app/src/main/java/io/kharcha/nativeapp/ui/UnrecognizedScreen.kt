@@ -207,11 +207,13 @@ fun UnrecognizedScreen(
     onDismiss: (InboxItem) -> Unit = {},
     onReopen: (InboxItem) -> Unit = {},
     stealth: Boolean = false,
+    // Injected for deterministic tests; production reads the real clock per snapshot.
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     val counts = inboxCounts(uiState.items)
     val visibleItems = filterInbox(uiState.items, uiState.filter)
     // Stable per list snapshot: relative labels don't need a live ticker.
-    val nowMs = remember(uiState.items) { System.currentTimeMillis() }
+    val now = remember(uiState.items, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
@@ -315,7 +317,7 @@ fun UnrecognizedScreen(
                 items(visibleItems, key = { it.id }) { item ->
                     UnrecognizedItemCard(
                         item = item,
-                        nowMs = nowMs,
+                        nowMs = now,
                         busy = uiState.busyId == item.id,
                         anyBusy = uiState.busyId != null,
                         onMarkOutcome = { kind -> onMarkOutcome(item, kind) },
