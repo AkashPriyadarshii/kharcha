@@ -68,7 +68,6 @@ dependencies {
     // JVM visual proof: Robolectric renders Compose, Roborazzi captures PNGs.
     testImplementation(platform("androidx.compose:compose-bom:2025.09.01"))
     testImplementation("androidx.compose.ui:ui-test-junit4")
-    testImplementation("androidx.compose.ui:ui-test-junit4-accessibility")
     testImplementation("androidx.test.ext:junit:1.3.0")
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("io.github.takahirom.roborazzi:roborazzi:1.83.0")
