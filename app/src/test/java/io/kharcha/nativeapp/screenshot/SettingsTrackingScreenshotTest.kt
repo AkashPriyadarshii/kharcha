@@ -40,6 +40,7 @@ class SettingsTrackingScreenshotTest {
                     health = CaptureHealth(listenerRunning = true, batteryExempt = true),
                 ),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
             )
         }
 
@@ -53,6 +54,7 @@ class SettingsTrackingScreenshotTest {
                     health = CaptureHealth(listenerRunning = false, batteryExempt = false),
                 ),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
             )
         }
 
@@ -63,6 +65,7 @@ class SettingsTrackingScreenshotTest {
             SettingsTrackingScreen(
                 uiState = CaptureStatusUiState(isLoading = false),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
             )
         }
 
@@ -76,6 +79,7 @@ class SettingsTrackingScreenshotTest {
                     error = "Capture service timed out.",
                 ),
                 onBack = {},
+                nowMs = 1_766_000_500_000L,
                 onRetry = {},
             )
         }

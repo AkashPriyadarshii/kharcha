@@ -70,6 +70,7 @@ class ReviewScreenshotTest {
                 actionsAvailable = true,
             ),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 
@@ -78,6 +79,7 @@ class ReviewScreenshotTest {
         ReviewScreen(
             uiState = ReviewUiState(isLoading = false, hasTransactions = true),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 
@@ -86,6 +88,7 @@ class ReviewScreenshotTest {
         ReviewScreen(
             uiState = ReviewUiState(isLoading = false, error = "Couldn’t load your inbox."),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 
@@ -105,6 +108,7 @@ class ReviewScreenshotTest {
                 counters = CorrectionEventCounters(approveAsIs = 18, fixFields = 6, editNeverReviewed = 3),
             ),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 
@@ -120,6 +124,7 @@ class ReviewScreenshotTest {
                 actionError = "Couldn’t save that change. The item may have changed — pull Refresh to check.",
             ),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 
@@ -135,6 +140,7 @@ class ReviewScreenshotTest {
                 stealth = true,
             ),
             onBack = {},
+            nowMs = 1_766_000_100_000L,
         )
     }
 }

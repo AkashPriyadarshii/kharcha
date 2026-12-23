@@ -362,12 +362,12 @@ fun ReviewScreen(
     onDismissBalanceGap: (String) -> Unit = {},
     onOpenLedger: (reviewOnly: Boolean) -> Unit = {},
     onOpenUnrecognized: (id: Long?) -> Unit = {},
+    // Injected for deterministic tests; production reads the real clock per snapshot.
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     val counts = remember(uiState.mergedItems) { reviewSectionCounts(uiState.mergedItems) }
     val countLine = reviewCountLine(uiState.mergedItems.size, counts, uiState.counters)
-    val nowMs = remember(uiState.mergedItems, uiState.allGaps, uiState.dismissals) {
-        System.currentTimeMillis()
-    }
+    val now = remember(uiState.mergedItems, uiState.allGaps, uiState.dismissals, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
         Row(
@@ -463,7 +463,7 @@ fun ReviewScreen(
                         items(uiState.balanceGaps, key = { "gap-${it.dismissalKey}" }) { gap ->
                             BalanceGapCardView(
                                 card = gap,
-                                nowMs = nowMs,
+                                nowMs = now,
                                 stealth = uiState.stealth,
                                 onDismiss = { onDismissBalanceGap(gap.dismissalKey) },
                             )
@@ -490,7 +490,7 @@ fun ReviewScreen(
                                     MergedInboxRow(
                                         item = item,
                                         reason = section.reason,
-                                        nowMs = nowMs,
+                                        nowMs = now,
                                         stealth = uiState.stealth,
                                         onOpen = { onOpenLedger(true) },
                                     )
@@ -499,14 +499,14 @@ fun ReviewScreen(
                             ReviewInboxSource.BALANCE -> MergedInboxRow(
                                 item = item,
                                 reason = section.reason,
-                                nowMs = nowMs,
+                                nowMs = now,
                                 stealth = uiState.stealth,
                                 onOpen = { onOpenLedger(false) },
                             )
                             ReviewInboxSource.UNPARSED -> UnparsedInboxRow(
                                 item = item,
                                 reason = section.reason,
-                                nowMs = nowMs,
+                                nowMs = now,
                                 stealth = uiState.stealth,
                                 busy = uiState.busyId == item.refId.toLongOrNull(),
                                 anyBusy = uiState.busyId != null,

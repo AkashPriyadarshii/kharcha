@@ -179,11 +179,13 @@ fun SettingsTrackingScreen(
     trackedPackages: List<String> = emptyList(),
     onRetry: () -> Unit = {},
     onOpenSmsCheckup: () -> Unit = {},
+    // Injected for deterministic tests; production reads the real clock per snapshot.
+    nowMs: Long = System.currentTimeMillis(),
 ) {
     val context = LocalContext.current
     var trackedAppsVisible by rememberSaveable { mutableStateOf(false) }
     // Stable per data snapshot: relative labels don't need a live ticker.
-    val nowMs = remember(uiState.latest) { System.currentTimeMillis() }
+    val now = remember(uiState.latest, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize()) {
         TextButton(
@@ -343,7 +345,7 @@ fun SettingsTrackingScreen(
                             },
                         )
                         Text(
-                            text = lastScanLine(latest, nowMs),
+                            text = lastScanLine(latest, now),
                             style = MaterialTheme.typography.titleMedium,
                             modifier = Modifier.weight(1f),
                         )
