@@ -42,7 +42,7 @@ dials and the stop list. Evidence: `scratch/scout-10000x-taste.md` (sources ther
 3. No decorative category rainbow outside charts and avatars.
 4. No entrance animations or loops on readable content.
 5. No dashboard-grid home; no red/green without sign or label.
-6. No emoji as UI content; no purple/indigo palette hexes.
+6. No emoji as UI content; no purple/indigo palette as the DEFAULT accent (the Indigo accent variant is an explicit user choice, not a default).
 
 Mechanical enforcement: `NoSlopCheckTest` (app/src/test/.../quality/).
 
