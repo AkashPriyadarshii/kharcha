@@ -6,6 +6,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.junit4.ComposeContentTestRule
+import androidx.compose.ui.test.junit4.accessibility.enableAccessibilityChecks
 import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.kharcha.engine.StoredTransaction
@@ -50,6 +51,9 @@ fun ComposeContentTestRule.captureGolden(
     dark: Boolean,
     content: @Composable () -> Unit,
 ) {
+    // Every golden doubles as an accessibility gate: contrast, 48dp targets,
+    // traversal order and content descriptions are checked on each capture.
+    enableAccessibilityChecks()
     setContent {
         KharchaTheme(darkTheme = dark) {
             Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
@@ -57,5 +61,6 @@ fun ComposeContentTestRule.captureGolden(
             }
         }
     }
+    onRoot().assertExists()
     onRoot().captureRoboImage("src/test/screenshots/$name.png")
 }
