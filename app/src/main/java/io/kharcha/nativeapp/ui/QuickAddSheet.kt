@@ -116,6 +116,35 @@ fun QuickAddSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
+        QuickAddSheetContent(
+            state = state,
+            onKey = onKey,
+            onMerchantChange = onMerchantChange,
+            onCategoryChange = onCategoryChange,
+            onKindChange = onKindChange,
+            onSave = onSave,
+            onDismiss = onDismiss,
+            onVoiceEntry = onVoiceEntry,
+        )
+    }
+}
+
+/**
+ * The sheet body without the dialog host: JVM screenshot goldens render this
+ * directly so the baseline shows the real layout at real screen width (the
+ * ModalBottomSheet dialog window mis-measures under Robolectric).
+ */
+@Composable
+fun QuickAddSheetContent(
+    state: QuickAddUiState,
+    onKey: (String) -> Unit,
+    onMerchantChange: (String) -> Unit,
+    onCategoryChange: (String) -> Unit,
+    onKindChange: (Boolean) -> Unit,
+    onSave: () -> Unit,
+    onDismiss: () -> Unit,
+    onVoiceEntry: ((String) -> Unit)? = null,
+) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -248,7 +277,6 @@ fun QuickAddSheet(
                 }
             }
         }
-    }
 }
 
 @Composable
@@ -294,6 +322,13 @@ private fun KeypadKey(
             .sizeIn(minHeight = 48.dp)
             .clip(MaterialTheme.shapes.small)
             .background(if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
+            .then(
+                if (primary) {
+                    Modifier
+                } else {
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                },
+            )
             .clickable(interactionSource = interaction, role = Role.Button) { onKey(label) }
             .pressScale(interactionSource = interaction)
             .then(

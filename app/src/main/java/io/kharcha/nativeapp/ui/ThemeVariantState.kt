@@ -72,6 +72,13 @@ fun profileGlyphLabel(glyph: String): String =
     PROFILE_GLYPHS.firstOrNull { it.glyph == glyph }?.label
         ?: PROFILE_GLYPHS.first { it.glyph == DEFAULT_PROFILE_GLYPH }.label
 
+/**
+ * Glyph as rendered, never as stored: the text-presentation selector keeps
+ * symbol glyphs monochrome (no emoji coloring), matching the app's one-accent
+ * rule. Persisted values stay [ProfileGlyphOption.glyph] unchanged.
+ */
+fun profileGlyphDisplay(glyph: String): String = "$glyph\uFE0E"
+
 /** Spoken label for a glyph pill, so selection is announced, not just tinted. */
 fun profileGlyphDescription(glyph: String, selected: Boolean): String =
     if (selected) "${profileGlyphLabel(glyph)}, selected" else profileGlyphLabel(glyph)

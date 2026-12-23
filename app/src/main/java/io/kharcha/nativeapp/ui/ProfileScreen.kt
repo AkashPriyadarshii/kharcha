@@ -614,7 +614,7 @@ fun ProfileScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
-                    KharchaInitialTile(text = uiState.profileGlyph, size = 56.dp)
+                    KharchaInitialTile(text = profileGlyphDisplay(uiState.profileGlyph), size = 56.dp)
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "Profile icon", style = MaterialTheme.typography.titleMedium)
                         Text(
@@ -658,6 +658,7 @@ fun ProfileScreen(
         if (glyphPickerOpen) {
             AlertDialog(
                 onDismissRequest = { glyphPickerOpen = false },
+                shape = MaterialTheme.shapes.medium,
                 title = { Text(text = "Profile icon") },
                 text = {
                     FlowRow(
@@ -668,7 +669,7 @@ fun ProfileScreen(
                         PROFILE_GLYPHS.forEach { option ->
                             val selected = uiState.profileGlyph == option.glyph
                             KharchaPill(
-                                text = option.glyph,
+                                text = profileGlyphDisplay(option.glyph),
                                 selected = selected,
                                 selectable = true,
                                 onClick = {
