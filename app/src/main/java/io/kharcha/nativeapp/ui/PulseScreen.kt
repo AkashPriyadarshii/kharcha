@@ -338,6 +338,8 @@ fun PulseScreen(
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
+    // Injected for deterministic tests; production always reads the real clock.
+    now: LocalDate = LocalDate.now(),
 ) {
     val extra = LocalKharchaExtraColors.current
     val needsReview = uiState.needsReviewCount
@@ -366,7 +368,7 @@ fun PulseScreen(
         uiState.daysOver < 0 -> "${-uiState.daysOver} day${if (uiState.daysOver == -1) "" else "s"} under even pace · ${uiState.daysLeft}d left"
         else -> "On even pace · ${uiState.daysLeft}d left"
     }
-    val today = LocalDate.now()
+    val today = now
     val paceFraction = (today.dayOfMonth.toFloat() / today.lengthOfMonth().toFloat()).coerceIn(0.03f, 0.97f)
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -544,7 +546,11 @@ fun PulseScreen(
                         label = "Spent · This Month",
                         value = spentText,
                         icon = TrendDownIcon,
-                        iconTint = extra.spendOver,
+                        iconTint = if (uiState.monthSpendPaise == null || uiState.monthSpendPaise == 0L) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            extra.spendOver
+                        },
                         valueColor = MaterialTheme.colorScheme.onSurface,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                         borderColor = extra.hairline,
@@ -717,21 +723,6 @@ fun PulseScreen(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(6.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth(0.55f)
-                                        .height(6.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary),
-                                )
-                            }
                         }
                         OutlinedButton(
                             onClick = onOpenPlan,
