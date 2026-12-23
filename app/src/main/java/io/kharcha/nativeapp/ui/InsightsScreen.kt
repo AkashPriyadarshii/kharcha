@@ -1000,7 +1000,7 @@ private fun DonutCard(
             Surface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
+                color = Color.Transparent,
             ) {
                 Row(
                     modifier = Modifier
@@ -1010,36 +1010,39 @@ private fun DonutCard(
                 ) {
                     InsightsPeriod.entries.forEach { option ->
                         val isSelected = analytics.period == option
-                        Surface(
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
                             modifier = Modifier
                                 .weight(1f)
                                 .sizeIn(minHeight = 48.dp)
-                                .clip(RoundedCornerShape(999.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .semantics { selected = isSelected }
-                                .clickable(role = Role.Tab) { onPeriodSelected(option) },
-                            shape = RoundedCornerShape(999.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            border = if (isSelected) BorderStroke(1.dp, extra.hairline) else null,
-                            shadowElevation = if (isSelected) 1.dp else 0.dp,
+                                .clickable(role = Role.Tab) { onPeriodSelected(option) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
+                            Text(
+                                text = option.label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                ),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                            ) {
-                                Text(
-                                    text = option.label,
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                modifier = Modifier
+                                    .padding(top = 6.dp)
+                                    .width(18.dp)
+                                    .height(2.dp)
+                                    .clip(RoundedCornerShape(1.dp))
+                                    .background(
+                                        if (isSelected) MaterialTheme.colorScheme.primary else Color.Transparent,
                                     ),
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSurface
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
+                            )
                         }
                     }
                 }
