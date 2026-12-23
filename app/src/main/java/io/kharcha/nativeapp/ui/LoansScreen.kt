@@ -353,7 +353,10 @@ private fun LoanCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = onToggleArchive) {
-                Text(text = if (loan.archived) "Unarchive" else "Archive")
+                Text(
+                    text = if (loan.archived) "Unarchive" else "Archive",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (!fullyPaid) {
                 TextButton(onClick = onMarkPaid) { Text(text = "Mark EMI paid") }
