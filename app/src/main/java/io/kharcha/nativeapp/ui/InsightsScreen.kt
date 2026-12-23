@@ -1441,7 +1441,7 @@ private fun WhereItWentRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .weight(1f)
                     .height(4.dp)

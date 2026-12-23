@@ -46,7 +46,9 @@ fun KharchaTheme(
     content: @Composable () -> Unit,
 ) {
     val useDynamic = resolveDynamicColor(dynamicColor, Build.VERSION.SDK_INT)
-    val colorScheme = if (useDynamic) {
+    // The SDK guard is repeated literally so lint can see it: resolveDynamicColor
+    // already implies it, but lint cannot follow the custom helper.
+    val colorScheme = if (useDynamic && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
         val context = LocalContext.current
         if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
     } else {
