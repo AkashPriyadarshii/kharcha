@@ -2,6 +2,7 @@ plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
+    id("io.github.takahirom.roborazzi")
 }
 
 android {
@@ -38,6 +39,12 @@ android {
         compose = true
         buildConfig = true
     }
+    testOptions {
+        unitTests {
+            // Robolectric + Compose need the merged resources/manifest on the JVM.
+            isIncludeAndroidResources = true
+        }
+    }
 }
 
 dependencies {
@@ -58,4 +65,12 @@ dependencies {
     // Same version as :engine - the reminder worker lives in :app.
     implementation("androidx.work:work-runtime-ktx:2.10.0")
     testImplementation("junit:junit:4.13.2")
+    // JVM visual proof: Robolectric renders Compose, Roborazzi captures PNGs.
+    testImplementation(platform("androidx.compose:compose-bom:2025.09.01"))
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi:1.83.0")
+    testImplementation("io.github.takahirom.roborazzi:roborazzi-compose:1.83.0")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
 }
