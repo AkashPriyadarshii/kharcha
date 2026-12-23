@@ -31,6 +31,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -95,7 +96,8 @@ const val HOME_BANNER_DISMISSED_KEY = "home.bannerDismissedForPeriod"
 const val HOME_SECTION_ORDER_KEY = "home.sectionOrder"
 const val HOME_HIDDEN_SECTIONS_KEY = "home.hiddenSections"
 
-private data class PendingRestore(
+/** A decrypted backup waiting for the user to confirm the replace. */
+data class PendingRestore(
     val parsed: Map<String, Any?>,
     val summary: BackupPreviewSummary,
 )
@@ -109,6 +111,54 @@ private data class PendingPlainExport(
 private val PLAIN_EXPORT_FORMATS = listOf(PlainExportFormat.CSV, PlainExportFormat.JSON)
 private val PLAIN_EXPORT_RANGES =
     listOf(ExportRange.THIS_MONTH, ExportRange.LAST_3_MONTHS, ExportRange.ALL)
+
+/**
+ * Everything [BackupScreen] renders, owned by [BackupRoute]. The passphrase
+ * fields stay composition state only (see the file header). [plainAnchorMs] is
+ * read once when the screen opens, like the JS dialog re-anchoring on its
+ * rising `visible` edge, so the range count does not drift while the user
+ * picks a range.
+ */
+data class BackupUiState(
+    val mode: BackupMode = BackupMode.EXPORT,
+    val passphrase: String = "",
+    val confirmPassphrase: String = "",
+    val envelopeText: String = "",
+    val pickedFileName: String = "",
+    val pendingRestore: PendingRestore? = null,
+    val busy: Boolean = false,
+    val error: String? = null,
+    val status: String? = null,
+    val currentTransactionCount: Int? = null,
+    val plainRows: List<ExportTxLike> = emptyList(),
+    val plainRowsError: String? = null,
+    val stealth: Boolean = false,
+    val plainFormat: PlainExportFormat = PlainExportFormat.CSV,
+    val plainRange: ExportRange = ExportRange.THIS_MONTH,
+    val plainAnchorMs: Long = 0L,
+    val confirmPlainExport: Boolean = false,
+    val plainBusy: Boolean = false,
+) {
+    /** Rows the current range would export; pure, so goldens pin [plainAnchorMs]. */
+    val plainExportCount: Int
+        get() = ExportData.filterExportRange(plainRows, plainRange, plainAnchorMs).size
+}
+
+/**
+ * Only the mode survives recreation, matching the old `rememberSaveable` on it:
+ * passphrases must never be persisted and every other field is transient. The
+ * restore re-reads the clock, exactly like the old `remember` anchor did when
+ * the composition was recreated.
+ */
+private val BackupUiStateSaver = listSaver<BackupUiState, String>(
+    save = { listOf(it.mode.name) },
+    restore = { saved ->
+        BackupUiState(
+            mode = saved.firstOrNull()?.let { BackupMode.valueOf(it) } ?: BackupMode.EXPORT,
+            plainAnchorMs = System.currentTimeMillis(),
+        )
+    },
+)
 
 @Composable
 fun BackupRoute(
@@ -126,64 +176,49 @@ fun BackupRoute(
     val privacyStore = remember(settingsStore) { PrivacyStore(settingsStore) }
     val appLockStore = remember(settingsStore) { AppLockStore(settingsStore) }
 
-    var mode by rememberSaveable { mutableStateOf(BackupMode.EXPORT) }
-    var passphrase by remember { mutableStateOf("") }
-    var confirmPassphrase by remember { mutableStateOf("") }
-    var envelopeText by remember { mutableStateOf("") }
-    var pickedFileName by remember { mutableStateOf("") }
-    var pending by remember { mutableStateOf<PendingRestore?>(null) }
-    var busy by remember { mutableStateOf(false) }
-    var error by remember { mutableStateOf<String?>(null) }
-    var status by remember { mutableStateOf<String?>(null) }
-    // Null = the count could not be loaded; never render that as zero.
-    var currentTransactionCount by remember { mutableStateOf<Int?>(null) }
-    // Null = the export rows loaded; a message means the load failed.
-    var plainRowsError by remember { mutableStateOf<String?>(null) }
-
-    // Plain CSV/JSON export (JS `ExportDialog`), separate from the encrypted backup.
-    val stealth by privacyStore.stealthFlow().collectAsState(initial = false)
-    var plainFormat by remember { mutableStateOf(PlainExportFormat.CSV) }
-    var plainRange by remember { mutableStateOf(ExportRange.THIS_MONTH) }
-    var plainRows by remember { mutableStateOf<List<ExportTxLike>>(emptyList()) }
-    var pendingPlainExport by remember { mutableStateOf<PendingPlainExport?>(null) }
-    var confirmPlainExport by remember { mutableStateOf(false) }
-    var plainBusy by remember { mutableStateOf(false) }
-    // Ranges anchor once when the screen opens, like the JS dialog re-anchoring
-    // on its rising `visible` edge.
-    val plainAnchorMs = remember { System.currentTimeMillis() }
-    val plainExportCount = remember(plainRows, plainRange, plainAnchorMs) {
-        ExportData.filterExportRange(plainRows, plainRange, plainAnchorMs).size
+    // Single source of truth for everything the screen renders; only [mode]
+    // survives recreation (see [BackupUiStateSaver]).
+    var uiState by rememberSaveable(stateSaver = BackupUiStateSaver) {
+        mutableStateOf(BackupUiState(plainAnchorMs = System.currentTimeMillis()))
     }
+    // Route-local: a queued plain export is not rendered, only its confirm flag is.
+    var pendingPlainExport by remember { mutableStateOf<PendingPlainExport?>(null) }
+
+    // Plain CSV/JSON export (JS `ExportDialog`), separate from the encrypted
+    // backup. Stealth is ambient privacy state read from its store, as before.
+    val stealth by privacyStore.stealthFlow().collectAsState(initial = false)
 
     LaunchedEffect(repository) {
-        currentTransactionCount = withContext(Dispatchers.IO) {
+        val count = withContext(Dispatchers.IO) {
             try {
                 repository.transactionCount()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                // Null = the count could not be loaded; never render that as zero.
                 null
             }
         }
+        uiState = uiState.copy(currentTransactionCount = count)
         val loaded = loadPlainExportRows(repository)
-        plainRows = loaded.rows
-        plainRowsError = loaded.error
+        // Null error = the export rows loaded; a message means the load failed.
+        uiState = uiState.copy(plainRows = loaded.rows, plainRowsError = loaded.error)
     }
 
     fun clearSecrets() {
-        passphrase = ""
-        confirmPassphrase = ""
-        envelopeText = ""
-        pickedFileName = ""
-        pending = null
+        uiState = uiState.copy(
+            passphrase = "",
+            confirmPassphrase = "",
+            envelopeText = "",
+            pickedFileName = "",
+            pendingRestore = null,
+        )
     }
 
     fun switchMode(next: BackupMode) {
-        if (busy || mode == next) return
-        mode = next
+        if (uiState.busy || uiState.mode == next) return
+        uiState = uiState.copy(mode = next, error = null, status = null)
         clearSecrets()
-        error = null
-        status = null
     }
 
     suspend fun snapshotInput(): BackupSettingsInput = currentBackupInput(
@@ -200,11 +235,9 @@ fun BackupRoute(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        val secret = passphrase
+        val secret = uiState.passphrase
         scope.launch {
-            busy = true
-            error = null
-            status = null
+            uiState = uiState.copy(busy = true, error = null, status = null)
             try {
                 val envelope = buildEncryptedBackup(
                     repository = repository,
@@ -219,15 +252,20 @@ fun BackupRoute(
                     bytes.size
                 }
                 val name = displayNameOf(context, uri) ?: backupFileName(System.currentTimeMillis())
-                status = "Saved $name (${formatFileSize(written.toLong())}). $BACKUP_EXPORT_SUCCESS"
-                passphrase = ""
-                confirmPassphrase = ""
+                uiState = uiState.copy(
+                    status = "Saved $name (${formatFileSize(written.toLong())}). " +
+                        BACKUP_EXPORT_SUCCESS,
+                    passphrase = "",
+                    confirmPassphrase = "",
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Could not create the encrypted backup."
+                uiState = uiState.copy(
+                    error = e.message ?: "Could not create the encrypted backup.",
+                )
             } finally {
-                busy = false
+                uiState = uiState.copy(busy = false)
             }
         }
     }
@@ -237,9 +275,7 @@ fun BackupRoute(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            busy = true
-            error = null
-            status = null
+            uiState = uiState.copy(busy = true, error = null, status = null)
             try {
                 val text = withContext(Dispatchers.IO) {
                     // Refuse an oversized pick before buffering it; an unreported
@@ -253,16 +289,21 @@ fun BackupRoute(
                             "Could not read that file — choose the encrypted backup file again.",
                         )
                 }
-                envelopeText = text
-                pickedFileName = displayNameOf(context, uri)
-                    ?: uri.lastPathSegment
-                    ?: "encrypted backup"
+                uiState = uiState.copy(
+                    envelopeText = text,
+                    pickedFileName = displayNameOf(context, uri)
+                        ?: uri.lastPathSegment
+                        ?: "encrypted backup",
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Could not read that file — choose the encrypted backup file again."
+                uiState = uiState.copy(
+                    error = e.message
+                        ?: "Could not read that file — choose the encrypted backup file again.",
+                )
             } finally {
-                busy = false
+                uiState = uiState.copy(busy = false)
             }
         }
     }
@@ -271,12 +312,11 @@ fun BackupRoute(
         val pending = pendingPlainExport
         pendingPlainExport = null
         if (uri == null || pending == null) {
-            plainBusy = false
+            uiState = uiState.copy(plainBusy = false)
             return
         }
         scope.launch {
-            error = null
-            status = null
+            uiState = uiState.copy(error = null, status = null)
             try {
                 val bytes = pending.content.toByteArray(Charsets.UTF_8)
                 val written = withContext(Dispatchers.IO) {
@@ -286,13 +326,15 @@ fun BackupRoute(
                     bytes.size
                 }
                 val name = displayNameOf(context, uri) ?: pending.format.fileName
-                status = plainExportSuccess(name, written.toLong(), pending.rowCount)
+                uiState = uiState.copy(
+                    status = plainExportSuccess(name, written.toLong(), pending.rowCount),
+                )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                error = e.message ?: "Could not export transactions."
+                uiState = uiState.copy(error = e.message ?: "Could not export transactions.")
             } finally {
-                plainBusy = false
+                uiState = uiState.copy(plainBusy = false)
             }
         }
     }
@@ -307,7 +349,7 @@ fun BackupRoute(
 
     fun launchPlainExport() {
         val pending = pendingPlainExport ?: return
-        plainBusy = true
+        uiState = uiState.copy(plainBusy = true)
         when (pending.format) {
             PlainExportFormat.CSV -> csvExportLauncher.launch(pending.format.fileName)
             PlainExportFormat.JSON -> jsonExportLauncher.launch(pending.format.fileName)
@@ -315,25 +357,29 @@ fun BackupRoute(
     }
 
     fun requestPlainExport(format: PlainExportFormat) {
-        if (busy || plainBusy || plainExportCount == 0) return
+        if (uiState.busy || uiState.plainBusy || uiState.plainExportCount == 0) return
         val nowMs = System.currentTimeMillis()
         pendingPlainExport = when (format) {
-            PlainExportFormat.CSV -> ExportData.buildExportCsv(plainRows, plainRange, nowMs)
-                .let { PendingPlainExport(format, it.csv, it.rowCount) }
-            PlainExportFormat.JSON -> ExportData.buildExportJson(plainRows, plainRange, nowMs)
-                .let { PendingPlainExport(format, it.json, it.rowCount) }
+            PlainExportFormat.CSV ->
+                ExportData.buildExportCsv(uiState.plainRows, uiState.plainRange, nowMs)
+                    .let { PendingPlainExport(format, it.csv, it.rowCount) }
+            PlainExportFormat.JSON ->
+                ExportData.buildExportJson(uiState.plainRows, uiState.plainRange, nowMs)
+                    .let { PendingPlainExport(format, it.json, it.rowCount) }
         }
-        if (stealth) confirmPlainExport = true else launchPlainExport()
+        if (stealth) {
+            uiState = uiState.copy(confirmPlainExport = true)
+        } else {
+            launchPlainExport()
+        }
     }
 
     fun decryptPickedFile() {
-        if (busy || envelopeText.isEmpty() || passphrase.isEmpty()) return
-        val secret = passphrase
-        val envelope = envelopeText
+        if (uiState.busy || uiState.envelopeText.isEmpty() || uiState.passphrase.isEmpty()) return
+        val secret = uiState.passphrase
+        val envelope = uiState.envelopeText
         scope.launch {
-            busy = true
-            error = null
-            status = null
+            uiState = uiState.copy(busy = true, error = null, status = null)
             try {
                 when (val result = withContext(Dispatchers.Default) {
                     BackupCrypto.decryptBackup(envelope, secret)
@@ -342,364 +388,101 @@ fun BackupRoute(
                         when (val preview = BackupPreview.summarizeBackupJson(result.plaintext)) {
                             is BackupPreviewResult.Error -> {
                                 clearSecrets()
-                                error = "Decrypted contents are not a valid backup: ${preview.error}"
+                                uiState = uiState.copy(
+                                    error = "Decrypted contents are not a valid backup: " +
+                                        preview.error,
+                                )
                             }
                             is BackupPreviewResult.Count -> {
                                 val parsed = parseBackupObject(result.plaintext)
                                 if (parsed == null) {
                                     clearSecrets()
-                                    error = "Decrypted contents are not a valid backup: " +
-                                        "expected a JSON object."
+                                    uiState = uiState.copy(
+                                        error = "Decrypted contents are not a valid backup: " +
+                                            "expected a JSON object.",
+                                    )
                                 } else {
-                                    pending = PendingRestore(parsed, summarizeBackup(parsed))
+                                    uiState = uiState.copy(
+                                        pendingRestore = PendingRestore(
+                                            parsed,
+                                            summarizeBackup(parsed),
+                                        ),
+                                    )
                                 }
                             }
                         }
                     }
                     is BackupCrypto.DecryptResult.Err -> {
                         if (result.kind == BackupCrypto.DecryptResult.ErrorKind.WRONG_PASSPHRASE) {
-                            error = BACKUP_WRONG_PASSPHRASE
+                            uiState = uiState.copy(error = BACKUP_WRONG_PASSPHRASE)
                         } else {
                             val newerVersion = parseBackupObject(envelope)
                                 ?.let { unsupportedEnvelopeVersion(it) }
                             clearSecrets()
-                            error = if (newerVersion != null) {
-                                BACKUP_UNSUPPORTED_VERSION
-                            } else {
-                                BACKUP_CORRUPT_FILE
-                            }
+                            uiState = uiState.copy(
+                                error = if (newerVersion != null) {
+                                    BACKUP_UNSUPPORTED_VERSION
+                                } else {
+                                    BACKUP_CORRUPT_FILE
+                                },
+                            )
                         }
                     }
                 }
             } finally {
-                busy = false
+                uiState = uiState.copy(busy = false)
             }
         }
     }
 
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        KharchaBackHeader(
-            title = "Backup",
-            onBack = onBack,
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            KharchaPill(
-                text = "Export",
-                selected = mode == BackupMode.EXPORT,
-                selectable = true,
-                enabled = !busy,
-                onClick = { switchMode(BackupMode.EXPORT) },
-            )
-            KharchaPill(
-                text = "Restore",
-                selected = mode == BackupMode.RESTORE,
-                selectable = true,
-                enabled = !busy,
-                onClick = { switchMode(BackupMode.RESTORE) },
-            )
-        }
-
-        if (mode == BackupMode.EXPORT) {
-            KharchaCard {
-                KharchaSectionHeader(title = "Export encrypted backup")
-                Text(
-                    text = "The backup is encrypted with your passphrase before it leaves the " +
-                        "device. If you forget the passphrase, this file cannot be recovered.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = {
-                        passphrase = it
-                        error = null
-                    },
-                    label = { Text("New passphrase") },
-                    placeholder = { Text("Create a long passphrase") },
-                    singleLine = true,
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                OutlinedTextField(
-                    value = confirmPassphrase,
-                    onValueChange = {
-                        confirmPassphrase = it
-                        error = null
-                    },
-                    label = { Text("Confirm passphrase") },
-                    singleLine = true,
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onBack,
-                        enabled = !busy,
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text("Cancel")
-                    }
-                    Button(
-                        onClick = {
-                            when (val check = validateExportPassphrase(passphrase, confirmPassphrase)) {
-                                is PassphraseCheck.Invalid -> error = check.message
-                                PassphraseCheck.Ok -> {
-                                    error = null
-                                    exportLauncher.launch(backupFileName(System.currentTimeMillis()))
-                                }
-                            }
-                        },
-                        enabled = !busy && passphrase.isNotEmpty(),
-                        modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(if (busy) "Encrypting…" else "Encrypt & save")
-                    }
-                }
-            }
-
-            KharchaCard {
-                KharchaSectionHeader(title = "Export transactions (CSV / JSON)")
-                Text(
-                    text = "The file contains full details — dates, merchants, categories, " +
-                        "amounts, notes and accounts — just like your ledger. Deleted " +
-                        "transactions are not included.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "FORMAT",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PLAIN_EXPORT_FORMATS.forEach { format ->
-                        KharchaPill(
-                            text = "${format.label} · ${format.hint}",
-                            selected = plainFormat == format,
-                            selectable = true,
-                            enabled = !plainBusy && !busy,
-                            onClick = { plainFormat = format },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = "RANGE",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    PLAIN_EXPORT_RANGES.forEach { range ->
-                        KharchaPill(
-                            text = exportRangeLabel(range),
-                            selected = plainRange == range,
-                            selectable = true,
-                            enabled = !plainBusy && !busy,
-                            onClick = { plainRange = range },
-                        )
-                    }
-                }
-                Spacer(Modifier.height(12.dp))
-                Text(
-                    text = exportCountLabel(plainExportCount, loadFailed = plainRowsError != null),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (plainRowsError != null) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    },
-                )
-                plainRowsError?.let { message ->
-                    Text(
-                        text = "Could not load transactions for export: $message",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                if (stealth) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = PLAIN_EXPORT_STEALTH_WARNING,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { requestPlainExport(plainFormat) },
-                    enabled = !busy && !plainBusy && plainExportCount > 0,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(
-                        if (plainBusy) {
-                            "Exporting…"
-                        } else {
-                            "Export ${plainFormat.label}"
-                        },
-                    )
-                }
-            }
-        } else {
-            KharchaCard {
-                KharchaSectionHeader(title = "Restore encrypted backup")
-                Text(
-                    text = "Choose a kharcha-backup.enc.json file and enter its passphrase. " +
-                        "You will see what the backup contains before anything is applied.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Spacer(Modifier.height(12.dp))
-                Button(
-                    onClick = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
-                    enabled = !busy,
-                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
-                ) {
-                    Text(
-                        if (pickedFileName.isEmpty()) {
-                            "Choose encrypted backup file"
-                        } else {
-                            "Choose a different file"
-                        },
-                    )
-                }
-                if (pickedFileName.isNotEmpty()) {
-                    Text(
-                        text = pickedFileName,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-                Spacer(Modifier.height(12.dp))
-                OutlinedTextField(
-                    value = passphrase,
-                    onValueChange = {
-                        passphrase = it
-                        error = null
-                    },
-                    label = { Text("Passphrase") },
-                    placeholder = { Text("Enter the backup passphrase") },
-                    singleLine = true,
-                    enabled = !busy,
-                    visualTransformation = PasswordVisualTransformation(),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(
-                        onClick = onBack,
-                        enabled = !busy,
-                        modifier = Modifier.sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text("Cancel")
-                    }
-                    Button(
-                        onClick = { decryptPickedFile() },
-                        enabled = !busy && canDecryptBackup(envelopeText.isNotEmpty(), passphrase),
-                        modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
-                    ) {
-                        Text(if (busy) "Decrypting…" else "Decrypt")
-                    }
-                }
-            }
-        }
-
-        error?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        status?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-
-    pending?.let { restore ->
+    BackupScreen(
+        uiState = uiState.copy(stealth = stealth),
+        onBack = onBack,
+        modifier = modifier,
+        onModeChange = { switchMode(it) },
+        onPassphraseChange = { uiState = uiState.copy(passphrase = it, error = null) },
+        onConfirmPassphraseChange = {
+            uiState = uiState.copy(confirmPassphrase = it, error = null)
+        },
+        onExport = {
+            val check = validateExportPassphrase(uiState.passphrase, uiState.confirmPassphrase)
+            when (check) {
+                is PassphraseCheck.Invalid -> uiState = uiState.copy(error = check.message)
+                PassphraseCheck.Ok -> {
+                    uiState = uiState.copy(error = null)
+                    exportLauncher.launch(backupFileName(System.currentTimeMillis()))
+                }
+            }
+        },
+        onPlainFormatChange = { uiState = uiState.copy(plainFormat = it) },
+        onPlainRangeChange = { uiState = uiState.copy(plainRange = it) },
+        onRequestPlainExport = { requestPlainExport(it) },
+        onPickImportFile = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+        onDecrypt = { decryptPickedFile() },
+    )
+
+    uiState.pendingRestore?.let { restore ->
         AlertDialog(
             onDismissRequest = {
-                if (!busy) {
-                    pending = null
+                if (!uiState.busy) {
                     clearSecrets()
                 }
             },
             title = { Text("Replace settings?") },
             text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = restoreConfirmMessage(
-                            backupTransactionCount = restore.summary.transactionCount,
-                            currentTransactionCount = currentTransactionCount,
-                        ),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    if (currentTransactionCount == null) {
-                        Text(
-                            text = "Could not read this device's current transaction count.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    if (restore.summary.sections.isEmpty()) {
-                        Text(
-                            text = "This backup carries no settings this build can apply.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    } else {
-                        Text(
-                            text = "SECTIONS IN THIS BACKUP",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                        restore.summary.sections.forEach { section ->
-                            Text(
-                                text = "• ${section.label}" +
-                                    (section.count?.let { " ($it)" } ?: ""),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                    }
-                }
+                BackupRestorePreview(
+                    summary = restore.summary,
+                    currentTransactionCount = uiState.currentTransactionCount,
+                )
             },
             confirmButton = {
                 TextButton(
-                    enabled = !busy,
+                    enabled = !uiState.busy,
                     onClick = {
                         val parsed = restore.parsed
                         val ledgerPresent = parsed.containsKey("transactions")
                         scope.launch {
-                            busy = true
-                            error = null
-                            status = null
+                            uiState = uiState.copy(busy = true, error = null, status = null)
                             var ledgerReplaced = false
                             var restoredRows = 0
                             var droppedRows = 0
@@ -729,45 +512,46 @@ fun BackupRoute(
                                     }
                                 }
                                 val loaded = loadPlainExportRows(repository)
-                                plainRows = loaded.rows
-                                plainRowsError = loaded.error
-                                pending = null
+                                uiState = uiState.copy(
+                                    plainRows = loaded.rows,
+                                    plainRowsError = loaded.error,
+                                )
                                 clearSecrets()
-                                status = restoreReport(
-                                    ledgerPresent = ledgerPresent,
-                                    restoredRows = restoredRows,
-                                    droppedRows = droppedRows,
-                                    settings = settings,
+                                uiState = uiState.copy(
+                                    status = restoreReport(
+                                        ledgerPresent = ledgerPresent,
+                                        restoredRows = restoredRows,
+                                        droppedRows = droppedRows,
+                                        settings = settings,
+                                    ),
                                 )
                             } catch (e: CancellationException) {
                                 throw e
                             } catch (e: Exception) {
-                                pending = null
                                 clearSecrets()
-                                error = if (ledgerPresent && !ledgerReplaced) {
-                                    ledgerRestoreError(e.message ?: "unknown error")
-                                } else {
-                                    settingsRestoreError(
-                                        applied = settings.applied,
-                                        cause = e.message ?: "unknown error",
-                                    )
-                                }
+                                uiState = uiState.copy(
+                                    error = if (ledgerPresent && !ledgerReplaced) {
+                                        ledgerRestoreError(e.message ?: "unknown error")
+                                    } else {
+                                        settingsRestoreError(
+                                            applied = settings.applied,
+                                            cause = e.message ?: "unknown error",
+                                        )
+                                    },
+                                )
                             } finally {
-                                busy = false
+                                uiState = uiState.copy(busy = false)
                             }
                         }
                     },
                 ) {
-                    Text(if (busy) "Restoring…" else "Replace settings")
+                    Text(if (uiState.busy) "Restoring…" else "Replace settings")
                 }
             },
             dismissButton = {
                 TextButton(
-                    enabled = !busy,
-                    onClick = {
-                        pending = null
-                        clearSecrets()
-                    },
+                    enabled = !uiState.busy,
+                    onClick = { clearSecrets() },
                 ) {
                     Text("Cancel")
                 }
@@ -775,10 +559,10 @@ fun BackupRoute(
         )
     }
 
-    if (confirmPlainExport) {
+    if (uiState.confirmPlainExport) {
         AlertDialog(
             onDismissRequest = {
-                confirmPlainExport = false
+                uiState = uiState.copy(confirmPlainExport = false)
                 pendingPlainExport = null
             },
             title = { Text("Export real amounts?") },
@@ -786,7 +570,7 @@ fun BackupRoute(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        confirmPlainExport = false
+                        uiState = uiState.copy(confirmPlainExport = false)
                         launchPlainExport()
                     },
                 ) {
@@ -796,7 +580,7 @@ fun BackupRoute(
             dismissButton = {
                 TextButton(
                     onClick = {
-                        confirmPlainExport = false
+                        uiState = uiState.copy(confirmPlainExport = false)
                         pendingPlainExport = null
                     },
                 ) {
@@ -804,6 +588,330 @@ fun BackupRoute(
                 }
             },
         )
+    }
+}
+
+/**
+ * The backup body without the SAF launchers, dialogs or stores: JVM goldens
+ * render it directly. Every value comes from [uiState] and every mutation is a
+ * callback, so this composable holds no business state and reads no clock.
+ */
+@Composable
+fun BackupScreen(
+    uiState: BackupUiState,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    onModeChange: (BackupMode) -> Unit = {},
+    onPassphraseChange: (String) -> Unit = {},
+    onConfirmPassphraseChange: (String) -> Unit = {},
+    onExport: () -> Unit = {},
+    onPlainFormatChange: (PlainExportFormat) -> Unit = {},
+    onPlainRangeChange: (ExportRange) -> Unit = {},
+    onRequestPlainExport: (PlainExportFormat) -> Unit = {},
+    onPickImportFile: () -> Unit = {},
+    onDecrypt: () -> Unit = {},
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        KharchaBackHeader(
+            title = "Backup",
+            onBack = onBack,
+        )
+
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            KharchaPill(
+                text = "Export",
+                selected = uiState.mode == BackupMode.EXPORT,
+                selectable = true,
+                enabled = !uiState.busy,
+                onClick = { onModeChange(BackupMode.EXPORT) },
+            )
+            KharchaPill(
+                text = "Restore",
+                selected = uiState.mode == BackupMode.RESTORE,
+                selectable = true,
+                enabled = !uiState.busy,
+                onClick = { onModeChange(BackupMode.RESTORE) },
+            )
+        }
+
+        if (uiState.mode == BackupMode.EXPORT) {
+            KharchaCard {
+                KharchaSectionHeader(title = "Export encrypted backup")
+                Text(
+                    text = "The backup is encrypted with your passphrase before it leaves the " +
+                        "device. If you forget the passphrase, this file cannot be recovered.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = uiState.passphrase,
+                    onValueChange = onPassphraseChange,
+                    label = { Text("New passphrase") },
+                    placeholder = { Text("Create a long passphrase") },
+                    singleLine = true,
+                    enabled = !uiState.busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = uiState.confirmPassphrase,
+                    onValueChange = onConfirmPassphraseChange,
+                    label = { Text("Confirm passphrase") },
+                    singleLine = true,
+                    enabled = !uiState.busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onBack,
+                        enabled = !uiState.busy,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = onExport,
+                        enabled = !uiState.busy && uiState.passphrase.isNotEmpty(),
+                        modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(if (uiState.busy) "Encrypting…" else "Encrypt & save")
+                    }
+                }
+            }
+
+            KharchaCard {
+                KharchaSectionHeader(title = "Export transactions (CSV / JSON)")
+                Text(
+                    text = "The file contains full details — dates, merchants, categories, " +
+                        "amounts, notes and accounts — just like your ledger. Deleted " +
+                        "transactions are not included.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "FORMAT",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PLAIN_EXPORT_FORMATS.forEach { format ->
+                        KharchaPill(
+                            text = "${format.label} · ${format.hint}",
+                            selected = uiState.plainFormat == format,
+                            selectable = true,
+                            enabled = !uiState.plainBusy && !uiState.busy,
+                            onClick = { onPlainFormatChange(format) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "RANGE",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    PLAIN_EXPORT_RANGES.forEach { range ->
+                        KharchaPill(
+                            text = exportRangeLabel(range),
+                            selected = uiState.plainRange == range,
+                            selectable = true,
+                            enabled = !uiState.plainBusy && !uiState.busy,
+                            onClick = { onPlainRangeChange(range) },
+                        )
+                    }
+                }
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = exportCountLabel(
+                        uiState.plainExportCount,
+                        loadFailed = uiState.plainRowsError != null,
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (uiState.plainRowsError != null) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    },
+                )
+                uiState.plainRowsError?.let { message ->
+                    Text(
+                        text = "Could not load transactions for export: $message",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                if (uiState.stealth) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = PLAIN_EXPORT_STEALTH_WARNING,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = { onRequestPlainExport(uiState.plainFormat) },
+                    enabled = !uiState.busy && !uiState.plainBusy && uiState.plainExportCount > 0,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(
+                        if (uiState.plainBusy) {
+                            "Exporting…"
+                        } else {
+                            "Export ${uiState.plainFormat.label}"
+                        },
+                    )
+                }
+            }
+        } else {
+            KharchaCard {
+                KharchaSectionHeader(title = "Restore encrypted backup")
+                Text(
+                    text = "Choose a kharcha-backup.enc.json file and enter its passphrase. " +
+                        "You will see what the backup contains before anything is applied.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onPickImportFile,
+                    enabled = !uiState.busy,
+                    modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(
+                        if (uiState.pickedFileName.isEmpty()) {
+                            "Choose encrypted backup file"
+                        } else {
+                            "Choose a different file"
+                        },
+                    )
+                }
+                if (uiState.pickedFileName.isNotEmpty()) {
+                    Text(
+                        text = uiState.pickedFileName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(
+                    value = uiState.passphrase,
+                    onValueChange = onPassphraseChange,
+                    label = { Text("Passphrase") },
+                    placeholder = { Text("Enter the backup passphrase") },
+                    singleLine = true,
+                    enabled = !uiState.busy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onBack,
+                        enabled = !uiState.busy,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text("Cancel")
+                    }
+                    Button(
+                        onClick = onDecrypt,
+                        enabled = !uiState.busy && canDecryptBackup(
+                            fileLoaded = uiState.envelopeText.isNotEmpty(),
+                            passphrase = uiState.passphrase,
+                        ),
+                        modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(if (uiState.busy) "Decrypting…" else "Decrypt")
+                    }
+                }
+            }
+        }
+
+        uiState.error?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
+        uiState.status?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
+            )
+        }
+    }
+}
+
+/**
+ * Body of the restore confirm dialog. Kept out of the [AlertDialog] host so a
+ * JVM golden can render it without a dialog window.
+ */
+@Composable
+fun BackupRestorePreview(
+    summary: BackupPreviewSummary,
+    currentTransactionCount: Int?,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.verticalScroll(rememberScrollState()),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = restoreConfirmMessage(
+                backupTransactionCount = summary.transactionCount,
+                currentTransactionCount = currentTransactionCount,
+            ),
+            style = MaterialTheme.typography.bodyMedium,
+        )
+        if (currentTransactionCount == null) {
+            Text(
+                text = "Could not read this device's current transaction count.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (summary.sections.isEmpty()) {
+            Text(
+                text = "This backup carries no settings this build can apply.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        } else {
+            Text(
+                text = "SECTIONS IN THIS BACKUP",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            summary.sections.forEach { section ->
+                Text(
+                    text = "• ${section.label}" +
+                        (section.count?.let { " ($it)" } ?: ""),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
     }
 }
 
