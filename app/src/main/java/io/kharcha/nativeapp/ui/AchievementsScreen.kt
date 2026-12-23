@@ -208,7 +208,9 @@ fun AchievementsScreen(
                 SummaryCard(unlockedCount = unlockedCount, total = total)
                 KharchaSectionHeader(
                     title = "Achievements",
-                    count = unlockedCount,
+                    // The section lists every row, unlocked and locked — the
+                    // count must match what is below it, not the unlocked subset.
+                    count = uiState.rows.size,
                     modifier = Modifier.padding(top = 8.dp),
                 )
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
