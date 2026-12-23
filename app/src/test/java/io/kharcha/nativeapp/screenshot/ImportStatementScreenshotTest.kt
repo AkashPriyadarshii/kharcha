@@ -152,18 +152,21 @@ private val previewStatement = StatementPreviewResult(
             dateMs = dateMs(2025, 11, 1),
             draft = draft("Swiggy", 34_900L, "Food", ts = dateMs(2025, 11, 1)),
             verdict = StatementVerdict.NEW,
+            reason = null,
         ),
         StatementPreviewEntry(
             rowIndex = 1,
             dateMs = dateMs(2025, 11, 2),
             draft = draft("Salary", 4_500_000L, "Income", income = true, ts = dateMs(2025, 11, 2)),
             verdict = StatementVerdict.NEW,
+            reason = null,
         ),
         StatementPreviewEntry(
             rowIndex = 2,
             dateMs = dateMs(2025, 11, 4),
             draft = draft("Amazon", 129_900L, "Shopping", ts = dateMs(2025, 11, 4)),
             verdict = StatementVerdict.DUPLICATE_REFERENCE,
+            reason = "dup-ref",
         ),
         StatementPreviewEntry(
             rowIndex = 3,
