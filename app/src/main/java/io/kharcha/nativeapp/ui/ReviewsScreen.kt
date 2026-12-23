@@ -367,7 +367,7 @@ fun ReviewsScreen(
             )
             uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load reviews",
-                subtitle = uiState.error,
+                subtitle = errorSubtitle("Couldn't load reviews", uiState.error),
                 actionLabel = "Retry",
                 onAction = onRetry,
                 modifier = Modifier.fillMaxWidth(),

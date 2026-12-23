@@ -417,8 +417,8 @@ fun ReviewScreen(
         }
         when {
             uiState.error != null -> KharchaEmptyState(
-                title = "Couldn’t load your inbox",
-                subtitle = uiState.error.orEmpty(),
+                title = "Couldn't load your inbox",
+                subtitle = errorSubtitle("Couldn't load your inbox", uiState.error.orEmpty()),
                 actionLabel = "Retry",
                 onAction = onRefresh,
                 modifier = Modifier.fillMaxWidth(),

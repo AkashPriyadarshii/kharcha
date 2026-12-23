@@ -188,7 +188,7 @@ fun kharchaAccentRoles(accent: KharchaAccent, darkTheme: Boolean): KharchaAccent
                 onPrimary = Color.White,
                 primaryContainer = Color(0xFFE0E7FF),
                 onPrimaryContainer = Color(0xFF111114),
-                tertiary = Color(0xFF6366F1),
+                tertiary = Color(0xFF2563EB),
             )
             KharchaAccent.Amber -> KharchaAccentRoles(
                 primary = Color(0xFFB45309),

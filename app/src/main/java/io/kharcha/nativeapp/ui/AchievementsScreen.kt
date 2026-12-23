@@ -192,7 +192,7 @@ fun AchievementsScreen(
         when {
             uiState.rows.isEmpty() && uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load achievements",
-                subtitle = uiState.error,
+                subtitle = errorSubtitle("Couldn't load achievements", uiState.error),
                 actionLabel = "Retry",
                 onAction = onRetry,
             )

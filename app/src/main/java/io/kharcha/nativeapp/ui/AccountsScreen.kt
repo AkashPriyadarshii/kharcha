@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -328,7 +329,7 @@ fun AccountsScreen(
             when {
                 uiState.error != null -> KharchaEmptyState(
                     title = "Couldn't load accounts",
-                    subtitle = uiState.error,
+                    subtitle = errorSubtitle("Couldn't load accounts", uiState.error),
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
                 uiState.isLoading && uiState.rows.isEmpty() -> Column(
@@ -386,6 +387,9 @@ fun AccountsScreen(
         }
         FloatingActionButton(
             onClick = onAddAccount,
+            containerColor = MaterialTheme.colorScheme.primary,
+            contentColor = MaterialTheme.colorScheme.onPrimary,
+            shape = CircleShape,
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(16.dp)

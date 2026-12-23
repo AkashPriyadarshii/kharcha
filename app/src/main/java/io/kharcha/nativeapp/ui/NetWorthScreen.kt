@@ -165,7 +165,7 @@ fun NetWorthScreen(
         when {
             uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load net worth",
-                subtitle = uiState.error,
+                subtitle = errorSubtitle("Couldn't load net worth", uiState.error),
             )
             uiState.isLoading && uiState.accounts.isEmpty() -> Column(
                 modifier = Modifier.fillMaxWidth(),

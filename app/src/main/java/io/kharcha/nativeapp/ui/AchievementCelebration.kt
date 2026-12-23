@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -29,7 +30,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.kharcha.data.SettingsStore
@@ -316,8 +320,62 @@ private fun TrophyTile() {
             .border(1.dp, MaterialTheme.colorScheme.primary, CircleShape),
         contentAlignment = Alignment.Center,
     ) {
-        Text(text = "🏆", style = MaterialTheme.typography.headlineMedium)
+        Icon(
+            imageVector = TrophyIcon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(30.dp),
+        )
     }
+}
+
+/** Hand-drawn trophy: bowl, two handles, stem and base - no emoji, no assets. */
+private val TrophyIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaTrophy",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(fill = SolidColor(Color.Black)) {
+            moveTo(6f, 4f)
+            lineTo(18f, 4f)
+            lineTo(18f, 9f)
+            quadTo(18f, 13.5f, 13f, 14.2f)
+            lineTo(13f, 17f)
+            lineTo(17f, 17f)
+            lineTo(17f, 19f)
+            lineTo(7f, 19f)
+            lineTo(7f, 17f)
+            lineTo(11f, 17f)
+            lineTo(11f, 14.2f)
+            quadTo(6f, 13.5f, 6f, 9f)
+            close()
+        }
+        path(fill = SolidColor(Color.Black)) {
+            // Left handle.
+            moveTo(6f, 5.5f)
+            lineTo(4f, 5.5f)
+            lineTo(4f, 8f)
+            quadTo(4f, 10.8f, 6.6f, 11.4f)
+            lineTo(6.6f, 10f)
+            quadTo(5.2f, 9.5f, 5.2f, 8f)
+            lineTo(5.2f, 6.7f)
+            lineTo(6f, 6.7f)
+            close()
+            // Right handle.
+            moveTo(18f, 5.5f)
+            lineTo(20f, 5.5f)
+            lineTo(20f, 8f)
+            quadTo(20f, 10.8f, 17.4f, 11.4f)
+            lineTo(17.4f, 10f)
+            quadTo(18.8f, 9.5f, 18.8f, 8f)
+            lineTo(18.8f, 6.7f)
+            lineTo(18f, 6.7f)
+            close()
+        }
+    }.build()
 }
 
 @Composable

@@ -242,7 +242,7 @@ fun AccountDetailScreen(
         when {
             uiState.error != null -> KharchaEmptyState(
                 title = "Account unavailable",
-                subtitle = uiState.error,
+                subtitle = errorSubtitle("Account unavailable", uiState.error),
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
             uiState.isLoading -> Column(

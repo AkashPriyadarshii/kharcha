@@ -169,7 +169,7 @@ fun BalanceHistoryScreen(
         when {
             uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load balance history",
-                subtitle = uiState.error,
+                subtitle = errorSubtitle("Couldn't load balance history", uiState.error),
             )
             uiState.isLoading && uiState.txs.isEmpty() -> Column(
                 modifier = Modifier.fillMaxWidth(),

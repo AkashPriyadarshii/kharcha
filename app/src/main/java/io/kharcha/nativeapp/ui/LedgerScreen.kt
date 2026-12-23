@@ -903,7 +903,7 @@ fun LedgerScreen(
             when {
                 uiState.error != null -> ExpressiveEmptyState(
                     title = "Couldn't load transactions",
-                    message = uiState.error,
+                    message = errorSubtitle("Couldn't load transactions", uiState.error),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 uiState.isLoading && transactions.isEmpty() ->

@@ -655,7 +655,7 @@ fun InsightsScreen(
             uiState.error != null -> Column(modifier = Modifier.fillMaxWidth()) {
                 ExpressiveEmptyState(
                     title = "Couldn't load insights",
-                    message = uiState.error,
+                    message = errorSubtitle("Couldn't load insights", uiState.error),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 TextButton(
