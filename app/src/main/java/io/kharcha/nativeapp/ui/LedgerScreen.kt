@@ -980,6 +980,7 @@ fun LedgerScreen(
                                                     selected = stored.id in selectedIds,
                                                     selectionMode = selectionMode,
                                                     showDivider = index < group.txs.lastIndex,
+                                                    showDate = group.header == null,
                                                     inGroupedCard = true,
                                                     onClick = {
                                                         if (selectionMode) {
@@ -1015,6 +1016,7 @@ fun LedgerScreen(
                                             selected = stored.id in selectedIds,
                                             selectionMode = selectionMode,
                                             showDivider = index < group.txs.lastIndex,
+                                            showDate = group.header == null,
                                             onClick = {
                                                 if (selectionMode) {
                                                     val next = LedgerSelection.toggle(selectedIds, stored.id)
@@ -1431,6 +1433,7 @@ internal fun TransactionRow(
     selected: Boolean = false,
     selectionMode: Boolean = false,
     showDivider: Boolean = true,
+    showDate: Boolean = true,
     inGroupedCard: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
@@ -1451,7 +1454,6 @@ internal fun TransactionRow(
     }
     val compactRow = LocalConfiguration.current.screenWidthDp < 360 ||
         LocalDensity.current.fontScale >= 1.5f
-    val amountColor = if (tx.isIncome) extra.income else MaterialTheme.colorScheme.onSurface
     val rowBg = when {
         selected -> MaterialTheme.colorScheme.surfaceVariant
         inGroupedCard -> Color.Transparent
@@ -1491,19 +1493,26 @@ internal fun TransactionRow(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                         )
-                        Text(
-                            // Missing category must not render a stray separator (break-ui).
-                            text = listOf(tx.category, date).filter { it.isNotBlank() }.joinToString(" · "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        // The sticky day header already carries the date; a row
+                        // under it only repeats it. Header-less groups keep it.
+                        val secondary = listOfNotNull(
+                            tx.category.takeIf { it.isNotBlank() },
+                            date.takeIf { showDate },
+                        ).joinToString(" · ")
+                        if (secondary.isNotEmpty()) {
+                            Text(
+                                text = secondary,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         if (compactRow) {
                             MoneyText(
                                 paise = signedPaise,
                                 stealth = stealth,
+                                isIncome = tx.isIncome,
                                 // tnum: tabular figures on all money (Emil rule 6).
                                 style = MaterialTheme.typography.titleMedium,
-                                color = amountColor,
                                 modifier = Modifier.padding(top = 2.dp),
                             )
                         }
@@ -1512,9 +1521,9 @@ internal fun TransactionRow(
                         MoneyText(
                             paise = signedPaise,
                             stealth = stealth,
+                            isIncome = tx.isIncome,
                             // tnum: tabular figures on all money (Emil rule 6).
                             style = MaterialTheme.typography.titleMedium,
-                            color = amountColor,
                         )
                     }
                 }
