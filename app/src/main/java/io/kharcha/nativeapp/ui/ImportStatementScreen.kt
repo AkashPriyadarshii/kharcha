@@ -240,7 +240,8 @@ fun ImportStatementScreen(
                     Text(
                         text = buildString {
                             append("Imported ${done.inserted}")
-                            append(" · skipped ${done.skippedDuplicates} duplicates")
+                            val dupWord = if (done.skippedDuplicates == 1) "duplicate" else "duplicates"
+                            append(" · skipped ${done.skippedDuplicates} $dupWord")
                             if (done.rowErrors > 0) append(" · ${done.rowErrors} failed")
                         },
                         style = MaterialTheme.typography.titleMedium,
@@ -475,8 +476,9 @@ fun ImportStatementScreen(
                     val rejectedSummary = statementRejectedSummary(fixedParsed ?: parsed, preview)
                     KharchaCard {
                         KharchaSectionHeader(title = "$reviewStep. Review")
+                        val dupWord = if (fixCounts.duplicates == 1) "duplicate" else "duplicates"
                         Text(
-                            text = "${fixCounts.ready} ready · ${fixCounts.needsFixing} needs fixing · ${fixCounts.duplicates} duplicates",
+                            text = "${fixCounts.ready} ready · ${fixCounts.needsFixing} needs fixing · ${fixCounts.duplicates} $dupWord",
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (rejectedSummary.isNotEmpty()) {
