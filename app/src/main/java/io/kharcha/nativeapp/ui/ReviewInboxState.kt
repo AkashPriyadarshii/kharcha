@@ -82,7 +82,9 @@ fun queueCountParts(counts: ReviewSectionCounts): List<String> = buildList {
     if (counts.balance > 0) {
         add("${counts.balance} balance ${if (counts.balance == 1) "check" else "checks"}")
     }
-    if (counts.review > 0) add("${counts.review} needs a look")
+    if (counts.review > 0) {
+        add("${counts.review} ${if (counts.review == 1) "needs" else "need"} a look")
+    }
     if (counts.unparsed > 0) add("${counts.unparsed} unrecognized")
 }
 

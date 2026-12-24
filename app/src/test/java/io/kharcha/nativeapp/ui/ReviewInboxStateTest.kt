@@ -59,8 +59,12 @@ class ReviewInboxStateTest {
     @Test
     fun queueParts_singularCheckAndZeroOmission() {
         assertEquals(
-            listOf("1 balance check", "2 needs a look", "3 unrecognized"),
+            listOf("1 balance check", "2 need a look", "3 unrecognized"),
             queueCountParts(ReviewSectionCounts(balance = 1, review = 2, unparsed = 3)),
+        )
+        assertEquals(
+            listOf("1 needs a look"),
+            queueCountParts(ReviewSectionCounts(review = 1)),
         )
         assertEquals(
             listOf("2 balance checks"),
@@ -77,7 +81,7 @@ class ReviewInboxStateTest {
             counters = CorrectionEventCounters(approveAsIs = 2, fixFields = 1, editNeverReviewed = 0),
         )
         assertEquals(
-            "3 to review: 1 balance check · 2 needs a look · " +
+            "3 to review: 1 balance check · 2 need a look · " +
                 "2 approved as-is · 1 fixed",
             line,
         )
