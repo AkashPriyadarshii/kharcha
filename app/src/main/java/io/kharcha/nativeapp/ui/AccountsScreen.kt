@@ -407,17 +407,24 @@ private fun TotalBalanceCard(rows: List<AccountListRow>, stealth: Boolean, modif
     val total = totalBalancePaise(rows)
     val tileModifier = modifier.fillMaxWidth().padding(vertical = 8.dp)
     if (hasBalance) {
+        // A negative net total must never wear the income color: tone follows the
+        // sign (same rule as Balance history), and the minus sign stays in the text.
+        val totalColor = when {
+            total > 0L -> extra.income
+            total < 0L -> extra.spendOver
+            else -> MaterialTheme.colorScheme.onSurface
+        }
         KharchaStatTile(
             label = "In your accounts",
             value = formatAccountBalance(total, stealth),
             modifier = tileModifier,
-            accent = extra.income,
+            accent = totalColor,
             valueContent = {
                 MoneyText(
                     paise = total,
                     stealth = stealth,
                     style = MaterialTheme.typography.headlineMedium,
-                    color = extra.income,
+                    color = totalColor,
                 )
             },
         )
