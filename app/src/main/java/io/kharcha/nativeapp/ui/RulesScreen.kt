@@ -281,7 +281,14 @@ private fun RuleCard(
                 onClick = { if (armed) onDelete() else onArmDelete() },
                 modifier = Modifier.align(Alignment.End),
             ) {
-                Text(if (armed) "Tap again to delete" else "Delete")
+                Text(
+                    text = if (armed) "Tap again to delete" else "Delete",
+                    color = if (armed) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                )
             }
         }
     }
