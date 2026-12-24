@@ -417,6 +417,9 @@ private fun ShareCardPreview(
 
             KharchaCard(
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                // surfaceVariant would resolve to onSurfaceVariant, dimming the
+                // hero SPENT figure below its heading; keep the card's ink.
+                contentColor = MaterialTheme.colorScheme.onSurface,
                 contentPadding = PaddingValues(16.dp),
             ) {
                 Text(
