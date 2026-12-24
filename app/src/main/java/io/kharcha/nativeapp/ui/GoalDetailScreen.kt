@@ -132,7 +132,9 @@ fun GoalDetailScreen(
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (summary.funded) "Funded" else "Left",
+                                // Always "Left": the figure beneath is remainingPaise,
+                                // which is ₹0 once funded ("Funded ₹0" read as a contradiction).
+                                text = "Left",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
