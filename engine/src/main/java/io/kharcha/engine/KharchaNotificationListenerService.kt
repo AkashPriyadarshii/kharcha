@@ -152,6 +152,12 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         }
     }
 
+    override fun onDestroy() {
+        setBound(false)
+        KharchaCapturePipeline.setOnCapturedListener(null)
+        super.onDestroy()
+    }
+
     private fun rescanActive() {
         val active = runCatching { activeNotifications }.getOrNull() ?: return
         active.forEach { tryHideIfAlerted(it) }

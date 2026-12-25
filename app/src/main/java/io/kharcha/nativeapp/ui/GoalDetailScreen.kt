@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.kharcha.data.GoalRow
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -63,18 +64,12 @@ fun GoalDetailScreen(
     BackHandler(enabled = !confirmDelete, onBack = onBack)
 
     Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text("Back") }
-            Text(
-                text = "Goal",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            KharchaPill(text = "Edit", onClick = onEdit)
-        }
+        KharchaBackHeader(
+            title = "Goal",
+            onBack = onBack,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            trailing = { KharchaPill(text = "Edit", onClick = onEdit) },
+        )
 
         LazyColumn(
             modifier = Modifier.fillMaxWidth().weight(1f),

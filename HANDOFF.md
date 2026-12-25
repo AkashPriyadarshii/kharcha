@@ -1,6 +1,6 @@
 # HANDOFF — kharcha-native port (for Antigravity / next agent on this phone)
 
-Written 2026-12-20 by the OpenCode orchestrator session; updated 2026-12-22.
+Written 2026-12-20 by the OpenCode orchestrator session; updated 2026-12-25.
 **Read this first, then `PORT_PLAN.md`, then `PORTING_RULES.md`** (all in this repo
 root). Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 
@@ -16,11 +16,12 @@ root). Owner: Akash Priyadarshi (`AkashPriyadarshii`).
 - Maker never grades itself: implementer ≠ reviewer. Every wave ends with
   adversarial review(s) in fresh context before "done" is claimed.
 
-## 1. Current state (verified 2026-12-22)
+## 1. Current state (updated 2026-12-25)
 
-- Repo: `~/kharcha-native`, branch `port` (private remote `origin` after 2026-12-22).
-- **2046+ tests green** (last full gate: 1050 `:logic` + 215 `:data` + 781 `:app`), 0 failures.
-- `:app:assembleDebug` + `:app:assembleRelease` both BUILD SUCCESSFUL (release verified at `2f0d940`).
+- Repo: `~/kharcha-native`, branch `frontend-10000x` (36 commits ahead of `origin/port`).
+- **151** Roborazzi golden PNGs in `app/src/test/screenshots/`.
+- Active pass (2026-12-25): Wave 1 + Wave 2 audit/fix pass in progress (UI/state, data/engine/logic hardening, `KharchaAppShell` route-arg encoding, `NoSlopCheckTest` gradient gate). **Gradle verification pending** (not yet re-run after current dirty edits).
+- Baseline prior to active pass (2026-12-22, `port`): **2046+ tests green** (1050 `:logic` + 215 `:data` + 781 `:app`), 0 failures; `:app:assembleDebug` + `:app:assembleRelease` green (release verified at `2f0d940`).
 - Independent security audits: GO (no critical/high) at `346629c` and `61b2fa8`.
 - **M6 device proof started 2026-12-22** via wireless ADB (`android-tools` on this Linux,
   phone paired over TLS): first launch crashed on an OEM platform drawable

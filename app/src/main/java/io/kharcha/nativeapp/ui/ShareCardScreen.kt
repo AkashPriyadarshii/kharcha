@@ -286,7 +286,11 @@ fun ShareCardScreen(
                         .semantics { role = Role.Button },
                 )
                 Text(
-                    text = shareCardFootnote(stealth),
+                    text = if (stealth) {
+                        "Shares a PNG image when possible; amounts stay hidden."
+                    } else {
+                        "Shares a PNG image when possible, otherwise a text summary."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

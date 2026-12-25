@@ -816,9 +816,9 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         } finally {
             db.endTransaction()
         }
+        KharchaCapturePipeline.clearUnrecognized()
         db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null).use { it.moveToFirst() }
         db.execSQL("VACUUM")
-        KharchaCapturePipeline.clearUnrecognized()
     }
 
     /**
@@ -1128,16 +1128,25 @@ object CardBillStore {
     private val lock = Any()
 
     fun insertCardBill(db: SQLiteDatabase, bill: StoredCardBill): Long = synchronized(lock) {
+        val clauses = mutableListOf("sender = ?")
+        val args = mutableListOf(bill.sender)
+        fun addNullable(column: String, value: String?) {
+            if (value == null) {
+                clauses += "$column IS NULL"
+            } else {
+                clauses += "$column = ?"
+                args += value
+            }
+        }
+        addNullable("account_mask", bill.accountMask)
+        addNullable("total_due_paise", bill.totalDuePaise?.toString())
+        addNullable("min_due_paise", bill.minDuePaise?.toString())
+        addNullable("due_ms", bill.dueMs?.toString())
+        clauses += "received_ms = ?"
+        args += bill.receivedMs.toString()
         db.rawQuery(
-            "SELECT id FROM card_bills WHERE sender = ? AND account_mask IS ? AND total_due_paise IS ? AND min_due_paise IS ? AND due_ms IS ? AND received_ms IS ? LIMIT 1",
-            arrayOf(
-                bill.sender,
-                bill.accountMask,
-                bill.totalDuePaise?.toString(),
-                bill.minDuePaise?.toString(),
-                bill.dueMs?.toString(),
-                bill.receivedMs.toString()
-            )
+            "SELECT id FROM card_bills WHERE ${clauses.joinToString(" AND ")} LIMIT 1",
+            args.toTypedArray()
         ).use { c ->
             if (c.moveToFirst()) return c.getLong(0)
         }

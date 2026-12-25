@@ -11,6 +11,7 @@ import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.AccountIdentityInput
 import io.kharcha.logic.AccountKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,6 +85,7 @@ class KharchaRepositoryImpl(
         if (updated && kind != null) {
             counterScope.launch {
                 runCatching { settingsStore.incrementCorrectionEvent(kind) }
+                    .onFailure { if (it is CancellationException) throw it }
             }
         }
         return updated

@@ -66,12 +66,17 @@ fun resolveAccountLabel(key: String?): String {
 
 fun resolveAccountMask(key: String?): String = AccountKey.parseAccountKey(key)?.mask.orEmpty()
 
-/** Title-case each word's first letter, leaving the rest untouched (JS prettifyBankName). */
+private val BANK_ACRONYMS = setOf("HDFC", "ICICI", "SBI", "UPI", "HSBC", "IDFC", "PNB", "BOB")
+
+/** Title-case each word's first letter while preserving uppercase bank acronyms. */
 fun prettifyBankName(name: String): String =
     name.trim()
         .split(Regex("\\s+"))
         .filter { it.isNotEmpty() }
-        .joinToString(" ") { word -> word[0].uppercaseChar() + word.substring(1) }
+        .joinToString(" ") { word ->
+            val upper = word.uppercase(Locale.ROOT)
+            if (upper in BANK_ACRONYMS) upper else word[0].uppercaseChar() + word.substring(1)
+        }
 
 private fun percentDecode(input: String): String? {
     val bytes = ByteArrayOutputStream()

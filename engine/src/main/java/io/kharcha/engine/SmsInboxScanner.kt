@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.provider.Telephony
 import androidx.core.content.ContextCompat
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Summary of a single `content://sms/inbox` backfill scan. */
 data class SmsScanResult(
@@ -25,17 +26,16 @@ data class SmsScanResult(
  * (with per-item [KharchaCapturePipeline.ingest] fallback).
  */
 object SmsInboxScanner {
-    @Volatile
-    private var cancelRequested = false
+    private val cancelRequested = AtomicBoolean(false)
 
     fun requestCancel() {
-        cancelRequested = true
+        cancelRequested.set(true)
     }
 
     fun scanInbox(
         context: Context,
         sinceMs: Long,
-        rulesJson: String = "[]",
+        rulesJson: String? = null,
         onProgress: (examined: Long, saved: Long) -> Unit = { _, _ -> },
     ): SmsScanResult {
         if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_SMS) !=
@@ -43,16 +43,24 @@ object SmsInboxScanner {
         ) {
             return SmsScanResult(0L, 0L, 0L, 0L, ran = false)
         }
+        val effectiveRulesJson = rulesJson?.takeIf { it.isNotBlank() }
+            ?: KharchaCapturePipeline.storedRulesJson(context)
         val scanDb = KharchaDb.getInstance(context).writableDatabase
         val scanId = ScanRecords.tryRecordScanStart(scanDb, sinceMs, System.currentTimeMillis())
             ?: return SmsScanResult(0L, 0L, 0L, 0L, ran = false)
 
-        cancelRequested = false
+        cancelRequested.set(false)
         var examined = 0L
         var inserted = 0L
         var blocked = 0L
         var failed = 0L
         var lastProgressEmitMs = 0L
+
+        fun endScan(status: String) {
+            runCatching {
+                ScanRecords.recordScanEnd(scanDb, scanId, status, examined, 0L, inserted, 0L, failed)
+            }
+        }
 
         try {
             val cursor = context.contentResolver.query(
@@ -63,27 +71,33 @@ object SmsInboxScanner {
                 "${Telephony.Sms.DATE} DESC",
             )
             if (cursor == null) {
-                ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+                endScan("failed")
                 return SmsScanResult(examined, inserted, blocked, failed, ran = false)
             }
             cursor.use { c ->
                 val chunk = mutableListOf<KharchaCapturePipeline.DrainCaptureInput>()
-                fun flushChunk() {
-                    if (chunk.isEmpty()) return
-                    val outcomes = try {
-                        KharchaCapturePipeline.ingestBatch(context, chunk.toList(), rulesJson)
+                fun flushChunk(): Boolean {
+                    if (chunk.isEmpty()) return false
+                    var cancelled = false
+                    val outcomes: List<IngestOutcome?> = try {
+                        KharchaCapturePipeline.ingestBatch(context, chunk.toList(), effectiveRulesJson)
                     } catch (e: SecurityException) {
                         throw e
                     } catch (_: Exception) {
-                        chunk.map { item ->
-                            try {
+                        val fallback = mutableListOf<IngestOutcome?>()
+                        for (item in chunk) {
+                            if (cancelRequested.get()) {
+                                cancelled = true
+                                break
+                            }
+                            fallback += try {
                                 KharchaCapturePipeline.ingest(
                                     context,
                                     item.body,
                                     item.sender,
                                     item.timestampMs,
                                     isRealtime = false,
-                                    rulesJson = rulesJson,
+                                    rulesJson = effectiveRulesJson,
                                 )
                             } catch (e: SecurityException) {
                                 throw e
@@ -92,6 +106,7 @@ object SmsInboxScanner {
                                 null
                             }
                         }
+                        fallback
                     }
                     outcomes.forEach { outcome ->
                         if (outcome?.transaction != null) inserted += 1
@@ -103,43 +118,41 @@ object SmsInboxScanner {
                         lastProgressEmitMs = nowMs
                         runCatching { onProgress(examined, inserted) }
                     }
+                    return cancelled || cancelRequested.get()
                 }
                 while (c.moveToNext()) {
-                    if (cancelRequested) {
-                        ScanRecords.recordScanEnd(scanDb, scanId, "cancelled", examined, 0L, inserted, 0L, failed)
+                    if (cancelRequested.get()) {
+                        endScan("cancelled")
                         return SmsScanResult(examined, inserted, blocked, failed, ran = false, cancelled = true)
                     }
                     examined += 1
-                    val sender = c.getString(0) ?: ""
-                    val body = c.getString(1) ?: ""
+                    val sender = runCatching { c.getString(0) }.getOrNull() ?: ""
+                    val body = runCatching { c.getString(1) }.getOrNull() ?: ""
                     val dateMs = runCatching { c.getLong(2) }.getOrDefault(0L)
                     chunk.add(KharchaCapturePipeline.DrainCaptureInput(body, sender, dateMs))
                     if (chunk.size >= KharchaCapturePipeline.DRAIN_CHUNK_SIZE) {
-                        flushChunk()
+                        if (flushChunk()) {
+                            endScan("cancelled")
+                            return SmsScanResult(examined, inserted, blocked, failed, ran = false, cancelled = true)
+                        }
                     }
                 }
-                flushChunk()
+                if (flushChunk()) {
+                    endScan("cancelled")
+                    return SmsScanResult(examined, inserted, blocked, failed, ran = false, cancelled = true)
+                }
             }
         } catch (_: SecurityException) {
-            ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+            endScan("failed")
             return SmsScanResult(examined, inserted, blocked, failed, ran = false)
         } catch (_: Exception) {
             failed += 1
-            ScanRecords.recordScanEnd(scanDb, scanId, "failed", examined, 0L, inserted, 0L, failed)
+            endScan("failed")
             return SmsScanResult(examined, inserted, blocked, failed, ran = false)
         }
 
         val complete = failed == 0L
-        ScanRecords.recordScanEnd(
-            scanDb,
-            scanId,
-            if (complete) "done" else "failed",
-            examined,
-            0L,
-            inserted,
-            0L,
-            failed,
-        )
+        endScan(if (complete) "done" else "failed")
         runCatching { onProgress(examined, inserted) }
         return SmsScanResult(examined, inserted, blocked, failed, ran = complete)
     }

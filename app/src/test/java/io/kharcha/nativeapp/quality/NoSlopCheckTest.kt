@@ -57,8 +57,25 @@ class NoSlopCheckTest {
 
     @Test
     fun `no gradients outside charts`() {
-        val hits = scan(Regex("Brush\\.(linear|radial|sweep)Gradient"))
-        assertEquals("Gradient found (charts need an explicit, justified allowlist):\n${hits.joinToString("\n")}", 0, hits.size)
+        // Explicit allowlist (1 occurrence each) for verified intentional gradients:
+        // - LedgerScreen.kt: chip row scroll-fade mask (Brush.horizontalGradient)
+        // - PulseScreen.kt: Pulse chart wave area fill (Brush.verticalGradient)
+        val allowedOnce = listOf(
+            "LedgerScreen.kt" to "Brush.horizontalGradient(",
+            "PulseScreen.kt" to "Brush.verticalGradient(",
+        )
+        val remaining = scan(Regex("Brush\\.(linear|radial|sweep|horizontal|vertical)Gradient")).toMutableList()
+        for ((fileName, marker) in allowedOnce) {
+            val idx = remaining.indexOfFirst {
+                it.file.substringAfterLast(File.separatorChar) == fileName && it.text.contains(marker)
+            }
+            if (idx >= 0) remaining.removeAt(idx)
+        }
+        assertEquals(
+            "Gradient found (only allowlisted mask/chart sites permitted):\n${remaining.joinToString("\n")}",
+            0,
+            remaining.size,
+        )
     }
 
     @Test

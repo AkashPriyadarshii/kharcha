@@ -10,6 +10,8 @@ import androidx.compose.ui.test.onRoot
 import com.github.takahirom.roborazzi.captureRoboImage
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.nativeapp.theme.KharchaTheme
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Shared fixtures for JVM screenshot tests. Goldens live in
@@ -50,13 +52,22 @@ fun ComposeContentTestRule.captureGolden(
     dark: Boolean,
     content: @Composable () -> Unit,
 ) {
-    setContent {
-        KharchaTheme(darkTheme = dark) {
-            Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
-                content()
+    val previousTimeZone = TimeZone.getDefault()
+    val previousLocale = Locale.getDefault()
+    TimeZone.setDefault(TimeZone.getTimeZone("Asia/Kolkata"))
+    Locale.setDefault(Locale.forLanguageTag("en-IN"))
+    try {
+        setContent {
+            KharchaTheme(darkTheme = dark) {
+                Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
+                    content()
+                }
             }
         }
+        onRoot().assertExists()
+        onRoot().captureRoboImage("src/test/screenshots/$name.png")
+    } finally {
+        TimeZone.setDefault(previousTimeZone)
+        Locale.setDefault(previousLocale)
     }
-    onRoot().assertExists()
-    onRoot().captureRoboImage("src/test/screenshots/$name.png")
 }

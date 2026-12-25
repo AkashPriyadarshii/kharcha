@@ -117,10 +117,12 @@ fun applyCorrectionEvent(
     )
     if (kind == null) return base
     return when (kind) {
-        CorrectionEventKind.APPROVE_AS_IS -> base.copy(approveAsIs = base.approveAsIs + 1)
-        CorrectionEventKind.FIX_FIELDS -> base.copy(fixFields = base.fixFields + 1)
+        CorrectionEventKind.APPROVE_AS_IS ->
+            base.copy(approveAsIs = minOf(MAX_JS_SAFE_INTEGER, base.approveAsIs + 1L))
+        CorrectionEventKind.FIX_FIELDS ->
+            base.copy(fixFields = minOf(MAX_JS_SAFE_INTEGER, base.fixFields + 1L))
         CorrectionEventKind.EDIT_NEVER_REVIEWED ->
-            base.copy(editNeverReviewed = base.editNeverReviewed + 1)
+            base.copy(editNeverReviewed = minOf(MAX_JS_SAFE_INTEGER, base.editNeverReviewed + 1L))
     }
 }
 

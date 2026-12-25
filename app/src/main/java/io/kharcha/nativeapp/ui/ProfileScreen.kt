@@ -616,7 +616,7 @@ fun ProfileScreen(
                 ) {
                     KharchaInitialTile(text = profileGlyphDisplay(uiState.profileGlyph), size = 56.dp)
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(text = "Profile icon", style = MaterialTheme.typography.titleMedium)
+                        Text(text = "Your profile", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = if (uiState.listenerBound) "Listener Active" else "Reconnecting…",
                             style = MaterialTheme.typography.bodySmall,

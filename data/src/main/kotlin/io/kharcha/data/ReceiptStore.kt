@@ -205,7 +205,11 @@ class ReceiptStore(
     /** Stored receipt for [txId], or null when absent (or the file vanished). */
     @Synchronized
     fun load(txId: Long): ReceiptRef? {
-        val ref = readIndex()[txId] ?: return null
+        val ref = try {
+            readIndex()[txId]
+        } catch (_: IOException) {
+            return null
+        } ?: return null
         val file = fileFor(txId, ref) ?: return null
         return ref.takeIf { file.isFile }
     }
@@ -238,7 +242,11 @@ class ReceiptStore(
     fun deleteForEdit(txId: Long, original: ReceiptRef?): Boolean {
         if (!ensureBackup(txId, original)) return false
         delete(txId)
-        return readIndex()[txId] == null
+        return try {
+            readIndex()[txId] == null
+        } catch (_: IOException) {
+            false
+        }
     }
 
     /** Save path: the current file wins and the pending original is dropped. */
@@ -253,11 +261,11 @@ class ReceiptStore(
      */
     @Synchronized
     fun revertEdit(txId: Long, original: ReceiptRef?): Boolean {
-        val current = readIndex()[txId]
-        val backup = original?.let { File(pendingDir, it.relativePath) }
-        val dirty = backup?.isFile == true || current != original
-        val plan = receiptRevertPlan(ReceiptChange(original, current, dirty))
         return try {
+            val current = readIndex()[txId]
+            val backup = original?.let { File(pendingDir, it.relativePath) }
+            val dirty = backup?.isFile == true || current != original
+            val plan = receiptRevertPlan(ReceiptChange(original, current, dirty))
             plan.delete.forEach { path ->
                 sanitizeReceiptRelativePath(path)?.let { File(root, it).delete() }
             }
@@ -338,23 +346,21 @@ class ReceiptStore(
         val relativePath = receiptRelativePath(txId, mime)
             ?: return ReceiptSaveResult.Rejected("Pick a supported image.")
         val target = File(root, relativePath)
-        val previous = readIndex()[txId]
 
         return try {
+            val previous = readIndex()[txId]
             root.mkdirs()
             val temp = File.createTempFile("receipt-", ".tmp", root)
             try {
-                val copied = resolver.openInputStream(uri)?.use { input ->
+                val stream = resolver.openInputStream(uri)
+                    ?: return ReceiptSaveResult.Rejected("Couldn't open the selected image.")
+                val copied = stream.use { input ->
                     temp.outputStream().use { output ->
                         copyReceiptStream(input, output)
                     }
-                } ?: return ReceiptSaveResult.Rejected("Couldn't open the selected image.")
-                if (copied == null) return ReceiptSaveResult.TooLarge(RECEIPT_MAX_BYTES)
+                } ?: return ReceiptSaveResult.TooLarge(RECEIPT_MAX_BYTES)
                 if (copied <= 0L) return ReceiptSaveResult.Rejected("The selected image is empty.")
 
-                if (target.exists() && !target.delete()) {
-                    return ReceiptSaveResult.Failed("Couldn't replace the existing receipt.")
-                }
                 if (!temp.renameTo(target)) {
                     temp.copyTo(target, overwrite = true)
                     temp.delete()
@@ -380,9 +386,9 @@ class ReceiptStore(
     /** Removes the index entry and the image. Returns true when an entry existed. */
     @Synchronized
     fun delete(txId: Long): Boolean {
-        val entries = readIndex().toMutableMap()
-        val removed = entries.remove(txId) ?: return false
         return try {
+            val entries = readIndex().toMutableMap()
+            val removed = entries.remove(txId) ?: return false
             writeIndex(entries)
             sanitizeReceiptRelativePath(removed.relativePath)
                 ?.let { File(root, it).delete() }
@@ -395,11 +401,7 @@ class ReceiptStore(
     }
 
     private fun readIndex(): Map<Long, ReceiptRef> =
-        try {
-            if (indexFile.isFile) parseReceiptIndex(indexFile.readText()) else emptyMap()
-        } catch (_: IOException) {
-            emptyMap()
-        }
+        if (indexFile.isFile) parseReceiptIndex(indexFile.readText()) else emptyMap()
 
     private fun writeIndex(entries: Map<Long, ReceiptRef>) {
         root.mkdirs()

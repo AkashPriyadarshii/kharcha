@@ -206,21 +206,26 @@ fun QuickAddSheetContent(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
-                    Text(
-                        text = when {
-                            state.error != null -> state.error
-                            previewPaise != null -> "= ${Money.formatPaise(previewPaise)}"
-                            paise != null -> Money.formatPaise(paise)
-                            state.amountText.isBlank() -> "Use the keypad, then tap ="
-                            else -> "Tap = to evaluate"
-                        },
-                        style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
-                        color = if (state.error != null) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                    )
+                    val hasOperator = state.amountText.any { it in "+-×÷*/xX" }
+                    val subtitle = when {
+                        state.error != null -> state.error
+                        previewPaise != null && hasOperator -> "= ${Money.formatPaise(previewPaise)}"
+                        paise != null && hasOperator -> Money.formatPaise(paise)
+                        state.amountText.isBlank() -> "Use the keypad, then tap ="
+                        !hasOperator -> null
+                        else -> "Tap = to evaluate"
+                    }
+                    if (subtitle != null) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (state.error != null) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                        )
+                    }
                 }
                 Keypad(onKey = onKey)
             }
@@ -266,7 +271,10 @@ fun QuickAddSheetContent(
                     onClick = onDismiss,
                     modifier = Modifier.sizeIn(minHeight = 48.dp),
                 ) {
-                    Text(text = "Cancel")
+                    Text(
+                        text = "Cancel",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
                 Button(
                     onClick = onSave,

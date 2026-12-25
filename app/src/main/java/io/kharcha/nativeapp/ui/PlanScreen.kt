@@ -64,6 +64,7 @@ import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BillCadence
 import io.kharcha.logic.TrackedBill
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -236,36 +237,32 @@ fun PlanScreen(
             modifier = modifier,
         )
     } else Column(modifier = modifier.fillMaxSize()) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) { Text("Back") }
-            Text(
-                text = "Plan",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            val addLabel = when (tab) {
-                PlanTab.BILLS -> "Add bill"
-                PlanTab.BUDGETS -> "Add budget"
-                PlanTab.GOALS -> "Add goal"
-                PlanTab.CHALLENGES -> "Add challenge"
-            }
-            KharchaPill(
-                text = "+",
-                selected = true,
-                onClick = {
-                    dialog = when (tab) {
-                        PlanTab.BILLS -> PlanDialog.Bill(null)
-                        PlanTab.BUDGETS -> PlanDialog.Budget(null)
-                        PlanTab.GOALS -> PlanDialog.Goal(null)
-                        PlanTab.CHALLENGES -> PlanDialog.Challenge(null)
-                    }
-                },
-                modifier = Modifier.semantics { contentDescription = addLabel },
-            )
-        }
+        KharchaBackHeader(
+            title = "Plan",
+            onBack = onBack,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            trailing = {
+                val addLabel = when (tab) {
+                    PlanTab.BILLS -> "Add bill"
+                    PlanTab.BUDGETS -> "Add budget"
+                    PlanTab.GOALS -> "Add goal"
+                    PlanTab.CHALLENGES -> "Add challenge"
+                }
+                KharchaPill(
+                    text = "+",
+                    selected = true,
+                    onClick = {
+                        dialog = when (tab) {
+                            PlanTab.BILLS -> PlanDialog.Bill(null)
+                            PlanTab.BUDGETS -> PlanDialog.Budget(null)
+                            PlanTab.GOALS -> PlanDialog.Goal(null)
+                            PlanTab.CHALLENGES -> PlanDialog.Challenge(null)
+                        }
+                    },
+                    modifier = Modifier.semantics { contentDescription = addLabel },
+                )
+            },
+        )
 
         Row(
             modifier = Modifier

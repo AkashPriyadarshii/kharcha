@@ -55,7 +55,11 @@ object BackupCrypto {
 
     private fun deriveKey(passphrase: String, salt: ByteArray, iterations: Int): ByteArray {
         val spec = PBEKeySpec(passphrase.toCharArray(), salt, iterations, KEY_LENGTH * 8)
-        return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        return try {
+            SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        } finally {
+            spec.clearPassword()
+        }
     }
 
     private fun cipherInit(mode: Int, key: ByteArray, iv: ByteArray): Cipher {

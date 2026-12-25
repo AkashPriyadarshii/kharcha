@@ -2,19 +2,24 @@ package io.kharcha.data
 
 import android.content.Context
 import androidx.datastore.core.DataStore
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import java.io.IOException
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
 
 /** Single DataStore instance per process (preferencesDataStore delegate rule). */
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
-    name = "kharcha_settings"
+    name = "kharcha_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
 /**
@@ -34,19 +39,23 @@ class SettingsStore(context: Context) {
 
     private val dataStore: DataStore<Preferences> = context.applicationContext.settingsDataStore
 
+    private val safeData: Flow<Preferences> = dataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
     // ---- Generic scalar accessors ----
 
     fun stringFlow(key: String): Flow<String?> =
-        dataStore.data.map { it[stringPreferencesKey(key)] }
+        safeData.map { it[stringPreferencesKey(key)] }
 
     fun booleanFlow(key: String, default: Boolean = false): Flow<Boolean> =
-        dataStore.data.map { it[booleanPreferencesKey(key)] ?: default }
+        safeData.map { it[booleanPreferencesKey(key)] ?: default }
 
     fun intFlow(key: String, default: Int = 0): Flow<Int> =
-        dataStore.data.map { it[intPreferencesKey(key)] ?: default }
+        safeData.map { it[intPreferencesKey(key)] ?: default }
 
     fun longFlow(key: String, default: Long = 0L): Flow<Long> =
-        dataStore.data.map { it[longPreferencesKey(key)] ?: default }
+        safeData.map { it[longPreferencesKey(key)] ?: default }
 
     suspend fun setString(key: String, value: String?) {
         dataStore.edit { prefs ->
@@ -73,7 +82,7 @@ class SettingsStore(context: Context) {
 
     // ---- Sanitized settings (ported storeHelpers sanitizers) ----
 
-    val consciencePrefs: Flow<ConsciencePrefs> = dataStore.data.map { prefs ->
+    val consciencePrefs: Flow<ConsciencePrefs> = safeData.map { prefs ->
         sanitizeConsciencePrefs(
             burst = prefs[Keys.CONSCIENCE_BURST],
             lateNight = prefs[Keys.CONSCIENCE_LATE_NIGHT],
@@ -90,7 +99,7 @@ class SettingsStore(context: Context) {
         }
     }
 
-    val correctionEventCounters: Flow<CorrectionEventCounters> = dataStore.data.map { prefs ->
+    val correctionEventCounters: Flow<CorrectionEventCounters> = safeData.map { prefs ->
         sanitizeCorrectionEventCounters(
             approveAsIs = prefs[Keys.CORRECTION_APPROVE_AS_IS],
             fixFields = prefs[Keys.CORRECTION_FIX_FIELDS],

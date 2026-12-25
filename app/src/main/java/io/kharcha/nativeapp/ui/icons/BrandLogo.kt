@@ -183,6 +183,12 @@ object BrandLogoCache {
     }
 }
 
+/** Returns true when a bundled logo slug exists for [merchant], without decoding the PNG. */
+fun hasBrandLogo(context: Context, merchant: String?): Boolean {
+    if (merchant.isNullOrBlank()) return false
+    return resolveBrandLogoSlug(merchant, BrandLogoCache.availableSlugs(context)) != null
+}
+
 /** Remembers the bundled brand/bank logo [ImageBitmap] matching [name], or `null` if unavailable. */
 @Composable
 fun rememberBrandLogoBitmap(name: String): ImageBitmap? {

@@ -154,7 +154,7 @@ private val BackupUiStateSaver = listSaver<BackupUiState, String>(
     save = { listOf(it.mode.name) },
     restore = { saved ->
         BackupUiState(
-            mode = saved.firstOrNull()?.let { BackupMode.valueOf(it) } ?: BackupMode.EXPORT,
+            mode = saved.firstOrNull()?.let { name -> BackupMode.entries.firstOrNull { m -> m.name == name } } ?: BackupMode.EXPORT,
             plainAnchorMs = System.currentTimeMillis(),
         )
     },

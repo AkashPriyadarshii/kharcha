@@ -286,7 +286,7 @@ private fun RuleCard(
                     color = if (armed) {
                         MaterialTheme.colorScheme.error
                     } else {
-                        MaterialTheme.colorScheme.primary
+                        MaterialTheme.colorScheme.onSurfaceVariant
                     },
                 )
             }

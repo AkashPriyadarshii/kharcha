@@ -251,6 +251,8 @@ fun KharchaAppShell(
                             privacyStore.setStealth(!stealth)
                         }
                     },
+                    // QuickAddRoute is a modal sheet hosted by LedgerRoute / MainActivity,
+                    // not a NavHost destination; navigate to ledger so the user can add.
                     onAddClick = { navController.navigate("ledger") },
                 )
             }
@@ -394,7 +396,7 @@ fun KharchaAppShell(
                     settingsStore = settingsStore,
                     onOpenRule = { ruleId, template ->
                         navController.navigate(
-                            "rule-edit?ruleId=${ruleId.orEmpty()}&template=${template.orEmpty()}",
+                            "rule-edit?ruleId=${Uri.encode(ruleId.orEmpty())}&template=${Uri.encode(template.orEmpty())}",
                         )
                     },
                     onBack = { navController.popBackStack() },

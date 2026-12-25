@@ -91,15 +91,18 @@ class AccountScreenStateTest {
     }
 
     @Test
-    fun prettifyBankNameTitleCasesEachWord() {
-        assertEquals("Hdfc Bank", prettifyBankName("  hdfc   bank "))
-        assertEquals("Sbi", prettifyBankName("sbi"))
+    fun prettifyBankNameTitleCasesEachWordAndPreservesAcronyms() {
+        assertEquals("HDFC Bank", prettifyBankName("  hdfc   bank "))
+        assertEquals("SBI", prettifyBankName("sbi"))
+        assertEquals("ICICI", prettifyBankName("icici"))
+        assertEquals("UPI", prettifyBankName("upi"))
+        assertEquals("Axis Bank", prettifyBankName("axis bank"))
         assertEquals("", prettifyBankName("   "))
     }
 
     @Test
     fun labelNeverRendersRawKey() {
-        assertEquals("Hdfc", resolveAccountLabel("hdfc|1234"))
+        assertEquals("HDFC", resolveAccountLabel("hdfc|1234"))
         assertEquals("Account", resolveAccountLabel("|1234"))
         assertEquals("Account", resolveAccountLabel("garbage"))
         assertEquals("Account", resolveAccountLabel(null))
@@ -152,7 +155,7 @@ class AccountScreenStateTest {
         assertEquals(listOf("hdfc|1234", "icici|5678"), rows.map { it.key })
         assertEquals(98_000L, rows[0].balancePaise)
         assertEquals(2, rows[0].txCount)
-        assertEquals("Hdfc", rows[0].label)
+        assertEquals("HDFC", rows[0].label)
         assertEquals("1234", rows[0].mask)
         assertTrue(rows[1].isCard)
         assertNull(rows[1].balancePaise)
@@ -461,7 +464,7 @@ class AccountScreenStateTest {
     @Test
     fun displayPrefersStoredRowThenParsedKeyThenFallback() {
         assertEquals(
-            AccountDisplay("Hdfc", "1234", true),
+            AccountDisplay("HDFC", "1234", true),
             resolveAccountDisplay("hdfc|1234", accountRow("hdfc|1234")),
         )
         assertEquals(

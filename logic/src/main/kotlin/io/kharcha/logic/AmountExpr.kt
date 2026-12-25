@@ -6,7 +6,8 @@ import kotlin.math.pow
 
 private const val MAX_INPUT_LENGTH = 1000
 private const val MAX_DEPTH = 64
-private const val MAX_SAFE_INT_DOUBLE = 9_007_199_254_740_991.0
+// 2^53 exclusive: 2^53 - 1 rounds up to 2^53 in IEEE-754 Double.
+private const val MAX_SAFE_INT_DOUBLE = 9_007_199_254_740_992.0
 
 private sealed class ExprToken {
     data class Num(val value: Double) : ExprToken()
@@ -29,7 +30,7 @@ private fun literalToPaiseFloat(text: String): Double {
         (fracNum * 100.0) / 10.0.pow(fracPart.length.toDouble())
     }
     val paise = intValue * 100.0 + fracValue
-    if (!paise.isFinite() || abs(paise) > MAX_SAFE_INT_DOUBLE) {
+    if (!paise.isFinite() || abs(paise) >= MAX_SAFE_INT_DOUBLE) {
         throw InvalidExpression("literal out of range")
     }
     return paise
@@ -128,7 +129,7 @@ fun parseAmountExpression(input: String?): Long? {
             } else {
                 if (rhs == 0.0) throw InvalidExpression("division by zero")
                 assertFinite(
-                    if (abs(value) <= MAX_SAFE_INT_DOUBLE / 100.0) {
+                    if (abs(value) < MAX_SAFE_INT_DOUBLE / 100.0) {
                         (value * 100.0) / rhs
                     } else {
                         (value / rhs) * 100.0

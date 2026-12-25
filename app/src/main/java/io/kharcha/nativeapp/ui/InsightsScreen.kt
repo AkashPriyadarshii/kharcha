@@ -2191,13 +2191,17 @@ private fun BudgetAlertStripsView(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f, fill = false),
                             )
-                            Surface(color = tint.copy(alpha = 0.18f), shape = CircleShape) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = CircleShape,
+                                border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+                            ) {
                                 Text(
                                     text = strip.verdict,
                                     style = MaterialTheme.typography.labelSmall.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
-                                    color = tint,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                                 )
                             }

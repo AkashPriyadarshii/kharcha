@@ -28,6 +28,7 @@ import androidx.compose.ui.unit.dp
 import io.kharcha.logic.PriceChange
 import io.kharcha.logic.PriceChangeTxLike
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -76,16 +77,10 @@ fun RecurringScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 16.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-            Spacer(Modifier.weight(1f))
-        }
-        Text(text = "Recurring", style = MaterialTheme.typography.headlineMedium)
+        KharchaBackHeader(
+            title = "Recurring",
+            onBack = onBack,
+        )
         Text(
             text = "Commitments detected from repeated charges.",
             style = MaterialTheme.typography.bodySmall,

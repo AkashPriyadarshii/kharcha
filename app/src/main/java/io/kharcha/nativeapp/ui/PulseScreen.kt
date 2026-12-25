@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathBuilder
 import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,7 +78,7 @@ import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
 import io.kharcha.nativeapp.ui.icons.MerchantAvatar
-import io.kharcha.nativeapp.ui.icons.rememberBrandLogoBitmap
+import io.kharcha.nativeapp.ui.icons.hasBrandLogo
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -633,7 +634,7 @@ fun PulseScreen(
                             Spacer(modifier = Modifier.weight(1f))
                             IconButton(
                                 onClick = { reviewDismissed = true },
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Icon(
                                     imageVector = CloseIcon,
@@ -1062,8 +1063,11 @@ private fun PulseRecentRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        val hasBrandLogo = rememberBrandLogoBitmap(tx.merchant) != null
-        if (hasBrandLogo) {
+        val context = LocalContext.current
+        val merchantHasBrandLogo = remember(tx.merchant, context) {
+            hasBrandLogo(context, tx.merchant)
+        }
+        if (merchantHasBrandLogo) {
             MerchantAvatar(
                 name = tx.merchant,
                 size = 38.dp,

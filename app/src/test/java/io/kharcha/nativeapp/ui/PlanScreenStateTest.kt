@@ -835,9 +835,9 @@ class PlanScreenStateTest {
     @Test
     fun billFundingLabel_rendersFriendlyTextOrFallsBack() {
         // Bank + mask from the canonical key.
-        assertEquals("Hdfc ····1234", billFundingLabel("hdfc|1234"))
+        assertEquals("HDFC ····1234", billFundingLabel("hdfc|1234"))
         // Bank only.
-        assertEquals("Hdfc", billFundingLabel("hdfc|"))
+        assertEquals("HDFC", billFundingLabel("hdfc|"))
         // Mask only.
         assertEquals("····1234", billFundingLabel("|1234"))
         // Unparseable key falls back to the raw key.
@@ -845,7 +845,7 @@ class PlanScreenStateTest {
         // Empty key renders nothing.
         assertEquals("", billFundingLabel("   "))
         // Explicit stored-row fields win over the key's parsed parts.
-        assertEquals("Sbi ····9999", billFundingLabel("hdfc|1234", bankName = "SBI", accountMask = "9999"))
+        assertEquals("SBI ····9999", billFundingLabel("hdfc|1234", bankName = "SBI", accountMask = "9999"))
     }
 
     @Test

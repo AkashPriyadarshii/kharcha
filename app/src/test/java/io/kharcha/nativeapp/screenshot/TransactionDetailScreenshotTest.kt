@@ -2,7 +2,6 @@ package io.kharcha.nativeapp.screenshot
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import io.kharcha.nativeapp.ui.FakeKharchaRepository
 import io.kharcha.nativeapp.ui.TransactionDetailScreen
 import org.junit.Rule
 import org.junit.Test
