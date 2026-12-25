@@ -687,7 +687,6 @@ fun InsightsScreen(
                     },
                     onPeriodSelected = onPeriodSelected,
                     stealth = stealth,
-                    onShare = { onOpenShareCard(shareCardPeriodFor(analytics.period)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -961,7 +960,6 @@ private fun DonutCard(
     onSelectCategory: (String) -> Unit,
     onPeriodSelected: (InsightsPeriod) -> Unit,
     stealth: Boolean,
-    onShare: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val extra = LocalKharchaExtraColors.current
@@ -981,25 +979,11 @@ private fun DonutCard(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 Text(text = "Spend Breakdown", style = MaterialTheme.typography.titleLarge)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = formatInsightsMoney(donut.grandTotalPaise, stealth),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    if (onShare != null && donut.rows.isNotEmpty()) {
-                        IconButton(onClick = onShare) {
-                            Icon(
-                                imageVector = InsightsShareIcon,
-                                contentDescription = "Share summary",
-                                tint = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    }
-                }
+                Text(
+                    text = formatInsightsMoney(donut.grandTotalPaise, stealth),
+                    style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             Text(
                 text = analytics.trailingLabel,
@@ -1296,7 +1280,9 @@ private fun DonutRing(
                 // The donut hole shows the date range only: "Last N days" is
                 // already the trailing label above, and the full string does
                 // not fit the hole at any font size.
-                text = selectedRow?.let { "${it.category} · ${it.pct}%" }
+                text = selectedRow?.let {
+                    "${it.category} · ${insightsSharePctLabel(it.pct, it.amountPaise)}"
+                }
                     ?: periodLabel.substringAfter("· ", periodLabel),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1358,7 +1344,11 @@ private fun DonutLegendRow(
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = if (stealth) INSIGHTS_STEALTH_MASK else "${Money.formatPaise(row.amountPaise)} · ${row.pct}%",
+            text = if (stealth) {
+                INSIGHTS_STEALTH_MASK
+            } else {
+                "${Money.formatPaise(row.amountPaise)} · ${insightsSharePctLabel(row.pct, row.amountPaise)}"
+            },
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             maxLines = 1,
@@ -1470,7 +1460,7 @@ private fun WhereItWentRow(
                 )
             }
             Text(
-                text = "${row.sharePct}%",
+                text = insightsSharePctLabel(row.sharePct, row.spendPaise),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,
@@ -1634,7 +1624,7 @@ private fun GroupedSpendRow(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "${row.sharePctFloored}%",
+                text = insightsSharePctLabel(row.sharePctFloored, row.spendPaise),
                 style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.End,

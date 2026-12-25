@@ -124,6 +124,14 @@ class InsightsAnalyticsStateTest {
     }
 
     @Test
+    fun sharePctLabelNeverRoundsNonzeroSpendToZero() {
+        assertEquals("<1%", insightsSharePctLabel(0L, 8_900L))
+        assertEquals("0%", insightsSharePctLabel(0L, 0L))
+        assertEquals("1%", insightsSharePctLabel(1L, 12_000L))
+        assertEquals("100%", insightsSharePctLabel(100L, 50_000L))
+    }
+
+    @Test
     fun categoryLabelFlagsTheUncategorisedBucket() {
         assertEquals("Uncategorised", insightsCategoryLabel("Other"))
         assertEquals("Uncategorised", insightsCategoryLabel("  "))

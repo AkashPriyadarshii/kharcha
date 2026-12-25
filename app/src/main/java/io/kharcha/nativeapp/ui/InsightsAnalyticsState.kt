@@ -390,6 +390,10 @@ fun insightsDetailPrimaryLabel(merchant: String, category: String): String {
 fun formatInsightsMoney(paise: Long, stealth: Boolean): String =
     if (stealth) INSIGHTS_STEALTH_MASK else Money.formatPaise(paise)
 
+/** Nonzero amounts below 1% render `<1%`, never a misleading `0%`. */
+fun insightsSharePctLabel(pct: Long, amountPaise: Long): String =
+    if (pct == 0L && amountPaise > 0L) "<1%" else "$pct%"
+
 /** TalkBack-friendly variant: a mask is read as words, not bullets. */
 fun formatInsightsAmountLabel(paise: Long, stealth: Boolean): String =
     if (stealth) "hidden amount" else Money.formatPaise(paise)
