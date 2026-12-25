@@ -593,6 +593,61 @@ fun categoryBudgetLegend(row: CategoryBudgetCardRow, stealth: Boolean): String {
     }
 }
 
+/** One at-risk budget strip: status color never carries the verdict alone. */
+data class BudgetAlertStrip(
+    val category: String,
+    val status: BudgetTrafficStatus,
+    val verdict: String,
+    val detail: String,
+)
+
+/** Cap on the at-risk strips above the donut; the rest stay in Category Budgets. */
+const val BUDGET_ALERT_MAX_STRIPS = 3
+
+/**
+ * At-risk strips from the budget card: WARN and OVER rows only, already sorted
+ * by percent. The verdict is spelled out in words and stealth masks every
+ * figure while keeping the percentage.
+ */
+fun buildBudgetAlertStrips(
+    card: CategoryBudgetsCard,
+    stealth: Boolean,
+    limit: Int = BUDGET_ALERT_MAX_STRIPS,
+): List<BudgetAlertStrip> = card.rows
+    .filter { it.status == BudgetTrafficStatus.OVER || it.status == BudgetTrafficStatus.WARN }
+    .take(limit.coerceAtLeast(0))
+    .map { row ->
+        when (row.status) {
+            BudgetTrafficStatus.OVER -> {
+                val overPaise = (row.spendPaise - row.limitPaise).coerceAtLeast(0L)
+                BudgetAlertStrip(
+                    category = row.category,
+                    status = row.status,
+                    verdict = "Over budget",
+                    detail = if (stealth) {
+                        "${row.pct}% of limit"
+                    } else {
+                        "${formatInsightsMoney(overPaise, false)} over limit"
+                    },
+                )
+            }
+            BudgetTrafficStatus.WARN -> {
+                val leftPaise = (row.limitPaise - row.spendPaise).coerceAtLeast(0L)
+                BudgetAlertStrip(
+                    category = row.category,
+                    status = row.status,
+                    verdict = "Near limit",
+                    detail = if (stealth) {
+                        "${row.pct}% of limit"
+                    } else {
+                        "${row.pct}% used · ${formatInsightsMoney(leftPaise, false)} left"
+                    },
+                )
+            }
+            BudgetTrafficStatus.OK -> error("OK rows are filtered before mapping")
+        }
+    }
+
 /** Quick templates from the JS card (category name to monthly limit in paise). */
 val CATEGORY_BUDGET_TEMPLATES: List<Pair<String, Long>> = listOf(
     "Food" to 500_000L,

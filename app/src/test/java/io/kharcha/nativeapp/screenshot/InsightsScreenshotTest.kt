@@ -2,6 +2,8 @@ package io.kharcha.nativeapp.screenshot
 
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import io.kharcha.data.BudgetKind
+import io.kharcha.data.BudgetRow
 import io.kharcha.logic.PeriodSeriesEntry
 import io.kharcha.nativeapp.ui.InsightsAnalytics
 import io.kharcha.nativeapp.ui.InsightsCardTx
@@ -366,6 +368,32 @@ class InsightsScreenshotTest {
         InsightsScreen(
             uiState = InsightsUiState(isLoading = false, error = "Couldn't load insights."),
             nowMs = nowMs,
+        )
+    }
+
+    @Test
+    fun insights_budget_alerts_dark() = composeRule.captureGolden("insights-budget-alerts-dark", dark = true) {
+        InsightsScreen(
+            uiState = InsightsUiState(
+                isLoading = false,
+                series = series,
+                spendDeltaPct = 11L,
+                analytics = populatedAnalytics,
+                cardTxs = cardTxs,
+            ),
+            nowMs = nowMs,
+            budgets = listOf(
+                BudgetRow(
+                    id = "food", category = "Food", kind = BudgetKind.LIMIT,
+                    basePaise = 250_000L, rolloverEnabled = false, cycleStartDay = 1L,
+                    createdAtMs = 0L, active = true,
+                ),
+                BudgetRow(
+                    id = "shopping", category = "Shopping", kind = BudgetKind.LIMIT,
+                    basePaise = 100_000L, rolloverEnabled = false, cycleStartDay = 1L,
+                    createdAtMs = 0L, active = true,
+                ),
+            ),
         )
     }
 

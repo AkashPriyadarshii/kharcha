@@ -552,6 +552,9 @@ fun InsightsScreen(
     val budgetCard = remember(cardTxs, budgets, categoryLimitsPaise, nowMs) {
         buildCategoryBudgetsCard(budgets, categoryLimitsPaise, cardTxs, nowMs)
     }
+    val alertStrips = remember(budgetCard, stealth) {
+        buildBudgetAlertStrips(budgetCard, stealth)
+    }
     val outlook = remember(cardTxs, nowMs, analytics?.monthLabel, stealth) {
         buildMonthOutlook(cardTxs, nowMs, analytics?.monthLabel.orEmpty(), stealth)
     }
@@ -669,6 +672,13 @@ fun InsightsScreen(
             }
             analytics == null -> MonthBarsLoadingReserve(modifier = Modifier.fillMaxWidth())
             else -> {
+                if (alertStrips.isNotEmpty()) {
+                    BudgetAlertStripsView(
+                        strips = alertStrips,
+                        onOpenBudget = { category -> editingBudgetCategory = category },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
                 DonutCard(
                     analytics = analytics,
                     selectedCategory = selectedCategory,
@@ -2131,6 +2141,84 @@ private fun WorthNotingCardView(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.clearAndSetSemantics {},
                     )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun BudgetAlertStripsView(
+    strips: List<BudgetAlertStrip>,
+    onOpenBudget: (String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val extra = LocalKharchaExtraColors.current
+    Column(
+        modifier = modifier.padding(bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        strips.forEach { strip ->
+            val tint = if (strip.status == io.kharcha.logic.BudgetTrafficStatus.OVER) {
+                extra.spendOver
+            } else {
+                extra.warn
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.medium,
+                color = tint.copy(alpha = 0.1f),
+                border = BorderStroke(1.dp, tint.copy(alpha = 0.35f)),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minHeight = 48.dp)
+                        .clickable(
+                            role = Role.Button,
+                            onClickLabel = "Edit ${strip.category} budget",
+                        ) { onOpenBudget(strip.category) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(4.dp)
+                            .height(32.dp)
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(tint),
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = strip.category,
+                                style = MaterialTheme.typography.titleSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false),
+                            )
+                            Surface(color = tint.copy(alpha = 0.18f), shape = CircleShape) {
+                                Text(
+                                    text = strip.verdict,
+                                    style = MaterialTheme.typography.labelSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                    ),
+                                    color = tint,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                )
+                            }
+                        }
+                        Text(
+                            text = strip.detail,
+                            style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(top = 2.dp),
+                        )
+                    }
                 }
             }
         }

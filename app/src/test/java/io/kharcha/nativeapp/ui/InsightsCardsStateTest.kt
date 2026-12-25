@@ -213,6 +213,69 @@ class InsightsCardsStateTest {
         assertTrue(plain.endsWith("2d over pace"))
     }
 
+    private fun alertRow(
+        category: String,
+        spendPaise: Long,
+        limitPaise: Long,
+        pct: Long,
+        status: io.kharcha.logic.BudgetTrafficStatus,
+    ) = CategoryBudgetCardRow(
+        category = category,
+        spendPaise = spendPaise,
+        limitPaise = limitPaise,
+        pct = pct,
+        barPct = minOf(100L, pct),
+        status = status,
+        daysOverPace = 0,
+    )
+
+    @Test
+    fun budgetAlertsListOnlyWarnAndOverRowsWithWords() {
+        val card = CategoryBudgetsCard(
+            rows = listOf(
+                alertRow("Shopping", 129_900, 100_000, 129, io.kharcha.logic.BudgetTrafficStatus.OVER),
+                alertRow("Food", 85_000, 100_000, 85, io.kharcha.logic.BudgetTrafficStatus.WARN),
+                alertRow("Transport", 20_000, 100_000, 20, io.kharcha.logic.BudgetTrafficStatus.OK),
+            ),
+            unbudgetedCategories = emptyList(),
+        )
+        val strips = buildBudgetAlertStrips(card, stealth = false)
+        assertEquals(listOf("Shopping", "Food"), strips.map { it.category })
+        assertEquals("Over budget", strips[0].verdict)
+        assertEquals("₹299 over limit", strips[0].detail)
+        assertEquals("Near limit", strips[1].verdict)
+        assertEquals("85% used · ₹150 left", strips[1].detail)
+    }
+
+    @Test
+    fun budgetAlertsMaskMoneyButKeepPercentInStealth() {
+        val card = CategoryBudgetsCard(
+            rows = listOf(
+                alertRow("Shopping", 129_900, 100_000, 129, io.kharcha.logic.BudgetTrafficStatus.OVER),
+                alertRow("Food", 85_000, 100_000, 85, io.kharcha.logic.BudgetTrafficStatus.WARN),
+            ),
+            unbudgetedCategories = emptyList(),
+        )
+        val strips = buildBudgetAlertStrips(card, stealth = true)
+        assertEquals(listOf("129% of limit", "85% of limit"), strips.map { it.detail })
+        assertTrue(strips.none { it.detail.contains("₹") || it.detail.contains("over limit") })
+    }
+
+    @Test
+    fun budgetAlertsRespectRowCap() {
+        val card = CategoryBudgetsCard(
+            rows = listOf(
+                alertRow("Shopping", 129_900, 100_000, 129, io.kharcha.logic.BudgetTrafficStatus.OVER),
+                alertRow("Food", 85_000, 100_000, 85, io.kharcha.logic.BudgetTrafficStatus.WARN),
+                alertRow("Bills", 82_000, 100_000, 82, io.kharcha.logic.BudgetTrafficStatus.WARN),
+                alertRow("Travel", 81_000, 100_000, 81, io.kharcha.logic.BudgetTrafficStatus.WARN),
+            ),
+            unbudgetedCategories = emptyList(),
+        )
+        assertEquals(3, buildBudgetAlertStrips(card, stealth = false).size)
+        assertTrue(buildBudgetAlertStrips(card, stealth = false, limit = 0).isEmpty())
+    }
+
     // ---- Worth noting ----
 
     private fun largeTxInputs(dismissals: Map<String, Long>, stealth: Boolean = false) = listOf(
