@@ -16,10 +16,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.kharcha.nativeapp.R
 
-// Token values: ~/kharcha/src/theme/tokens.ts + DESIGN.md. Allo (display,
-// headings, titles, amounts, buttons) and SpaceMono (technical/tabular figures)
-// are bundled in res/font/. Dense body/meta/badge slots use FontFamily.SansSerif
-// instead of FontFamily.Default so OEMs cannot inject a Serif fallback.
+// Token values: ~/kharcha/src/theme/tokens.ts + DESIGN.md. Allo is bundled in
+// res/font/ and used across all 12 Material typography slots.
 
 data class KharchaExtraColors(
     val income: Color,
@@ -71,6 +69,8 @@ val KharchaDarkColorScheme = darkColorScheme(
     onSecondaryContainer = Color(0xFF34D399),
     tertiary = Color(0xFF34D399),
     onTertiary = Color(0xFF111115),
+    tertiaryContainer = Color(0xFF0B6E4F).copy(alpha = 0.28f),
+    onTertiaryContainer = Color(0xFF34D399),
     error = Color(0xFFFB7185),
     onError = Color(0xFF111114),
     background = Color(0xFF09090C),
@@ -102,6 +102,8 @@ val KharchaLightColorScheme = lightColorScheme(
     onSecondaryContainer = Color(0xFF0B6E4F),
     tertiary = Color(0xFF046C4E),
     onTertiary = Color.White,
+    tertiaryContainer = Color(0xFFDFF2E9),
+    onTertiaryContainer = Color(0xFF046C4E),
     error = Color(0xFFB42318),
     onError = Color.White,
     background = Color(0xFFF6F4EF),
@@ -139,7 +141,11 @@ data class KharchaAccentRoles(
     val onPrimary: Color,
     val primaryContainer: Color,
     val onPrimaryContainer: Color,
+    val secondaryContainer: Color,
+    val onSecondaryContainer: Color,
     val tertiary: Color,
+    val tertiaryContainer: Color,
+    val onTertiaryContainer: Color,
 )
 
 fun kharchaAccentRoles(accent: KharchaAccent, darkTheme: Boolean): KharchaAccentRoles =
@@ -150,28 +156,44 @@ fun kharchaAccentRoles(accent: KharchaAccent, darkTheme: Boolean): KharchaAccent
                 onPrimary = Color(0xFF032217),
                 primaryContainer = Color(0xFF0B6E4F),
                 onPrimaryContainer = Color(0xFFF4F4F6),
+                secondaryContainer = Color(0xFF0B6E4F).copy(alpha = 0.28f),
+                onSecondaryContainer = Color(0xFF34D399),
                 tertiary = Color(0xFF34D399),
+                tertiaryContainer = Color(0xFF0B6E4F).copy(alpha = 0.28f),
+                onTertiaryContainer = Color(0xFF34D399),
             )
             KharchaAccent.Indigo -> KharchaAccentRoles(
                 primary = Color(0xFF818CF8),
                 onPrimary = Color(0xFF1E1B4B),
                 primaryContainer = Color(0xFF3730A3),
                 onPrimaryContainer = Color(0xFFF4F4F6),
+                secondaryContainer = Color(0xFF3730A3).copy(alpha = 0.32f),
+                onSecondaryContainer = Color(0xFFA5B4FC),
                 tertiary = Color(0xFFA5B4FC),
+                tertiaryContainer = Color(0xFF3730A3).copy(alpha = 0.32f),
+                onTertiaryContainer = Color(0xFFC7D2FE),
             )
             KharchaAccent.Amber -> KharchaAccentRoles(
                 primary = Color(0xFFFBBF24),
                 onPrimary = Color(0xFF2B1D00),
                 primaryContainer = Color(0xFF92400E),
                 onPrimaryContainer = Color(0xFFF4F4F6),
+                secondaryContainer = Color(0xFF92400E).copy(alpha = 0.32f),
+                onSecondaryContainer = Color(0xFFFCD34D),
                 tertiary = Color(0xFFFCD34D),
+                tertiaryContainer = Color(0xFF92400E).copy(alpha = 0.32f),
+                onTertiaryContainer = Color(0xFFFDE68A),
             )
             KharchaAccent.Rose -> KharchaAccentRoles(
-                primary = Color(0xFFFB7185),
-                onPrimary = Color(0xFF3B0A12),
-                primaryContainer = Color(0xFF9F1239),
+                primary = Color(0xFFF472B6),
+                onPrimary = Color(0xFF3B0722),
+                primaryContainer = Color(0xFF9D174D),
                 onPrimaryContainer = Color(0xFFF4F4F6),
+                secondaryContainer = Color(0xFF9D174D).copy(alpha = 0.32f),
+                onSecondaryContainer = Color(0xFFF9A8D4),
                 tertiary = Color(0xFFFDA4AF),
+                tertiaryContainer = Color(0xFF9F1239).copy(alpha = 0.32f),
+                onTertiaryContainer = Color(0xFFFDA4AF),
             )
         }
     } else {
@@ -181,28 +203,44 @@ fun kharchaAccentRoles(accent: KharchaAccent, darkTheme: Boolean): KharchaAccent
                 onPrimary = Color.White,
                 primaryContainer = Color(0xFFDFF2E9),
                 onPrimaryContainer = Color(0xFF111114),
+                secondaryContainer = Color(0xFFDFF2E9),
+                onSecondaryContainer = Color(0xFF0B6E4F),
                 tertiary = Color(0xFF046C4E),
+                tertiaryContainer = Color(0xFFDFF2E9),
+                onTertiaryContainer = Color(0xFF046C4E),
             )
             KharchaAccent.Indigo -> KharchaAccentRoles(
                 primary = Color(0xFF4338CA),
                 onPrimary = Color.White,
                 primaryContainer = Color(0xFFE0E7FF),
                 onPrimaryContainer = Color(0xFF111114),
+                secondaryContainer = Color(0xFFE0E7FF),
+                onSecondaryContainer = Color(0xFF3730A3),
                 tertiary = Color(0xFF2563EB),
+                tertiaryContainer = Color(0xFFDBEAFE),
+                onTertiaryContainer = Color(0xFF1E40AF),
             )
             KharchaAccent.Amber -> KharchaAccentRoles(
-                primary = Color(0xFFB45309),
+                primary = Color(0xFF92400E),
                 onPrimary = Color.White,
                 primaryContainer = Color(0xFFFEF3C7),
                 onPrimaryContainer = Color(0xFF111114),
-                tertiary = Color(0xFFD97706),
+                secondaryContainer = Color(0xFFFEF3C7),
+                onSecondaryContainer = Color(0xFF92400E),
+                tertiary = Color(0xFF78350F),
+                tertiaryContainer = Color(0xFFFEF3C7),
+                onTertiaryContainer = Color(0xFF78350F),
             )
             KharchaAccent.Rose -> KharchaAccentRoles(
                 primary = Color(0xFFBE123C),
                 onPrimary = Color.White,
                 primaryContainer = Color(0xFFFFE4E6),
                 onPrimaryContainer = Color(0xFF111114),
-                tertiary = Color(0xFFE11D48),
+                secondaryContainer = Color(0xFFFFE4E6),
+                onSecondaryContainer = Color(0xFF9F1239),
+                tertiary = Color(0xFFBE123C),
+                tertiaryContainer = Color(0xFFFFE4E6),
+                onTertiaryContainer = Color(0xFF881337),
             )
         }
     }
@@ -225,7 +263,11 @@ fun kharchaColorScheme(
         onPrimary = roles.onPrimary,
         primaryContainer = roles.primaryContainer,
         onPrimaryContainer = roles.onPrimaryContainer,
+        secondaryContainer = roles.secondaryContainer,
+        onSecondaryContainer = roles.onSecondaryContainer,
         tertiary = roles.tertiary,
+        tertiaryContainer = roles.tertiaryContainer,
+        onTertiaryContainer = roles.onTertiaryContainer,
     )
     if (!darkTheme || !amoled) return accented
     return accented.copy(
@@ -245,10 +287,6 @@ val AlloFontFamily = FontFamily(
     Font(R.font.allo_semibold, FontWeight.SemiBold),
     Font(R.font.allo_bold, FontWeight.Bold),
     Font(R.font.allo_extrabold, FontWeight.ExtraBold),
-)
-
-val SpaceMonoFontFamily = FontFamily(
-    Font(R.font.space_mono_regular, FontWeight.Normal),
 )
 
 // Type scale from tokens.ts Type (heroRupees 44/700, display 34/700, screenTitle

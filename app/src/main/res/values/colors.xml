@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!-- Launcher icon background: Obsidian, matching the splash screen. -->
-    <color name="ic_launcher_background">#101312</color>
+    <color name="ic_launcher_background">#09090C</color>
+
+    <!-- Adaptive widget tokens (Light / Paper Alabaster defaults) -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_border">#14111114</color>
+    <color name="widget_text_primary">#111114</color>
+    <color name="widget_text_muted">#52525B</color>
+    <color name="widget_accent">#0B6E4F</color>
 </resources>

@@ -4,6 +4,8 @@ import io.kharcha.engine.InboxItem
 import io.kharcha.engine.SoftDeleteOutcome
 import io.kharcha.engine.StoredCardBill
 import io.kharcha.engine.StoredTransaction
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** JS `Number.MAX_SAFE_INTEGER`: the largest paise value JS round-trips exactly. */
 const val MAX_SAFE_AMOUNT_PAISE: Long = 9_007_199_254_740_991L
@@ -129,4 +131,10 @@ interface KharchaRepository {
 
     /** Notification-listener bound state (Settings "Active/Reconnecting…" parity). */
     fun isNotificationListenerBound(): Boolean
+
+    /** Monotonic revision emitted when realtime capture persists a transaction. */
+    val transactionRevisions: Flow<Long> get() = emptyFlow()
+
+    /** Monotonic revision emitted when realtime capture persists a card bill. */
+    val cardBillRevisions: Flow<Long> get() = emptyFlow()
 }

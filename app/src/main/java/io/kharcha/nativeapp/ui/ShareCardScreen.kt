@@ -77,6 +77,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -118,6 +119,9 @@ class ShareCardViewModel(
 
     init {
         load()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
     }
 
     fun refresh() {
@@ -265,6 +269,21 @@ fun ShareCardScreen(
                             drawLayer(cardLayer)
                         },
                 )
+                Column(
+                    modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).align(Alignment.CenterHorizontally),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = model.amountsNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Text(
+                        text = model.privacyNote,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 KharchaPill(
                     text = if (sharing) "Preparing…" else "Share",
                     selected = true,
@@ -492,20 +511,6 @@ private fun ShareCardPreview(
                         KharchaProgressBar(fraction = row.sharePctFloored / 100f)
                     }
                 }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HorizontalDivider(color = extra.hairline)
-                Text(
-                    text = model.amountsNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = model.privacyNote,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

@@ -54,6 +54,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -72,7 +73,12 @@ class AchievementsViewModel(
     private val _uiState = MutableStateFlow(AchievementsUiState())
     val uiState: StateFlow<AchievementsUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
+    }
 
     fun refresh() {
         viewModelScope.launch {
@@ -226,7 +232,11 @@ private fun SummaryCard(unlockedCount: Int, total: Int) {
             style = MaterialTheme.typography.titleMedium,
         )
         Text(
-            text = "Earned from your real history. Locked achievements show what is left to do.",
+            text = if (total > 0 && unlockedCount >= total) {
+                "Every achievement unlocked."
+            } else {
+                "Earned from your real history. Locked achievements show what is left to do."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

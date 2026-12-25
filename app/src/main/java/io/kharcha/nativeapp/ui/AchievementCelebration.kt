@@ -2,6 +2,7 @@ package io.kharcha.nativeapp.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -32,14 +33,17 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaHaptic
 import io.kharcha.nativeapp.ui.design.KharchaMotion
 import io.kharcha.nativeapp.ui.design.composeEasing
+import io.kharcha.nativeapp.ui.design.rememberKharchaHaptics
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import kotlin.random.Random
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -185,6 +189,7 @@ fun AchievementCelebrationOverlay(
     modifier: Modifier = Modifier,
 ) {
     val reducedMotion = rememberReducedMotion()
+    val haptics = rememberKharchaHaptics()
     val palette = listOf(
         MaterialTheme.colorScheme.primary,
         MaterialTheme.colorScheme.secondary,
@@ -195,12 +200,32 @@ fun AchievementCelebrationOverlay(
     val particles = remember(row.id) { confettiParticles(seed = row.id.hashCode()) }
     val confettiProgress = remember(row.id) { Animatable(0f) }
     val barProgress = remember(row.id) { Animatable(0f) }
+    val cardEnter = remember(row.id) { Animatable(if (reducedMotion) 1f else 0f) }
 
     LaunchedEffect(row.id, reducedMotion) {
+        haptics.perform(KharchaHaptic.Success)
         if (reducedMotion) {
+            cardEnter.snapTo(1f)
             barProgress.snapTo(1f)
         } else {
-            launch { confettiProgress.animateTo(1f, tween(1500, easing = LinearEasing)) }
+            launch {
+                cardEnter.animateTo(
+                    1f,
+                    spring(dampingRatio = 0.78f, stiffness = 380f),
+                )
+            }
+            launch {
+                confettiProgress.animateTo(
+                    1f,
+                    tween(
+                        durationMillis = KharchaMotion.durationMillis(
+                            KharchaMotion.Duration.Celebration,
+                            reducedMotion,
+                        ),
+                        easing = LinearEasing,
+                    ),
+                )
+            }
             barProgress.animateTo(
                 1f,
                 tween(
@@ -234,7 +259,7 @@ fun AchievementCelebrationOverlay(
         if (!reducedMotion) {
             ConfettiCanvas(
                 particles = particles,
-                progress = confettiProgress.value,
+                progress = { confettiProgress.value },
                 palette = palette,
             )
         }
@@ -242,7 +267,14 @@ fun AchievementCelebrationOverlay(
             modifier = Modifier
                 .padding(24.dp)
                 .fillMaxWidth()
-                .widthIn(max = 420.dp),
+                .widthIn(max = 420.dp)
+                .graphicsLayer {
+                    val t = cardEnter.value
+                    val scale = 0.95f + 0.05f * t
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = t.coerceIn(0f, 1f)
+                },
         ) {
             Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -285,11 +317,11 @@ fun AchievementCelebrationOverlay(
 @Composable
 private fun ConfettiCanvas(
     particles: List<ConfettiParticle>,
-    progress: Float,
+    progress: () -> Float,
     palette: List<Color>,
 ) {
     Canvas(modifier = Modifier.fillMaxSize()) {
-        val t = progress.coerceIn(0f, 1f)
+        val t = progress().coerceIn(0f, 1f)
         if (t <= 0f || palette.isEmpty()) return@Canvas
         val fade = 1f - ((t - 0.6f) / 0.4f).coerceIn(0f, 1f)
         val width = size.width

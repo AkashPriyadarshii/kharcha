@@ -98,6 +98,7 @@ import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.MoneyText
+import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -625,6 +626,7 @@ fun LedgerScreen(
                 }
             } else {
                 val chipListState = rememberLazyListState()
+                val reducedMotion = rememberReducedMotion()
                 val bgColor = MaterialTheme.colorScheme.background
                 Box(modifier = Modifier.fillMaxWidth()) {
                     LazyRow(
@@ -653,7 +655,13 @@ fun LedgerScreen(
                                 .clickable {
                                     val target = (chipListState.firstVisibleItemIndex + 2)
                                         .coerceAtMost((LedgerFilterChips.size - 1).coerceAtLeast(0))
-                                    scope.launch { chipListState.animateScrollToItem(target) }
+                                    scope.launch {
+                                        if (reducedMotion) {
+                                            chipListState.scrollToItem(target)
+                                        } else {
+                                            chipListState.animateScrollToItem(target)
+                                        }
+                                    }
                                 }
                                 .semantics { contentDescription = "More filters" }
                                 .padding(start = 20.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
@@ -691,10 +699,10 @@ fun LedgerScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = if (uiState.isLoading && transactions.isEmpty()) {
-                            "Loading…"
-                        } else {
-                            "${filtered.size} transaction${if (filtered.size == 1) "" else "s"}"
+                        text = when {
+                            uiState.error != null -> "Unavailable"
+                            uiState.isLoading && transactions.isEmpty() -> "Loading…"
+                            else -> "${filtered.size} transaction${if (filtered.size == 1) "" else "s"}"
                         },
                         style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -898,9 +906,11 @@ fun LedgerScreen(
                 }
             }
             when {
-                uiState.error != null -> ExpressiveEmptyState(
+                uiState.error != null -> KharchaEmptyState(
                     title = "Couldn't load transactions",
-                    message = errorSubtitle("Couldn't load transactions", uiState.error),
+                    subtitle = errorSubtitle("Couldn't load transactions", uiState.error),
+                    actionLabel = "Retry",
+                    onAction = onRefresh,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 uiState.isLoading && transactions.isEmpty() ->
@@ -910,9 +920,11 @@ fun LedgerScreen(
                         message = "Transactions will appear here.",
                         modifier = Modifier.fillMaxWidth(),
                     )
-                transactions.isEmpty() -> ExpressiveEmptyState(
+                transactions.isEmpty() -> KharchaEmptyState(
                     title = "No transactions yet",
-                    message = "Transactions will appear here.",
+                    subtitle = "Transactions will appear here.",
+                    actionLabel = "Add transaction",
+                    onAction = onAddClick,
                     modifier = Modifier.fillMaxWidth(),
                 )
                 visible.isEmpty() -> KharchaEmptyState(

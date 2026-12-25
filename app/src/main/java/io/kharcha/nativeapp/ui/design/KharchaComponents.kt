@@ -35,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.disabled
@@ -63,13 +64,11 @@ import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
  */
 @Composable
 fun Modifier.pressScale(
+    interactionSource: MutableInteractionSource,
     enabled: Boolean = true,
-    interactionSource: MutableInteractionSource? = null,
 ): Modifier {
     if (!enabled) return this
-    val fallback = remember { MutableInteractionSource() }
-    val interaction = interactionSource ?: fallback
-    val pressed by interaction.collectIsPressedAsState()
+    val pressed by interactionSource.collectIsPressedAsState()
     val reducedMotion = rememberReducedMotion()
     val scale by animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
@@ -103,10 +102,10 @@ fun KharchaCard(
     Surface(
         modifier = modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
             .then(
                 if (onClick != null) {
                     Modifier
+                        .pressScale(interactionSource = interaction)
                         .clickable(
                             interactionSource = interaction,
                             indication = null,
@@ -116,7 +115,6 @@ fun KharchaCard(
                                 onClick()
                             },
                         )
-                        .pressScale(interactionSource = interaction)
                 } else {
                     Modifier
                 },
@@ -213,7 +211,6 @@ fun KharchaProgressBar(
         ),
         label = "progress",
     )
-    val extra = LocalKharchaExtraColors.current
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -223,8 +220,12 @@ fun KharchaProgressBar(
     ) {
         Box(
             modifier = Modifier
-                .fillMaxWidth(animated)
+                .fillMaxWidth()
                 .height(8.dp)
+                .graphicsLayer {
+                    scaleX = animated
+                    transformOrigin = TransformOrigin(0f, 0.5f)
+                }
                 .clip(RoundedCornerShape(999.dp))
                 .background(color),
         )
@@ -265,7 +266,7 @@ fun KharchaPill(
             role = Role.Tab,
             onClick = {
                 haptics.perform(KharchaHaptic.TabSwitch)
-                onClick?.invoke()
+                onClick()
             },
         )
         // Action pills are buttons; only tab-like filters are announced as tabs.
@@ -275,17 +276,17 @@ fun KharchaPill(
             role = Role.Button,
             onClick = {
                 haptics.perform(KharchaHaptic.ButtonPress)
-                onClick?.invoke()
+                onClick()
             },
         )
     }
     Box(
         modifier = modifier
+            .then(if (active && !selectable) Modifier.pressScale(interactionSource = interaction) else Modifier)
             .clip(RoundedCornerShape(999.dp))
             .background(bg)
             .border(1.dp, if (selected && enabled) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
             .then(semantics)
-            .then(if (active && !selectable) Modifier.pressScale(interactionSource = interaction) else Modifier)
             .sizeIn(minHeight = if (onClick != null) 48.dp else 32.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         contentAlignment = Alignment.Center,
@@ -338,11 +339,11 @@ fun KharchaSkeleton(
     height: androidx.compose.ui.unit.Dp = 16.dp,
 ) {
     val reducedMotion = rememberReducedMotion()
-    val alpha = if (reducedMotion) {
-        0.55f
+    val alphaState = if (reducedMotion) {
+        null
     } else {
         val transition = rememberInfiniteTransition(label = "skeleton")
-        val animated by transition.animateFloat(
+        transition.animateFloat(
             initialValue = 0.35f,
             targetValue = 0.75f,
             animationSpec = infiniteRepeatable(
@@ -357,14 +358,14 @@ fun KharchaSkeleton(
             ),
             label = "skeletonAlpha",
         )
-        animated
     }
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(height)
+            .graphicsLayer { alpha = alphaState?.value ?: 0.55f }
             .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = alpha)),
+            .background(MaterialTheme.colorScheme.surfaceVariant),
     )
 }
 

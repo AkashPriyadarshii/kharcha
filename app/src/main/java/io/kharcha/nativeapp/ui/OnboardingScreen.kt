@@ -61,6 +61,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import io.kharcha.data.SettingsStore
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import kotlinx.coroutines.launch
 
 /**
@@ -142,11 +143,16 @@ fun OnboardingScreen(
 ) {
     val pagerState = rememberPagerState(pageCount = { ONBOARDING_PAGE_COUNT })
     val scope = rememberCoroutineScope()
+    val reducedMotion = rememberReducedMotion()
     val pageIndex = pagerState.currentPage
     val page = onboardingPage(pageIndex)
 
     fun goTo(index: Int) {
-        scope.launch { pagerState.animateScrollToPage(clampOnboardingPage(index)) }
+        val target = clampOnboardingPage(index)
+        scope.launch {
+            if (reducedMotion) pagerState.scrollToPage(target)
+            else pagerState.animateScrollToPage(target)
+        }
     }
 
     fun perform(action: OnboardingAction) {

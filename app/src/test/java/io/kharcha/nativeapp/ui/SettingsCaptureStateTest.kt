@@ -207,7 +207,7 @@ class SettingsCaptureStateTest {
             UNUSED_RESTRICTIONS_API_31,
         ).forEach { status ->
             assertEquals(
-                HealthRow("Hibernation", "Applicable", HealthTone.WARN),
+                HealthRow("Hibernation", "Enabled", HealthTone.WARN),
                 hibernationHealthRow(status),
             )
             assertTrue(hibernationApplies(status))

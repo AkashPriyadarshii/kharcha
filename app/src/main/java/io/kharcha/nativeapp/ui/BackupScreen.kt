@@ -435,40 +435,45 @@ fun BackupRoute(
         }
     }
 
-    BackupScreen(
-        uiState = uiState.copy(stealth = stealth),
-        onBack = onBack,
-        modifier = modifier,
-        onModeChange = { switchMode(it) },
-        onPassphraseChange = { uiState = uiState.copy(passphrase = it, error = null) },
-        onConfirmPassphraseChange = {
-            uiState = uiState.copy(confirmPassphrase = it, error = null)
-        },
-        onExport = {
-            val check = validateExportPassphrase(uiState.passphrase, uiState.confirmPassphrase)
-            when (check) {
-                is PassphraseCheck.Invalid -> uiState = uiState.copy(error = check.message)
-                PassphraseCheck.Ok -> {
-                    uiState = uiState.copy(error = null)
-                    exportLauncher.launch(backupFileName(System.currentTimeMillis()))
-                }
-            }
-        },
-        onPlainFormatChange = { uiState = uiState.copy(plainFormat = it) },
-        onPlainRangeChange = { uiState = uiState.copy(plainRange = it) },
-        onRequestPlainExport = { requestPlainExport(it) },
-        onPickImportFile = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
-        onDecrypt = { decryptPickedFile() },
-    )
-
+    BackupScreen(
+        uiState = uiState.copy(stealth = stealth),
+        onBack = onBack,
+        modifier = modifier,
+        onModeChange = { switchMode(it) },
+        onPassphraseChange = { uiState = uiState.copy(passphrase = it, error = null) },
+        onConfirmPassphraseChange = {
+            uiState = uiState.copy(confirmPassphrase = it, error = null)
+        },
+        onExport = {
+            val check = validateExportPassphrase(uiState.passphrase, uiState.confirmPassphrase)
+            when (check) {
+                is PassphraseCheck.Invalid -> uiState = uiState.copy(error = check.message)
+                PassphraseCheck.Ok -> {
+                    uiState = uiState.copy(error = null)
+                    exportLauncher.launch(backupFileName(System.currentTimeMillis()))
+                }
+            }
+        },
+        onPlainFormatChange = { uiState = uiState.copy(plainFormat = it) },
+        onPlainRangeChange = { uiState = uiState.copy(plainRange = it) },
+        onRequestPlainExport = { requestPlainExport(it) },
+        onPickImportFile = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
+        onDecrypt = { decryptPickedFile() },
+    )
+
     uiState.pendingRestore?.let { restore ->
+        val ledgerPresent = restore.parsed.containsKey("transactions")
         AlertDialog(
             onDismissRequest = {
                 if (!uiState.busy) {
                     clearSecrets()
                 }
             },
-            title = { Text("Replace settings?") },
+            title = {
+                Text(
+                    if (ledgerPresent) "Replace ledger & settings?" else "Replace settings?",
+                )
+            },
             text = {
                 BackupRestorePreview(
                     summary = restore.summary,
@@ -480,7 +485,6 @@ fun BackupRoute(
                     enabled = !uiState.busy,
                     onClick = {
                         val parsed = restore.parsed
-                        val ledgerPresent = parsed.containsKey("transactions")
                         scope.launch {
                             uiState = uiState.copy(busy = true, error = null, status = null)
                             var ledgerReplaced = false
@@ -545,7 +549,15 @@ fun BackupRoute(
                         }
                     },
                 ) {
-                    Text(if (uiState.busy) "Restoring…" else "Replace settings")
+                    Text(
+                        if (uiState.busy) {
+                            "Restoring…"
+                        } else if (ledgerPresent) {
+                            "Replace ledger & settings"
+                        } else {
+                            "Replace settings"
+                        },
+                    )
                 }
             },
             dismissButton = {
@@ -660,12 +672,22 @@ fun BackupScreen(
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val passphraseMismatch = uiState.confirmPassphrase.isNotEmpty() &&
+                    uiState.passphrase != uiState.confirmPassphrase
+                val showInlineMismatch = passphraseMismatch ||
+                    uiState.error == BACKUP_PASSPHRASE_MISMATCH
                 OutlinedTextField(
                     value = uiState.confirmPassphrase,
                     onValueChange = onConfirmPassphraseChange,
                     label = { Text("Confirm passphrase") },
                     singleLine = true,
                     enabled = !uiState.busy,
+                    isError = showInlineMismatch,
+                    supportingText = if (showInlineMismatch) {
+                        { Text(BACKUP_PASSPHRASE_MISMATCH) }
+                    } else {
+                        null
+                    },
                     visualTransformation = PasswordVisualTransformation(),
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -680,7 +702,7 @@ fun BackupScreen(
                     }
                     Button(
                         onClick = onExport,
-                        enabled = !uiState.busy && uiState.passphrase.isNotEmpty(),
+                        enabled = !uiState.busy && uiState.passphrase.isNotEmpty() && !passphraseMismatch,
                         modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
                     ) {
                         Text(if (uiState.busy) "Encrypting…" else "Encrypt & save")
@@ -847,7 +869,9 @@ fun BackupScreen(
             }
         }
 
-        uiState.error?.let {
+        uiState.error?.takeUnless {
+            uiState.mode == BackupMode.EXPORT && it == BACKUP_PASSPHRASE_MISMATCH
+        }?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.bodyMedium,

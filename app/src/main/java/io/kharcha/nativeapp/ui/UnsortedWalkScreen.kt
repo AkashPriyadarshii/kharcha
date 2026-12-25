@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -88,6 +89,9 @@ class UnsortedWalkViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
     }
 
     fun refresh() {

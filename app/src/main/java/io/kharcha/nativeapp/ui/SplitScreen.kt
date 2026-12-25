@@ -71,6 +71,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -91,6 +92,11 @@ class SplitViewModel(
 
     init {
         refreshRecentExpenses()
+        if (repository != null) {
+            viewModelScope.launch {
+                repository.transactionRevisions.drop(1).collect { refreshRecentExpenses() }
+            }
+        }
     }
 
     private fun initialState(): SplitUiState {
@@ -545,7 +551,12 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                             OutlinedTextField(
                                 value = state.billRupees,
                                 onValueChange = actions.onBillChange,
-                                placeholder = { Text("100.00") },
+                                placeholder = {
+    Text(
+        text = "0",
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+    )
+},
                                 singleLine = true,
                                 keyboardOptions = KeyboardOptions(
                                     keyboardType = KeyboardType.Decimal,
@@ -705,7 +716,12 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                             value = state.billRupees,
                             onValueChange = actions.onBillChange,
                             label = { Text("Total (₹)") },
-                            placeholder = { Text("100.00") },
+                            placeholder = {
+    Text(
+        text = "0",
+        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+    )
+},
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(
                                 keyboardType = KeyboardType.Decimal,
@@ -912,7 +928,6 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
 @Composable
 private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Boolean) {
     val prepared = state.prepared
-    val busy = state.loggingKeys.isNotEmpty()
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -922,14 +937,15 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
             Text(text = "Settle Up", style = MaterialTheme.typography.titleMedium)
             TextButton(
                 onClick = actions.onResetParticipants,
-                enabled = !busy,
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text("Reset")
             }
         }
         state.participants.forEachIndexed { index, participant ->
-            val negative = participant.netRupees.trim().startsWith("-")
+            val rawBalance = participant.netRupees.trim()
+            val negative = rawBalance.startsWith("-")
+            val balanceError = rawBalance.isNotEmpty() && Money.parseSignedRupeesToPaise(rawBalance) == null
             val label = participant.name.ifBlank { "Participant ${index + 1}" }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -938,7 +954,6 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
                     label = { Text("Name") },
                     placeholder = { Text("Person ${index + 1}") },
                     singleLine = true,
-                    enabled = !busy,
                     keyboardOptions = KeyboardOptions(
                         capitalization = KeyboardCapitalization.Words,
                         imeAction = ImeAction.Next,
@@ -949,7 +964,7 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
                         .semantics { contentDescription = "Participant ${index + 1} name" },
                 )
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalAlignment = Alignment.Top,
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedButton(
@@ -965,7 +980,12 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
                         label = { Text("Balance (₹)") },
                         placeholder = { Text("0") },
                         singleLine = true,
-                        enabled = !busy,
+                        isError = balanceError,
+                        supportingText = if (balanceError) {
+                            { Text("Enter a valid number, e.g. 100") }
+                        } else {
+                            null
+                        },
                         keyboardOptions = KeyboardOptions(
                             keyboardType = KeyboardType.Decimal,
                             imeAction = ImeAction.Done,
@@ -980,7 +1000,6 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
                     if (state.participants.size > 2) {
                         OutlinedButton(
                             onClick = { actions.onRemoveParticipant(participant.id) },
-                            enabled = !busy,
                             contentPadding = PaddingValues(0.dp),
                             modifier = Modifier.width(48.dp).heightIn(min = 48.dp),
                         ) {
@@ -992,7 +1011,6 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
         }
         OutlinedButton(
             onClick = actions.onAddParticipant,
-            enabled = !busy,
             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
         ) {
             Text("+ Add person")
@@ -1006,8 +1024,8 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
         }
         when {
             prepared != null && prepared.hasInvalid -> WarningPill(
-                text = "Enter a valid net balance for ${prepared.invalidLabels.joinToString(", ")} — " +
-                    "amounts must be numbers like 100 or -50. Settlements are blocked until then.",
+                text = "Enter a valid net balance for ${prepared.invalidLabels.joinToString(", ")}. " +
+                    "Settlements are blocked until then.",
             )
             state.sumBlocked && prepared != null -> WarningPill(
                 text = "Off by ${splitMoney(kotlin.math.abs(prepared.sumPaise), stealth)} — " +
@@ -1028,8 +1046,11 @@ private fun SettleUpCard(state: SplitUiState, actions: SplitActions, stealth: Bo
                 }
             }
         }
-        state.upiError?.let { WarningPill(text = it, isError = true) }
-        state.logError?.let { WarningPill(text = it, isError = true) }
+        val combinedError = listOfNotNull(
+            state.upiError?.takeIf { it.isNotBlank() },
+            state.logError?.takeIf { it.isNotBlank() },
+        ).distinct().joinToString("\n").takeIf { it.isNotEmpty() }
+        combinedError?.let { WarningPill(text = it, isError = true) }
     }
 }
 
@@ -1081,6 +1102,7 @@ private fun SettlementRow(
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedButton(
                     onClick = { actions.onPayViaUpi(line, vpa) },
+                    enabled = !isLogging,
                     modifier = Modifier.weight(1f).heightIn(min = 48.dp),
                 ) {
                     Text("Pay via UPI")

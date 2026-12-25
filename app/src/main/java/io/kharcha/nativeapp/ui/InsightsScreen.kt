@@ -64,6 +64,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -128,6 +129,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -188,7 +190,15 @@ class InsightsViewModel(
     private var cardTxs: List<InsightsCardTx> = emptyList()
     private var loadJob: Job? = null
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
+        viewModelScope.launch {
+            repository.cardBillRevisions.drop(1).collect { refresh() }
+        }
+    }
 
     fun refresh() {
         loadJob?.cancel()
@@ -1147,8 +1157,8 @@ private val InsightsShareIcon: ImageVector by lazy {
     }.build()
 }
 
-private fun categoryColor(hex: String): Color =
-    IconMath.parseHex(hex)?.let { Color(it) } ?: Color(0xFF888888)
+private fun categoryColor(hex: String, fallback: Color): Color =
+    IconMath.parseHex(hex)?.let { Color(it) } ?: fallback
 
 @Composable
 private fun DonutRing(
@@ -1161,6 +1171,7 @@ private fun DonutRing(
     periodLabel: String,
 ) {
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val fallbackCategoryColor = MaterialTheme.colorScheme.onSurfaceVariant
     val hasSelection = selectedCategory != null && rows.any { it.category == selectedCategory }
     val selectedRow = rows.firstOrNull { it.category == selectedCategory }
     val centerAmount = selectedRow?.amountPaise ?: grandTotalPaise
@@ -1237,7 +1248,7 @@ private fun DonutRing(
                 if (sweep > 0f) {
                     val isSelected = row.category == selectedCategory
                     drawArc(
-                        color = categoryColor(row.color).copy(
+                        color = categoryColor(row.color, fallbackCategoryColor).copy(
                             alpha = if (hasSelection && !isSelected) 0.35f else 1f,
                         ),
                         startAngle = start,
@@ -1332,7 +1343,10 @@ private fun DonutLegendRow(
             modifier = Modifier
                 .width(12.dp)
                 .height(4.dp)
-                .background(categoryColor(row.color), CircleShape),
+                .background(
+                    categoryColor(row.color, MaterialTheme.colorScheme.onSurfaceVariant),
+                    CircleShape,
+                ),
         )
         Text(
             text = row.category,
@@ -2050,43 +2064,52 @@ private fun WavyConsistencyBar(
     modifier: Modifier = Modifier,
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
-    Canvas(modifier = modifier) {
-        val strokeWidthPx = 4.dp.toPx()
-        val startX = strokeWidthPx / 2f
-        val usableWidth = (size.width - strokeWidthPx).coerceAtLeast(0f)
-        if (usableWidth <= 0f) return@Canvas
-        val endX = startX + usableWidth
-        val centerY = size.height / 2f
-        val amplitude = ((size.height - strokeWidthPx) * 0.32f).coerceAtMost(6.dp.toPx())
-        val stepPx = 2.dp.toPx().coerceAtLeast(1f)
-        val omega = (4.5 * 2.0 * PI) / usableWidth.toDouble()
-
-        fun buildWavePath(toX: Float): Path {
-            val path = Path()
-            var x = startX
-            val firstY = centerY + (sin(0.0) * amplitude).toFloat()
-            path.moveTo(startX, firstY)
-            while (x < toX) {
-                x = (x + stepPx).coerceAtMost(toX)
-                val y = centerY + (sin((x - startX).toDouble() * omega) * amplitude).toFloat()
-                path.lineTo(x, y)
+    Box(
+        modifier = modifier.drawWithCache {
+            val strokeWidthPx = 4.dp.toPx()
+            val startX = strokeWidthPx / 2f
+            val usableWidth = (size.width - strokeWidthPx).coerceAtLeast(0f)
+            if (usableWidth <= 0f) {
+                return@drawWithCache onDrawBehind { }
             }
-            return path
-        }
+            val endX = startX + usableWidth
+            val centerY = size.height / 2f
+            val amplitude = ((size.height - strokeWidthPx) * 0.32f).coerceAtMost(6.dp.toPx())
+            val stepPx = 2.dp.toPx().coerceAtLeast(1f)
+            val omega = (4.5 * 2.0 * PI) / usableWidth.toDouble()
 
-        val strokeStyle = Stroke(
-            width = strokeWidthPx,
-            cap = StrokeCap.Round,
-            join = StrokeJoin.Round,
-        )
-        val activeEndX = startX + usableWidth * clamped
-        if (clamped < 1f) {
-            drawPath(path = buildWavePath(endX), color = trackColor, style = strokeStyle)
-        }
-        if (clamped > 0f) {
-            drawPath(path = buildWavePath(activeEndX), color = activeColor, style = strokeStyle)
-        }
-    }
+            fun buildWavePath(toX: Float): Path {
+                val path = Path()
+                var x = startX
+                val firstY = centerY + (sin(0.0) * amplitude).toFloat()
+                path.moveTo(startX, firstY)
+                while (x < toX) {
+                    x = (x + stepPx).coerceAtMost(toX)
+                    val y = centerY + (sin((x - startX).toDouble() * omega) * amplitude).toFloat()
+                    path.lineTo(x, y)
+                }
+                return path
+            }
+
+            val strokeStyle = Stroke(
+                width = strokeWidthPx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+            )
+            val activeEndX = startX + usableWidth * clamped
+            val trackPath = if (clamped < 1f) buildWavePath(endX) else null
+            val activePath = if (clamped > 0f) buildWavePath(activeEndX) else null
+
+            onDrawBehind {
+                if (trackPath != null) {
+                    drawPath(path = trackPath, color = trackColor, style = strokeStyle)
+                }
+                if (activePath != null) {
+                    drawPath(path = activePath, color = activeColor, style = strokeStyle)
+                }
+            }
+        },
+    )
 }
 
 @Composable

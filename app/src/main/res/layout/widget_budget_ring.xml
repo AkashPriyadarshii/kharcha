@@ -15,7 +15,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/widget_budget_title"
-        android:textColor="#A1A1AA"
+        android:textColor="@color/widget_text_muted"
         android:textSize="11sp" />
 
     <FrameLayout
@@ -40,7 +40,7 @@
             android:layout_gravity="center"
             android:maxLines="1"
             android:text="@string/widget_percent_placeholder"
-            android:textColor="#F4F4F6"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp"
             android:textStyle="bold" />
     </FrameLayout>
@@ -54,6 +54,6 @@
         android:gravity="center"
         android:maxLines="1"
         android:text="@string/widget_budget_empty"
-        android:textColor="#A1A1AA"
+        android:textColor="@color/widget_text_muted"
         android:textSize="11sp" />
 </LinearLayout>

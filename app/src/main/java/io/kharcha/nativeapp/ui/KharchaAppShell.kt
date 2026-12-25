@@ -14,13 +14,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
@@ -98,6 +105,8 @@ fun KharchaAppShell(
     isPreviewData: Boolean = false,
     shareDelivery: SharedTextDelivery? = null,
     onShareConsumed: () -> Unit = {},
+    openPlan: Boolean = false,
+    onOpenPlanConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
@@ -142,6 +151,13 @@ fun KharchaAppShell(
         }
     }
 
+    LaunchedEffect(openPlan) {
+        if (openPlan) {
+            navController.navigate("plan") { launchSingleTop = true }
+            onOpenPlanConsumed()
+        }
+    }
+
     Scaffold(
         modifier = modifier,
         containerColor = MaterialTheme.colorScheme.background,
@@ -155,7 +171,12 @@ fun KharchaAppShell(
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
                 },
                 onSelect = { tab ->
-                    haptics.perform(KharchaHaptic.TabSwitch)
+                    val alreadySelected =
+                        currentRoute?.substringBefore('?') == tab.route ||
+                            backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
+                    if (!alreadySelected) {
+                        haptics.perform(KharchaHaptic.TabSwitch)
+                    }
                     navController.navigate(tab.route) {
                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                         launchSingleTop = true
@@ -169,7 +190,14 @@ fun KharchaAppShell(
         // 0ms (Enter/ExitTransition.None). Pushed stack routes get a brief
         // decelerate enter and faster accelerate exit, collapsed to 0ms when
         // reduced motion is active.
-        Column(modifier = Modifier.fillMaxSize().padding(paddingValues)) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .consumeWindowInsets(paddingValues)
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .imePadding(),
+        ) {
             if (isPreviewData) {
                 Surface(
                     color = MaterialTheme.colorScheme.errorContainer,
@@ -511,7 +539,7 @@ fun KharchaAppShell(
 
 /**
  * Floating capsule pill bottom bar for the 4 top-level tabs.
- * Uses [LocalKharchaExtraColors.tabBarBg], hairline border, subtle shadow,
+ * Uses [LocalKharchaExtraColors.tabBarBg], hairline border (0dp shadow elevation),
  * and an active accent-tinted pill with `Role.Tab` / `selected` semantics.
  */
 @Composable
@@ -527,6 +555,7 @@ private fun KharchaFloatingTabBar(
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .padding(horizontal = 16.dp, vertical = 10.dp),
         contentAlignment = Alignment.Center,
     ) {
@@ -534,7 +563,7 @@ private fun KharchaFloatingTabBar(
             shape = RoundedCornerShape(percent = 50),
             color = extra.tabBarBg,
             tonalElevation = 0.dp,
-            shadowElevation = 8.dp,
+            shadowElevation = 0.dp,
             border = BorderStroke(1.dp, extra.hairline),
             modifier = Modifier
                 .fillMaxWidth()
@@ -588,7 +617,7 @@ private fun KharchaFloatingTabBar(
                                             .offset(x = 8.dp, y = (-5).dp)
                                             .sizeIn(minWidth = 16.dp, minHeight = 16.dp)
                                             .clip(CircleShape)
-                                            .background(Color(0xFFB45309))
+                                            .background(extra.warn)
                                             .padding(horizontal = 4.dp, vertical = 1.dp),
                                         contentAlignment = Alignment.Center,
                                     ) {

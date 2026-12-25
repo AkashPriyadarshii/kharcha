@@ -251,28 +251,56 @@ fun UnrecognizedScreen(
             }
         }
         uiState.actionError?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                if (message.contains("refresh", ignoreCase = true)) {
+                    TextButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(text = "Retry")
+                    }
+                }
+            }
         }
-        uiState.actionNotice?.let { message ->
-            Text(
-                text = message,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+        if (uiState.actionError == null && uiState.loadError == null) {
+            uiState.actionNotice?.let { message ->
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+            }
         }
         if (uiState.loadError != null && uiState.items.isNotEmpty()) {
-            Text(
-                text = uiState.loadError,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(bottom = 8.dp),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = uiState.loadError,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp),
+                ) {
+                    Text(text = "Retry")
+                }
+            }
         }
         when {
             uiState.isLoading && uiState.items.isEmpty() -> Column(

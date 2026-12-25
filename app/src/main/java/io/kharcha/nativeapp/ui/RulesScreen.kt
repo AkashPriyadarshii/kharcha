@@ -225,14 +225,13 @@ private fun RuleCard(
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val category = rule.actions.firstOrNull { it.type == RuleActionType.SET_CATEGORY }?.value
     KharchaCard(modifier = modifier, onClick = onOpen) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.fillMaxWidth(),
         ) {
-            KharchaInitialTile(text = category?.takeIf { it.isNotBlank() } ?: rule.name)
+            KharchaInitialTile(text = rule.name)
             Text(
                 text = rule.name,
                 style = MaterialTheme.typography.titleMedium,
@@ -297,7 +296,16 @@ private fun RuleCard(
 private fun usageLabel(usageCount: Long): String = when {
     usageCount <= 0L -> "Not used yet"
     usageCount == 1L -> "Used 1 time"
-    else -> "Used $usageCount times"
+    else -> "Used ${formatIndianCount(usageCount)} times"
+}
+
+private fun formatIndianCount(value: Long): String {
+    val digits = value.toString()
+    if (digits.length <= 3) return digits
+    val lastThree = digits.takeLast(3)
+    val rest = digits.dropLast(3)
+    val grouped = rest.reversed().chunked(2).joinToString(",").reversed()
+    return "$grouped,$lastThree"
 }
 
 private fun conditionValueText(condition: RuleCondition): String {

@@ -185,7 +185,7 @@ fun hibernationHealthRow(status: Int): HealthRow = when (status) {
         HealthRow("Hibernation", "Not applicable", HealthTone.UNKNOWN)
     UNUSED_RESTRICTIONS_API_30_BACKPORT,
     UNUSED_RESTRICTIONS_API_30,
-    UNUSED_RESTRICTIONS_API_31 -> HealthRow("Hibernation", "Applicable", HealthTone.WARN)
+    UNUSED_RESTRICTIONS_API_31 -> HealthRow("Hibernation", "Enabled", HealthTone.WARN)
     else -> HealthRow("Hibernation", "Unknown", HealthTone.UNKNOWN)
 }
 

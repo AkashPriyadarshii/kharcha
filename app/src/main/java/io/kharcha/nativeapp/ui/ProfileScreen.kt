@@ -104,6 +104,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -168,6 +169,12 @@ class ProfileViewModel(
 
     init {
         refreshRepoCounts()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refreshRepoCounts() }
+        }
+        viewModelScope.launch {
+            repository.cardBillRevisions.drop(1).collect { refreshRepoCounts() }
+        }
         viewModelScope.launch {
             appLockStore.enabledFlow().collect { enabled ->
                 _uiState.update { it.copy(appLockEnabled = enabled) }
@@ -618,7 +625,7 @@ fun ProfileScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Text(text = "Your profile", style = MaterialTheme.typography.titleMedium)
                         Text(
-                            text = if (uiState.listenerBound) "Listener Active" else "Reconnecting…",
+                            text = if (uiState.listenerBound) "Auto-capture on" else "Auto-capture paused",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (uiState.listenerBound) extra.income else extra.warn,
                         )
@@ -703,7 +710,7 @@ fun ProfileScreen(
         KharchaCard {
             ProfileLine(
                 label = "Transactions",
-                value = "${uiState.transactionCount}",
+                value = formatIndianCount(uiState.transactionCount),
                 tnum = true,
             )
         }
@@ -1334,6 +1341,15 @@ private fun ProfileSearchResults(
             )
         }
     }
+}
+
+private fun formatIndianCount(count: Int): String {
+    val digits = kotlin.math.abs(count.toLong()).toString()
+    val sign = if (count < 0) "-" else ""
+    if (digits.length <= 3) return "$sign$digits"
+    val tail = digits.takeLast(3)
+    val head = digits.dropLast(3).reversed().chunked(2).joinToString(",").reversed()
+    return "$sign$head,$tail"
 }
 
 @Composable

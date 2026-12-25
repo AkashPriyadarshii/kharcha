@@ -167,9 +167,6 @@ fun TransactionDetailScreen(
                     style = MaterialTheme.typography.headlineMedium,
                     modifier = Modifier.weight(1f),
                 )
-                if (TransactionDetailAction.EDIT in actions) {
-                    KharchaPill(text = "Edit", onClick = onEdit)
-                }
             }
 
             Column(
@@ -277,11 +274,21 @@ fun TransactionDetailScreen(
                         )
                     }
                     if (TransactionDetailAction.DELETE in actions) {
-                        KharchaPill(
-                            text = if (deleting) "Deleting…" else "Delete",
-                            enabled = !deleting && !duplicating,
+                        val deleteEnabled = !deleting && !duplicating
+                        TextButton(
                             onClick = { confirmDelete = true },
-                        )
+                            enabled = deleteEnabled,
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(
+                                text = if (deleting) "Deleting…" else "Delete",
+                                color = if (deleteEnabled) {
+                                    MaterialTheme.colorScheme.error
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                },
+                            )
+                        }
                     }
                 }
 

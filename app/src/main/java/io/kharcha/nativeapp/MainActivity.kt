@@ -18,12 +18,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.notifications.BillReminderNotificationState
 import io.kharcha.nativeapp.theme.KharchaAccent
 import io.kharcha.nativeapp.theme.KharchaTheme
 import io.kharcha.nativeapp.ui.AppLockGate
@@ -46,6 +48,8 @@ import io.kharcha.nativeapp.widget.WidgetTarget
 
 private const val KEY_SHARE_TEXT = "share_intake_text"
 private const val KEY_WIDGET_TARGET = "widget_target"
+private const val KEY_OPEN_PLAN = "open_plan"
+private const val EXTRA_SHORTCUT = "kharcha_shortcut"
 
 // Debug builds may use the fake preview repository (badged on-screen);
 // release builds always use the real KharchaDb-backed implementation.
@@ -59,7 +63,12 @@ class MainActivity : ComponentActivity() {
     // relaunch cannot replay it; rotation restores it from saved state.
     private val widgetTarget = mutableStateOf<WidgetTarget?>(null)
 
+    // Bill-reminder notification tap ("Open Plan"). Consumed once in
+    // KharchaAppShell so a task relaunch or rotation cannot replay it.
+    private val openPlanRequest = mutableStateOf(false)
+
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.auto(
                 android.graphics.Color.TRANSPARENT,
@@ -81,14 +90,30 @@ class MainActivity : ComponentActivity() {
                 shareDelivery.value = SharedTextDelivery(it, ++shareSequence)
             }
         }
+        val shortcut = if (savedInstanceState == null) intent?.getStringExtra(EXTRA_SHORTCUT) else null
+        intent?.removeExtra(EXTRA_SHORTCUT)
         widgetTarget.value = if (savedInstanceState == null) {
-            WidgetTarget.fromExtra(intent?.getStringExtra(EXTRA_WIDGET_TARGET))
+            WidgetTarget.fromExtra(intent?.getStringExtra(EXTRA_WIDGET_TARGET)) ?: when (shortcut) {
+                "quick_add" -> WidgetTarget.QUICK_ADD
+                "ledger" -> WidgetTarget.RECENT
+                else -> null
+            }
         } else {
             // Recreation replays the original intent; trust the saved state so a
             // dismissed destination cannot come back.
             WidgetTarget.fromExtra(savedInstanceState.getString(KEY_WIDGET_TARGET))
         }
         intent?.removeExtra(EXTRA_WIDGET_TARGET)
+        openPlanRequest.value = if (savedInstanceState == null) {
+            intent?.getBooleanExtra(BillReminderNotificationState.EXTRA_OPEN_PLAN, false) == true ||
+                shortcut == "plan"
+        } else {
+            savedInstanceState.getBoolean(KEY_OPEN_PLAN, false)
+        }
+        intent?.removeExtra(BillReminderNotificationState.EXTRA_OPEN_PLAN)
+        if (openPlanRequest.value) {
+            widgetTarget.value = null
+        }
         val repository: KharchaRepository = KharchaRepositoryImpl(applicationContext)
         val settingsStore = SettingsStore(applicationContext)
         val themeVariantStore = ThemeVariantStore(settingsStore)
@@ -138,6 +163,8 @@ class MainActivity : ComponentActivity() {
                                     // replay an already-finished share.
                                     setIntent(Intent(Intent.ACTION_MAIN))
                                 },
+                                openPlan = openPlanRequest.value,
+                                onOpenPlanConsumed = { openPlanRequest.value = false },
                                 onRefreshWidgets = { WidgetScheduling.refreshNow(applicationContext) },
                             )
                         }
@@ -166,6 +193,7 @@ class MainActivity : ComponentActivity() {
         super.onSaveInstanceState(outState)
         shareDelivery.value?.let { outState.putString(KEY_SHARE_TEXT, it.text) }
         widgetTarget.value?.let { outState.putString(KEY_WIDGET_TARGET, it.extraValue) }
+        outState.putBoolean(KEY_OPEN_PLAN, openPlanRequest.value)
     }
 
     // The manifest's singleTask launch mode routes a share or widget tap while
@@ -173,9 +201,21 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        val target = WidgetTarget.fromExtra(intent.getStringExtra(EXTRA_WIDGET_TARGET))
+        val shortcut = intent.getStringExtra(EXTRA_SHORTCUT)
+        intent.removeExtra(EXTRA_SHORTCUT)
+        val openPlan = intent.getBooleanExtra(BillReminderNotificationState.EXTRA_OPEN_PLAN, false) ||
+            shortcut == "plan"
+        intent.removeExtra(BillReminderNotificationState.EXTRA_OPEN_PLAN)
+        val target = WidgetTarget.fromExtra(intent.getStringExtra(EXTRA_WIDGET_TARGET)) ?: when (shortcut) {
+            "quick_add" -> WidgetTarget.QUICK_ADD
+            "ledger" -> WidgetTarget.RECENT
+            else -> null
+        }
         intent.removeExtra(EXTRA_WIDGET_TARGET)
-        if (target != null) {
+        if (openPlan) {
+            widgetTarget.value = null
+            openPlanRequest.value = true
+        } else if (target != null) {
             widgetTarget.value = target
         } else {
             deliverShareIntent(intent)
@@ -208,6 +248,8 @@ private fun WidgetEntry(
     settingsStore: SettingsStore,
     shareDelivery: SharedTextDelivery?,
     onShareConsumed: () -> Unit,
+    openPlan: Boolean,
+    onOpenPlanConsumed: () -> Unit,
     onRefreshWidgets: () -> Unit,
 ) {
     if (target != null && target != WidgetTarget.QUICK_ADD) {
@@ -239,6 +281,8 @@ private fun WidgetEntry(
                 isPreviewData = false,
                 shareDelivery = shareDelivery,
                 onShareConsumed = onShareConsumed,
+                openPlan = openPlan,
+                onOpenPlanConsumed = onOpenPlanConsumed,
             )
             if (target == WidgetTarget.QUICK_ADD) {
                 QuickAddRoute(

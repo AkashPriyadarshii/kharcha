@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.kharcha.data.DEFAULT_EXCHANGE_RATES
 import io.kharcha.data.ExchangeRateStore
 import io.kharcha.data.ExchangeRates
+import io.kharcha.data.RATE_SCALE
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.formatScaledRate
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
@@ -229,6 +230,7 @@ private fun CurrencyRateRow(
     onDraftChange: (String) -> Unit,
 ) {
     val check = remember(draft) { checkRateDraft(draft) }
+    val warnColor = LocalKharchaExtraColors.current.warn
     Column(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
@@ -256,7 +258,21 @@ private fun CurrencyRateRow(
                 when (check) {
                     RateDraftCheck.Empty -> Text(text = NO_RATE_HINT)
                     is RateDraftCheck.Invalid -> Text(text = check.message)
-                    is RateDraftCheck.Ok -> Text(text = ratePreview(base, currency, check.rateScaled))
+                    is RateDraftCheck.Ok -> {
+                        val isExtreme = check.rateScaled > 1_000L * RATE_SCALE ||
+                            check.rateScaled < RATE_SCALE / 10_000L
+                        if (isExtreme) {
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(text = ratePreview(base, currency, check.rateScaled))
+                                Text(
+                                    text = "Unusual rate — double-check before saving.",
+                                    color = warnColor,
+                                )
+                            }
+                        } else {
+                            Text(text = ratePreview(base, currency, check.rateScaled))
+                        }
+                    }
                 }
             },
         )

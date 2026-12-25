@@ -3,6 +3,7 @@
      WorkManager pass, never the system's 30-minute minimum poll. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_summary"
+    android:previewLayout="@layout/widget_summary"
     android:minHeight="110dp"
     android:minWidth="250dp"
     android:resizeMode="horizontal|vertical"

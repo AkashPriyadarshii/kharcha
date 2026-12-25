@@ -187,8 +187,9 @@ private fun LoanListScreen(
 ) {
     val ordered = remember(loans) { sortedLoans(loans) }
     val live = remember(ordered) { ordered.filter { !it.archived } }
-    val monthlyEmi = remember(live) { live.sumOf { effectiveEmiPaise(it) } }
-    val outstanding = remember(live) { live.sumOf { remainingBalancePaise(it) } }
+    val active = remember(live) { live.filterNot(::loanIsFullyPaid) }
+    val monthlyEmi = remember(active) { active.sumOf { effectiveEmiPaise(it) } }
+    val outstanding = remember(active) { active.sumOf { remainingBalancePaise(it) } }
     val paidOff = remember(live) { live.count { loanIsFullyPaid(it) } }
     val archivedCount = remember(ordered) { ordered.count { it.archived } }
 
@@ -237,7 +238,7 @@ private fun LoanListScreen(
                 }
             }
             Text(
-                text = "${live.size} active · $paidOff paid off" +
+                text = "${active.size} active · $paidOff paid off" +
                     if (archivedCount > 0) " · $archivedCount archived" else "",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

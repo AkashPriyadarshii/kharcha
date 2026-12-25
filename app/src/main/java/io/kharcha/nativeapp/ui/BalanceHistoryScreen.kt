@@ -28,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -55,6 +56,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -82,6 +84,12 @@ class BalanceHistoryViewModel(
 
     private val _uiState = MutableStateFlow(BalanceHistoryUiState())
     val uiState: StateFlow<BalanceHistoryUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
+    }
 
     fun refresh() {
         anchorMs = nowMsProvider()
@@ -295,6 +303,12 @@ private fun BalanceChart(
         ?.let { "Running balance over the last $rangeDays days. $it" }
         ?: "Running balance over the last $rangeDays days"
 
+    val minValue = remember(buckets) { minOf(0L, buckets.minOfOrNull { it.balancePaise } ?: 0L) }
+    val maxValue = remember(buckets) { maxOf(0L, buckets.maxOfOrNull { it.balancePaise } ?: 0L) }
+    val crossesZero = remember(buckets) {
+        buckets.any { it.balancePaise < 0L } && buckets.any { it.balancePaise > 0L }
+    }
+
     Box(modifier = modifier.semantics { contentDescription = description }) {
         Canvas(
             modifier = Modifier
@@ -318,8 +332,6 @@ private fun BalanceChart(
         ) {
             if (buckets.isEmpty()) return@Canvas
             val strokeWidth = 2.dp.toPx()
-            val minValue = minOf(0L, buckets.minOf { it.balancePaise })
-            val maxValue = maxOf(0L, buckets.maxOf { it.balancePaise })
             val span = (maxValue - minValue).coerceAtLeast(1L).toDouble()
 
             fun yOf(value: Long): Float =
@@ -333,6 +345,11 @@ private fun BalanceChart(
                 start = Offset(0f, baselineY),
                 end = Offset(size.width, baselineY),
                 strokeWidth = 1.dp.toPx(),
+                pathEffect = if (crossesZero) {
+                    PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()), 0f)
+                } else {
+                    null
+                },
             )
 
             val count = buckets.size
@@ -377,6 +394,23 @@ private fun BalanceChart(
                 drawCircle(color = lineColor, radius = 4.dp.toPx(), center = point)
                 drawCircle(color = surfaceColor, radius = 2.dp.toPx(), center = point)
             }
+        }
+
+        if (buckets.isNotEmpty() && selectedLabel == null) {
+            MoneyText(
+                paise = maxValue,
+                stealth = stealth,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
+            )
+            MoneyText(
+                paise = minValue,
+                stealth = stealth,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.align(Alignment.BottomStart).padding(2.dp),
+            )
         }
 
         if (selectedLabel != null) {

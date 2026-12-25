@@ -1,18 +1,24 @@
 package io.kharcha.nativeapp.ui.design
 
+import android.content.Context
 import android.provider.Settings
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.Easing
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 
 /**
  * One motion + haptics taxonomy for the whole port.
@@ -37,6 +43,7 @@ object KharchaMotion {
         Medium(160),
         Long(260),
         Ambient(900),
+        Celebration(1400),
     }
 
     /** Standard curves; entrances decelerate, exits accelerate. */
@@ -57,9 +64,11 @@ object KharchaMotion {
 val KharchaMotion.Easing.composeEasing: Easing
     get() = when (this) {
         KharchaMotion.Easing.Standard -> FastOutSlowInEasing
-        KharchaMotion.Easing.Decelerate -> LinearOutSlowInEasing
+        KharchaMotion.Easing.Decelerate -> DecelerateCurve
         KharchaMotion.Easing.Accelerate -> FastOutLinearInEasing
     }
+
+private val DecelerateCurve = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 /** The interactions that own a haptic; screens pick one, never a raw type. */
 enum class KharchaHaptic { ButtonPress, TabSwitch, DestructiveConfirm, Success }
@@ -100,19 +109,24 @@ fun interface KharchaHaptics {
     fun perform(event: KharchaHaptic)
 }
 
+private fun readReducedMotion(context: Context): Boolean =
+    runCatching {
+        Settings.Global.getFloat(
+            context.contentResolver,
+            Settings.Global.ANIMATOR_DURATION_SCALE,
+            1f,
+        )
+    }.getOrDefault(1f).let(KharchaMotion::isReducedMotion)
+
 /** True when the system animator duration scale is zero (reduced motion). */
 @Composable
 fun rememberReducedMotion(): Boolean {
     val context = LocalContext.current
-    return remember(context) {
-        runCatching {
-            Settings.Global.getFloat(
-                context.contentResolver,
-                Settings.Global.ANIMATOR_DURATION_SCALE,
-                1f,
-            )
-        }.getOrDefault(1f).let(KharchaMotion::isReducedMotion)
+    var reduced by remember(context) { mutableStateOf(readReducedMotion(context)) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        reduced = readReducedMotion(context)
     }
+    return reduced
 }
 
 /**

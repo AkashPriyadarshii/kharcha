@@ -2,6 +2,7 @@
 <!-- 4x3 cells; same WorkManager-driven refresh policy as the summary widget. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:initialLayout="@layout/widget_recent"
+    android:previewLayout="@layout/widget_recent"
     android:minHeight="180dp"
     android:minWidth="250dp"
     android:resizeMode="horizontal|vertical"

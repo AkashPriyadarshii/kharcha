@@ -3,6 +3,7 @@ package io.kharcha.data
 import android.content.Context
 import io.kharcha.engine.InboxItem
 import io.kharcha.engine.InboxQueue
+import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.KharchaDb
 import io.kharcha.engine.KharchaNotificationListenerService
 import io.kharcha.engine.SoftDeleteOutcome
@@ -15,6 +16,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
 /**
@@ -153,6 +155,10 @@ class KharchaRepositoryImpl(
      */
     override fun isNotificationListenerBound(): Boolean =
         KharchaNotificationListenerService.isBound()
+
+    override val transactionRevisions: Flow<Long> = KharchaCapturePipeline.transactionRevisions
+
+    override val cardBillRevisions: Flow<Long> = KharchaCapturePipeline.cardBillRevisions
 }
 
 /** Canonical identity of an account key, plus the normalized bank/mask to write. */

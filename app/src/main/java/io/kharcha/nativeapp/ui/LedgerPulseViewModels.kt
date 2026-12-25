@@ -20,6 +20,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -44,7 +45,12 @@ class LedgerViewModel(
     private val _uiState = MutableStateFlow(LedgerUiState())
     val uiState: StateFlow<LedgerUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
+    }
 
     private var loadJob: kotlinx.coroutines.Job? = null
 
@@ -153,6 +159,9 @@ class PulseViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
         if (settingsStore != null) {
             viewModelScope.launch {
                 settingsStore.longFlow(MONTHLY_LIMIT_KEY, DEFAULT_MONTHLY_LIMIT_PAISE).collect { limit ->

@@ -61,6 +61,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,7 +85,15 @@ class AccountsViewModel(
     private val _uiState = MutableStateFlow(AccountsUiState())
     val uiState: StateFlow<AccountsUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
+        viewModelScope.launch {
+            repository.cardBillRevisions.drop(1).collect { refresh() }
+        }
+    }
 
     fun refresh() {
         viewModelScope.launch {
@@ -147,6 +156,7 @@ fun AccountsRoute(
         stealth = stealth,
         mergeNotice = mergeNotice,
         mergeNoticeIsError = mergeNoticeIsError,
+        onRetry = viewModel::refresh,
     )
     if (showAdd) {
         AccountAddSheet(
@@ -306,6 +316,7 @@ fun AccountsScreen(
     onMergeAccounts: (() -> Unit)? = null,
     mergeNotice: String? = null,
     mergeNoticeIsError: Boolean = false,
+    onRetry: (() -> Unit)? = null,
 ) {
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
@@ -330,6 +341,8 @@ fun AccountsScreen(
                 uiState.error != null -> KharchaEmptyState(
                     title = "Couldn't load accounts",
                     subtitle = errorSubtitle("Couldn't load accounts", uiState.error),
+                    actionLabel = onRetry?.let { "Retry" },
+                    onAction = onRetry,
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                 )
                 uiState.isLoading && uiState.rows.isEmpty() -> Column(
@@ -385,17 +398,19 @@ fun AccountsScreen(
                 }
             }
         }
-        FloatingActionButton(
-            onClick = onAddAccount,
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = MaterialTheme.colorScheme.onPrimary,
-            shape = CircleShape,
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(16.dp)
-                .semantics { contentDescription = "Add account" },
-        ) {
-            Text(text = "+", style = MaterialTheme.typography.headlineMedium)
+        if (uiState.error == null) {
+            FloatingActionButton(
+                onClick = onAddAccount,
+                containerColor = MaterialTheme.colorScheme.primary,
+                contentColor = MaterialTheme.colorScheme.onPrimary,
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(16.dp)
+                    .semantics { contentDescription = "Add account" },
+            ) {
+                Text(text = "+", style = MaterialTheme.typography.headlineMedium)
+            }
         }
     }
 }

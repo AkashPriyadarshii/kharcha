@@ -13,7 +13,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:text="@string/widget_next_bills_title"
-        android:textColor="#A1A1AA"
+        android:textColor="@color/widget_text_muted"
         android:textSize="11sp" />
 
     <LinearLayout
@@ -31,7 +31,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#F4F4F6"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp" />
 
         <TextView
@@ -39,7 +39,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -47,7 +47,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -66,7 +66,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#F4F4F6"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp" />
 
         <TextView
@@ -74,7 +74,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -82,7 +82,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -101,7 +101,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:textColor="#F4F4F6"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp" />
 
         <TextView
@@ -109,7 +109,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="6dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="11sp" />
 
         <TextView
@@ -117,7 +117,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginStart="8dp"
-            android:textColor="#A1A1AA"
+            android:textColor="@color/widget_text_muted"
             android:textSize="13sp" />
     </LinearLayout>
 
@@ -127,6 +127,6 @@
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
         android:text="@string/widget_next_bills_empty"
-        android:textColor="#A1A1AA"
+        android:textColor="@color/widget_text_muted"
         android:textSize="13sp" />
 </LinearLayout>

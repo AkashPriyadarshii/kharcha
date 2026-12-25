@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -170,7 +173,15 @@ fun GoalDetailScreen(
                         enabled = goal.active,
                         onClick = onAddContribution,
                     )
-                    KharchaPill(text = "Delete goal", onClick = { confirmDelete = true })
+                    OutlinedButton(
+                        onClick = { confirmDelete = true },
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            contentColor = MaterialTheme.colorScheme.error,
+                        ),
+                    ) {
+                        Text("Delete goal", color = MaterialTheme.colorScheme.error)
+                    }
                 }
             }
 
@@ -268,7 +279,9 @@ private fun ContributionRow(
             )
         }
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = onRemove) { Text("Unlink") }
+            TextButton(onClick = onRemove) {
+                Text("Unlink", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
     }
 }

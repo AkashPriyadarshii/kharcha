@@ -55,6 +55,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
             android:theme="@style/Theme.KharchaNative">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
@@ -66,6 +67,9 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
             </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
         <!-- grants content:// URIs for cacheDir/shared (share-card PNGs) and

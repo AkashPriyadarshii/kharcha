@@ -318,13 +318,23 @@ fun SettingsSmsCheckupScreen(
                             Text(text = "Cancel scan")
                         }
                     } else {
-                        Text(
-                            text = "Reads your device SMS inbox locally for the last 30 days and logs " +
-                                "bank/UPI alerts into Kharcha. Nothing leaves your phone.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                        val scanRunningFresh = runningFresh(uiState.latest, nowMs)
+                        if (scanRunningFresh) {
+                            Text(
+                                text = "A scan is already running. Wait for it to finish before starting another.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        } else {
+                            Text(
+                                text = "Reads your device SMS inbox locally for the last 30 days and logs " +
+                                    "bank/UPI alerts into Kharcha. Nothing leaves your phone.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                         Button(
+                            enabled = !scanRunningFresh,
                             onClick = {
                                 val granted = ContextCompat.checkSelfPermission(
                                     context,
@@ -343,7 +353,7 @@ fun SettingsSmsCheckupScreen(
                             },
                             modifier = Modifier.sizeIn(minHeight = 48.dp),
                         ) {
-                            Text(text = "Scan SMS inbox")
+                            Text(text = if (scanRunningFresh) "Scan in progress…" else "Scan SMS inbox")
                         }
                     }
                     scanNotice?.let { notice ->
@@ -365,7 +375,23 @@ fun SettingsSmsCheckupScreen(
                 }
 
                 KharchaSectionHeader(title = "Capture health")
-                HealthRowItem(row = listenerHealthRow(uiState.health))
+                HealthRowItem(row = listenerHealthRow(uiState.health)) {
+                    val listener = uiState.health
+                    if (listener != null && !listener.listenerRunning) {
+                        Text(
+                            text = "Enable notification access in Android Settings so new alerts " +
+                                "are captured as they arrive.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        OutlinedButton(
+                            onClick = { CaptureSystemSettings.openNotificationListener(context) },
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text(text = "Open notification access settings")
+                        }
+                    }
+                }
                 HealthRowItem(row = batteryHealthRow(uiState.health)) {
                     val health = uiState.health
                     if (health != null && !health.batteryExempt) {

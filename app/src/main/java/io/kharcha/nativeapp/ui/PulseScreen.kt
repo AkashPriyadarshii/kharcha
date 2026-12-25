@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -45,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -75,7 +77,10 @@ import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.Money
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
+import io.kharcha.nativeapp.ui.design.KharchaMotion
 import io.kharcha.nativeapp.ui.design.MoneyText
+import io.kharcha.nativeapp.ui.design.composeEasing
+import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
 import io.kharcha.nativeapp.ui.icons.MerchantAvatar
 import io.kharcha.nativeapp.ui.icons.hasBrandLogo
@@ -343,6 +348,7 @@ fun PulseScreen(
     now: LocalDate = LocalDate.now(),
 ) {
     val extra = LocalKharchaExtraColors.current
+    val reducedMotion = rememberReducedMotion()
     val needsReview = uiState.needsReviewCount
     var reviewDismissed by remember { mutableStateOf(false) }
     var showPaceMathSheet by remember { mutableStateOf(false) }
@@ -407,10 +413,7 @@ fun PulseScreen(
                     }
                     Text(
                         text = "Kharcha",
-                        style = MaterialTheme.typography.titleLarge.copy(
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                        ),
+                        style = MaterialTheme.typography.titleLarge,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         softWrap = false,
@@ -437,7 +440,18 @@ fun PulseScreen(
                 contentPadding = PaddingValues(16.dp),
                 onClick = if (!uiState.hasLimit) onOpenPlan else null,
                 modifier = Modifier
-                    .animateContentSize()
+                    .then(
+                        if (reducedMotion) {
+                            Modifier
+                        } else {
+                            Modifier.animateContentSize(
+                                animationSpec = tween(
+                                    durationMillis = KharchaMotion.Duration.Medium.millis,
+                                    easing = KharchaMotion.Easing.Decelerate.composeEasing,
+                                ),
+                            )
+                        },
+                    )
                     .semantics(mergeDescendants = true) {
                     contentDescription = when {
                         !uiState.hasSnapshot -> "Remaining this month, unavailable"
@@ -525,7 +539,6 @@ fun PulseScreen(
                     paceFraction = paceFraction,
                     activeColor = meterColor,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                    dotColor = MaterialTheme.colorScheme.onSurface,
                     haloColor = MaterialTheme.colorScheme.surface,
                     modifier = Modifier.padding(top = 12.dp),
                 )
@@ -832,7 +845,7 @@ fun PulseScreen(
             shape = CircleShape,
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 4.dp),
+            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 18.dp)
@@ -1229,92 +1242,94 @@ private fun WavySpendMeter(
     paceFraction: Float,
     activeColor: Color,
     trackColor: Color,
-    dotColor: Color,
     haloColor: Color,
     modifier: Modifier = Modifier,
 ) {
     val clampedProgress = progress.coerceIn(0f, 1f)
     val clampedPace = paceFraction.coerceIn(0.03f, 0.97f)
     Column(modifier = modifier.fillMaxWidth()) {
-        Canvas(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(34.dp)
                 .semantics {
                     contentDescription = "${(clampedProgress * 100).toInt()} percent of monthly limit spent"
-                },
-        ) {
-            val strokePx = 2.6.dp.toPx()
-            val padX = strokePx / 2f
-            val drawableWidth = (size.width - padX * 2f).coerceAtLeast(0f)
-            val wavelengthPx = 24.dp.toPx()
-            val amplitudePx = 2.4.dp.toPx()
-            val risePx = 12.dp.toPx()
-            val baseBottom = size.height - 2.dp.toPx()
-            val steps = ceil(drawableWidth / 2.dp.toPx()).toInt().coerceAtLeast(4)
-
-            fun waveY(x: Float): Float {
-                val t = (x / drawableWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
-                val trendY = (size.height * 0.66f) - (t * risePx)
-                return trendY + sin((x / wavelengthPx) * 2.0 * PI).toFloat() * amplitudePx
-            }
-
-            // Full wavy muted track
-            val trackPath = Path()
-            for (i in 0..steps) {
-                val x = (drawableWidth * i) / steps
-                val y = waveY(x)
-                if (i == 0) trackPath.moveTo(padX + x, y) else trackPath.lineTo(padX + x, y)
-            }
-            drawPath(
-                path = trackPath,
-                color = trackColor,
-                style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
-            )
-
-            // Active wavy segment + subtle vertical gradient wash underneath
-            val activeFraction = clampedProgress.coerceAtLeast(0f)
-            if (activeFraction > 0f && drawableWidth > 0f) {
-                val activeSpan = drawableWidth * activeFraction
-                val activeSteps = ceil(activeSpan / 2.dp.toPx()).toInt().coerceAtLeast(2)
-                val activePath = Path()
-                val fillPath = Path()
-                for (i in 0..activeSteps) {
-                    val x = (activeSpan * i) / activeSteps
-                    val y = waveY(x)
-                    if (i == 0) {
-                        activePath.moveTo(padX + x, y)
-                        fillPath.moveTo(padX + x, baseBottom)
-                        fillPath.lineTo(padX + x, y)
-                    } else {
-                        activePath.lineTo(padX + x, y)
-                        fillPath.lineTo(padX + x, y)
-                    }
                 }
-                fillPath.lineTo(padX + activeSpan, baseBottom)
-                fillPath.close()
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        colors = listOf(activeColor.copy(alpha = 0.14f), activeColor.copy(alpha = 0f)),
-                        startY = 0f,
-                        endY = baseBottom,
-                    ),
-                )
-                drawPath(
-                    path = activePath,
-                    color = activeColor,
-                    style = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                )
-            }
+                .drawWithCache {
+                    val strokePx = 2.6.dp.toPx()
+                    val padX = strokePx / 2f
+                    val drawableWidth = (size.width - padX * 2f).coerceAtLeast(0f)
+                    val wavelengthPx = 24.dp.toPx()
+                    val amplitudePx = 2.4.dp.toPx()
+                    val risePx = 12.dp.toPx()
+                    val baseBottom = size.height - 2.dp.toPx()
+                    val steps = ceil(drawableWidth / 2.dp.toPx()).toInt().coerceAtLeast(4)
 
-            // Today marker dot with soft halo sitting on the wave
-            val dotX = drawableWidth * clampedPace
-            val dotY = waveY(dotX)
-            drawCircle(color = activeColor.copy(alpha = 0.18f), radius = 8.dp.toPx(), center = Offset(padX + dotX, dotY))
-            drawCircle(color = haloColor, radius = 5.dp.toPx(), center = Offset(padX + dotX, dotY))
-            drawCircle(color = activeColor, radius = 3.2.dp.toPx(), center = Offset(padX + dotX, dotY))
-        }
+                    fun waveY(x: Float): Float {
+                        val t = (x / drawableWidth.coerceAtLeast(1f)).coerceIn(0f, 1f)
+                        val trendY = (size.height * 0.66f) - (t * risePx)
+                        return trendY + sin((x / wavelengthPx) * 2.0 * PI).toFloat() * amplitudePx
+                    }
+
+                    val trackPath = Path()
+                    for (i in 0..steps) {
+                        val x = (drawableWidth * i) / steps
+                        val y = waveY(x)
+                        if (i == 0) trackPath.moveTo(padX + x, y) else trackPath.lineTo(padX + x, y)
+                    }
+                    val trackStroke = Stroke(width = strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+                    val activeFraction = clampedProgress.coerceAtLeast(0f)
+                    var activePath: Path? = null
+                    var fillPath: Path? = null
+                    var fillBrush: Brush? = null
+                    if (activeFraction > 0f && drawableWidth > 0f) {
+                        val activeSpan = drawableWidth * activeFraction
+                        val activeSteps = ceil(activeSpan / 2.dp.toPx()).toInt().coerceAtLeast(2)
+                        val aPath = Path()
+                        val fPath = Path()
+                        for (i in 0..activeSteps) {
+                            val x = (activeSpan * i) / activeSteps
+                            val y = waveY(x)
+                            if (i == 0) {
+                                aPath.moveTo(padX + x, y)
+                                fPath.moveTo(padX + x, baseBottom)
+                                fPath.lineTo(padX + x, y)
+                            } else {
+                                aPath.lineTo(padX + x, y)
+                                fPath.lineTo(padX + x, y)
+                            }
+                        }
+                        fPath.lineTo(padX + activeSpan, baseBottom)
+                        fPath.close()
+                        activePath = aPath
+                        fillPath = fPath
+                        fillBrush = Brush.verticalGradient(
+                            colors = listOf(activeColor.copy(alpha = 0.14f), activeColor.copy(alpha = 0f)),
+                            startY = 0f,
+                            endY = baseBottom,
+                        )
+                    }
+
+                    val dotX = drawableWidth * clampedPace
+                    val dotY = waveY(dotX)
+                    val dotCenter = Offset(padX + dotX, dotY)
+                    val outerRadius = 8.dp.toPx()
+                    val haloRadius = 5.dp.toPx()
+                    val coreRadius = 3.2.dp.toPx()
+
+                    onDrawBehind {
+                        drawPath(path = trackPath, color = trackColor, style = trackStroke)
+                        if (fillPath != null && fillBrush != null && activePath != null) {
+                            drawPath(path = fillPath, brush = fillBrush)
+                            drawPath(path = activePath, color = activeColor, style = trackStroke)
+                        }
+                        drawCircle(color = activeColor.copy(alpha = 0.18f), radius = outerRadius, center = dotCenter)
+                        drawCircle(color = haloColor, radius = haloRadius, center = dotCenter)
+                        drawCircle(color = activeColor, radius = coreRadius, center = dotCenter)
+                    }
+                },
+        )
         BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
             val offsetDp = (maxWidth * clampedPace - 16.dp).coerceIn(0.dp, (maxWidth - 36.dp).coerceAtLeast(0.dp))
             Text(
@@ -1430,7 +1445,6 @@ private fun QuickActionTile(
                     Text(
                         text = if (badgeCount > 99) "99+" else badgeCount.toString(),
                         style = MaterialTheme.typography.labelSmall.copy(
-                            fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             fontFeatureSettings = "tnum",
                         ),

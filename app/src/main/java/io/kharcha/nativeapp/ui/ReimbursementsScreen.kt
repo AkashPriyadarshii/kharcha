@@ -25,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -151,7 +152,12 @@ fun ReimbursementsScreen(
                     label = "Net",
                     modifier = Modifier.weight(1f),
                 ) {
-                    MoneyText(paise = totals.netPaise, stealth = stealth, showPlus = true)
+                    MoneyText(
+                        paise = totals.netPaise,
+                        stealth = stealth,
+                        showPlus = true,
+                        color = if (totals.netPaise < 0L) MaterialTheme.colorScheme.error else Color.Unspecified,
+                    )
                 }
             }
             Text(
@@ -356,7 +362,7 @@ private fun ReimbursementRow(
                     )
                 }
             }
-            MoneyText(paise = signedReimbursementPaise(record), stealth = stealth)
+            MoneyText(paise = signedReimbursementPaise(record), stealth = stealth, showPlus = true)
         }
         Row(
             modifier = Modifier.fillMaxWidth(),

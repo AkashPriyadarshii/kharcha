@@ -71,6 +71,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -159,6 +160,9 @@ class ReviewViewModel(
 
     init {
         refresh()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
         if (settingsStore != null) {
             viewModelScope.launch {
                 settingsStore.correctionEventCounters.collect { counters ->
@@ -296,7 +300,7 @@ class ReviewViewModel(
             _uiState.update { it.copy(busyId = null) }
             if (!ok) {
                 _uiState.update {
-                    it.copy(actionError = "Couldn't save that change. The item may have changed — pull Refresh to check.")
+                    it.copy(actionError = "Couldn't save that change. The item may have changed — tap Refresh to check.")
                 }
             }
             refresh()
@@ -737,7 +741,14 @@ private fun ReviewItemCard(
                 enabled = !anyBusy,
                 modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
             ) {
-                Text(text = "Not a transaction")
+                Text(
+                    text = "Not a transaction",
+                    color = if (!anyBusy) {
+                        MaterialTheme.colorScheme.onSurfaceVariant
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                )
             }
         }
     }

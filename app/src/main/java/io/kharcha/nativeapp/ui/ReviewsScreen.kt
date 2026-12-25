@@ -70,6 +70,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -106,6 +107,9 @@ class ReviewsViewModel(
 
     init {
         load()
+        viewModelScope.launch {
+            repository.transactionRevisions.drop(1).collect { refresh() }
+        }
     }
 
     fun refresh() {
@@ -516,6 +520,7 @@ private fun ReviewArrowButton(
     Box(
         modifier = Modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .pressScale(interactionSource = interaction, enabled = enabled)
             .clip(MaterialTheme.shapes.extraLarge)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, LocalKharchaExtraColors.current.hairline, MaterialTheme.shapes.extraLarge)
@@ -526,7 +531,6 @@ private fun ReviewArrowButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-            .pressScale(enabled = enabled, interactionSource = interaction)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {

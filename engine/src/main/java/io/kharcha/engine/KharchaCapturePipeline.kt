@@ -7,6 +7,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import androidx.core.content.PackageManagerCompat
 import java.util.Locale
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.updateAndGet
 import uniffi.kharcha_core.CaptureDecision
 import uniffi.kharcha_core.CaptureInput
 import uniffi.kharcha_core.ExistingRow
@@ -149,8 +153,8 @@ object KharchaCapturePipeline {
     // foregrounded JS store can refresh its cardBills slice instead of
     // serving the stale hydrate copy. Drain persists stay silent: the JS
     // drain path already refreshes bills/hydrates after its scan.
-    @Volatile
-    private var cardBillRevision: Long = 0L
+    private val _cardBillRevision = MutableStateFlow(0L)
+    val cardBillRevisions: StateFlow<Long> = _cardBillRevision.asStateFlow()
 
     @Volatile
     private var onCardBillChangedListener: ((Long) -> Unit)? = null
@@ -159,10 +163,10 @@ object KharchaCapturePipeline {
         onCardBillChangedListener = listener
     }
 
-    internal fun currentCardBillRevision(): Long = cardBillRevision
+    internal fun currentCardBillRevision(): Long = _cardBillRevision.value
 
     private fun noteCardBillChanged() {
-        val revision = ++cardBillRevision
+        val revision = _cardBillRevision.updateAndGet { it + 1L }
         val listener = onCardBillChangedListener ?: return
         // A JS-event emitter failure must never break capture.
         runCatching { listener.invoke(revision) }
@@ -173,8 +177,8 @@ object KharchaCapturePipeline {
     // so the Expo module re-emits this as an event and the JS store
     // hydrates. Drain persists stay silent (isRealtime = false): the JS
     // drain path already hydrates after its scan.
-    @Volatile
-    private var transactionRevision: Long = 0L
+    private val _transactionRevision = MutableStateFlow(0L)
+    val transactionRevisions: StateFlow<Long> = _transactionRevision.asStateFlow()
 
     @Volatile
     private var onTransactionChangedListener: ((Long) -> Unit)? = null
@@ -184,7 +188,7 @@ object KharchaCapturePipeline {
     }
 
     private fun noteTransactionChanged() {
-        val revision = ++transactionRevision
+        val revision = _transactionRevision.updateAndGet { it + 1L }
         val listener = onTransactionChangedListener ?: return
         // A JS-event emitter failure must never break capture.
         runCatching { listener.invoke(revision) }

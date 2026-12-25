@@ -132,14 +132,14 @@ fun MerchantAvatarWithBadge(
         if (badge != null) {
             CornerBadge(
                 kind = badge,
-                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 2.dp, y = 2.dp),
+                modifier = Modifier.align(Alignment.BottomEnd).offset(x = 4.dp, y = 4.dp),
             )
         }
     }
 }
 
 /**
- * 20dp rail badge with a 12dp glyph, ringed in the row surface colour so it
+ * 16dp rail badge with a 10dp glyph, ringed in the row surface colour so it
  * reads as a cut-out over the avatar. Driven entirely by [CornerBadgeKind].
  */
 @Composable
@@ -166,10 +166,10 @@ fun CornerBadge(
     val ink = Color(IconMath.readableInk(color.toArgb(), minRatio = 3.0))
     Box(
         modifier = modifier
-            .size(20.dp)
+            .size(16.dp)
             .clip(CircleShape)
             .background(color)
-            .border(2.dp, surface, CircleShape)
+            .border(1.5.dp, surface, CircleShape)
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
     ) {
@@ -177,7 +177,7 @@ fun CornerBadge(
             imageVector = glyph,
             contentDescription = null,
             tint = ink,
-            modifier = Modifier.size(12.dp),
+            modifier = Modifier.size(10.dp),
         )
     }
 }

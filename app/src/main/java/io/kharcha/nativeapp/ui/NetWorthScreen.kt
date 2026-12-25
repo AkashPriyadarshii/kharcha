@@ -45,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,7 +70,11 @@ class NetWorthViewModel(
     private val _uiState = MutableStateFlow(NetWorthUiState())
     val uiState: StateFlow<NetWorthUiState> = _uiState.asStateFlow()
 
-    init { refresh() }
+    init {
+        refresh()
+        viewModelScope.launch { repository.transactionRevisions.drop(1).collect { refresh() } }
+        viewModelScope.launch { repository.cardBillRevisions.drop(1).collect { refresh() } }
+    }
 
     fun refresh() {
         viewModelScope.launch {
@@ -129,6 +134,7 @@ fun NetWorthRoute(
             onOpenBalanceHistory = { showBalanceHistory = true },
             modifier = modifier,
             stealth = stealth,
+            onRetry = viewModel::refresh,
         )
     }
 }
@@ -141,6 +147,7 @@ fun NetWorthScreen(
     modifier: Modifier = Modifier,
     stealth: Boolean = false,
     onOpenBalanceHistory: () -> Unit = {},
+    onRetry: (() -> Unit)? = null,
 ) {
     val summaries = remember(uiState.accounts) { netWorthSummariesFor(uiState.accounts) }
     val headline = remember(summaries) { summaries.singleOrNull() }
@@ -166,6 +173,8 @@ fun NetWorthScreen(
             uiState.error != null -> KharchaEmptyState(
                 title = "Couldn't load net worth",
                 subtitle = errorSubtitle("Couldn't load net worth", uiState.error),
+                actionLabel = onRetry?.let { "Retry" },
+                onAction = onRetry,
             )
             uiState.isLoading && uiState.accounts.isEmpty() -> Column(
                 modifier = Modifier.fillMaxWidth(),
@@ -222,7 +231,7 @@ private fun PartialNotice() {
     Text(
         text = "Some money isn't classified yet — set account types in Accounts.",
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.error,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
     )
 }
 

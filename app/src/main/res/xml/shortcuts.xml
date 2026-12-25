@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="quick_add"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_input_add"
+        android:shortcutShortLabel="@string/shortcut_quick_add_short"
+        android:shortcutLongLabel="@string/shortcut_quick_add_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.kharcha.nativeapp"
+            android:targetClass="io.kharcha.nativeapp.MainActivity">
+            <extra android:name="kharcha_shortcut" android:value="quick_add" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="plan"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_agenda"
+        android:shortcutShortLabel="@string/shortcut_plan_short"
+        android:shortcutLongLabel="@string/shortcut_plan_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.kharcha.nativeapp"
+            android:targetClass="io.kharcha.nativeapp.MainActivity">
+            <extra android:name="kharcha_shortcut" android:value="plan" />
+        </intent>
+    </shortcut>
+    <shortcut
+        android:shortcutId="ledger"
+        android:enabled="true"
+        android:icon="@android:drawable/ic_menu_sort_by_size"
+        android:shortcutShortLabel="@string/shortcut_ledger_short"
+        android:shortcutLongLabel="@string/shortcut_ledger_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="io.kharcha.nativeapp"
+            android:targetClass="io.kharcha.nativeapp.MainActivity">
+            <extra android:name="kharcha_shortcut" android:value="ledger" />
+        </intent>
+    </shortcut>
+</shortcuts>

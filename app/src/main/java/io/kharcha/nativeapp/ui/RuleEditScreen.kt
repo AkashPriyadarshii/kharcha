@@ -1,8 +1,8 @@
 package io.kharcha.nativeapp.ui
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -345,7 +345,16 @@ private fun ConditionEditor(
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onRemove, enabled = enabled) { Text("Remove") }
+            TextButton(onClick = onRemove, enabled = enabled) {
+                Text(
+                    text = "Remove",
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                )
+            }
         }
 
         if (index > 0) {
@@ -502,7 +511,16 @@ private fun ActionEditor(
                 style = MaterialTheme.typography.labelLarge,
                 modifier = Modifier.weight(1f),
             )
-            TextButton(onClick = onRemove, enabled = enabled) { Text("Remove") }
+            TextButton(onClick = onRemove, enabled = enabled) {
+                Text(
+                    text = "Remove",
+                    color = if (enabled) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                    },
+                )
+            }
         }
 
         ChipRow {
@@ -544,9 +562,10 @@ private fun ActionEditor(
 
 @Composable
 private fun ChipRow(content: @Composable () -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         content()
     }

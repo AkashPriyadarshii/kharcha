@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -148,6 +149,7 @@ fun QuickAddSheetContent(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .imePadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 16.dp)
                 .padding(bottom = 24.dp),
@@ -328,6 +330,7 @@ private fun KeypadKey(
     Box(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
+            .pressScale(interactionSource = interaction)
             .clip(MaterialTheme.shapes.small)
             .background(if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
             .then(
@@ -338,7 +341,6 @@ private fun KeypadKey(
                 },
             )
             .clickable(interactionSource = interaction, role = Role.Button) { onKey(label) }
-            .pressScale(interactionSource = interaction)
             .then(
                 if (keyDescription != null) Modifier.semantics { contentDescription = keyDescription }
                 else Modifier,
@@ -565,11 +567,11 @@ private fun VoiceButton(
     val foreground = if (listening) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = modifier
+            .pressScale(interactionSource = interaction)
             .clip(RoundedCornerShape(999.dp))
             .background(background)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
             .clickable(interactionSource = interaction, role = Role.Button, onClick = onClick)
-            .pressScale(interactionSource = interaction)
             .sizeIn(minHeight = 48.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,

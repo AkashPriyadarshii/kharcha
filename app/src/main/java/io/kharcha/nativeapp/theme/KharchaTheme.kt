@@ -7,6 +7,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
 /**
@@ -54,7 +55,11 @@ fun KharchaTheme(
     } else {
         kharchaColorScheme(accent = accent, darkTheme = darkTheme, amoled = amoled)
     }
-    val extra = if (darkTheme) KharchaDarkExtraColors else KharchaLightExtraColors
+    val baseExtra = if (darkTheme) KharchaDarkExtraColors else KharchaLightExtraColors
+    val extra = baseExtra.copy(
+        accentTint = colorScheme.primary.copy(alpha = if (darkTheme) 0.12f else 0.09f),
+        tabBarBg = if (darkTheme && amoled) Color.Black else baseExtra.tabBarBg,
+    )
     CompositionLocalProvider(LocalKharchaExtraColors provides extra) {
         MaterialTheme(colorScheme = colorScheme, typography = KharchaTypography, shapes = KharchaShapes, content = content)
     }
