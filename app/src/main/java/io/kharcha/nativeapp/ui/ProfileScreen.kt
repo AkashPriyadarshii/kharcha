@@ -630,7 +630,7 @@ fun ProfileScreen(
                             color = if (uiState.listenerBound) extra.income else extra.warn,
                         )
                         Surface(
-                            shape = RoundedCornerShape(999.dp),
+                            shape = RoundedCornerShape(12.dp),
                             color = extra.accentTint,
                             modifier = Modifier.padding(top = 6.dp),
                         ) {
@@ -1301,7 +1301,7 @@ private fun ProfileSearchField(
         onValueChange = onQueryChange,
         modifier = modifier.fillMaxWidth(),
         singleLine = true,
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(12.dp),
         placeholder = { Text(text = "Search settings") },
         trailingIcon = {
             if (query.isNotEmpty()) {

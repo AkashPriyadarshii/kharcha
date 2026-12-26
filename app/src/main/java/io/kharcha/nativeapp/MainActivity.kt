@@ -22,6 +22,8 @@ import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.KharchaNotificationListenerService
@@ -43,6 +45,7 @@ import io.kharcha.nativeapp.ui.THEME_MODE_KEY
 import io.kharcha.nativeapp.ui.ThemeVariantStore
 import io.kharcha.nativeapp.ui.UnsortedWalkRoute
 import io.kharcha.nativeapp.ui.design.KharchaHapticsProvider
+import io.kharcha.nativeapp.ui.design.KharchaReducedMotionProvider
 import io.kharcha.nativeapp.widget.EXTRA_WIDGET_TARGET
 import io.kharcha.nativeapp.widget.WidgetScheduling
 import io.kharcha.nativeapp.widget.WidgetTarget
@@ -146,6 +149,7 @@ class MainActivity : ComponentActivity() {
             val hapticsEnabled by settingsStore.booleanFlow(HAPTICS_SETTINGS_KEY, true)
                 .collectAsStateWithLifecycle(initialValue = true)
             KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled, dynamicColor = dynamicColor) {
+                KharchaReducedMotionProvider {
                 KharchaHapticsProvider(enabled = hapticsEnabled) {
                     // App-lock gate sits above the shell (chrome included) and
                     // owns the device-credential activity result. It no-ops while
@@ -171,22 +175,29 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+                }
             }
         }
     }
 
     override fun onStart() {
         super.onStart()
-        // Widgets follow in-app DataStore writes while the app is in front.
-        WidgetScheduling.observeChanges(applicationContext, lifecycleScope)
-        runCatching { KharchaNotificationListenerService.recoverListener(applicationContext) }
+        // Move AppWidgetManager/PackageManager/listener IPC off the main thread.
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            WidgetScheduling.observeChanges(appCtx, lifecycleScope)
+            runCatching { KharchaNotificationListenerService.recoverListener(appCtx) }
+        }
     }
 
     override fun onStop() {
         // Ledger writes have no change Flow (the repository is synchronous), so
         // one pass on leaving the app keeps the widget current without waiting
         // for the 30-minute periodic tick.
-        WidgetScheduling.refreshNowIfAny(applicationContext)
+        val appCtx = applicationContext
+        lifecycleScope.launch(Dispatchers.IO) {
+            WidgetScheduling.refreshNowIfAny(appCtx)
+        }
         WidgetScheduling.stopObservingChanges()
         super.onStop()
     }

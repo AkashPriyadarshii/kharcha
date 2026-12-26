@@ -232,7 +232,14 @@ class QuickAddViewModel(
     }
 
     fun onKindChange(isIncome: Boolean) {
-        _uiState.update { it.copy(isIncome = isIncome) }
+        _uiState.update { state ->
+            val nextCategory = if (isIncome) {
+                if (state.category == "Food" || state.category == "Other") "Income" else state.category
+            } else {
+                if (state.category == "Income") "Food" else state.category
+            }
+            state.copy(isIncome = isIncome, category = nextCategory)
+        }
     }
 
     /** Fills whatever the spoken phrase gave us, leaving the rest untouched. */

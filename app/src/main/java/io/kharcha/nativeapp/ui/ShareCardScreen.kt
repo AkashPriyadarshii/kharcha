@@ -6,6 +6,15 @@ import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
+import android.view.PixelCopy
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalView
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -225,8 +234,10 @@ fun ShareCardScreen(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val scope = rememberCoroutineScope()
     val cardLayer = rememberGraphicsLayer()
+    var cardBounds by remember { mutableStateOf<Rect?>(null) }
     var sharing by remember { mutableStateOf(false) }
     var shareError by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(uiState.period) { shareError = null }
@@ -254,21 +265,18 @@ fun ShareCardScreen(
         val loadError = uiState.loadError
         when {
             model != null -> {
-                ShareCardPreview(
-                    model = model,
-                    stealth = stealth,
+                Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .drawWithContent {
-                            cardLayer.record(
-                                density = this,
-                                layoutDirection = layoutDirection,
-                                size = IntSize(size.width.roundToInt(), size.height.roundToInt()),
-                                block = { this@drawWithContent.drawContent() },
-                            )
-                            drawLayer(cardLayer)
+                        .onGloballyPositioned { coords ->
+                            cardBounds = coords.boundsInWindow()
                         },
-                )
+                ) {
+                    ShareCardPreview(
+                        model = model,
+                        stealth = stealth,
+                    )
+                }
                 Column(
                     modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp).align(Alignment.CenterHorizontally),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -293,7 +301,9 @@ fun ShareCardScreen(
                         shareError = null
                         scope.launch {
                             try {
-                                val shared = shareCardImageOrText(context, cardLayer, model.shareText)
+                                val file = captureShareCardViaPixelCopy(context, view, cardBounds)
+                                val shared = (file != null && sharePngFile(context, file)) ||
+                                    shareSummaryText(context, model.shareText)
                                 if (!shared) shareError = SHARE_ERROR_COPY
                             } finally {
                                 sharing = false
@@ -537,6 +547,73 @@ private fun ShareStat(
  * layer has nothing drawn yet, capture fails, or the file cannot be written.
  * Runs on the composition's main dispatcher; only encoding touches IO.
  */
+/**
+ * Captures the exact composited pixels of the visible Share Card using
+ * [PixelCopy] (API 26+). Guarantees pixel-perfect PNG output matching what
+ * the user sees on screen, avoiding OEM/Android 17 GraphicsLayer bugs.
+ */
+private suspend fun captureShareCardViaPixelCopy(
+    context: Context,
+    view: android.view.View,
+    boundsInWindow: Rect?,
+): File? {
+    val activity = generateSequence(context) { (it as? android.content.ContextWrapper)?.baseContext }
+        .filterIsInstance<Activity>()
+        .firstOrNull() ?: return null
+    val window = activity.window ?: return null
+    val bounds = boundsInWindow ?: return null
+    val width = bounds.width.roundToInt()
+    val height = bounds.height.roundToInt()
+    if (width <= 0 || height <= 0) return null
+
+    val srcRect = android.graphics.Rect(
+        bounds.left.roundToInt().coerceAtLeast(0),
+        bounds.top.roundToInt().coerceAtLeast(0),
+        (bounds.right.roundToInt()).coerceAtMost(view.width.coerceAtLeast(1)),
+        (bounds.bottom.roundToInt()).coerceAtMost(view.height.coerceAtLeast(1)),
+    )
+    if (srcRect.width() <= 0 || srcRect.height() <= 0) return null
+
+    val bitmap = Bitmap.createBitmap(srcRect.width(), srcRect.height(), Bitmap.Config.ARGB_8888)
+    val copyResult = suspendCancellableCoroutine { cont ->
+        try {
+            PixelCopy.request(
+                window,
+                srcRect,
+                bitmap,
+                { result -> if (cont.isActive) cont.resume(result) },
+                Handler(Looper.getMainLooper()),
+            )
+        } catch (_: Exception) {
+            if (cont.isActive) cont.resume(PixelCopy.ERROR_UNKNOWN)
+        }
+    }
+    if (copyResult != PixelCopy.SUCCESS) {
+        bitmap.recycle()
+        return null
+    }
+    return withContext(Dispatchers.IO) {
+        try {
+            val dir = File(context.cacheDir, SHARE_CARD_PNG_DIR)
+            if (!dir.isDirectory && !dir.mkdirs()) return@withContext null
+            shareCardStalePngs(
+                dir.listFiles().orEmpty().map { ShareCardPngFile(it.name, it.lastModified()) },
+            ).forEach { stale -> File(dir, stale).delete() }
+            val file = File(dir, shareCardPngFileName(System.currentTimeMillis()))
+            val written = file.outputStream().use { output ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)
+            }
+            file.takeIf { written }
+        } catch (_: IOException) {
+            null
+        } catch (_: SecurityException) {
+            null
+        } finally {
+            bitmap.recycle()
+        }
+    }
+}
+
 private suspend fun shareCardImageOrText(
     context: Context,
     graphicsLayer: GraphicsLayer,
@@ -575,9 +652,16 @@ private suspend fun captureShareCardPng(
                 dir.listFiles().orEmpty().map { ShareCardPngFile(it.name, it.lastModified()) },
             ).forEach { stale -> File(dir, stale).delete() }
             val file = File(dir, shareCardPngFileName(timestampMs))
+            val raw = bitmap.asAndroidBitmap()
+            val software = if (raw.config == Bitmap.Config.HARDWARE) {
+                raw.copy(Bitmap.Config.ARGB_8888, false)
+            } else {
+                raw
+            } ?: return@withContext null
             val written = file.outputStream().use { output ->
-                bitmap.asAndroidBitmap().compress(Bitmap.CompressFormat.PNG, 100, output)
+                software.compress(Bitmap.CompressFormat.PNG, 100, output)
             }
+            if (software !== raw) software.recycle()
             file.takeIf { written }
         } catch (_: IOException) {
             null

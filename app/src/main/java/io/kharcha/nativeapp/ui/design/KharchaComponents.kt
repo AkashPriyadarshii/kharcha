@@ -73,7 +73,7 @@ fun Modifier.pressScale(
     if (!enabled) return this
     val pressed by interactionSource.collectIsPressedAsState()
     val reducedMotion = rememberReducedMotion()
-    val scale by animateFloatAsState(
+    val scale = animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
         animationSpec = tween(
             durationMillis = KharchaMotion.durationMillis(
@@ -85,7 +85,7 @@ fun Modifier.pressScale(
         label = "pressScale",
     )
     return this
-        .graphicsLayer { scaleX = scale; scaleY = scale }
+        .graphicsLayer { scaleX = scale.value; scaleY = scale.value }
 }
 
 /** Surface card: 22dp radius, hairline border, 16dp padding. */
@@ -203,7 +203,7 @@ fun KharchaProgressBar(
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
     val reducedMotion = rememberReducedMotion()
-    val animated by animateFloatAsState(
+    val animated = animateFloatAsState(
         targetValue = clamped,
         animationSpec = tween(
             durationMillis = KharchaMotion.durationMillis(
@@ -222,7 +222,7 @@ fun KharchaProgressBar(
             .drawBehind {
                 val radius = CornerRadius(size.height / 2f, size.height / 2f)
                 drawRoundRect(color = trackColor, cornerRadius = radius)
-                val fillWidth = size.width * animated
+                val fillWidth = size.width * animated.value
                 if (fillWidth > 0f) {
                     drawRoundRect(
                         color = color,
@@ -284,10 +284,10 @@ fun KharchaPill(
     }
     Box(
         modifier = modifier
-            .then(if (active && !selectable) Modifier.pressScale(interactionSource = interaction) else Modifier)
-            .clip(RoundedCornerShape(999.dp))
+            .then(if (active) Modifier.pressScale(interactionSource = interaction) else Modifier)
+            .clip(RoundedCornerShape(12.dp))
             .background(bg)
-            .border(1.dp, if (selected && enabled) Color.Transparent else extra.hairline, RoundedCornerShape(999.dp))
+            .border(1.dp, if (selected && enabled) Color.Transparent else extra.hairline, RoundedCornerShape(12.dp))
             .then(semantics)
             .sizeIn(minHeight = if (onClick != null) 48.dp else 32.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),

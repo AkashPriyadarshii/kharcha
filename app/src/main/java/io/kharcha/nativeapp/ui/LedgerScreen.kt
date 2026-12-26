@@ -104,8 +104,9 @@ import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -115,8 +116,11 @@ import kotlinx.coroutines.withContext
 // Amounts render through the ported logic Money formatter (single source
 // of truth for grouping/paise rules — no local reimplementation).
 
+private val ledgerDateFormatter: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("dd MMM yyyy", Locale.forLanguageTag("en-IN"))
+
 private fun formatDate(timestampMs: Long): String =
-    SimpleDateFormat("dd MMM yyyy", Locale.forLanguageTag("en-IN")).format(Date(timestampMs))
+    Instant.ofEpochMilli(timestampMs).atZone(ZoneId.systemDefault()).toLocalDate().format(ledgerDateFormatter)
 
 private fun StoredTransaction.toFilterable(): FilterableTransaction = FilterableTransaction(
     id = id,
@@ -569,7 +573,7 @@ fun LedgerScreen(
                     .focusRequester(searchFocusRequester),
                 placeholder = { Text(text = "Search merchant, category, ref…") },
                 singleLine = true,
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(12.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 trailingIcon = trailingClear,
             )

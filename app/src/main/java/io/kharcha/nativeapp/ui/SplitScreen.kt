@@ -463,7 +463,7 @@ private fun SplitModeCapsule(
     onModeChange: (SplitMode) -> Unit,
 ) {
     val extra = LocalKharchaExtraColors.current
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = RoundedCornerShape(12.dp)
     Surface(
         modifier = Modifier.fillMaxWidth(),
         shape = pillShape,
@@ -524,7 +524,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
     val billPaise = Money.parseRupeesToPaise(state.billRupees) ?: 0L
     val people = SplitScreenState.peopleCount(state.peopleInput)
     val extra = LocalKharchaExtraColors.current
-    val pillShape = RoundedCornerShape(999.dp)
+    val pillShape = RoundedCornerShape(12.dp)
     KharchaCard {
         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(text = "Split a Bill", style = MaterialTheme.typography.titleMedium)

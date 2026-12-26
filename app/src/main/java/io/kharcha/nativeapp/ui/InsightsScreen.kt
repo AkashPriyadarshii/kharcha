@@ -1005,7 +1005,7 @@ private fun DonutCard(
             )
             Surface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(999.dp),
+                shape = RoundedCornerShape(12.dp),
                 color = Color.Transparent,
             ) {
                 Row(
@@ -1732,6 +1732,8 @@ private fun CategoryDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier
@@ -2201,7 +2203,7 @@ private fun BudgetAlertStripsView(
                         modifier = Modifier
                             .width(4.dp)
                             .height(32.dp)
-                            .clip(RoundedCornerShape(999.dp))
+                            .clip(RoundedCornerShape(12.dp))
                             .background(tint),
                     )
                     Column(modifier = Modifier.weight(1f)) {

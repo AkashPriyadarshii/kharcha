@@ -50,6 +50,13 @@ object TransactionAlertNotifications {
         mgr.createNotificationChannel(channel)
     }
 
+    @Volatile
+    private var cachedStealth: Boolean = false
+
+    fun updateCachedStealth(enabled: Boolean) {
+        cachedStealth = enabled
+    }
+
     fun post(context: Context, tx: StoredTransaction) {
         val appContext = context.applicationContext
         val compat = NotificationManagerCompat.from(appContext)
@@ -64,9 +71,7 @@ object TransactionAlertNotifications {
 
         ensureChannel(appContext)
 
-        val stealth = runCatching {
-            runBlocking { PrivacyStore(SettingsStore(appContext)).stealthFlow().first() }
-        }.getOrDefault(false)
+        val stealth = cachedStealth
 
         val notificationId = ((tx.id xor (tx.id ushr 32)).toInt() and Int.MAX_VALUE)
             .let { if (it == 0) 1001 else it }

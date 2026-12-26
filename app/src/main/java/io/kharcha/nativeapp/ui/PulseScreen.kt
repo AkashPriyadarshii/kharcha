@@ -2,8 +2,14 @@ package io.kharcha.nativeapp.ui
 
 import android.Manifest
 import android.content.pm.PackageManager
+import androidx.activity.compose.ReportDrawnWhen
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -27,6 +33,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.FloatingActionButtonDefaults
@@ -36,6 +43,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -315,6 +323,7 @@ fun PulseRoute(
     onOpenReviews: () -> Unit = {},
     onOpenAccounts: () -> Unit = {},
     onOpenUnrecognized: () -> Unit = {},
+    onEditLimit: () -> Unit = {},
     onScanSms: () -> Unit = {},
     onCancelScan: () -> Unit = {},
     isScanning: Boolean = false,
@@ -325,8 +334,11 @@ fun PulseRoute(
 ) {
     val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    ReportDrawnWhen { !uiState.isLoading }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    var showEditLimitDialog by remember { mutableStateOf(false) }
+    var limitInput by remember { mutableStateOf("") }
     var isScanning by remember { mutableStateOf(false) }
     var scanBanner by remember { mutableStateOf<String?>(null) }
 
@@ -405,6 +417,14 @@ fun PulseRoute(
         onOpenReviews = onOpenReviews,
         onOpenAccounts = onOpenAccounts,
         onOpenUnrecognized = onOpenUnrecognized,
+        onEditLimit = {
+            if (settingsStore != null) {
+                limitInput = if (uiState.monthlyLimitPaise > 0L) (uiState.monthlyLimitPaise / 100L).toString() else ""
+                showEditLimitDialog = true
+            } else {
+                onOpenPlan()
+            }
+        },
         onScanSms = runInlineSmsScan,
         onCancelScan = { SmsInboxScanner.requestCancel() },
         isScanning = isScanning,
@@ -413,6 +433,43 @@ fun PulseRoute(
         onToggleStealth = onToggleStealth,
         onAddClick = onAddClick,
     )
+    if (showEditLimitDialog && settingsStore != null) {
+        val parsedRupees = limitInput.trim().filter { it.isDigit() }.toLongOrNull()
+        AlertDialog(
+            onDismissRequest = { showEditLimitDialog = false },
+            title = { Text("Monthly target (₹)") },
+            text = {
+                OutlinedTextField(
+                    value = limitInput,
+                    onValueChange = { input -> limitInput = input.filter { it.isDigit() }.take(9) },
+                    label = { Text("Target in rupees") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val value = parsedRupees
+                        if (value != null && value > 0L) {
+                            scope.launch {
+                                settingsStore.setLong(MONTHLY_LIMIT_KEY, value * 100L)
+                            }
+                            showEditLimitDialog = false
+                        }
+                    },
+                    enabled = parsedRupees != null && parsedRupees > 0L,
+                ) {
+                    Text("Save")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEditLimitDialog = false }) {
+                    Text("Cancel")
+                }
+            },
+        )
+    }
 }
 
 @Composable
@@ -432,6 +489,7 @@ fun PulseScreen(
     onOpenReviews: () -> Unit = {},
     onOpenAccounts: () -> Unit = {},
     onOpenUnrecognized: () -> Unit = {},
+    onEditLimit: () -> Unit = {},
     onScanSms: () -> Unit = {},
     onCancelScan: () -> Unit = {},
     isScanning: Boolean = false,
@@ -536,7 +594,12 @@ fun PulseScreen(
                 PulseAvatarButton(label = "K", borderColor = extra.hairline, onClick = onOpenProfile)
             }
 
-            if (scanStatus != null) {
+            val bannerDuration = if (reducedMotion) 0 else 160
+            AnimatedVisibility(
+                visible = scanStatus != null,
+                enter = fadeIn(tween(bannerDuration)) + expandVertically(tween(bannerDuration)),
+                exit = fadeOut(tween(bannerDuration)) + shrinkVertically(tween(bannerDuration)),
+            ) {
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = if (isScanning) extra.accentTint else MaterialTheme.colorScheme.surface,
@@ -551,7 +614,7 @@ fun PulseScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = scanStatus,
+                            text = scanStatus.orEmpty(),
                             style = MaterialTheme.typography.bodySmall.copy(
                                 fontWeight = FontWeight.Medium,
                                 fontFeatureSettings = "tnum",
@@ -610,9 +673,13 @@ fun PulseScreen(
                     )
                     if (uiState.hasLimit) {
                         Text(
-                            text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)}",
+                            text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)} · Edit",
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable(role = Role.Button, onClick = onEditLimit)
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
                     }
                 }
@@ -1120,6 +1187,8 @@ private fun SafePaceMathSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 0.dp,
     ) {
         Column(
             modifier = Modifier

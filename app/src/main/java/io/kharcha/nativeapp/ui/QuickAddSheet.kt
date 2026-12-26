@@ -116,6 +116,8 @@ fun QuickAddSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+        tonalElevation = 0.dp,
     ) {
         QuickAddSheetContent(
             state = state,
@@ -232,10 +234,6 @@ fun QuickAddSheetContent(
                 Keypad(onKey = onKey)
             }
 
-            if (onVoiceEntry != null) {
-                VoiceQuickAdd(onEntry = onVoiceEntry, modifier = Modifier.fillMaxWidth())
-            }
-
             OutlinedTextField(
                 value = state.merchant,
                 onValueChange = onMerchantChange,
@@ -327,17 +325,18 @@ private fun KeypadKey(
         "." -> "Decimal point"
         else -> null
     }
+    val keyShape = RoundedCornerShape(10.dp)
     Box(
         modifier = modifier
             .sizeIn(minHeight = 48.dp)
             .pressScale(interactionSource = interaction)
-            .clip(MaterialTheme.shapes.small)
+            .clip(keyShape)
             .background(if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant)
             .then(
                 if (primary) {
                     Modifier
                 } else {
-                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, MaterialTheme.shapes.small)
+                    Modifier.border(1.dp, MaterialTheme.colorScheme.outlineVariant, keyShape)
                 },
             )
             .clickable(interactionSource = interaction, role = Role.Button) { onKey(label) }
@@ -565,12 +564,13 @@ private fun VoiceButton(
     val interaction = remember { MutableInteractionSource() }
     val background = if (listening) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.surface
     val foreground = if (listening) MaterialTheme.colorScheme.onError else MaterialTheme.colorScheme.onSurfaceVariant
+    val voiceShape = RoundedCornerShape(12.dp)
     Row(
         modifier = modifier
             .pressScale(interactionSource = interaction)
-            .clip(RoundedCornerShape(999.dp))
+            .clip(voiceShape)
             .background(background)
-            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(999.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, voiceShape)
             .clickable(interactionSource = interaction, role = Role.Button, onClick = onClick)
             .sizeIn(minHeight = 48.dp)
             .padding(horizontal = 14.dp, vertical = 8.dp),

@@ -311,11 +311,11 @@ val KharchaTypography = Typography(
     labelSmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.2.sp),
 )
 
-// Radius tokens: sm 10, md 16, lg 22, xl 26, pill 999.
+// Radius tokens: crisp obsidian/paper geometry (no egg/oval dialogs).
 val KharchaShapes = Shapes(
-    extraSmall = RoundedCornerShape(10.dp),
-    small = RoundedCornerShape(16.dp),
-    medium = RoundedCornerShape(22.dp),
-    large = RoundedCornerShape(26.dp),
-    extraLarge = RoundedCornerShape(999.dp),
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(20.dp),
 )

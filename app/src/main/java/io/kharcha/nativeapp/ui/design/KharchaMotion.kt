@@ -118,16 +118,23 @@ private fun readReducedMotion(context: Context): Boolean =
         )
     }.getOrDefault(1f).let(KharchaMotion::isReducedMotion)
 
-/** True when the system animator duration scale is zero (reduced motion). */
+/** Root composition local holding the cached reduced-motion flag (no per-widget Binder IPC). */
+val LocalReducedMotion: ProvidableCompositionLocal<Boolean> = staticCompositionLocalOf { false }
+
+/** Provide reduced motion once at the root composition and refresh on ON_RESUME. */
 @Composable
-fun rememberReducedMotion(): Boolean {
+fun KharchaReducedMotionProvider(content: @Composable () -> Unit) {
     val context = LocalContext.current
     var reduced by remember(context) { mutableStateOf(readReducedMotion(context)) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         reduced = readReducedMotion(context)
     }
-    return reduced
+    CompositionLocalProvider(LocalReducedMotion provides reduced, content = content)
 }
+
+/** True when the system animator duration scale is zero (reduced motion). */
+@Composable
+fun rememberReducedMotion(): Boolean = LocalReducedMotion.current
 
 /**
  * Haptic handle that honours [enabled] (defaults to [LocalHapticsEnabled]).

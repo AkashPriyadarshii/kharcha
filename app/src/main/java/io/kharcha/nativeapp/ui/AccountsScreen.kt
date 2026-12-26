@@ -566,7 +566,7 @@ private fun AccountTypeBadge(kind: AccountKind, label: String) {
         color = content,
         maxLines = 1,
         modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
+            .clip(RoundedCornerShape(12.dp))
             .background(container)
             .padding(horizontal = 8.dp, vertical = 2.dp),
     )

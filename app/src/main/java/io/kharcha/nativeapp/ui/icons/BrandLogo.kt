@@ -4,14 +4,17 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import java.io.IOException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private const val LOGOS_ASSET_DIR = "logos"
-private const val LOGO_CACHE_SIZE = 64
+private const val LOGO_CACHE_SIZE = 128
 private const val MIN_PREFIX_SLUG_LENGTH = 4
 
 /**
@@ -159,6 +162,13 @@ object BrandLogoCache {
         return loadSlug(context, slug)
     }
 
+    /** Fast non-blocking cache lookup (never touches disk/assets on UI thread). */
+    fun peekCached(rawName: String): ImageBitmap? {
+        val index = slugIndex ?: return null
+        val slug = resolveBrandLogoSlug(rawName, index) ?: return null
+        synchronized(lock) { return cache.get(slug) }
+    }
+
     /** Returns a cached [ImageBitmap] for [slug], decoding from assets on first access. */
     fun loadSlug(context: Context, slug: String): ImageBitmap? {
         synchronized(lock) {
@@ -189,11 +199,20 @@ fun hasBrandLogo(context: Context, merchant: String?): Boolean {
     return resolveBrandLogoSlug(merchant, BrandLogoCache.availableSlugs(context)) != null
 }
 
-/** Remembers the bundled brand/bank logo [ImageBitmap] matching [name], or `null` if unavailable. */
+/**
+ * Remembers the bundled brand/bank logo [ImageBitmap] matching [name], or `null` if unavailable.
+ * Cache hits return synchronously; cold asset scans and PNG decodes run on [Dispatchers.IO]
+ * so scrolling never stalls the UI thread.
+ */
 @Composable
 fun rememberBrandLogoBitmap(name: String): ImageBitmap? {
     val context = LocalContext.current
-    return remember(name, context) {
-        BrandLogoCache.loadForName(context, name)
+    val initial = if (name.isBlank()) null else BrandLogoCache.peekCached(name)
+    val bitmap by produceState(initialValue = initial, key1 = name, key2 = context) {
+        if (name.isBlank() || value != null) return@produceState
+        value = withContext(Dispatchers.IO) {
+            BrandLogoCache.loadForName(context, name)
+        }
     }
+    return bitmap
 }

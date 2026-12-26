@@ -2,6 +2,7 @@ package io.kharcha.nativeapp.theme
 
 import android.os.Build
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.LocalAbsoluteTonalElevation
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
@@ -9,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
 
 /**
  * First Android version that exposes wallpaper-based Material You colors
@@ -60,7 +62,10 @@ fun KharchaTheme(
         accentTint = colorScheme.primary.copy(alpha = if (darkTheme) 0.12f else 0.09f),
         tabBarBg = if (darkTheme && amoled) Color.Black else baseExtra.tabBarBg,
     )
-    CompositionLocalProvider(LocalKharchaExtraColors provides extra) {
+    CompositionLocalProvider(
+        LocalKharchaExtraColors provides extra,
+        LocalAbsoluteTonalElevation provides 0.dp,
+    ) {
         MaterialTheme(colorScheme = colorScheme, typography = KharchaTypography, shapes = KharchaShapes, content = content)
     }
 }

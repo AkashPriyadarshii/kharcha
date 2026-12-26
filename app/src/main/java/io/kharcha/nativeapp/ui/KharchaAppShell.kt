@@ -1,8 +1,10 @@
 package io.kharcha.nativeapp.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,24 +38,32 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -82,6 +92,10 @@ import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.TabIcons
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
+
+val LocalSnackbarHostState = staticCompositionLocalOf<SnackbarHostState> {
+    error("LocalSnackbarHostState not provided")
+}
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector)
 
@@ -127,6 +141,8 @@ fun KharchaAppShell(
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute.isTopLevelTabRoute()
     var showQuickAddOnShell by remember { mutableStateOf(false) }
+    var lastTabSwitchMs by remember { mutableLongStateOf(0L) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var ledgerBadgeCount by remember(repository) { mutableIntStateOf(0) }
     suspend fun refreshLedgerBadge() {
         ledgerBadgeCount = try {
@@ -137,16 +153,10 @@ fun KharchaAppShell(
             0
         }
     }
-    LaunchedEffect(repository, currentRoute) {
-        refreshLedgerBadge()
-    }
     LaunchedEffect(repository) {
         repository.transactionRevisions.collect {
             refreshLedgerBadge()
         }
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
-        scope.launch { refreshLedgerBadge() }
     }
     // Haptics come from the root KharchaHapticsProvider (MainActivity reads the
     // persisted prefs.hapticsEnabled once); no local re-collection here.
@@ -173,15 +183,18 @@ fun KharchaAppShell(
         }
     }
 
+    CompositionLocalProvider(LocalSnackbarHostState provides snackbarHostState) {
     Scaffold(
-        modifier = modifier,
+        modifier = modifier.semantics { testTagsAsResourceId = true },
         containerColor = MaterialTheme.colorScheme.background,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
             if (!showBottomBar) return@Scaffold
             KharchaFloatingTabBar(
                 tabs = Tabs,
                 ledgerBadgeCount = ledgerBadgeCount,
                 darkTheme = darkTheme,
+                reducedMotion = reducedMotion,
                 isSelected = { tab ->
                     currentRoute?.substringBefore('?') == tab.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
@@ -499,6 +512,12 @@ fun KharchaAppShell(
                     repository = repository,
                     stealth = stealth,
                     onBack = { navController.popBackStack() },
+                    onOpenDay = {
+                        navController.navigate("ledger") {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
+                    },
                 )
             }
             composable("reviews") {
@@ -577,6 +596,7 @@ fun KharchaAppShell(
         }
         }
     }
+    }
     if (showQuickAddOnShell) {
         QuickAddRoute(
             repository = repository,
@@ -596,6 +616,7 @@ private fun KharchaFloatingTabBar(
     tabs: List<Tab>,
     ledgerBadgeCount: Int = 0,
     darkTheme: Boolean = false,
+    reducedMotion: Boolean = false,
     isSelected: (Tab) -> Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
@@ -633,12 +654,19 @@ private fun KharchaFloatingTabBar(
                     } else {
                         MaterialTheme.colorScheme.onSurfaceVariant
                     }
-                    val pillColor = if (selected) extra.accentTint else Color.Transparent
+                    val pillColor = animateColorAsState(
+                        targetValue = if (selected) extra.accentTint else Color.Transparent,
+                        animationSpec = tween(
+                            durationMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Short, reducedMotion),
+                            easing = KharchaMotion.Easing.Decelerate.composeEasing,
+                        ),
+                        label = "tabPill",
+                    )
                     Box(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(percent = 50))
-                            .background(pillColor)
+                            .drawBehind { drawRect(pillColor.value) }
                             .selectable(
                                 selected = selected,
                                 onClick = { onSelect(tab) },

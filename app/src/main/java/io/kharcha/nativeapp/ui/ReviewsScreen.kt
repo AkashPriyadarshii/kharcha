@@ -435,7 +435,7 @@ private fun PeriodKind.tabLabel(): String = when (this) {
 private fun ReviewPeriodTabs(selected: PeriodKind, onSelect: (PeriodKind) -> Unit) {
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(999.dp),
+        shape = RoundedCornerShape(12.dp),
         color = Color.Transparent,
     ) {
         Row(

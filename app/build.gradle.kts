@@ -21,12 +21,21 @@ android {
     }
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
         }
+        create("releasePreview") {
+            initWith(getByName("release"))
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += listOf("release")
+        }
+    }
+    composeCompiler {
+        stabilityConfigurationFiles.add(layout.projectDirectory.file("compose_compiler_config.conf"))
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_21
