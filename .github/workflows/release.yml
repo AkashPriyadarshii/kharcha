@@ -51,6 +51,16 @@ jobs:
           KHARCHA_KEY_PASSWORD: ${{ secrets.KHARCHA_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
+      - name: Verify APK signature (apksigner)
+        run: |
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK" ] || echo "$APK" | grep -q "unsigned"; then
+            echo "::error::Expected a signed release APK, got: $APK"
+            exit 1
+          fi
+          "$APKSIGNER" verify --verbose "$APK"
+
       - name: Verify offline privacy invariant (no INTERNET)
         run: |
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)

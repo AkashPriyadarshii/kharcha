@@ -13,16 +13,28 @@ android {
         applicationId = "com.akashpriyadarshii.kharcha"
         minSdk = 26
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.0.9"
+        versionCode = 10
+        versionName = "1.0.10"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
+        }
+    }
+    signingConfigs {
+        val keystorePath = System.getenv("KHARCHA_KEYSTORE_PATH")
+        if (!keystorePath.isNullOrBlank()) {
+            create("release") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("KHARCHA_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("KHARCHA_KEY_ALIAS")
+                keyPassword = System.getenv("KHARCHA_KEY_PASSWORD")
+            }
         }
     }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
