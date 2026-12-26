@@ -71,6 +71,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -249,15 +250,7 @@ fun ShareCardScreen(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text(text = "Back")
-            }
-            Text(text = "Share card", style = MaterialTheme.typography.headlineMedium)
-        }
+        KharchaBackHeader(title = "Share card", onBack = onBack)
 
         SharePeriodTabs(selected = uiState.period, onSelect = onPeriodSelected)
 

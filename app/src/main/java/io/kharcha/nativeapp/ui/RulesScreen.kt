@@ -42,6 +42,7 @@ import io.kharcha.logic.RuleField
 import io.kharcha.logic.RuleValueKind
 import io.kharcha.logic.SmartRule
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -141,21 +142,11 @@ fun RulesScreen(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-            Text(
-                text = "Smart rules",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            KharchaPill(text = "New rule", selected = true, onClick = onAdd)
-        }
+        KharchaBackHeader(
+            title = "Smart rules",
+            onBack = onBack,
+            trailing = { KharchaPill(text = "New rule", selected = true, onClick = onAdd) },
+        )
 
         if (sortedRules.isEmpty()) {
             KharchaEmptyState(
