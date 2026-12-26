@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, native-v1.0.8]
+    branches: [main]
   pull_request:
     branches: [main]
 
@@ -27,10 +27,10 @@ jobs:
           cache-read-only: ${{ github.ref != 'refs/heads/main' }}
 
       - name: Run unit tests (logic, data, app)
-        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
       - name: Build R8 releasePreview APK
-        run: ./gradlew :app:assembleReleasePreview --no-daemon
+        run: ./gradlew :app:assembleReleasePreview -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
       - name: Verify offline privacy invariant (no INTERNET)
         run: |

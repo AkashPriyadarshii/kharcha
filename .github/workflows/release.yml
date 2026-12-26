@@ -31,7 +31,7 @@ jobs:
           cache-read-only: false
 
       - name: Run unit tests (logic, data, app)
-        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
       - name: Decode release keystore
         env:
@@ -49,7 +49,7 @@ jobs:
           KHARCHA_KEYSTORE_PASSWORD: ${{ secrets.KHARCHA_KEYSTORE_PASSWORD }}
           KHARCHA_KEY_ALIAS: ${{ secrets.KHARCHA_KEY_ALIAS }}
           KHARCHA_KEY_PASSWORD: ${{ secrets.KHARCHA_KEY_PASSWORD }}
-        run: ./gradlew :app:assembleRelease --no-daemon
+        run: ./gradlew :app:assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
       - name: Verify offline privacy invariant (no INTERNET)
         run: |
