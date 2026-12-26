@@ -1,42 +1,43 @@
 name: CI
 
 on:
-  pull_request:
   push:
     branches: [main]
-
-permissions:
-  contents: read
+  pull_request:
+    branches: [main]
 
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  checks:
-    # Parallel matrix: wall-clock = slowest single task, not the sum.
-    name: ${{ matrix.task }}
+  test-and-build:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - task: typecheck
-            run: npm run typecheck
-          - task: tests
-            run: npm test
-          - task: lint
-            run: npx expo lint
-          # OSS notices gate arrives with the v1.0.1 PR (adds the script + generated file).
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
         with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - name: ${{ matrix.task }}
-        run: ${{ matrix.run }}
+          cache-read-only: ${{ github.ref != 'refs/heads/main' }}
+
+      - name: Run unit tests (logic, data, app)
+        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
+
+      - name: Build R8 releasePreview APK
+        run: ./gradlew :app:assembleReleasePreview -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
+
+      - name: Verify offline privacy invariant (no INTERNET)
+        run: |
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          PERMS=$("$AAPT2" dump permissions app/build/outputs/apk/releasePreview/app-releasePreview.apk)
+          echo "$PERMS"
+          if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
+            echo "::error::Forbidden network or foreground-service permission found in merged APK!"
+            exit 1
+          fi

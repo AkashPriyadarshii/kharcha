@@ -1,4 +1,4 @@
-name: AI review trigger
+﻿name: AI review trigger
 
 # CodeRabbit auto-reviews public repos only at 10+ stars. Below that threshold
 # the documented lever is a pull-request comment, so this workflow requests a

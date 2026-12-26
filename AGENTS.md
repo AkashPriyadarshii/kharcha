@@ -1,42 +1,24 @@
-This is an Expo/React Native mobile application. Prioritize mobile-first patterns, performance, and cross-platform compatibility.
+# kharcha-native
 
-## Expo has changed — do not trust your training data
+Android expense tracker port - Kotlin + Jetpack Compose UI over a lifted capture engine.
+Offline by design: the merged manifest must never contain INTERNET.
 
-Expo ships breaking changes every SDK release. APIs you remember are likely renamed, moved, or removed. Before writing any code that touches an Expo, EAS, or React Native API:
+## Facts
 
-1. Read the major version of the `expo` package in `package.json`.
-2. Fetch the matching versioned docs: `https://docs.expo.dev/versions/v<major>.0.0/`
-3. For anything else, fetch https://docs.expo.dev/llms.txt — an index of all Expo docs with corrections to common LLM misconceptions. Follow its links to the specific page you need; never answer from memory.
+- Modules: `app/` (Compose UI), `engine/` (capture + Rust core), `data/` (repository/settings), `logic/` (pure Kotlin).
+- Gate: `gradlew.bat :logic:test :data:testDebugUnitTest :app:testDebugUnitTest`
+- Visual proof (no device): `gradlew.bat :app:recordRoborazziDebug` then view the PNGs, `:app:verifyRoborazziDebug` to compare.
+- Design direction: `DESIGN.md` (tokens, dials, stop list) - component map: `docs/visual-direction.md`.
+- No new dependency without checking the merged manifest and APK weight.
 
-## Commands
+## antislop
 
-Use `bunx` instead of `npx` if the project uses bun (`bun.lock` present).
+UI work here is anti-slop by default. Before building or editing UI, apply the antislop
+core plus the matching skill from the global skill library:
+- UI/visual: `antislop` + `antislop-ui`
+- People/a11y: `antislop-human`
+- Mobile layout: `antislop-layoutmobile`
+- Code comments: `antislop-code`
 
-```bash
-npx expo install <package>  # ALWAYS use instead of npm/yarn/pnpm/bun add — resolves SDK-compatible versions
-npx expo start              # start the dev server
-npx expo lint               # lint
-npx tsc --noEmit            # typecheck
-npx expo-doctor             # diagnose dependency and config issues
-npx expo install --fix      # fix incompatible package versions
-```
-
-Run lint and typecheck before declaring any task done.
-
-## Navigation & Routing
-
-- Use **Expo Router** for all navigation. Routes live in `app/` — every file there is a screen, `_layout.tsx` files define navigators. Keep non-route code (components, hooks, utils) outside `app/`.
-- Import `Link`, `router`, and `useLocalSearchParams` from `expo-router`.
-- Docs: https://docs.expo.dev/router/introduction.md
-
-## Building with EAS
-
-Use EAS to build, sign, and submit the app in the cloud (`eas build`, `eas submit`) and to ship over-the-air updates (`eas update`) — no local Xcode or Android Studio required. Run EAS CLI as `bunx eas-cli <command>` in Bun projects, or `npx eas-cli@latest <command>` otherwise; substitute that for bare `eas` in docs examples.
-Docs: https://docs.expo.dev/eas/index.md
-
-## Rules
-
-- If `ios/` and `android/` directories do not exist, they are generated (Continuous Native Generation). Never create or edit them by hand — configure native behavior in `app.json` and config plugins.
-- Expo Go only includes its bundled native modules. After adding a library with native code, the app needs a development build: `npx expo run:ios|android` locally, or `eas build --profile development`.
-- Prefer recommended Expo modules over third-party libraries, and check your available skills before adding dependencies. Docs: https://docs.expo.dev/versions/latest/index.md
-- Build only `arm64-v8a` (`reactNativeArchitectures=arm64-v8a` in `android/gradle.properties`, or `-PreactNativeArchitectures=arm64-v8a`) for local/device Android builds.
+Usage mode: DURING the work (prevent slop while writing), not an after-the-fact audit.
+Mechanical enforcement lives in `NoSlopCheckTest` (app test sources).

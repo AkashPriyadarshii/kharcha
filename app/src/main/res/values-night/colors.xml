@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Adaptive widget tokens (Dark / Obsidian Metal) -->
+    <color name="widget_bg">#111115</color>
+    <color name="widget_border">#14FFFFFF</color>
+    <color name="widget_text_primary">#F4F4F6</color>
+    <color name="widget_text_muted">#A1A1AA</color>
+    <color name="widget_accent">#22C58B</color>
+</resources>

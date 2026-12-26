@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Offline-first: NO android.permission.INTERNET (PORT_PLAN invariant 1).
+         Capture permissions mirror kharcha v1.0.7 exactly. WorkManager's
+         library manifest merges ACCESS_NETWORK_STATE + FOREGROUND_SERVICE;
+         neither is used (periodic work only, no network constraints,
+         no expedited jobs) — strip them at merge time. -->
+    <uses-permission
+        android:name="android.permission.ACCESS_NETWORK_STATE"
+        tools:node="remove" />
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- App lock: platform BiometricPrompt (API 28+) when the device has
+         enrolled biometrics; the Keyguard credential prompt otherwise. -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+    <!-- Voice quick-add listens once through the platform SpeechRecognizer. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+    <uses-permission
+        android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.RECEIVE_MMS" />
+    <!-- SMS capture is a convenience: the app must stay installable on
+         telephony-less devices (tablets, ChromeOS) where these permissions
+         are simply unavailable at runtime. -->
+    <uses-feature
+        android:name="android.hardware.telephony"
+        android:required="false" />
+
+    <!-- Android 11 package visibility: the voice quick-add asks the platform
+         SpeechRecognizer, whose RecognitionService must stay resolvable. -->
+    <queries>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".KharchaApp"
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:theme="@android:style/Theme.Material.NoActionBar"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules">
+
+        <!-- singleTask is required for share intake: an ACTION_SEND while the
+             app is already open must reach MainActivity.onNewIntent instead
+             of stacking a second activity instance. -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@style/Theme.KharchaNative">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- Share target: text only (no INTERNET permission, no streams). -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+        </activity>
+
+        <!-- grants content:// URIs for cacheDir/shared (share-card PNGs) and
+             filesDir/receipts (attached receipts). Authority is the runtime
+             package name + ".fileprovider" (see FileProvider.getUriForFile
+             callers); exported=false + per-URI read grants only. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <!-- Bill-reminder "Mark paid" action. Not exported: only our own
+             PendingIntent broadcasts target it. -->
+        <receiver
+            android:name=".notifications.BillReminderReceiver"
+            android:exported="false" />
+
+        <!-- Transaction-logged "Not an expense" action. Not exported. -->
+        <receiver
+            android:name=".notifications.TransactionAlertReceiver"
+            android:exported="false" />
+
+        <!-- Home-screen widgets (platform RemoteViews; no Glance dependency).
+             exported=true: the launcher/host sends APPWIDGET_UPDATE. -->
+        <receiver
+            android:name=".widget.SpendingSummaryWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_spending_summary_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/spending_summary_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.RecentTransactionsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_recent_transactions_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/recent_transactions_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.QuickAddWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_quick_add_title">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/quick_add_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.BudgetRingWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_budget_ring_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/budget_ring_widget_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.NextBillsWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_next_bills_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/next_bills_widget_info" />
+        </receiver>
+
+    </application>
+</manifest>

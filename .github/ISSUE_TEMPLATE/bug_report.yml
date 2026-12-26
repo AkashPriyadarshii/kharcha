@@ -1,4 +1,4 @@
-name: Bug report
+﻿name: Bug report
 description: Report a problem with Kharcha capture, ledger, or settings
 title: "Bug: "
 labels: [bug, needs-triage]

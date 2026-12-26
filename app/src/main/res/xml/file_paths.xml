@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Roots exposed through the app's FileProvider. Keep this list minimal:
+     only the share-card capture dir (cache) and attached receipts (files). -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="shared"
+        path="shared/" />
+    <files-path
+        name="receipts"
+        path="receipts/" />
+</paths>

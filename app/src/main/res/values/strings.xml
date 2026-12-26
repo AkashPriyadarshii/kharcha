@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Kharcha</string>
+
+    <!-- Home-screen widgets -->
+    <string name="widget_budget_title">Budget</string>
+    <string name="widget_budget_empty">No budget set</string>
+    <string name="widget_percent_placeholder">0%</string>
+    <string name="widget_summary_today_label">Today</string>
+    <string name="widget_amount_placeholder">₹0</string>
+    <string name="widget_recent_title">Recent</string>
+    <string name="widget_recent_empty">No transactions yet</string>
+    <string name="widget_next_bills_title">Upcoming bills</string>
+    <string name="widget_next_bills_empty">No upcoming bills</string>
+    <string name="widget_quick_add_label">Add expense</string>
+
+    <!-- Widget picker labels -->
+    <string name="widget_spending_summary_label">Spending summary</string>
+    <string name="widget_recent_transactions_label">Recent transactions</string>
+    <string name="widget_quick_add_title">Quick add</string>
+    <string name="widget_budget_ring_label">Budget ring</string>
+    <string name="widget_next_bills_label">Next bills</string>
+
+    <!-- Static launcher shortcuts -->
+    <string name="shortcut_quick_add_short">Quick Add</string>
+    <string name="shortcut_quick_add_long">Add an expense</string>
+    <string name="shortcut_plan_short">Plan</string>
+    <string name="shortcut_plan_long">Open budget plan</string>
+    <string name="shortcut_ledger_short">Ledger</string>
+    <string name="shortcut_ledger_long">View all transactions</string>
+</resources>
