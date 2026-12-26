@@ -24,6 +24,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import io.kharcha.data.KharchaRepositoryImpl
 import io.kharcha.data.SettingsStore
+import io.kharcha.engine.KharchaNotificationListenerService
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.notifications.BillReminderNotificationState
 import io.kharcha.nativeapp.theme.KharchaAccent
@@ -178,6 +179,7 @@ class MainActivity : ComponentActivity() {
         super.onStart()
         // Widgets follow in-app DataStore writes while the app is in front.
         WidgetScheduling.observeChanges(applicationContext, lifecycleScope)
+        runCatching { KharchaNotificationListenerService.recoverListener(applicationContext) }
     }
 
     override fun onStop() {

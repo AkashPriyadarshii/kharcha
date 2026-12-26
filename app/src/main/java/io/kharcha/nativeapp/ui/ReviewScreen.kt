@@ -163,6 +163,9 @@ class ReviewViewModel(
         viewModelScope.launch {
             repository.transactionRevisions.drop(1).collect { refresh() }
         }
+        viewModelScope.launch {
+            repository.unrecognizedRevisions.drop(1).collect { refresh() }
+        }
         if (settingsStore != null) {
             viewModelScope.launch {
                 settingsStore.correctionEventCounters.collect { counters ->

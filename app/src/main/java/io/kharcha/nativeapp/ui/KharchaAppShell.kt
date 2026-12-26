@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.tween
@@ -55,7 +56,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -124,7 +126,7 @@ fun KharchaAppShell(
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute.isTopLevelTabRoute()
     var ledgerBadgeCount by remember(repository) { mutableIntStateOf(0) }
-    LaunchedEffect(repository, currentRoute) {
+    suspend fun refreshLedgerBadge() {
         ledgerBadgeCount = try {
             withContext(Dispatchers.IO) { repository.needsReviewCount() }
         } catch (e: CancellationException) {
@@ -133,6 +135,17 @@ fun KharchaAppShell(
             0
         }
     }
+    LaunchedEffect(repository, currentRoute) {
+        refreshLedgerBadge()
+    }
+    LaunchedEffect(repository) {
+        repository.transactionRevisions.collect {
+            refreshLedgerBadge()
+        }
+    }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        scope.launch { refreshLedgerBadge() }
+    }
     // Haptics come from the root KharchaHapticsProvider (MainActivity reads the
     // persisted prefs.hapticsEnabled once); no local re-collection here.
     val haptics = rememberKharchaHaptics()
@@ -140,7 +153,7 @@ fun KharchaAppShell(
     val enterMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Medium, reducedMotion)
     val exitMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Short, reducedMotion)
     val enterEasing = KharchaMotion.Easing.Decelerate.composeEasing
-    val exitEasing = KharchaMotion.Easing.Accelerate.composeEasing
+    val exitEasing = KharchaMotion.Easing.Decelerate.composeEasing
 
     // Each ACTION_SEND delivery opens the intake route exactly once. The
     // screen's session guard + content hash keep re-delivery of the same
@@ -166,6 +179,7 @@ fun KharchaAppShell(
             KharchaFloatingTabBar(
                 tabs = Tabs,
                 ledgerBadgeCount = ledgerBadgeCount,
+                darkTheme = darkTheme,
                 isSelected = { tab ->
                     currentRoute?.substringBefore('?') == tab.route ||
                         backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
@@ -174,9 +188,8 @@ fun KharchaAppShell(
                     val alreadySelected =
                         currentRoute?.substringBefore('?') == tab.route ||
                             backStackEntry?.destination?.hierarchy?.any { it.route == tab.route } == true
-                    if (!alreadySelected) {
-                        haptics.perform(KharchaHaptic.TabSwitch)
-                    }
+                    if (alreadySelected) return@KharchaFloatingTabBar
+                    haptics.perform(KharchaHaptic.TabSwitch)
                     navController.navigate(tab.route) {
                         popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                         launchSingleTop = true
@@ -266,6 +279,8 @@ fun KharchaAppShell(
                     onOpenAccounts = { navController.navigate("accounts") },
                     onOpenPlan = { navController.navigate("plan") },
                     onOpenReviews = { navController.navigate("reviews") },
+                    onOpenUnrecognized = { navController.navigate("unrecognized") },
+                    onScanSms = { navController.navigate("settings-sms-checkup") },
                     onToggleTheme = {
                         if (settingsStore != null) {
                             val nextDark = !darkTheme
@@ -319,7 +334,12 @@ fun KharchaAppShell(
                     onOpenShareCard = { period ->
                         navController.navigate("share-card?period=${period.key}")
                     },
-                    onOpenLedger = { navController.navigate("ledger") },
+                    onOpenLedger = {
+                        navController.navigate("ledger") {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
+                    },
                     // Category rows filter exactly; merchant rows prefill the
                     // search. Day rows and the "Everything else" aggregate have
                     // no honest ledger filter, so they open the unfiltered list.
@@ -333,7 +353,10 @@ fun KharchaAppShell(
                                 "ledger?query=${encodeLedgerRouteArg(filter.key)}"
                             else -> "ledger"
                         }
-                        navController.navigate(route)
+                        navController.navigate(route) {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
                     },
                 )
             }
@@ -518,17 +541,23 @@ fun KharchaAppShell(
                 val source = remember(context) { EngineSmsCheckupSource(context.applicationContext) }
                 SettingsSmsCheckupRoute(
                     source = source,
-                    onBack = { navController.popBackStack() },
+                    onBack = {
+                        if (navController.previousBackStackEntry != null) navController.popBackStack()
+                    },
                 )
             }
             composable("share-intake") {
+                BackHandler {
+                    onShareConsumed()
+                    if (navController.previousBackStackEntry != null) navController.popBackStack()
+                }
                 ShareIntakeRoute(
                     repository = repository,
                     sharedText = shareDelivery?.text,
                     stealth = stealth,
                     onDone = {
                         onShareConsumed()
-                        navController.popBackStack()
+                        if (navController.previousBackStackEntry != null) navController.popBackStack()
                     },
                 )
             }
@@ -546,6 +575,7 @@ fun KharchaAppShell(
 private fun KharchaFloatingTabBar(
     tabs: List<Tab>,
     ledgerBadgeCount: Int = 0,
+    darkTheme: Boolean = false,
     isSelected: (Tab) -> Boolean,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
@@ -624,12 +654,10 @@ private fun KharchaFloatingTabBar(
                                         Text(
                                             text = badgeText,
                                             style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.sp,
-                                                lineHeight = 10.sp,
                                                 fontWeight = FontWeight.Bold,
                                                 fontFeatureSettings = "tnum",
                                             ),
-                                            color = Color.White,
+                                            color = if (darkTheme) Color(0xFF111114) else Color.White,
                                             maxLines = 1,
                                             softWrap = false,
                                         )

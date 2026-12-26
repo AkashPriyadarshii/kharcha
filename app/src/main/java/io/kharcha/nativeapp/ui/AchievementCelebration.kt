@@ -247,7 +247,7 @@ fun AchievementCelebrationOverlay(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.6f))
+                .background(Color.Black.copy(alpha = 0.6f * cardEnter.value.coerceIn(0f, 1f)))
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {

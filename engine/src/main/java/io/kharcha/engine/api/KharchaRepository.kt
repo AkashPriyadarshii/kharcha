@@ -137,4 +137,7 @@ interface KharchaRepository {
 
     /** Monotonic revision emitted when realtime capture persists a card bill. */
     val cardBillRevisions: Flow<Long> get() = emptyFlow()
+
+    /** Monotonic revision emitted when the unrecognized inbox changes. */
+    val unrecognizedRevisions: Flow<Long> get() = emptyFlow()
 }

@@ -51,14 +51,19 @@ class KharchaRepositoryImpl(
      * are preserved.
      */
     override fun insertTransactions(rows: List<StoredTransaction>): List<Long> =
-        db.insertTransactionsBatch(rows.map { it.normalizedForInsert() })
+        db.insertTransactionsBatch(rows.map { it.normalizedForInsert() }).also { ids ->
+            if (ids.isNotEmpty()) KharchaCapturePipeline.noteTransactionChanged()
+        }
 
     /**
      * Backup restore: rows already carry the ids the backup recorded, so they
      * are not renormalized (the table is emptied first, and keeping ids keeps
      * goal links valid). The engine call is one SQLite transaction.
      */
-    override fun replaceTransactions(rows: List<StoredTransaction>) = db.replaceTransactions(rows)
+    override fun replaceTransactions(rows: List<StoredTransaction>) {
+        db.replaceTransactions(rows)
+        KharchaCapturePipeline.noteTransactionChanged()
+    }
 
     /**
      * JS `updateTx` classification site: `wasNeedsReview`/`fieldChanged`
@@ -84,6 +89,9 @@ class KharchaRepositoryImpl(
         val current = db.getAllLive().firstOrNull { it.id == id }
         val kind = correctionKindForUpdate(current, merchant, category, note, isIncome)
         val updated = db.updateTransaction(id, merchant, category, note, isIncome) > 0
+        if (updated) {
+            KharchaCapturePipeline.noteTransactionChanged()
+        }
         if (updated && kind != null) {
             counterScope.launch {
                 runCatching { settingsStore.incrementCorrectionEvent(kind) }
@@ -100,12 +108,18 @@ class KharchaRepositoryImpl(
         category: String,
         note: String?,
         isIncome: Boolean?,
-    ): Boolean = db.updateTransactionPreservingReview(id, merchant, category, note, isIncome)
+    ): Boolean = db.updateTransactionPreservingReview(id, merchant, category, note, isIncome).also {
+        if (it) KharchaCapturePipeline.noteTransactionChanged()
+    }
 
     override fun updateTransactionAmount(id: Long, amountPaise: Long): Boolean =
-        db.updateTransactionAmount(id, amountPaise)
+        db.updateTransactionAmount(id, amountPaise).also {
+            if (it) KharchaCapturePipeline.noteTransactionChanged()
+        }
 
-    override fun restoreTransaction(id: Long): Boolean = db.restoreTransaction(id)
+    override fun restoreTransaction(id: Long): Boolean = db.restoreTransaction(id).also {
+        if (it) KharchaCapturePipeline.noteTransactionChanged()
+    }
 
     /**
      * Parses both keys with the ported [AccountKey] canonicalizer, then asks
@@ -119,6 +133,8 @@ class KharchaRepositoryImpl(
         if (from.canonicalKey == to.canonicalKey) return 0
         return db.rekeyAccount(newBank = to.bank, newMask = to.mask) { bank, mask ->
             transactionBelongsToAccount(bank, mask, from.canonicalKey)
+        }.also { count ->
+            if (count > 0) KharchaCapturePipeline.noteTransactionChanged()
         }
     }
 
@@ -132,20 +148,29 @@ class KharchaRepositoryImpl(
      */
     override fun setInboxOutcome(id: Long, kind: String?, reason: String?) {
         db.setInboxOutcome(id, kind, reason)
+        KharchaCapturePipeline.noteUnrecognizedChanged()
     }
 
     override fun setInboxStatus(id: Long, status: String) {
         InboxQueue.setInboxStatus(db.writableDatabase, id, status)
+        KharchaCapturePipeline.noteUnrecognizedChanged()
     }
 
     override fun softDelete(id: Long) {
         db.softDelete(id)
+        KharchaCapturePipeline.noteTransactionChanged()
     }
 
     /** One transaction in [KharchaDb.softDeleteAll]; the outcome is already honest. */
-    override fun softDeleteAll(ids: List<Long>): SoftDeleteOutcome = db.softDeleteAll(ids)
+    override fun softDeleteAll(ids: List<Long>): SoftDeleteOutcome = db.softDeleteAll(ids).also {
+        if (it.deletedIds.isNotEmpty()) KharchaCapturePipeline.noteTransactionChanged()
+    }
 
-    override fun wipeAll() = db.wipeAllTransactions()
+    override fun wipeAll() {
+        db.wipeAllTransactions()
+        KharchaCapturePipeline.noteTransactionChanged()
+        KharchaCapturePipeline.noteUnrecognizedChanged()
+    }
 
     /**
      * Engine semantics (KharchaEngineModule parity): true only when the
@@ -159,6 +184,8 @@ class KharchaRepositoryImpl(
     override val transactionRevisions: Flow<Long> = KharchaCapturePipeline.transactionRevisions
 
     override val cardBillRevisions: Flow<Long> = KharchaCapturePipeline.cardBillRevisions
+
+    override val unrecognizedRevisions: Flow<Long> = KharchaCapturePipeline.unrecognizedRevisions
 }
 
 /** Canonical identity of an account key, plus the normalized bank/mask to write. */

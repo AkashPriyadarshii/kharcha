@@ -69,6 +69,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.data.SettingsStore
@@ -300,12 +302,18 @@ fun PulseRoute(
     onOpenPlan: () -> Unit = {},
     onOpenReviews: () -> Unit = {},
     onOpenAccounts: () -> Unit = {},
+    onOpenUnrecognized: () -> Unit = {},
+    onScanSms: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
 ) {
     val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    var resumeSeen by remember { mutableStateOf(false) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+        if (resumeSeen) viewModel.refresh() else resumeSeen = true
+    }
     PulseScreen(
         uiState = uiState,
         onOpenProfile = onOpenProfile,
@@ -320,6 +328,8 @@ fun PulseRoute(
         onOpenPlan = onOpenPlan,
         onOpenReviews = onOpenReviews,
         onOpenAccounts = onOpenAccounts,
+        onOpenUnrecognized = onOpenUnrecognized,
+        onScanSms = onScanSms,
         onToggleTheme = onToggleTheme,
         onToggleStealth = onToggleStealth,
         onAddClick = onAddClick,
@@ -341,6 +351,8 @@ fun PulseScreen(
     onOpenPlan: () -> Unit = {},
     onOpenReviews: () -> Unit = {},
     onOpenAccounts: () -> Unit = {},
+    onOpenUnrecognized: () -> Unit = {},
+    onScanSms: () -> Unit = {},
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
@@ -681,6 +693,51 @@ fun PulseScreen(
                 }
             }
 
+            // 3b. Scan SMS CTA when transactions are empty or unparsed messages wait
+            if (uiState.unrecognizedCount > 0 || (uiState.transactionCount == 0 && !uiState.isLoading)) {
+                KharchaCard {
+                    Text(
+                        text = if (uiState.unrecognizedCount > 0) {
+                            "${uiState.unrecognizedCount} unparsed message${if (uiState.unrecognizedCount == 1) "" else "s"}"
+                        } else {
+                            "No transactions yet"
+                        },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = if (uiState.unrecognizedCount > 0) {
+                            "Scan your SMS inbox or review messages that couldn't be parsed."
+                        } else {
+                            "Scan your recent SMS inbox to pull in bank and UPI spends."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedButton(
+                            onClick = onScanSms,
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text("Scan SMS")
+                        }
+                        if (uiState.unrecognizedCount > 0) {
+                            TextButton(
+                                onClick = onOpenUnrecognized,
+                                modifier = Modifier.sizeIn(minHeight = 48.dp),
+                            ) {
+                                Text("Review unparsed")
+                            }
+                        }
+                    }
+                }
+            }
+
             // 4. 4-tile Quick Actions row
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -845,7 +902,12 @@ fun PulseScreen(
             shape = CircleShape,
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
-            elevation = FloatingActionButtonDefaults.elevation(defaultElevation = 0.dp),
+            elevation = FloatingActionButtonDefaults.elevation(
+                defaultElevation = 0.dp,
+                pressedElevation = 0.dp,
+                focusedElevation = 0.dp,
+                hoveredElevation = 0.dp,
+            ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
                 .padding(end = 18.dp, bottom = 18.dp)
@@ -1421,7 +1483,7 @@ private fun QuickActionTile(
             ) {
                 Icon(
                     imageVector = icon,
-                    contentDescription = label,
+                    contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.size(20.dp),
                 )
@@ -1467,11 +1529,11 @@ private fun PulseHeaderIconButton(
         shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, borderColor),
-        modifier = Modifier.size(40.dp),
+        modifier = Modifier.size(48.dp),
     ) {
         IconButton(
             onClick = onClick,
-            modifier = Modifier.size(40.dp),
+            modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = icon,
@@ -1493,7 +1555,7 @@ private fun PulseAvatarButton(
         shape = CircleShape,
         color = MaterialTheme.colorScheme.primaryContainer,
         modifier = Modifier
-            .size(40.dp)
+            .size(48.dp)
             .border(1.dp, borderColor, CircleShape)
             .clip(CircleShape)
             .clickable(role = Role.Button, onClick = onClick)

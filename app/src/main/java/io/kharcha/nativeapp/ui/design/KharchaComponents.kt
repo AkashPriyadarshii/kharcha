@@ -34,6 +34,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -211,25 +214,24 @@ fun KharchaProgressBar(
         ),
         label = "progress",
     )
+    val trackColor = MaterialTheme.colorScheme.surfaceVariant
     Box(
         modifier = modifier
             .fillMaxWidth()
             .height(8.dp)
-            .clip(RoundedCornerShape(999.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-                .graphicsLayer {
-                    scaleX = animated
-                    transformOrigin = TransformOrigin(0f, 0.5f)
+            .drawBehind {
+                val radius = CornerRadius(size.height / 2f, size.height / 2f)
+                drawRoundRect(color = trackColor, cornerRadius = radius)
+                val fillWidth = size.width * animated
+                if (fillWidth > 0f) {
+                    drawRoundRect(
+                        color = color,
+                        size = Size(fillWidth, size.height),
+                        cornerRadius = radius,
+                    )
                 }
-                .clip(RoundedCornerShape(999.dp))
-                .background(color),
-        )
-    }
+            },
+    )
 }
 
 /** Pill chip, selectable or action. */

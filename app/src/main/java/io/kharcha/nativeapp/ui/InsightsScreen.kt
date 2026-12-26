@@ -3,6 +3,7 @@ package io.kharcha.nativeapp.ui
 import android.Manifest
 import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -203,7 +204,7 @@ class InsightsViewModel(
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = txs.isEmpty(), error = null) }
             try {
                 val loaded = withContext(ioDispatcher) { repository.liveTransactions() }
                 txs = loaded.map { it.toInsightsTx() }
@@ -614,6 +615,7 @@ fun InsightsScreen(
     }
 
     if (managingRecurring) {
+        BackHandler { managingRecurring = false }
         RecurringScreen(
             subs = uiState.recurring,
             dismissedKeys = dismissedRecurring,

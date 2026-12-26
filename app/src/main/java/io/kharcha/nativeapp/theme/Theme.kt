@@ -33,7 +33,7 @@ val LocalKharchaExtraColors = staticCompositionLocalOf {
         income = Color(0xFF34D399),
         spendOver = Color(0xFFFB7185),
         warn = Color(0xFFFBBF24),
-        hairline = Color.White.copy(alpha = 0.075f),
+        hairline = Color.White.copy(alpha = 0.11f),
         accentTint = Color(0xFF22C58B).copy(alpha = 0.12f),
         tabBarBg = Color(0xFF14141A),
     )
@@ -52,7 +52,7 @@ val KharchaLightExtraColors = KharchaExtraColors(
     income = Color(0xFF046C4E),
     spendOver = Color(0xFFB42318),
     warn = Color(0xFF92400E),
-    hairline = Color(0xFF111114).copy(alpha = 0.08f),
+    hairline = Color(0xFF111114).copy(alpha = 0.10f),
     accentTint = Color(0xFF0B6E4F).copy(alpha = 0.09f),
     tabBarBg = Color.White,
 )
@@ -296,7 +296,10 @@ val AlloFontFamily = FontFamily(
 val KharchaTypography = Typography(
     displayLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 44.sp, letterSpacing = (-1.8).sp),
     displayMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 34.sp, letterSpacing = (-0.8).sp),
+    displaySmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 30.sp, letterSpacing = (-0.6).sp),
+    headlineLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
     headlineMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 28.sp, letterSpacing = (-0.6).sp),
+    headlineSmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 22.sp, letterSpacing = (-0.4).sp),
     titleLarge = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.Bold, fontSize = 18.sp, letterSpacing = (-0.3).sp),
     titleMedium = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, letterSpacing = (-0.2).sp),
     titleSmall = TextStyle(fontFamily = AlloFontFamily, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, letterSpacing = (-0.1).sp),

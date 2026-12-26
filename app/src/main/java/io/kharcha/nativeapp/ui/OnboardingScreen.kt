@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
@@ -59,10 +60,15 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import io.kharcha.data.SettingsStore
+import io.kharcha.engine.KharchaCapturePipeline
+import io.kharcha.engine.SmsInboxScanner
+import io.kharcha.engine.SmsScanResult
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * First-run onboarding route (JS `OnboardingModal`), standalone instead of a
@@ -171,7 +177,8 @@ fun OnboardingScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background),
+            .background(MaterialTheme.colorScheme.background)
+            .safeDrawingPadding(),
     ) {
         OnboardingHeader(
             pageIndex = pageIndex,
@@ -314,7 +321,7 @@ private fun OnboardingPageBody(index: Int) {
             page.disclosure?.let { DisclosureBox(it) }
         }
         if (index == 1) CaptureAccessCard()
-        if (index == 2) ScanUnavailableCard()
+        if (index == 2) OnboardingScanCard()
     }
 }
 
@@ -594,23 +601,114 @@ private fun OutlineAction(
 }
 
 /**
- * JS step 3 can start an inbox scan through the store's `drainSms`; this
- * native app has no SMS inbox reader seam yet, so the port states that
- * honestly instead of rendering a dead scan button.
+ * Step 3 SMS scan card: checks live READ_SMS + RECEIVE_SMS grants (refreshed
+ * on ON_RESUME) and renders a working 30-day inbox scan via [SmsInboxScanner]
+ * when all SMS access is granted, or an honest prompt otherwise.
  */
 @Composable
-private fun ScanUnavailableCard() {
+private fun OnboardingScanCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var hasSmsAccess by remember { mutableStateOf(false) }
+    var scanning by remember { mutableStateOf(false) }
+    var progressText by remember { mutableStateOf<String?>(null) }
+    var result by remember { mutableStateOf<SmsScanResult?>(null) }
+
+    fun refreshAccess() {
+        val read = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+        val receive = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECEIVE_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+        hasSmsAccess = read && receive
+    }
+
+    LaunchedEffect(Unit) { refreshAccess() }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refreshAccess() }
+
     KharchaCard {
+        if (!hasSmsAccess) {
+            Text(
+                text = "Allow SMS access to scan",
+                style = MaterialTheme.typography.titleMedium,
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "Go back to Step 2 and grant SMS Read and Receive access to scan recent messages. " +
+                    "You can also scan later from SMS check-up in Settings.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            return@KharchaCard
+        }
+
         Text(
-            text = "Scanning isn't available here",
+            text = "Scan recent messages (30 days)",
             style = MaterialTheme.typography.titleMedium,
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "New messages are still captured as they arrive. You can scan recent " +
-                "messages from the SMS check-up in Settings.",
+            text = when {
+                scanning -> progressText ?: "Scanning SMS inbox…"
+                result != null -> {
+                    val r = result!!
+                    if (r.cancelled) {
+                        "Scan cancelled after checking ${r.examined} messages."
+                    } else {
+                        "Checked ${r.examined} messages · saved ${r.saved} transaction${if (r.saved == 1L) "" else "s"}."
+                    }
+                }
+                else -> "SMS access is ready. Scan your last 30 days of messages on-device."
+            },
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(10.dp))
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Button(
+                onClick = {
+                    if (scanning) return@Button
+                    scanning = true
+                    progressText = "Starting scan…"
+                    result = null
+                    scope.launch {
+                        val sinceMs = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                        val outcome = withContext(Dispatchers.IO) {
+                            SmsInboxScanner.scanInbox(
+                                context = context.applicationContext,
+                                sinceMs = sinceMs,
+                                onProgress = { done, total ->
+                                    progressText = if (total > 0) "Scanning $done of $total…" else "Scanning…"
+                                },
+                            )
+                        }
+                        result = outcome
+                        scanning = false
+                        progressText = null
+                        if (outcome.saved > 0) {
+                            KharchaCapturePipeline.noteTransactionChanged()
+                        }
+                    }
+                },
+                enabled = !scanning,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) {
+                Text(if (scanning) "Scanning…" else if (result != null) "Scan again" else "Scan SMS")
+            }
+            if (scanning) {
+                OutlinedButton(
+                    onClick = { SmsInboxScanner.requestCancel() },
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text("Cancel")
+                }
+            }
+        }
     }
 }

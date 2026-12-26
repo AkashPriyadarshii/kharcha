@@ -673,7 +673,7 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                                     Surface(
                                         modifier = Modifier
                                             .weight(1f)
-                                            .heightIn(min = 40.dp)
+                                            .heightIn(min = 48.dp)
                                             .clip(presetShape)
                                             .selectable(
                                                 selected = selected,

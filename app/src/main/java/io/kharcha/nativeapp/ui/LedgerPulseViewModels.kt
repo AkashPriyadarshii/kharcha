@@ -59,7 +59,7 @@ class LedgerViewModel(
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = it.transactions.isEmpty(), error = null) }
             try {
                 val rows = withContext(ioDispatcher) { repository.liveTransactions() }
                 _uiState.value = LedgerUiState(isLoading = false, transactions = rows)
@@ -105,6 +105,7 @@ data class PulseUiState(
     val inflowPaise: Long = 0L,
     val recentTransactions: List<StoredTransaction> = emptyList(),
     val unsortedCount: Int = 0,
+    val unrecognizedCount: Int = 0,
     val error: String? = null,
 ) {
     val hasLimit: Boolean get() = monthlyLimitPaise > 0L
@@ -188,7 +189,7 @@ class PulseViewModel(
     fun refresh() {
         loadJob?.cancel()
         loadJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null) }
+            _uiState.update { it.copy(isLoading = it.monthSpendPaise == null, error = null) }
             try {
                 val snapshot = withContext(ioDispatcher) {
                     val txs = repository.liveTransactions()
@@ -232,6 +233,9 @@ class PulseViewModel(
                             )
                         },
                     ).size
+                    val unrecognizedCount = runCatching {
+                        repository.unrecognizedInbox(50).size
+                    }.getOrDefault(0)
                     Snapshot(
                         repository.transactionCount(),
                         repository.needsReviewCount(),
@@ -240,6 +244,7 @@ class PulseViewModel(
                         monthInflow,
                         recentTransactions,
                         unsortedCount,
+                        unrecognizedCount,
                         nowMs,
                     )
                 }
@@ -260,6 +265,7 @@ class PulseViewModel(
                         inflowPaise = snapshot.monthInflow,
                         recentTransactions = snapshot.recentTransactions,
                         unsortedCount = snapshot.unsortedCount,
+                        unrecognizedCount = snapshot.unrecognizedCount,
                     )
                 }
             } catch (e: CancellationException) {
@@ -283,6 +289,7 @@ class PulseViewModel(
         val monthInflow: Long,
         val recentTransactions: List<StoredTransaction>,
         val unsortedCount: Int,
+        val unrecognizedCount: Int,
         val nowMs: Long,
     )
 }

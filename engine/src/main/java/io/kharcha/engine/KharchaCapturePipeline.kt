@@ -165,7 +165,7 @@ object KharchaCapturePipeline {
 
     internal fun currentCardBillRevision(): Long = _cardBillRevision.value
 
-    private fun noteCardBillChanged() {
+    fun noteCardBillChanged() {
         val revision = _cardBillRevision.updateAndGet { it + 1L }
         val listener = onCardBillChangedListener ?: return
         // A JS-event emitter failure must never break capture.
@@ -187,11 +187,18 @@ object KharchaCapturePipeline {
         onTransactionChangedListener = listener
     }
 
-    private fun noteTransactionChanged() {
+    fun noteTransactionChanged() {
         val revision = _transactionRevision.updateAndGet { it + 1L }
         val listener = onTransactionChangedListener ?: return
         // A JS-event emitter failure must never break capture.
         runCatching { listener.invoke(revision) }
+    }
+
+    private val _unrecognizedRevision = MutableStateFlow(0L)
+    val unrecognizedRevisions: StateFlow<Long> = _unrecognizedRevision.asStateFlow()
+
+    fun noteUnrecognizedChanged() {
+        _unrecognizedRevision.updateAndGet { it + 1L }
     }
 
     internal fun isCapturedSmsEmpty(nowElapsedMs: Long = SystemClock.elapsedRealtime()): Boolean =
@@ -311,6 +318,7 @@ object KharchaCapturePipeline {
         // when kind is null so reason is never in-memory-only.
         if (inboxId > 0L) {
             db.setInboxOutcome(inboxId, kind, reason)
+            noteUnrecognizedChanged()
         }
     }
 
@@ -754,6 +762,9 @@ object KharchaCapturePipeline {
                     if (targetEntry != null) {
                         if (chunk == null) {
                             db.backfillUpiRef(targetEntry.id, ref)
+                            if (isRealtime) {
+                                noteTransactionChanged()
+                            }
                         } else {
                             // Staged targets have no DB id until the chunk
                             // batch insert; defer the write but update the
@@ -1063,20 +1074,22 @@ object KharchaCapturePipeline {
                         stagedIds.add(assignedId)
                     }
                 }
+                var insertedAny = false
                 stagedResults.forEach { (itemIndex, processed) ->
                     val assignedId = stagedIds.getOrNull(processed.stagedIndex)
                     if (assignedId != null) {
+                        insertedAny = true
                         results[itemIndex] = IngestOutcome(
                             chunkContext.stagedTxs[processed.stagedIndex].copy(id = assignedId),
                             processed.outcome.matchedRuleId,
                             blocked = false
                         )
                         if (isRealtime) {
-                            noteTransactionChanged()
                             recordCapturedSms(items[itemIndex].body)
                         }
                     }
                 }
+                var backfilledAny = false
                 for ((entry, ref) in chunkContext.deferredBackfills) {
                     val targetId = if (entry.stagedIndex >= 0) {
                         stagedIds.getOrNull(entry.stagedIndex)
@@ -1085,7 +1098,11 @@ object KharchaCapturePipeline {
                     }
                     if (targetId != null) {
                         stagedDb.backfillUpiRef(targetId, ref)
+                        backfilledAny = true
                     }
+                }
+                if (insertedAny || backfilledAny) {
+                    noteTransactionChanged()
                 }
             }
         }
