@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build signed release APK (arm64-v8a)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
+      - name: Run unit tests (logic, data, app)
+        run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest --no-daemon
+
+      - name: Decode release keystore
+        env:
+          KHARCHA_KEYSTORE_BASE64: ${{ secrets.KHARCHA_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KHARCHA_KEYSTORE_BASE64" ]; then
+            echo "::error::Missing KHARCHA_KEYSTORE_BASE64 secret."
+            exit 1
+          fi
+          echo "$KHARCHA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/kharcha-release.keystore"
+          echo "KHARCHA_KEYSTORE_PATH=$RUNNER_TEMP/kharcha-release.keystore" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          KHARCHA_KEYSTORE_PASSWORD: ${{ secrets.KHARCHA_KEYSTORE_PASSWORD }}
+          KHARCHA_KEY_ALIAS: ${{ secrets.KHARCHA_KEY_ALIAS }}
+          KHARCHA_KEY_PASSWORD: ${{ secrets.KHARCHA_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify offline privacy invariant (no INTERNET)
+        run: |
+          AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
+          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
+          if [ -z "$APK" ]; then
+            echo "::error::No release APK found."
+            exit 1
+          fi
+          PERMS=$("$AAPT2" dump permissions "$APK")
+          echo "$PERMS"
+          if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
+            echo "::error::Forbidden network or foreground-service permission found in release APK!"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kharcha-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: GitHub Release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: kharcha-release-apk
+
+      - name: Validate release tag
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          if ! echo "$TAG_NAME" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Ref '$TAG_NAME' is not a vX.Y.Z release tag; refusing to publish."
+            exit 1
+          fi
+
+      - name: Attach APK to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_NAME: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          APK=$(ls *.apk | head -n 1)
+          RENAMED="kharcha-${TAG_NAME}-arm64-v8a.apk"
+          mv "$APK" "$RENAMED"
+          if gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release upload "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --clobber
+          else
+            gh release create "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
+          fi
