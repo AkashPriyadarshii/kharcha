@@ -10,11 +10,11 @@ android {
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "io.kharcha.nativeapp"
+        applicationId = "com.akashpriyadarshii.kharcha"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0-dev"
+        versionCode = 9
+        versionName = "1.0.9"
         ndk {
             abiFilters += listOf("arm64-v8a", "x86_64")
         }

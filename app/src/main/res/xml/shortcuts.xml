@@ -8,7 +8,7 @@
         android:shortcutLongLabel="@string/shortcut_quick_add_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="io.kharcha.nativeapp"
+            android:targetPackage="com.akashpriyadarshii.kharcha"
             android:targetClass="io.kharcha.nativeapp.MainActivity">
             <extra android:name="kharcha_shortcut" android:value="quick_add" />
         </intent>
@@ -21,7 +21,7 @@
         android:shortcutLongLabel="@string/shortcut_plan_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="io.kharcha.nativeapp"
+            android:targetPackage="com.akashpriyadarshii.kharcha"
             android:targetClass="io.kharcha.nativeapp.MainActivity">
             <extra android:name="kharcha_shortcut" android:value="plan" />
         </intent>
@@ -34,7 +34,7 @@
         android:shortcutLongLabel="@string/shortcut_ledger_long">
         <intent
             android:action="android.intent.action.VIEW"
-            android:targetPackage="io.kharcha.nativeapp"
+            android:targetPackage="com.akashpriyadarshii.kharcha"
             android:targetClass="io.kharcha.nativeapp.MainActivity">
             <extra android:name="kharcha_shortcut" android:value="ledger" />
         </intent>
