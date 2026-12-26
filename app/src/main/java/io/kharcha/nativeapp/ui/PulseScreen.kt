@@ -308,6 +308,7 @@ fun PulseRoute(
     stealth: Boolean = false,
     darkTheme: Boolean = false,
     onOpenLedger: () -> Unit = {},
+    onOpenSearch: () -> Unit = onOpenLedger,
     onOpenUnsorted: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     onOpenPlan: () -> Unit = {},
@@ -348,23 +349,38 @@ fun PulseRoute(
             scanBanner = "Scanning SMS inbox…"
             scope.launch {
                 val sinceMs = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
-                val outcome = withContext(Dispatchers.IO) {
-                    SmsInboxScanner.scanInbox(
-                        context = context.applicationContext,
-                        sinceMs = sinceMs,
-                        onProgress = { done, total ->
-                            scanBanner = if (total > 0) "Scanning $done of $total…" else "Scanning SMS inbox…"
-                        },
-                    )
+                val outcome = try {
+                    withContext(Dispatchers.IO) {
+                        SmsInboxScanner.scanInbox(
+                            context = context.applicationContext,
+                            sinceMs = sinceMs,
+                            onProgress = { examined, saved ->
+                                scope.launch(Dispatchers.Main.immediate) {
+                                    scanBanner = "Scanning… $examined checked · +$saved saved"
+                                }
+                            },
+                        )
+                    }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    SmsInboxScanner.requestCancel()
+                    throw e
+                } catch (_: Exception) {
+                    null
+                } finally {
+                    isScanning = false
                 }
-                isScanning = false
                 scanBanner = when {
+                    outcome == null || !outcome.ran -> "Couldn't scan SMS right now. Try again."
                     outcome.cancelled -> "Scan cancelled (${outcome.examined} checked)"
+                    outcome.failed > 0 -> "Scanned ${outcome.examined} · +${outcome.saved} saved, ${outcome.failed} failed"
                     outcome.saved > 0L -> "Scanned ${outcome.examined} · +${outcome.saved} new transaction${if (outcome.saved == 1L) "" else "s"}"
                     else -> "All caught up · checked ${outcome.examined} messages"
                 }
-                KharchaCapturePipeline.noteTransactionChanged()
-                viewModel.refresh()
+                if (outcome != null && outcome.saved > 0L) {
+                    KharchaCapturePipeline.noteTransactionChanged()
+                } else {
+                    viewModel.refresh()
+                }
             }
         }
     }
@@ -382,6 +398,7 @@ fun PulseRoute(
         stealth = stealth,
         darkTheme = darkTheme,
         onOpenLedger = onOpenLedger,
+        onOpenSearch = onOpenSearch,
         onOpenUnsorted = onOpenUnsorted,
         onOpenCalendar = onOpenCalendar,
         onOpenPlan = onOpenPlan,
@@ -408,6 +425,7 @@ fun PulseScreen(
     stealth: Boolean = false,
     darkTheme: Boolean = false,
     onOpenLedger: () -> Unit = {},
+    onOpenSearch: () -> Unit = onOpenLedger,
     onOpenUnsorted: () -> Unit = {},
     onOpenCalendar: () -> Unit = {},
     onOpenPlan: () -> Unit = {},
@@ -544,7 +562,7 @@ fun PulseScreen(
                         if (isScanning) {
                             TextButton(
                                 onClick = onCancelScan,
-                                modifier = Modifier.sizeIn(minHeight = 36.dp),
+                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                             ) {
                                 Text("Cancel", style = MaterialTheme.typography.labelSmall)
                             }
@@ -658,6 +676,7 @@ fun PulseScreen(
                     activeColor = meterColor,
                     trackColor = MaterialTheme.colorScheme.surfaceVariant,
                     haloColor = MaterialTheme.colorScheme.surface,
+                    stealth = stealth,
                     modifier = Modifier.padding(top = 12.dp),
                 )
 
@@ -863,7 +882,7 @@ fun PulseScreen(
                     label = "Search",
                     badgeCount = 0,
                     borderColor = extra.hairline,
-                    onClick = onOpenLedger,
+                    onClick = onOpenSearch,
                     modifier = Modifier.weight(1f),
                 )
                 QuickActionTile(
@@ -997,6 +1016,7 @@ fun PulseScreen(
                 onAction = onOpenCalendar,
             )
             ThirtyDayRhythmCard(
+                rhythmCounts = uiState.rhythmCounts,
                 recentTransactions = uiState.recentTransactions,
                 today = today,
                 onClick = onOpenCalendar,
@@ -1327,6 +1347,7 @@ private fun PulseSectionHeader(
 
 @Composable
 private fun ThirtyDayRhythmCard(
+    rhythmCounts: Map<LocalDate, Int>,
     recentTransactions: List<StoredTransaction>,
     today: LocalDate,
     onClick: () -> Unit,
@@ -1334,8 +1355,9 @@ private fun ThirtyDayRhythmCard(
     val extra = LocalKharchaExtraColors.current
     val zone = ZoneId.systemDefault()
     val startDay = remember(today) { today.minusDays(29L) }
-    val dayCounts = remember(recentTransactions, zone) {
-        recentTransactions
+    val dayCounts = remember(rhythmCounts, recentTransactions, zone) {
+        if (rhythmCounts.isNotEmpty()) rhythmCounts
+        else recentTransactions
             .groupingBy { Instant.ofEpochMilli(it.timestampMs).atZone(zone).toLocalDate() }
             .eachCount()
     }
@@ -1413,6 +1435,7 @@ private fun WavySpendMeter(
     trackColor: Color,
     haloColor: Color,
     modifier: Modifier = Modifier,
+    stealth: Boolean = false,
 ) {
     val clampedProgress = progress.coerceIn(0f, 1f)
     val clampedPace = paceFraction.coerceIn(0.03f, 0.97f)
@@ -1422,7 +1445,11 @@ private fun WavySpendMeter(
                 .fillMaxWidth()
                 .height(34.dp)
                 .semantics {
-                    contentDescription = "${(clampedProgress * 100).toInt()} percent of monthly limit spent"
+                    contentDescription = if (stealth) {
+                        "Monthly pace bar, hidden"
+                    } else {
+                        "${(clampedProgress * 100).toInt()} percent of monthly limit spent"
+                    }
                 }
                 .drawWithCache {
                     val strokePx = 2.6.dp.toPx()

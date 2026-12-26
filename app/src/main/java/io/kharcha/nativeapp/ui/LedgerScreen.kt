@@ -69,6 +69,7 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -357,9 +358,15 @@ fun LedgerScreen(
     onOpenUnsortedWalk: () -> Unit = {},
 ) {
     val searchFocusRequester = remember { FocusRequester() }
-    LaunchedEffect(focusSearch) {
-        if (focusSearch) {
-            runCatching { searchFocusRequester.requestFocus() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var focusSearchConsumed by rememberSaveable(focusSearch) { mutableStateOf(false) }
+    LaunchedEffect(focusSearch, focusSearchConsumed) {
+        if (focusSearch && !focusSearchConsumed) {
+            focusSearchConsumed = true
+            runCatching {
+                searchFocusRequester.requestFocus()
+                keyboardController?.show()
+            }
         }
     }
     val transactions = uiState.transactions
@@ -560,7 +567,7 @@ fun LedgerScreen(
                     .fillMaxWidth()
                     .padding(bottom = 4.dp)
                     .focusRequester(searchFocusRequester),
-                placeholder = { Text(text = "Search merchant, #tag, ref…") },
+                placeholder = { Text(text = "Search merchant, category, ref…") },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
@@ -1397,12 +1404,26 @@ private fun LedgerDayHeader(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
-                MoneyText(
-                    paise = daySpendPaise,
-                    stealth = stealth,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                when {
+                    daySpendPaise > 0L -> MoneyText(
+                        paise = daySpendPaise,
+                        stealth = stealth,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    dayInPaise > 0L -> MoneyText(
+                        paise = dayInPaise,
+                        stealth = stealth,
+                        showPlus = true,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = extra.income,
+                    )
+                    else -> Text(
+                        text = "—",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (dayInPaise > 0L && dayOutPaise > 0L) {
                 Row(

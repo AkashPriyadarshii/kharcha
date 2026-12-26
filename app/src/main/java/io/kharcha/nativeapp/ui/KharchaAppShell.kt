@@ -276,6 +276,12 @@ fun KharchaAppShell(
                     stealth = stealth,
                     darkTheme = darkTheme,
                     onOpenLedger = {
+                        navController.navigate("ledger") {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
+                    },
+                    onOpenSearch = {
                         navController.navigate("ledger?focusSearch=true") {
                             popUpTo(navController.graph.findStartDestination().id) { saveState = true }
                             launchSingleTop = true

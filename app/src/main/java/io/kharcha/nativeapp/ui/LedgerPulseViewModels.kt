@@ -10,6 +10,7 @@ import io.kharcha.logic.FilterableTransaction
 import io.kharcha.logic.PeriodSeries
 import io.kharcha.logic.PeriodSeriesTx
 import io.kharcha.logic.selectUnsortedQueue
+import java.time.LocalDate
 import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -106,6 +107,7 @@ data class PulseUiState(
     val recentTransactions: List<StoredTransaction> = emptyList(),
     val unsortedCount: Int = 0,
     val unrecognizedCount: Int = 0,
+    val rhythmCounts: Map<LocalDate, Int> = emptyMap(),
     val error: String? = null,
 ) {
     val hasLimit: Boolean get() = monthlyLimitPaise > 0L
@@ -236,6 +238,15 @@ class PulseViewModel(
                     val unrecognizedCount = runCatching {
                         repository.unrecognizedInbox(50).size
                     }.getOrDefault(0)
+                    val zone = ZoneId.systemDefault()
+                    val todayDate = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+                    val startDate = todayDate.minusDays(29)
+                    val rhythmCounts = txs
+                        .filterNot { it.isDeleted }
+                        .map { Instant.ofEpochMilli(it.timestampMs).atZone(zone).toLocalDate() }
+                        .filter { !it.isBefore(startDate) && !it.isAfter(todayDate) }
+                        .groupingBy { it }
+                        .eachCount()
                     Snapshot(
                         repository.transactionCount(),
                         repository.needsReviewCount(),
@@ -245,6 +256,7 @@ class PulseViewModel(
                         recentTransactions,
                         unsortedCount,
                         unrecognizedCount,
+                        rhythmCounts,
                         nowMs,
                     )
                 }
@@ -266,6 +278,7 @@ class PulseViewModel(
                         recentTransactions = snapshot.recentTransactions,
                         unsortedCount = snapshot.unsortedCount,
                         unrecognizedCount = snapshot.unrecognizedCount,
+                        rhythmCounts = snapshot.rhythmCounts,
                     )
                 }
             } catch (e: CancellationException) {
@@ -290,6 +303,7 @@ class PulseViewModel(
         val recentTransactions: List<StoredTransaction>,
         val unsortedCount: Int,
         val unrecognizedCount: Int,
+        val rhythmCounts: Map<LocalDate, Int>,
         val nowMs: Long,
     )
 }

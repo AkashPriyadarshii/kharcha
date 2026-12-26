@@ -683,8 +683,8 @@ private fun OnboardingScanCard() {
                             SmsInboxScanner.scanInbox(
                                 context = context.applicationContext,
                                 sinceMs = sinceMs,
-                                onProgress = { done, total ->
-                                    progressText = if (total > 0) "Scanning $done of $total…" else "Scanning…"
+                                onProgress = { examined, saved ->
+                                    progressText = "Scanning… $examined checked · +$saved saved"
                                 },
                             )
                         }
