@@ -207,12 +207,14 @@ fun hasBrandLogo(context: Context, merchant: String?): Boolean {
 @Composable
 fun rememberBrandLogoBitmap(name: String): ImageBitmap? {
     val context = LocalContext.current
-    val initial = if (name.isBlank()) null else BrandLogoCache.peekCached(name)
-    val bitmap by produceState(initialValue = initial, key1 = name, key2 = context) {
-        if (name.isBlank() || value != null) return@produceState
-        value = withContext(Dispatchers.IO) {
-            BrandLogoCache.loadForName(context, name)
+    return androidx.compose.runtime.key(name, context) {
+        val initial = if (name.isBlank()) null else BrandLogoCache.peekCached(name)
+        val bitmap by produceState(initialValue = initial, key1 = name, key2 = context) {
+            if (name.isBlank() || value != null) return@produceState
+            value = withContext(Dispatchers.IO) {
+                BrandLogoCache.loadForName(context, name)
+            }
         }
+        bitmap
     }
-    return bitmap
 }

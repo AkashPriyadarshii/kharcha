@@ -559,12 +559,16 @@ private suspend fun captureShareCardViaPixelCopy(
     val height = bounds.height.roundToInt()
     if (width <= 0 || height <= 0) return null
 
-    val srcRect = android.graphics.Rect(
-        bounds.left.roundToInt().coerceAtLeast(0),
-        bounds.top.roundToInt().coerceAtLeast(0),
-        (bounds.right.roundToInt()).coerceAtMost(view.width.coerceAtLeast(1)),
-        (bounds.bottom.roundToInt()).coerceAtMost(view.height.coerceAtLeast(1)),
-    )
+    // Refuse partial/scrolled captures so we never export a silently cropped PNG.
+    val rawLeft = bounds.left.roundToInt()
+    val rawTop = bounds.top.roundToInt()
+    val rawRight = bounds.right.roundToInt()
+    val rawBottom = bounds.bottom.roundToInt()
+    if (rawLeft < 0 || rawTop < 0 || rawRight > view.width || rawBottom > view.height) {
+        return null
+    }
+
+    val srcRect = android.graphics.Rect(rawLeft, rawTop, rawRight, rawBottom)
     if (srcRect.width() <= 0 || srcRect.height() <= 0) return null
 
     val bitmap = Bitmap.createBitmap(srcRect.width(), srcRect.height(), Bitmap.Config.ARGB_8888)

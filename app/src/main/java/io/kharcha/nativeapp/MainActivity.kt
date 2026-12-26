@@ -195,7 +195,8 @@ class MainActivity : ComponentActivity() {
         // one pass on leaving the app keeps the widget current without waiting
         // for the 30-minute periodic tick.
         val appCtx = applicationContext
-        lifecycleScope.launch(Dispatchers.IO) {
+        val scope = (appCtx as? KharchaApp)?.appScope ?: lifecycleScope
+        scope.launch(Dispatchers.IO) {
             WidgetScheduling.refreshNowIfAny(appCtx)
         }
         WidgetScheduling.stopObservingChanges()

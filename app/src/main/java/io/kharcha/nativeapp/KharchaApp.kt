@@ -16,7 +16,7 @@ import kotlinx.coroutines.launch
  * background SMS captures never call runBlocking.
  */
 class KharchaApp : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    internal val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()

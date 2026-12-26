@@ -50,8 +50,9 @@ object TransactionAlertNotifications {
         mgr.createNotificationChannel(channel)
     }
 
+    // Fail closed: keep notifications masked until KharchaApp loads the persisted preference.
     @Volatile
-    private var cachedStealth: Boolean = false
+    private var cachedStealth: Boolean = true
 
     fun updateCachedStealth(enabled: Boolean) {
         cachedStealth = enabled

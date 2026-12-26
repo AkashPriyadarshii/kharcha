@@ -233,6 +233,7 @@ class QuickAddViewModel(
 
     fun onKindChange(isIncome: Boolean) {
         _uiState.update { state ->
+            if (state.isIncome == isIncome) return@update state
             val nextCategory = if (isIncome) {
                 if (state.category == "Food" || state.category == "Other") "Income" else state.category
             } else {
