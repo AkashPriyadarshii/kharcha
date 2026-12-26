@@ -183,6 +183,18 @@ object KharchaCapturePipeline {
     @Volatile
     private var onTransactionChangedListener: ((Long) -> Unit)? = null
 
+    @Volatile
+    private var onLiveTransactionInsertedListener: ((Context, StoredTransaction) -> Unit)? = null
+
+    fun setOnLiveTransactionInsertedListener(listener: ((Context, StoredTransaction) -> Unit)?) {
+        onLiveTransactionInsertedListener = listener
+    }
+
+    private fun notifyLiveTransactionInserted(context: Context, row: StoredTransaction) {
+        val listener = onLiveTransactionInsertedListener ?: return
+        runCatching { listener.invoke(context.applicationContext, row) }
+    }
+
     internal fun setOnTransactionChangedListener(listener: ((Long) -> Unit)?) {
         onTransactionChangedListener = listener
     }
@@ -892,8 +904,10 @@ object KharchaCapturePipeline {
                         return PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = false))
                     }
                     if (isRealtime) {
+                        val saved = row.copy(id = id)
                         noteTransactionChanged()
                         recordCapturedSms(body)
+                        notifyLiveTransactionInserted(context, saved)
                     }
                     PaymentProcessingResult(IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false))
                 }
@@ -1086,6 +1100,7 @@ object KharchaCapturePipeline {
                         )
                         if (isRealtime) {
                             recordCapturedSms(items[itemIndex].body)
+                            notifyLiveTransactionInserted(context, results[itemIndex].transaction!!)
                         }
                     }
                 }

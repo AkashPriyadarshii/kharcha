@@ -57,6 +57,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -137,6 +139,7 @@ fun LedgerRoute(
     initialFilter: String? = null,
     initialQuery: String? = null,
     initialCategory: String? = null,
+    focusSearch: Boolean = false,
     onOpenUnsortedWalk: () -> Unit = {},
     settingsStore: SettingsStore? = null,
 ) {
@@ -250,6 +253,7 @@ fun LedgerRoute(
             initialFilter = initial.filter,
             initialQuery = initial.query,
             initialCategory = initial.category,
+            focusSearch = focusSearch,
             onDeleteSelected = onDeleteSelected,
             onRestoreDeleted = onRestoreDeleted,
             onSetCategory = onSetCategory,
@@ -349,8 +353,15 @@ fun LedgerScreen(
     onSetCategory: suspend (List<StoredTransaction>, String) -> BatchCategoryResult =
         { _, _ -> BatchCategoryResult(updated = 0, failed = 0) },
     categoryEntries: List<CategoryEntry> = CategoryRegistry.BUILTIN_CATEGORIES,
+    focusSearch: Boolean = false,
     onOpenUnsortedWalk: () -> Unit = {},
 ) {
+    val searchFocusRequester = remember { FocusRequester() }
+    LaunchedEffect(focusSearch) {
+        if (focusSearch) {
+            runCatching { searchFocusRequester.requestFocus() }
+        }
+    }
     val transactions = uiState.transactions
     var query by rememberSaveable { mutableStateOf(initialQuery) }
     var activeFilter by rememberSaveable { mutableStateOf(initialFilter) }
@@ -545,7 +556,10 @@ fun LedgerScreen(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 4.dp)
+                    .focusRequester(searchFocusRequester),
                 placeholder = { Text(text = "Search merchant, #tag, ref…") },
                 singleLine = true,
                 shape = RoundedCornerShape(999.dp),

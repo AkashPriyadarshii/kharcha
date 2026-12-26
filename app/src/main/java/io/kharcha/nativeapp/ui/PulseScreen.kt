@@ -1,5 +1,7 @@
 package io.kharcha.nativeapp.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
@@ -39,9 +41,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -69,10 +73,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import io.kharcha.engine.KharchaCapturePipeline
+import io.kharcha.engine.SmsInboxScanner
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
@@ -304,12 +315,60 @@ fun PulseRoute(
     onOpenAccounts: () -> Unit = {},
     onOpenUnrecognized: () -> Unit = {},
     onScanSms: () -> Unit = {},
+    onCancelScan: () -> Unit = {},
+    isScanning: Boolean = false,
+    scanStatus: String? = null,
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
 ) {
     val viewModel: PulseViewModel = viewModel(factory = pulseViewModelFactory(repository, settingsStore))
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isScanning by remember { mutableStateOf(false) }
+    var scanBanner by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isScanning, scanBanner) {
+        if (!isScanning && scanBanner != null) {
+            delay(4000L)
+            scanBanner = null
+        }
+    }
+
+    val runInlineSmsScan: () -> Unit = {
+        val hasReadSms = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.READ_SMS,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (!hasReadSms) {
+            onScanSms()
+        } else if (!isScanning) {
+            isScanning = true
+            scanBanner = "Scanning SMS inbox…"
+            scope.launch {
+                val sinceMs = System.currentTimeMillis() - 30L * 24L * 60L * 60L * 1000L
+                val outcome = withContext(Dispatchers.IO) {
+                    SmsInboxScanner.scanInbox(
+                        context = context.applicationContext,
+                        sinceMs = sinceMs,
+                        onProgress = { done, total ->
+                            scanBanner = if (total > 0) "Scanning $done of $total…" else "Scanning SMS inbox…"
+                        },
+                    )
+                }
+                isScanning = false
+                scanBanner = when {
+                    outcome.cancelled -> "Scan cancelled (${outcome.examined} checked)"
+                    outcome.saved > 0L -> "Scanned ${outcome.examined} · +${outcome.saved} new transaction${if (outcome.saved == 1L) "" else "s"}"
+                    else -> "All caught up · checked ${outcome.examined} messages"
+                }
+                KharchaCapturePipeline.noteTransactionChanged()
+                viewModel.refresh()
+            }
+        }
+    }
+
     var resumeSeen by remember { mutableStateOf(false) }
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (resumeSeen) viewModel.refresh() else resumeSeen = true
@@ -329,7 +388,10 @@ fun PulseRoute(
         onOpenReviews = onOpenReviews,
         onOpenAccounts = onOpenAccounts,
         onOpenUnrecognized = onOpenUnrecognized,
-        onScanSms = onScanSms,
+        onScanSms = runInlineSmsScan,
+        onCancelScan = { SmsInboxScanner.requestCancel() },
+        isScanning = isScanning,
+        scanStatus = scanBanner,
         onToggleTheme = onToggleTheme,
         onToggleStealth = onToggleStealth,
         onAddClick = onAddClick,
@@ -353,6 +415,9 @@ fun PulseScreen(
     onOpenAccounts: () -> Unit = {},
     onOpenUnrecognized: () -> Unit = {},
     onScanSms: () -> Unit = {},
+    onCancelScan: () -> Unit = {},
+    isScanning: Boolean = false,
+    scanStatus: String? = null,
     onToggleTheme: () -> Unit = {},
     onToggleStealth: () -> Unit = {},
     onAddClick: () -> Unit = {},
@@ -431,7 +496,13 @@ fun PulseScreen(
                         softWrap = false,
                     )
                 }
-                PulseHeaderIconButton(SearchIcon, "Search transactions", extra.hairline, onOpenLedger)
+                PulseHeaderIconButton(
+                    icon = ReviewRefreshIcon,
+                    contentDescription = if (isScanning) "Scanning SMS inbox" else "Scan SMS inbox",
+                    borderColor = extra.hairline,
+                    onClick = onScanSms,
+                    enabled = !isScanning,
+                )
                 PulseHeaderIconButton(
                     if (darkTheme) SunIcon else MoonIcon,
                     if (darkTheme) "Switch to light mode" else "Switch to dark mode",
@@ -445,6 +516,41 @@ fun PulseScreen(
                     onToggleStealth,
                 )
                 PulseAvatarButton(label = "K", borderColor = extra.hairline, onClick = onOpenProfile)
+            }
+
+            if (scanStatus != null) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (isScanning) extra.accentTint else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, if (isScanning) MaterialTheme.colorScheme.primary.copy(alpha = 0.25f) else extra.hairline),
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = scanStatus,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontWeight = FontWeight.Medium,
+                                fontFeatureSettings = "tnum",
+                            ),
+                            color = if (isScanning) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (isScanning) {
+                            TextButton(
+                                onClick = onCancelScan,
+                                modifier = Modifier.sizeIn(minHeight = 36.dp),
+                            ) {
+                                Text("Cancel", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
+                }
             }
 
             // 2. Hero KharchaCard
@@ -722,9 +828,10 @@ fun PulseScreen(
                     ) {
                         OutlinedButton(
                             onClick = onScanSms,
+                            enabled = !isScanning,
                             modifier = Modifier.sizeIn(minHeight = 48.dp),
                         ) {
-                            Text("Scan SMS")
+                            Text(if (isScanning) "Scanning…" else "Scan SMS")
                         }
                         if (uiState.unrecognizedCount > 0) {
                             TextButton(
@@ -1524,6 +1631,7 @@ private fun PulseHeaderIconButton(
     contentDescription: String,
     borderColor: Color,
     onClick: () -> Unit,
+    enabled: Boolean = true,
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
@@ -1533,12 +1641,13 @@ private fun PulseHeaderIconButton(
     ) {
         IconButton(
             onClick = onClick,
+            enabled = enabled,
             modifier = Modifier.size(48.dp),
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp),
             )
         }

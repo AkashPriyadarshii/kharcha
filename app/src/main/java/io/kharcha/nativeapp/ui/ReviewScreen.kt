@@ -781,7 +781,7 @@ private val ReviewBackIcon: ImageVector by lazy {
     }.build()
 }
 
-private val ReviewRefreshIcon: ImageVector by lazy {
+internal val ReviewRefreshIcon: ImageVector by lazy {
     ImageVector.Builder(
         name = "ReviewRefresh",
         defaultWidth = 24.dp,

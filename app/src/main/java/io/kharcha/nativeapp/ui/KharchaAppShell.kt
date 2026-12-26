@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -125,6 +126,7 @@ fun KharchaAppShell(
     val darkTheme = resolveDarkTheme(themeMode, systemDark)
     val currentRoute = backStackEntry?.destination?.route
     val showBottomBar = currentRoute.isTopLevelTabRoute()
+    var showQuickAddOnShell by remember { mutableStateOf(false) }
     var ledgerBadgeCount by remember(repository) { mutableIntStateOf(0) }
     suspend fun refreshLedgerBadge() {
         ledgerBadgeCount = try {
@@ -273,7 +275,12 @@ fun KharchaAppShell(
                     onOpenReview = { navController.navigate("review") },
                     stealth = stealth,
                     darkTheme = darkTheme,
-                    onOpenLedger = { navController.navigate("ledger") },
+                    onOpenLedger = {
+                        navController.navigate("ledger?focusSearch=true") {
+                            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+                            launchSingleTop = true
+                        }
+                    },
                     onOpenUnsorted = { navController.navigate("unsorted-walk") },
                     onOpenCalendar = { navController.navigate("calendar") },
                     onOpenAccounts = { navController.navigate("accounts") },
@@ -294,19 +301,18 @@ fun KharchaAppShell(
                             privacyStore.setStealth(!stealth)
                         }
                     },
-                    // QuickAddRoute is a modal sheet hosted by LedgerRoute / MainActivity,
-                    // not a NavHost destination; navigate to ledger so the user can add.
-                    onAddClick = { navController.navigate("ledger") },
+                    onAddClick = { showQuickAddOnShell = true },
                 )
             }
             composable(
                 // Every arg is optional: "ledger" still matches, and the
                 // Insights drill-down can add a query/category on top.
-                route = "ledger?filter={filter}&query={query}&category={category}",
+                route = "ledger?filter={filter}&query={query}&category={category}&focusSearch={focusSearch}",
                 arguments = listOf(
                     navArgument("filter") { type = NavType.StringType; defaultValue = "" },
                     navArgument("query") { type = NavType.StringType; defaultValue = "" },
                     navArgument("category") { type = NavType.StringType; defaultValue = "" },
+                    navArgument("focusSearch") { type = NavType.BoolType; defaultValue = false },
                 ),
             ) { entry ->
                 LedgerRoute(
@@ -315,6 +321,7 @@ fun KharchaAppShell(
                     initialFilter = entry.arguments?.getString("filter")?.takeIf { it.isNotBlank() },
                     initialQuery = entry.arguments?.getString("query"),
                     initialCategory = entry.arguments?.getString("category"),
+                    focusSearch = entry.arguments?.getBoolean("focusSearch") == true,
                     onOpenUnsortedWalk = { navController.navigate("unsorted-walk") },
                     settingsStore = settingsStore,
                 )
@@ -563,6 +570,13 @@ fun KharchaAppShell(
             }
         }
         }
+    }
+    if (showQuickAddOnShell) {
+        QuickAddRoute(
+            repository = repository,
+            onDismiss = { showQuickAddOnShell = false },
+            onSaved = { showQuickAddOnShell = false },
+        )
     }
 }
 

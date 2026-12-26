@@ -40,6 +40,7 @@
     </queries>
 
     <application
+        android:name=".KharchaApp"
         android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher_round"
@@ -90,6 +91,11 @@
              PendingIntent broadcasts target it. -->
         <receiver
             android:name=".notifications.BillReminderReceiver"
+            android:exported="false" />
+
+        <!-- Transaction-logged "Not an expense" action. Not exported. -->
+        <receiver
+            android:name=".notifications.TransactionAlertReceiver"
             android:exported="false" />
 
         <!-- Home-screen widgets (platform RemoteViews; no Glance dependency).
