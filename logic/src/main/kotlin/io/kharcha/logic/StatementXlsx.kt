@@ -1358,23 +1358,24 @@ object StatementXlsx {
                 'A', 'a', '上' -> {
                     val q = SsfTok(c, c.toString())
                     if (dt == null) dt = parseDateCode(v, date1904)
+                    val curDt = dt
                     val tail3 = fmt.substring(i).take(3).uppercase(Locale.ROOT)
                     val tail5 = fmt.substring(i).take(5).uppercase(Locale.ROOT)
                     when {
                         tail3 == "A/P" -> {
-                            if (dt != null) q.v = (if (dt!!.H >= 12) fmt[i + 2] else c).toString()
+                            if (curDt != null) q.v = (if (curDt.H >= 12) fmt[i + 2] else c).toString()
                             q.t = 'T'
                             hr = 'h'
                             i += 3
                         }
                         tail5 == "AM/PM" -> {
-                            if (dt != null) q.v = if (dt!!.H >= 12) "PM" else "AM"
+                            if (curDt != null) q.v = if (curDt.H >= 12) "PM" else "AM"
                             q.t = 'T'
                             i += 5
                             hr = 'h'
                         }
                         tail5 == "上午/下午" -> {
-                            if (dt != null) q.v = if (dt!!.H >= 12) "下午" else "上午"
+                            if (curDt != null) q.v = if (curDt.H >= 12) "下午" else "上午"
                             q.t = 'T'
                             i += 5
                             hr = 'h'
@@ -1516,66 +1517,69 @@ object StatementXlsx {
         }
 
         // Time rounding depends on the presence of minute/second/usec fields.
-        if (bt > 0 && dt != null) {
+        val activeDt = dt
+        if (bt > 0 && activeDt != null) {
+            var cur = activeDt
             when (bt) {
                 1, 2, 3 -> {
-                    if (dt!!.u >= 0.5) {
-                        dt!!.u = 0.0
-                        dt!!.S++
+                    if (cur.u >= 0.5) {
+                        cur.u = 0.0
+                        cur.S++
                     }
-                    if (dt!!.S >= 60) {
-                        dt!!.S = 0
-                        dt!!.M++
+                    if (cur.S >= 60) {
+                        cur.S = 0
+                        cur.M++
                     }
-                    if (dt!!.M >= 60) {
-                        dt!!.M = 0
-                        dt!!.H++
+                    if (cur.M >= 60) {
+                        cur.M = 0
+                        cur.H++
                     }
-                    if (dt!!.H >= 24) {
-                        dt!!.H = 0
-                        dt!!.D++
-                        val nd = parseDateCode(dt!!.D.toDouble(), false)
+                    if (cur.H >= 24) {
+                        cur.H = 0
+                        cur.D++
+                        val nd = parseDateCode(cur.D.toDouble(), false)
                         if (nd != null) {
-                            nd.u = dt!!.u
-                            nd.S = dt!!.S
-                            nd.M = dt!!.M
-                            nd.H = dt!!.H
-                            dt = nd
+                            nd.u = cur.u
+                            nd.S = cur.S
+                            nd.M = cur.M
+                            nd.H = cur.H
+                            cur = nd
                         }
                     }
                 }
                 4 -> {
                     when (ss0) {
-                        1 -> dt!!.u = Math.round(dt!!.u * 10) / 10.0
-                        2 -> dt!!.u = Math.round(dt!!.u * 100) / 100.0
-                        3 -> dt!!.u = Math.round(dt!!.u * 1000) / 1000.0
+                        1 -> cur.u = Math.round(cur.u * 10) / 10.0
+                        2 -> cur.u = Math.round(cur.u * 100) / 100.0
+                        3 -> cur.u = Math.round(cur.u * 1000) / 1000.0
                     }
-                    if (dt!!.u >= 1) {
-                        dt!!.u = 0.0
-                        dt!!.S++
+                    if (cur.u >= 1) {
+                        cur.u = 0.0
+                        cur.S++
                     }
-                    if (dt!!.S >= 60) {
-                        dt!!.S = 0
-                        dt!!.M++
+                    if (cur.S >= 60) {
+                        cur.S = 0
+                        cur.M++
                     }
-                    if (dt!!.M >= 60) {
-                        dt!!.M = 0
-                        dt!!.H++
+                    if (cur.M >= 60) {
+                        cur.M = 0
+                        cur.H++
                     }
-                    if (dt!!.H >= 24) {
-                        dt!!.H = 0
-                        dt!!.D++
-                        val nd = parseDateCode(dt!!.D.toDouble(), false)
+                    if (cur.H >= 24) {
+                        cur.H = 0
+                        cur.D++
+                        val nd = parseDateCode(cur.D.toDouble(), false)
                         if (nd != null) {
-                            nd.u = dt!!.u
-                            nd.S = dt!!.S
-                            nd.M = dt!!.M
-                            nd.H = dt!!.H
-                            dt = nd
+                            nd.u = cur.u
+                            nd.S = cur.S
+                            nd.M = cur.M
+                            nd.H = cur.H
+                            cur = nd
                         }
                     }
                 }
             }
+            dt = cur
         }
 
         // Replace fields.
@@ -1591,7 +1595,8 @@ object StatementXlsx {
                         tok.t = ';'
                     }
                     'd', 'm', 'y', 'h', 'H', 'M', 's', 'e', 'b', 'Z' -> {
-                        tok.v = writeDate(tok.t, tok.v, dt!!, ss0)
+                        val dateCode = requireNotNull(dt) { "missing date code for token ${tok.t}" }
+                        tok.v = writeDate(tok.t, tok.v, dateCode, ss0)
                         tok.t = 't'
                     }
                     'n', '?' -> {
@@ -1631,16 +1636,18 @@ object StatementXlsx {
             } else {
                 val myv = if (v < 0 && flen > 1) -v else v
                 var rendered = writeNum('n', nstr, myv)
-                if (myv < 0 && out[0] != null && out[0]!!.t == 't') {
+                val firstTok = out[0]
+                if (myv < 0 && firstTok != null && firstTok.t == 't') {
                     rendered = rendered.substring(1)
-                    out[0]!!.v = "-" + out[0]!!.v
+                    firstTok.v = "-" + firstTok.v
                 }
                 ostr = rendered
             }
             var jj = ostr.length - 1
             var decpt = out.size
             for (k in out.indices) {
-                if (out[k] != null && out[k]!!.t != 't' && out[k]!!.v.contains('.')) {
+                val tok = out[k]
+                if (tok != null && tok.t != 't' && tok.v.contains('.')) {
                     decpt = k
                     break
                 }
@@ -1648,55 +1655,64 @@ object StatementXlsx {
             var lasti = out.size
             if (decpt == out.size && !ostr.contains('E')) {
                 for (k in out.indices.reversed()) {
-                    if (out[k] == null || !"n?".contains(out[k]!!.t)) continue
-                    val len = out[k]!!.v.length
+                    val tok = out[k]
+                    if (tok == null || !"n?".contains(tok.t)) continue
+                    val len = tok.v.length
                     if (jj >= len - 1) {
                         jj -= len
-                        out[k]!!.v = jsSubstr(ostr, jj + 1, len)
+                        tok.v = jsSubstr(ostr, jj + 1, len)
                     } else if (jj < 0) {
-                        out[k]!!.v = ""
+                        tok.v = ""
                     } else {
-                        out[k]!!.v = ostr.substring(0, jj + 1)
+                        tok.v = ostr.substring(0, jj + 1)
                         jj = -1
                     }
-                    out[k]!!.t = 't'
+                    tok.t = 't'
                     lasti = k
                 }
                 if (jj >= 0 && lasti < out.size) {
-                    out[lasti]!!.v = ostr.substring(0, jj + 1) + out[lasti]!!.v
+                    val lastTok = out[lasti]
+                    if (lastTok != null) {
+                        lastTok.v = ostr.substring(0, jj + 1) + lastTok.v
+                    }
                 }
             } else if (decpt != out.size && !ostr.contains('E')) {
                 jj = ostr.indexOf('.') - 1
                 for (k in decpt downTo 0) {
-                    if (out[k] == null || !"n?".contains(out[k]!!.t)) continue
-                    var j = if (out[k]!!.v.contains('.') && k == decpt) out[k]!!.v.indexOf('.') - 1
-                    else out[k]!!.v.length - 1
-                    vv = jsSubstr(out[k]!!.v, j + 1)
+                    val tok = out[k]
+                    if (tok == null || !"n?".contains(tok.t)) continue
+                    var j = if (tok.v.contains('.') && k == decpt) tok.v.indexOf('.') - 1
+                    else tok.v.length - 1
+                    vv = jsSubstr(tok.v, j + 1)
                     while (j >= 0) {
-                        if (jj >= 0 && (out[k]!!.v[j] == '0' || out[k]!!.v[j] == '#')) {
+                        if (jj >= 0 && (tok.v[j] == '0' || tok.v[j] == '#')) {
                             vv = ostr[jj] + vv
                             jj--
                         }
                         j--
                     }
-                    out[k]!!.v = vv
-                    out[k]!!.t = 't'
+                    tok.v = vv
+                    tok.t = 't'
                     lasti = k
                 }
                 if (jj >= 0 && lasti < out.size) {
-                    out[lasti]!!.v = ostr.substring(0, jj + 1) + out[lasti]!!.v
+                    val lastTok = out[lasti]
+                    if (lastTok != null) {
+                        lastTok.v = ostr.substring(0, jj + 1) + lastTok.v
+                    }
                 }
                 jj = ostr.indexOf('.') + 1
                 for (k in decpt until out.size) {
-                    if (out[k] == null || (!"n?(".contains(out[k]!!.t) && k != decpt)) continue
-                    var j = if (out[k]!!.v.contains('.') && k == decpt) out[k]!!.v.indexOf('.') + 1 else 0
-                    vv = out[k]!!.v.substring(0, j)
-                    while (j < out[k]!!.v.length) {
+                    val tok = out[k]
+                    if (tok == null || (!"n?(".contains(tok.t) && k != decpt)) continue
+                    var j = if (tok.v.contains('.') && k == decpt) tok.v.indexOf('.') + 1 else 0
+                    vv = tok.v.substring(0, j)
+                    while (j < tok.v.length) {
                         if (jj < ostr.length) vv += ostr[jj++]
                         j++
                     }
-                    out[k]!!.v = vv
-                    out[k]!!.t = 't'
+                    tok.v = vv
+                    tok.t = 't'
                     lasti = k
                 }
             }
@@ -1704,7 +1720,7 @@ object StatementXlsx {
         for (k in out.indices) {
             val tok = out[k] ?: continue
             if ("n?".contains(tok.t)) {
-                val myv = if (flen > 1 && v < 0 && k > 0 && out[k - 1]!!.v == "-") -v else v
+                val myv = if (flen > 1 && v < 0 && k > 0 && out[k - 1]?.v == "-") -v else v
                 tok.v = writeNum(tok.t, tok.v, myv)
                 tok.t = 't'
             }

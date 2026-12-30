@@ -20,6 +20,7 @@ import io.kharcha.engine.StoredTransaction
 import io.kharcha.logic.BudgetRollover
 import io.kharcha.logic.EffectiveBudgetRowLike
 import io.kharcha.logic.EffectiveBudgetTxLike
+import io.kharcha.nativeapp.ui.AppLockStore
 import io.kharcha.nativeapp.ui.PlanStore
 import io.kharcha.nativeapp.ui.PrivacyStore
 import java.util.concurrent.TimeUnit
@@ -58,6 +59,8 @@ object WidgetPass {
 
         val settings = SettingsStore(appContext)
         val stealth = PrivacyStore(settings).stealthFlow().first()
+        val appLockEnabled = AppLockStore(settings).enabledFlow().first()
+        val maskAmounts = stealth || appLockEnabled
         val plan = PlanStore(settings).dataFlow().first()
         val txs = KharchaRepositoryImpl(appContext).liveTransactions().map { it.toWidgetTx() }
         val nowMs = System.currentTimeMillis()
@@ -70,13 +73,13 @@ object WidgetPass {
             appContext,
             manager,
             SpendingSummaryWidgetProvider::class.java,
-            WidgetViews.summary(appContext, summary, stealth),
+            WidgetViews.summary(appContext, summary, maskAmounts),
         )
         updateAll(
             appContext,
             manager,
             RecentTransactionsWidgetProvider::class.java,
-            WidgetViews.recent(appContext, recentTransactions(txs), stealth),
+            WidgetViews.recent(appContext, recentTransactions(txs), maskAmounts),
         )
         updateAll(
             appContext,
@@ -88,13 +91,13 @@ object WidgetPass {
             appContext,
             manager,
             BudgetRingWidgetProvider::class.java,
-            WidgetViews.budgetRing(appContext, summary, stealth),
+            WidgetViews.budgetRing(appContext, summary, maskAmounts),
         )
         updateAll(
             appContext,
             manager,
             NextBillsWidgetProvider::class.java,
-            WidgetViews.nextBills(appContext, nextBills(plan.trackedBills, nowMs), stealth),
+            WidgetViews.nextBills(appContext, nextBills(plan.trackedBills, nowMs), maskAmounts),
         )
     }
 
@@ -215,7 +218,8 @@ object WidgetScheduling {
             combine(
                 PlanStore(settings).dataFlow(),
                 PrivacyStore(settings).stealthFlow(),
-            ) { _, _ -> Unit }
+                AppLockStore(settings).enabledFlow(),
+            ) { _, _, _ -> Unit }
                 .drop(1)
                 // collectLatest cancels the pending delay on the next change,
                 // i.e. a trailing debounce without an experimental operator.

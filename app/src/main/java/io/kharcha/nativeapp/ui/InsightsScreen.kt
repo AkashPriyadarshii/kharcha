@@ -2326,13 +2326,24 @@ private fun CategoryBudgetsCardView(
                 }
             }
         }
-        if (card.unbudgetedCategories.isNotEmpty()) {
+        val templateCategories = if (card.rows.isEmpty()) {
+            CATEGORY_BUDGET_TEMPLATES.map { it.first }.toSet()
+        } else {
+            emptySet()
+        }
+        val extraCategories = remember(card.unbudgetedCategories, templateCategories) {
+            card.unbudgetedCategories
+                .distinct()
+                .filterNot { it in templateCategories }
+                .take(6)
+        }
+        if (extraCategories.isNotEmpty()) {
             FlowRow(
                 modifier = Modifier.padding(top = 12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                card.unbudgetedCategories.forEach { category ->
+                extraCategories.forEach { category ->
                     KharchaPill(text = "+ $category", onClick = { onOpenBudget(category) })
                 }
             }
@@ -2661,6 +2672,7 @@ private fun RecurringSectionView(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
                             .clickable(
                                 role = Role.Button,
                                 onClickLabel = "Search ledger for ${row.merchant}",

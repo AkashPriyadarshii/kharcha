@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$REPO_ROOT"
+
+PKG="com.akashpriyadarshii.kharcha"
+MAIN_ACTIVITY="io.kharcha.nativeapp.MainActivity"
+PREVIEW_APK="app/build/outputs/apk/releasePreview/app-arm64-v8a-releasePreview.apk"
+FORBIDDEN_PERMS='android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)'
+
+LOGIC_ONLY=0
+RUN_LINT=0
+RUN_ROBORAZZI=0
+RUN_DEVICE=0
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/verify-kharcha [OPTIONS]
+
+Options:
+  --logic-only   Run :logic:test only (works without Android SDK / ARM64 aapt2).
+  --lint         Also run :app:lintDebug.
+  --roborazzi    Also run :app:verifyRoborazziDebug.
+  --device       Run non-destructive adb smoke check on an attached device.
+  -h, --help     Show this help.
+
+Exit codes:
+  0  All requested gates passed.
+  1  A test, build, lint, Roborazzi, privacy, or device gate failed.
+  2  Missing prerequisite (JDK, Android SDK, aapt2, adb, or attached device) or invalid flag.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --logic-only) LOGIC_ONLY=1 ;;
+    --lint) RUN_LINT=1 ;;
+    --roborazzi) RUN_ROBORAZZI=1 ;;
+    --device) RUN_DEVICE=1 ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      echo "ERROR: Unknown option: $1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+  shift
+done
+
+detect_java_home() {
+  if [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/java" ]; then
+    return 0
+  fi
+
+  local candidate
+  if command -v java >/dev/null 2>&1; then
+    local java_bin
+    java_bin="$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)"
+    candidate="$(dirname "$(dirname "$java_bin")")"
+    if [ -x "$candidate/bin/java" ]; then
+      JAVA_HOME="$candidate"
+      return 0
+    fi
+  fi
+
+  for candidate in \
+    "${HOME:-}"/.local/share/mise/installs/java/* \
+    /usr/lib/jvm/java-21-* \
+    /usr/lib/jvm/default-java \
+    "${HOME:-}/.sdkman/candidates/java/current"; do
+    if [ -x "$candidate/bin/java" ]; then
+      JAVA_HOME="$candidate"
+      return 0
+    fi
+  done
+
+  if command -v /usr/libexec/java_home >/dev/null 2>&1; then
+    candidate="$(/usr/libexec/java_home -v 21 2>/dev/null || /usr/libexec/java_home 2>/dev/null || true)"
+    if [ -n "$candidate" ] && [ -x "$candidate/bin/java" ]; then
+      JAVA_HOME="$candidate"
+      return 0
+    fi
+  fi
+
+  return 1
+}
+
+detect_android_home() {
+  local candidate
+  for candidate in \
+    "${ANDROID_HOME:-}" \
+    "${ANDROID_SDK_ROOT:-}" \
+    "${HOME:-}/Android/Sdk" \
+    "${HOME:-}/Library/Android/sdk"; do
+    if [ -n "$candidate" ] && [ -d "$candidate" ]; then
+      ANDROID_HOME="$candidate"
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_adb() {
+  if command -v adb >/dev/null 2>&1; then
+    command -v adb
+    return 0
+  fi
+  if [ -n "${ANDROID_HOME:-}" ] && [ -x "$ANDROID_HOME/platform-tools/adb" ]; then
+    echo "$ANDROID_HOME/platform-tools/adb"
+    return 0
+  fi
+  return 1
+}
+
+run_gradle() {
+  echo "==> ./gradlew $*"
+  if ! ./gradlew "$@"; then
+    echo "FAIL: Gradle task(s) failed: $*" >&2
+    exit 1
+  fi
+}
+
+check_permissions() {
+  local aapt2 perms rc=0
+  aapt2="$(find "$ANDROID_HOME/build-tools" -type f -name aapt2 2>/dev/null | sort -V | tail -n 1 || true)"
+  if [ -z "$aapt2" ] || [ ! -x "$aapt2" ]; then
+    echo "ERROR: aapt2 not found under $ANDROID_HOME/build-tools." >&2
+    exit 2
+  fi
+  if [ ! -f "$PREVIEW_APK" ]; then
+    echo "FAIL: Expected APK not found at $PREVIEW_APK." >&2
+    exit 1
+  fi
+
+  echo "==> Checking merged APK permissions via $aapt2"
+  perms="$("$aapt2" dump permissions "$PREVIEW_APK")" || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    if [ "$rc" -eq 126 ] || [ "$rc" -eq 127 ]; then
+      echo "ERROR: aapt2 at $aapt2 could not execute on this host (exit $rc)." >&2
+      exit 2
+    fi
+    echo "FAIL: aapt2 dump permissions failed (exit $rc)." >&2
+    exit 1
+  fi
+
+  echo "$perms"
+  if echo "$perms" | grep -qE "$FORBIDDEN_PERMS"; then
+    echo "FAIL: Forbidden network or foreground-service permission found in merged APK." >&2
+    exit 1
+  fi
+  echo "PASS: Zero forbidden permissions in $PREVIEW_APK."
+}
+
+run_device_smoke() {
+  local adb_bin state start_ts launch_out pid logs
+  if ! adb_bin="$(find_adb)"; then
+    echo "ERROR: adb not found on PATH or under ANDROID_HOME/platform-tools." >&2
+    exit 2
+  fi
+
+  state="$("$adb_bin" get-state 2>/dev/null | tr -d '\r' || true)"
+  if [ "$state" != "device" ]; then
+    echo "ERROR: No Android device/emulator in 'device' state (got: '${state:-none}')." >&2
+    exit 2
+  fi
+
+  start_ts="$("$adb_bin" shell 'date "+%m-%d %H:%M:%S.000"' 2>/dev/null | tr -d '\r' || true)"
+  echo "==> Launching ${PKG}/${MAIN_ACTIVITY}"
+  if ! launch_out="$("$adb_bin" shell am start -W -n "${PKG}/${MAIN_ACTIVITY}" 2>&1)"; then
+    echo "$launch_out" >&2
+    echo "FAIL: Failed to launch ${PKG}." >&2
+    exit 1
+  fi
+  echo "$launch_out"
+
+  sleep 2
+  pid="$("$adb_bin" shell pidof "$PKG" 2>/dev/null | tr -d '\r' || true)"
+  if [ -z "$pid" ]; then
+    echo "FAIL: Process ${PKG} is not running after launch." >&2
+    exit 1
+  fi
+  echo "PASS: ${PKG} running (pid ${pid})."
+
+  local -a logcat_args=(-d)
+  if [ -n "$pid" ]; then
+    logcat_args+=(--pid="${pid%% *}")
+  fi
+  if [ -n "$start_ts" ]; then
+    logcat_args+=(-T "$start_ts")
+  else
+    logcat_args+=(-t 500)
+  fi
+  logs="$("$adb_bin" logcat "${logcat_args[@]}" 2>/dev/null || true)"
+  if echo "$logs" | grep -q "FATAL EXCEPTION"; then
+    echo "FAIL: FATAL EXCEPTION detected in logcat after launch." >&2
+    echo "$logs" | grep -n -A 10 "FATAL EXCEPTION" | head -n 40 >&2 || true
+    exit 1
+  fi
+  echo "PASS: Zero FATAL EXCEPTION entries in post-launch logcat."
+}
+
+if ! detect_java_home; then
+  echo "ERROR: JAVA_HOME not set and no JDK found." >&2
+  exit 2
+fi
+export JAVA_HOME
+export PATH="$JAVA_HOME/bin:$PATH"
+
+if [ ! -x "./gradlew" ]; then
+  echo "ERROR: ./gradlew is missing or not executable in $REPO_ROOT." >&2
+  exit 2
+fi
+
+if [ "$LOGIC_ONLY" -eq 1 ]; then
+  echo "Using JAVA_HOME=$JAVA_HOME (logic-only mode)"
+  run_gradle :logic:test
+  if [ "$RUN_DEVICE" -eq 1 ]; then
+    detect_android_home || true
+    if [ -n "${ANDROID_HOME:-}" ]; then
+      export ANDROID_HOME
+      export ANDROID_SDK_ROOT="$ANDROID_HOME"
+    fi
+    run_device_smoke
+  fi
+  echo "PASS: verify-kharcha --logic-only completed."
+  exit 0
+fi
+
+if ! detect_android_home; then
+  echo "ERROR: ANDROID_HOME not set and no Android SDK found (checked ANDROID_SDK_ROOT, \$HOME/Android/Sdk, \$HOME/Library/Android/sdk)." >&2
+  exit 2
+fi
+export ANDROID_HOME
+export ANDROID_SDK_ROOT="$ANDROID_HOME"
+
+echo "Using JAVA_HOME=$JAVA_HOME"
+echo "Using ANDROID_HOME=$ANDROID_HOME"
+
+run_gradle :logic:test :data:testDebugUnitTest :app:testDebugUnitTest
+
+if [ "$RUN_LINT" -eq 1 ]; then
+  run_gradle :app:lintDebug
+fi
+
+if [ "$RUN_ROBORAZZI" -eq 1 ]; then
+  run_gradle :app:verifyRoborazziDebug
+fi
+
+run_gradle :app:assembleReleasePreview
+check_permissions
+
+if [ "$RUN_DEVICE" -eq 1 ]; then
+  run_device_smoke
+fi
+
+echo "PASS: verify-kharcha completed."

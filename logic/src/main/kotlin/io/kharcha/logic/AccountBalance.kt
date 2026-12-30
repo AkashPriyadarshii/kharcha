@@ -53,7 +53,7 @@ object AccountBalance {
         for (row in rows) {
             val ts = row.tx.timestampMs
             if (ts <= anchorTs || ts > asOfMs) continue
-            balance += signedEffectPaise(row.tx)
+            balance = Math.addExact(balance, signedEffectPaise(row.tx))
         }
         return balance
     }
@@ -101,7 +101,7 @@ object AccountBalance {
             var balance = anchor.balancePaise
             for (entry in acc.effects) {
                 if (entry.timestampMs <= anchor.timestampMs || entry.timestampMs > nowMs) continue
-                balance += entry.effectPaise
+                balance = Math.addExact(balance, entry.effectPaise)
             }
             out[key] = balance
         }

@@ -1,9 +1,11 @@
 package io.kharcha.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.sql.DriverManager
+import java.sql.SQLException
 
 /**
  * Read-only v7 schema check (PORT_PLAN §4 / addendum (3)): executes the DDL
@@ -21,7 +23,7 @@ class KharchaDbV7SchemaFixtureTest {
         """
             CREATE TABLE transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                amount_paise INTEGER NOT NULL,
+                amount_paise INTEGER NOT NULL CHECK(amount_paise > 0 AND amount_paise <= 9007199254740991),
                 merchant TEXT NOT NULL,
                 category TEXT NOT NULL,
                 is_income INTEGER NOT NULL,
@@ -134,6 +136,62 @@ class KharchaDbV7SchemaFixtureTest {
                 st.executeQuery("SELECT COUNT(*) FROM transactions").use { rs ->
                     assertTrue(rs.next())
                     assertEquals(2, rs.getInt(1))
+                }
+            }
+        }
+    }
+
+    private fun assertAmountCheckRejected(amountPaise: Long) {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { st ->
+                ddl.forEach { st.execute(it) }
+                val err = assertThrows(SQLException::class.java) {
+                    st.execute(
+                        "INSERT INTO transactions " +
+                            "(amount_paise, merchant, category, is_income, sender, timestamp_ms, content_hash) " +
+                            "VALUES ($amountPaise, 'M', 'Food', 0, 'S', 1, '0')"
+                    )
+                }
+                assertTrue(
+                    "expected CHECK constraint error for $amountPaise, got: ${err.message}",
+                    err.message?.contains("CHECK constraint failed", ignoreCase = true) == true
+                )
+                st.executeQuery("SELECT COUNT(*) FROM transactions").use { rs ->
+                    assertTrue(rs.next())
+                    assertEquals(0, rs.getInt(1))
+                }
+            }
+        }
+    }
+
+    @Test
+    fun v7Schema_amountCheckRejectsZero() {
+        assertAmountCheckRejected(0L)
+    }
+
+    @Test
+    fun v7Schema_amountCheckRejectsNegative() {
+        assertAmountCheckRejected(-100L)
+    }
+
+    @Test
+    fun v7Schema_amountCheckRejectsAboveJsMaxSafe() {
+        assertAmountCheckRejected(9_007_199_254_740_992L)
+    }
+
+    @Test
+    fun v7Schema_amountCheckAcceptsPositiveAmount() {
+        DriverManager.getConnection("jdbc:sqlite::memory:").use { conn ->
+            conn.createStatement().use { st ->
+                ddl.forEach { st.execute(it) }
+                st.execute(
+                    "INSERT INTO transactions " +
+                        "(amount_paise, merchant, category, is_income, sender, timestamp_ms, content_hash) " +
+                        "VALUES (100, 'M', 'Food', 0, 'S', 1, '0')"
+                )
+                st.executeQuery("SELECT amount_paise FROM transactions").use { rs ->
+                    assertTrue(rs.next())
+                    assertEquals(100L, rs.getLong(1))
                 }
             }
         }

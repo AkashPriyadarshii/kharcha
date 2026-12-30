@@ -124,7 +124,7 @@ private fun firstAvailableAlias(key: String, availableSlugs: Set<String>): Strin
 }
 
 /**
- * Thread-safe, offline-only cache for bundled PNG logos in `assets/logos/`.
+ * Thread-safe, offline-only cache for bundled WebP logos in `assets/logos/`.
  * Uses `android.util.LruCache` with zero external image-loading dependencies.
  */
 object BrandLogoCache {
@@ -144,7 +144,7 @@ object BrandLogoCache {
                 context.applicationContext.assets
                     .list(LOGOS_ASSET_DIR)
                     .orEmpty()
-                    .filter { it.endsWith(".png", ignoreCase = true) }
+                    .filter { it.endsWith(".webp", ignoreCase = true) }
                     .map { it.substringBeforeLast('.') }
                     .toSet()
             } catch (_: IOException) {
@@ -176,7 +176,7 @@ object BrandLogoCache {
             if (slug in failedSlugs) return null
         }
         val decoded = try {
-            context.applicationContext.assets.open("$LOGOS_ASSET_DIR/$slug.png").use { stream ->
+            context.applicationContext.assets.open("$LOGOS_ASSET_DIR/$slug.webp").use { stream ->
                 BitmapFactory.decodeStream(stream)?.asImageBitmap()
             }
         } catch (_: IOException) {

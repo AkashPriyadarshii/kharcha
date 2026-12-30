@@ -42,6 +42,30 @@ class MoneyTest {
         assertNull(Money.parseSignedRupeesToPaise("90071992547410.00"))
     }
 
+    @Test fun safeAbsPaiseAndFormattersHandleLongMinValue() {
+        assertEquals(Long.MAX_VALUE, Money.safeAbsPaise(Long.MIN_VALUE))
+        assertEquals(Long.MAX_VALUE, Money.safeAbsPaise(Long.MAX_VALUE))
+        assertEquals(42L, Money.safeAbsPaise(-42L))
+        assertEquals(42L, Money.safeAbsPaise(42L))
+        assertEquals(0L, Money.safeAbsPaise(0L))
+        assertEquals(
+            "-₹92,23,37,20,36,85,47,758.07",
+            Money.formatPaiseWithGrouping(Long.MIN_VALUE, NumberGrouping.IN),
+        )
+        assertEquals(
+            "-₹92,233,720,368,547,758.07",
+            Money.formatPaiseWithGrouping(Long.MIN_VALUE, NumberGrouping.INTL),
+        )
+        assertEquals(
+            RupeeParts("-₹92,23,37,20,36,85,47,758", ".07"),
+            Money.splitRupeeParts(Long.MIN_VALUE, NumberGrouping.IN),
+        )
+        assertEquals(
+            RupeeParts("-₹92,233,720,368,547,758", ".07"),
+            Money.splitRupeeParts(Long.MIN_VALUE, NumberGrouping.INTL),
+        )
+    }
+
     @Test fun parseSigned() {
         assertEquals(150000L, Money.parseSignedRupeesToPaise("1500"))
         assertEquals(150000L, Money.parseSignedRupeesToPaise("+1500"))

@@ -11,9 +11,13 @@ import java.io.File
  *
  * HARD rules fail the build:
  * - no slop palette hexes (purple/indigo fingerprint)
+ * - no hardcoded Color(0x...) outside theme/Theme.kt
  * - no astral emoji as UI content
+ * - no new BMP decorative symbols ([\u2600-\u27BF]) outside legacy allowlist
  * - no gradients outside chart code
  * - no infinite loops outside the skeleton in KharchaComponents
+ * - dark hairline alpha matches DESIGN.md (10-12%)
+ * - exit easing does not use Decelerate
  *
  * SOFT rules only report (radius inventory, marketing copy) so they can be
  * burned down without a red gate; promote them once clean.
@@ -50,9 +54,63 @@ class NoSlopCheckTest {
     }
 
     @Test
+    fun `no hardcoded hex Color outside theme`() {
+        val hits = scan(Regex("Color\\(0x[0-9A-Fa-f]+\\)")) { file ->
+            file.parentFile?.name == "theme" && file.name == "Theme.kt"
+        }
+        assertEquals(
+            "Hardcoded Color(0x...) outside theme/Theme.kt:\n${hits.joinToString("\n")}",
+            0,
+            hits.size,
+        )
+    }
+
+    @Test
     fun `no astral emoji in ui`() {
         val hits = scan(Regex("[\\uD83C-\\uD83E][\\uDC00-\\uDFFF]"))
         assertEquals("Emoji as UI content found:\n${hits.joinToString("\n")}", 0, hits.size)
+    }
+
+    @Test
+    fun `no new BMP decorative symbols in ui`() {
+        // Deferred baseline: ThemeVariantState.kt is asserted by ProfileAppearanceStateTest;
+        // the other three screens have pre-existing glyphs awaiting icon migration.
+        val legacyAllowed = setOf(
+            "ThemeVariantState.kt",
+            "ImportStatementScreen.kt",
+            "InsightsScreen.kt",
+            "SplitScreen.kt",
+        )
+        val hits = scan(Regex("[\\u2600-\\u27BF]")) { it.name in legacyAllowed }
+        assertEquals(
+            "BMP decorative symbol found outside legacy allowlist:\n${hits.joinToString("\n")}",
+            0,
+            hits.size,
+        )
+    }
+
+    @Test
+    fun `dark hairline alpha matches design token`() {
+        val themeFile = kotlinFiles.first { it.name == "Theme.kt" }
+        val match = Regex(
+            """KharchaDarkExtraColors[\s\S]*?hairline\s*=\s*Color\.White\.copy\(alpha\s*=\s*([0-9.]+)f\)""",
+        ).find(themeFile.readText())
+        assertTrue("KharchaDarkExtraColors.hairline alpha not found in Theme.kt", match != null)
+        val alpha = match!!.groupValues[1].toFloat()
+        assertTrue(
+            "KharchaDarkExtraColors.hairline alpha ($alpha) must stay within DESIGN.md 0.10f..0.12f",
+            alpha in 0.10f..0.12f,
+        )
+    }
+
+    @Test
+    fun `exit easing does not use Decelerate`() {
+        val hits = scan(Regex("exitEasing\\s*=\\s*KharchaMotion\\.Easing\\.Decelerate"))
+        assertEquals(
+            "Exit easing must use Accelerate, not Decelerate:\n${hits.joinToString("\n")}",
+            0,
+            hits.size,
+        )
     }
 
     @Test

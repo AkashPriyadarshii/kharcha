@@ -15,7 +15,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build signed release APK (arm64-v8a)
+    name: Build signed release APK (arm64-v8a, x86_64)
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -44,37 +44,53 @@ jobs:
           echo "$KHARCHA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/kharcha-release.keystore"
           echo "KHARCHA_KEYSTORE_PATH=$RUNNER_TEMP/kharcha-release.keystore" >> "$GITHUB_ENV"
 
-      - name: Build release APK
+      - name: Build release APKs (arm64-v8a, x86_64)
         env:
           KHARCHA_KEYSTORE_PASSWORD: ${{ secrets.KHARCHA_KEYSTORE_PASSWORD }}
           KHARCHA_KEY_ALIAS: ${{ secrets.KHARCHA_KEY_ALIAS }}
           KHARCHA_KEY_PASSWORD: ${{ secrets.KHARCHA_KEY_PASSWORD }}
         run: ./gradlew :app:assembleRelease -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
-      - name: Verify APK signature (apksigner)
+      - name: Verify APK signatures (apksigner)
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          if [ -z "$APK" ] || echo "$APK" | grep -q "unsigned"; then
-            echo "::error::Expected a signed release APK, got: $APK"
+          COUNT=0
+          for APK in app/build/outputs/apk/release/*.apk; do
+            [ -f "$APK" ] || continue
+            COUNT=$((COUNT + 1))
+            if echo "$APK" | grep -q "unsigned"; then
+              echo "::error::Expected a signed release APK, got: $APK"
+              exit 1
+            fi
+            echo "=== Verifying signature: $APK ==="
+            "$APKSIGNER" verify --verbose "$APK"
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No release APKs found in app/build/outputs/apk/release/"
             exit 1
           fi
-          "$APKSIGNER" verify --verbose "$APK"
+          echo "Verified signatures on $COUNT release APK(s)."
 
       - name: Verify offline privacy invariant (no INTERNET)
         run: |
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
-          APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          if [ -z "$APK" ]; then
-            echo "::error::No release APK found."
+          COUNT=0
+          for APK in app/build/outputs/apk/release/*.apk; do
+            [ -f "$APK" ] || continue
+            COUNT=$((COUNT + 1))
+            echo "=== Checking permissions: $APK ==="
+            PERMS=$("$AAPT2" dump permissions "$APK")
+            echo "$PERMS"
+            if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
+              echo "::error::Forbidden network or foreground-service permission found in $APK!"
+              exit 1
+            fi
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No release APKs found in app/build/outputs/apk/release/"
             exit 1
           fi
-          PERMS=$("$AAPT2" dump permissions "$APK")
-          echo "$PERMS"
-          if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
-            echo "::error::Forbidden network or foreground-service permission found in release APK!"
-            exit 1
-          fi
+          echo "Verified permissions on $COUNT release APK(s)."
 
       - uses: actions/upload-artifact@v4
         with:
@@ -105,17 +121,25 @@ jobs:
             exit 1
           fi
 
-      - name: Attach APK to GitHub Release
+      - name: Attach split APKs to GitHub Release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG_NAME: ${{ github.ref_name }}
           GH_REPO: ${{ github.repository }}
         run: |
-          APK=$(ls *.apk | head -n 1)
-          RENAMED="kharcha-${TAG_NAME}-arm64-v8a.apk"
-          mv "$APK" "$RENAMED"
+          ARM64_SRC="app-arm64-v8a-release.apk"
+          X86_64_SRC="app-x86_64-release.apk"
+          if [ ! -f "$ARM64_SRC" ] || [ ! -f "$X86_64_SRC" ]; then
+            echo "::error::Expected split APKs ($ARM64_SRC, $X86_64_SRC) missing."
+            ls -la *.apk || true
+            exit 1
+          fi
+          ARM64_DST="kharcha-${TAG_NAME}-arm64-v8a.apk"
+          X86_64_DST="kharcha-${TAG_NAME}-x86_64.apk"
+          mv "$ARM64_SRC" "$ARM64_DST"
+          mv "$X86_64_SRC" "$X86_64_DST"
           if gh release view "$TAG_NAME" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --clobber
+            gh release upload "$TAG_NAME" "$ARM64_DST" "$X86_64_DST" --repo "$GH_REPO" --clobber
           else
-            gh release create "$TAG_NAME" "$RENAMED" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
+            gh release create "$TAG_NAME" "$ARM64_DST" "$X86_64_DST" --repo "$GH_REPO" --title "kharcha $TAG_NAME" --generate-notes
           fi

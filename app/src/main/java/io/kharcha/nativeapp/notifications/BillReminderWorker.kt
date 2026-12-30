@@ -20,11 +20,16 @@ import io.kharcha.logic.BillReminders
 import io.kharcha.logic.CardBillRow
 import io.kharcha.logic.billReminderOverdueKey
 import io.kharcha.logic.sanitizeBillReminderOverdueFiredKeys
+import io.kharcha.nativeapp.ui.AppLockStore
 import io.kharcha.nativeapp.ui.BILL_REMINDERS_SETTINGS_KEY
 import io.kharcha.nativeapp.ui.PlanStore
+import io.kharcha.nativeapp.ui.PrivacyStore
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 
 /**
  * Daily bill/card reminder pass.
@@ -78,7 +83,9 @@ object BillReminderScheduling {
      * today notifies immediately instead of waiting for the first periodic run.
      */
     suspend fun postDueNow(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        BillReminderPass.run(context.applicationContext, nowMs, includeDueToday = true)
+        withContext(Dispatchers.IO) {
+            BillReminderPass.run(context.applicationContext, nowMs, includeDueToday = true)
+        }
     }
 }
 
@@ -105,6 +112,7 @@ object BillReminderPass {
         includeDueToday: Boolean = false,
     ): List<BillReminderIntent> {
         val appContext = context.applicationContext
+        if (!BillReminderNotifications.canPost(appContext)) return emptyList()
         val store = SettingsStore(appContext)
         if (!store.booleanFlow(BILL_REMINDERS_SETTINGS_KEY, false).first()) return emptyList()
         val plan = PlanStore(store).dataFlow().first()
@@ -136,9 +144,23 @@ object BillReminderPass {
             }
             true
         }
+        val urgent = mostUrgentPerOccurrence(dueCandidates)
+        if (urgent.isEmpty()) return emptyList()
+        val maskSensitive = try {
+            withContext(Dispatchers.IO) {
+                val stealth = PrivacyStore(store).stealthFlow().first()
+                val appLockEnabled = AppLockStore(store).enabledFlow().first()
+                stealth || appLockEnabled
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Fail closed: mask amounts if persisted privacy state cannot be read.
+            true
+        }
         val delivered = mutableListOf<BillReminderIntent>()
-        for (intent in mostUrgentPerOccurrence(dueCandidates)) {
-            if (!BillReminderNotifications.post(appContext, intent)) continue
+        for (intent in urgent) {
+            if (!BillReminderNotifications.post(appContext, intent, maskSensitive = maskSensitive)) continue
             posted.add(intent.id)
             if (intent.overdue) {
                 billReminderOverdueKey(intent.billKey, intent.dueDateKey)?.let { overdueFired.add(it) }

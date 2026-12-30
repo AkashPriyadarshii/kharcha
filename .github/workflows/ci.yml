@@ -3,8 +3,17 @@ name: CI
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'CHANGELOG.md'
+      - 'README.md'
+      - 'LICENSE'
+      - 'docs/**'
   pull_request:
     branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
@@ -29,15 +38,34 @@ jobs:
       - name: Run unit tests (logic, data, app)
         run: ./gradlew :logic:test :data:testDebugUnitTest :app:testDebugUnitTest -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
-      - name: Build R8 releasePreview APK
+      - name: Build R8 releasePreview APKs (arm64-v8a, x86_64)
         run: ./gradlew :app:assembleReleasePreview -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon
 
       - name: Verify offline privacy invariant (no INTERNET)
         run: |
           AAPT2=$(find "$ANDROID_HOME/build-tools" -name aapt2 | sort -V | tail -n 1)
-          PERMS=$("$AAPT2" dump permissions app/build/outputs/apk/releasePreview/app-releasePreview.apk)
-          echo "$PERMS"
-          if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
-            echo "::error::Forbidden network or foreground-service permission found in merged APK!"
+          ARM64_APK="app/build/outputs/apk/releasePreview/app-arm64-v8a-releasePreview.apk"
+          if [ ! -f "$ARM64_APK" ]; then
+            echo "::error::Expected arm64-v8a APK missing: $ARM64_APK"
             exit 1
           fi
+          COUNT=0
+          for APK in app/build/outputs/apk/releasePreview/*.apk; do
+            [ -f "$APK" ] || continue
+            COUNT=$((COUNT + 1))
+            echo "=== Checking permissions: $APK ==="
+            PERMS=$("$AAPT2" dump permissions "$APK")
+            echo "$PERMS"
+            if echo "$PERMS" | grep -qE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|FOREGROUND_SERVICE)"; then
+              echo "::error::Forbidden network or foreground-service permission found in $APK!"
+              exit 1
+            fi
+          done
+          if [ "$COUNT" -eq 0 ]; then
+            echo "::error::No APKs found in app/build/outputs/apk/releasePreview/"
+            exit 1
+          fi
+          echo "Verified $COUNT releasePreview APK(s)."
+
+      - name: Run Android Lint (app debug)
+        run: ./gradlew :app:lintDebug -Dorg.gradle.jvmargs="-Xmx4g -Dfile.encoding=UTF-8" -Dorg.jetbrains.kotlin.daemon.jvmargs="-Xmx2g" --no-daemon

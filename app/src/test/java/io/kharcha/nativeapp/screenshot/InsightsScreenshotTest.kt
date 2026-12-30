@@ -4,7 +4,9 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import io.kharcha.data.BudgetKind
 import io.kharcha.data.BudgetRow
+import io.kharcha.logic.CategoryColors
 import io.kharcha.logic.PeriodSeriesEntry
+import io.kharcha.nativeapp.ui.icons.CategoryRingPalette
 import io.kharcha.nativeapp.ui.InsightsAnalytics
 import io.kharcha.nativeapp.ui.InsightsCardTx
 import io.kharcha.nativeapp.ui.InsightsDetailTx
@@ -116,10 +118,10 @@ class InsightsScreenshotTest {
     )
 
     private val donutRows = listOf(
-        InsightsDonutRow(category = "Food", amountPaise = 244_300L, pct = 47L, color = "#E4572E"),
-        InsightsDonutRow(category = "Shopping", amountPaise = 129_900L, pct = 25L, color = "#3E8989"),
-        InsightsDonutRow(category = "Bills", amountPaise = 124_500L, pct = 24L, color = "#F4A259"),
-        InsightsDonutRow(category = "Transport", amountPaise = 26_500L, pct = 5L, color = "#7B6D8D"),
+        InsightsDonutRow(category = "Food", amountPaise = 244_300L, pct = 47L, color = CategoryColors.getCategoryColor("Food", CategoryRingPalette)),
+        InsightsDonutRow(category = "Shopping", amountPaise = 129_900L, pct = 25L, color = CategoryColors.getCategoryColor("Shopping", CategoryRingPalette)),
+        InsightsDonutRow(category = "Bills", amountPaise = 124_500L, pct = 24L, color = CategoryColors.getCategoryColor("Bills", CategoryRingPalette)),
+        InsightsDonutRow(category = "Transport", amountPaise = 26_500L, pct = 5L, color = CategoryColors.getCategoryColor("Transport", CategoryRingPalette)),
     )
 
     private val whereRows = listOf(
@@ -265,13 +267,15 @@ class InsightsScreenshotTest {
             rows = listOf(
                 InsightsDonutRow(
                     category = "Healthcare", amountPaise = 23_456_700L, pct = 98L,
-                    color = "#E4572E",
+                    color = CategoryColors.getCategoryColor("Healthcare", CategoryRingPalette),
                 ),
                 InsightsDonutRow(
-                    category = "Travel", amountPaise = 456_000L, pct = 2L, color = "#3E8989",
+                    category = "Travel", amountPaise = 456_000L, pct = 2L,
+                    color = CategoryColors.getCategoryColor("Travel", CategoryRingPalette),
                 ),
                 InsightsDonutRow(
-                    category = "Transport", amountPaise = 8_900L, pct = 0L, color = "#7B6D8D",
+                    category = "Transport", amountPaise = 8_900L, pct = 0L,
+                    color = CategoryColors.getCategoryColor("Transport", CategoryRingPalette),
                 ),
             ),
             grandTotalPaise = 23_921_600L,

@@ -1,10 +1,12 @@
 package io.kharcha.nativeapp
 
 import android.app.Application
+import android.util.Log
 import io.kharcha.data.SettingsStore
 import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.nativeapp.notifications.TransactionAlertNotifications
 import io.kharcha.nativeapp.ui.PrivacyStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -22,10 +24,14 @@ class KharchaApp : Application() {
         super.onCreate()
         val privacyStore = PrivacyStore(SettingsStore(applicationContext))
         appScope.launch {
-            runCatching {
+            try {
                 privacyStore.stealthFlow().collect { enabled ->
                     TransactionAlertNotifications.updateCachedStealth(enabled)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("KharchaApp", "Failed to observe stealth preference", e)
             }
         }
         KharchaCapturePipeline.setOnLiveTransactionInsertedListener { ctx, tx ->

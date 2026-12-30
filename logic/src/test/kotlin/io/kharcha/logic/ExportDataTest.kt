@@ -72,6 +72,8 @@ class ExportDataTest {
         assertEquals("+0.05", ExportData.txToExportRow(tx(amountPaise = 5L, isIncome = true)).amountRupees)
         assertEquals("-1.05", ExportData.txToExportRow(tx(amountPaise = -105L)).amountRupees)
         assertEquals("0.00", ExportData.txToExportRow(tx(amountPaise = 0L, isIncome = true)).amountRupees)
+        assertEquals("-92233720368547758.07", ExportData.txToExportRow(tx(amountPaise = Long.MIN_VALUE)).amountRupees)
+        assertEquals("+92233720368547758.07", ExportData.txToExportRow(tx(amountPaise = Long.MIN_VALUE, isIncome = true)).amountRupees)
     }
 
     @Test fun typeTransferViaCategorySignedByIsIncome() {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -25,6 +26,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
@@ -101,6 +104,7 @@ import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaMotion
 import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.design.composeEasing
+import io.kharcha.nativeapp.ui.design.pressScale
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.CategoryBadge
 import io.kharcha.nativeapp.ui.icons.MerchantAvatar
@@ -117,6 +121,9 @@ import kotlin.math.sin
 /** Single masking boundary for Pulse's inline and hero money text. */
 private fun pulseMoney(paise: Long, stealth: Boolean): String =
     if (stealth) "•••••" else Money.formatPaise(paise)
+
+private fun pulseMoneyWhole(paise: Long, stealth: Boolean): String =
+    if (stealth) "•••••" else Money.formatPaiseWhole(paise)
 
 private fun splitFormattedMoney(formatted: String): Pair<String, String> {
     val dot = formatted.lastIndexOf('.')
@@ -536,7 +543,8 @@ fun PulseScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 124.dp),
+                .navigationBarsPadding()
+                .padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 144.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             // 1. Header row
@@ -672,15 +680,21 @@ fun PulseScreen(
                         modifier = Modifier.weight(1f),
                     )
                     if (uiState.hasLimit) {
-                        Text(
-                            text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)} · Edit",
-                            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.primary,
+                        Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button, onClick = onEditLimit)
-                                .padding(horizontal = 6.dp, vertical = 4.dp),
-                        )
+                                .heightIn(min = 48.dp)
+                                .sizeIn(minWidth = 48.dp)
+                                .padding(horizontal = 6.dp),
+                            contentAlignment = Alignment.CenterEnd,
+                        ) {
+                            Text(
+                                text = "of ${pulseMoney(uiState.monthlyLimitPaise, stealth)} · Edit",
+                                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
                     }
                 }
 
@@ -731,7 +745,6 @@ fun PulseScreen(
                         daysLeft = uiState.daysLeft,
                         stealth = stealth,
                         accentTint = extra.accentTint,
-                        borderColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                         onClick = { showPaceMathSheet = true },
                         modifier = Modifier.padding(top = 10.dp),
                     )
@@ -771,7 +784,6 @@ fun PulseScreen(
                         },
                         valueColor = MaterialTheme.colorScheme.onSurface,
                         containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        borderColor = extra.hairline,
                         modifier = Modifier.weight(1f),
                     )
                     HeroStatBox(
@@ -781,7 +793,6 @@ fun PulseScreen(
                         iconTint = extra.income,
                         valueColor = extra.income,
                         containerColor = extra.accentTint,
-                        borderColor = extra.income.copy(alpha = 0.28f),
                         modifier = Modifier.weight(1f),
                     )
                 }
@@ -1104,6 +1115,7 @@ fun PulseScreen(
             ),
             modifier = Modifier
                 .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
                 .padding(end = 18.dp, bottom = 18.dp)
                 .size(56.dp),
         ) {
@@ -1130,18 +1142,23 @@ private fun DailySafePacePill(
     daysLeft: Int,
     stealth: Boolean,
     accentTint: Color,
-    borderColor: Color,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val label = "${pulseMoney(dailySafePaise, stealth)} a day · ${daysLeft}d left"
+    val label = "${pulseMoneyWhole(dailySafePaise, stealth)} a day · ${daysLeft}d left"
+    val interaction = remember { MutableInteractionSource() }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = accentTint,
-        border = BorderStroke(1.dp, borderColor),
         modifier = modifier
+            .pressScale(interactionSource = interaction)
             .clip(RoundedCornerShape(14.dp))
-            .clickable(role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick,
+            )
             .semantics {
                 contentDescription = if (stealth) {
                     "Daily safe pace, amount hidden, $daysLeft days left. Tap for math breakdown."
@@ -1151,7 +1168,9 @@ private fun DailySafePacePill(
             },
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            modifier = Modifier
+                .heightIn(min = 48.dp)
+                .padding(horizontal = 12.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
@@ -1443,34 +1462,43 @@ private fun ThirtyDayRhythmCard(
         },
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            for (row in 0 until 3) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    for (col in 0 until 10) {
-                        val day = days[row * 10 + col]
-                        val count = dayCounts[day] ?: 0
-                        val fill = when {
-                            count <= 0 -> emptyFill
-                            count == 1 -> primary.copy(alpha = 0.28f)
-                            count == 2 -> primary.copy(alpha = 0.58f)
-                            else -> primary
+            if (activeDays == 0) {
+                Text(
+                    text = "No activity logged in the last 30 days",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            } else {
+                for (row in 0 until 3) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        for (col in 0 until 10) {
+                            val day = days[row * 10 + col]
+                            val count = dayCounts[day] ?: 0
+                            val fill = when {
+                                count <= 0 -> emptyFill
+                                count == 1 -> primary.copy(alpha = 0.28f)
+                                count == 2 -> primary.copy(alpha = 0.58f)
+                                else -> primary
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(18.dp)
+                                    .clip(RoundedCornerShape(5.dp))
+                                    .background(fill)
+                                    .then(
+                                        if (count == 0) {
+                                            Modifier.border(0.5.dp, extra.hairline, RoundedCornerShape(5.dp))
+                                        } else {
+                                            Modifier
+                                        },
+                                    ),
+                            )
                         }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(18.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(fill)
-                                .then(
-                                    if (count == 0) {
-                                        Modifier.border(0.5.dp, extra.hairline, RoundedCornerShape(5.dp))
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                        )
                     }
                 }
             }
@@ -1615,13 +1643,11 @@ private fun HeroStatBox(
     iconTint: Color,
     valueColor: Color,
     containerColor: Color,
-    borderColor: Color,
     modifier: Modifier = Modifier,
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = containerColor,
-        border = BorderStroke(1.dp, borderColor),
         modifier = modifier,
     ) {
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {

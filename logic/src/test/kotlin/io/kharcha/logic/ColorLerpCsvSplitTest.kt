@@ -70,6 +70,20 @@ class ColorLerpCsvSplitTest {
         assertTrue(lines[1].contains("2023-11-14T22:13:20.000Z"))
     }
 
+    @Test
+    fun buildTransactionsCsv_longMinValueDoesNotWrap() {
+        val csv = CsvBuild.buildTransactionsCsv(
+            listOf(
+                CsvExportRow(
+                    id = 1, amountPaise = Long.MIN_VALUE, merchant = "Edge", category = "Other",
+                    isIncome = false, timestampMs = 1700000000000L,
+                )
+            )
+        )
+        val amountField = csv.split("\n")[1].split(",")[5]
+        assertEquals("-92233720368547758.07", amountField)
+    }
+
     private fun parse(raw: String) = Money.parseSignedRupeesToPaise(raw)
 
     @Test

@@ -22,8 +22,9 @@ fun computeFilteredTotals(txs: List<TotalableTransaction>): FilteredTotals {
     for (t in txs) {
         if (t.isDeleted || t.deleted) continue
         if (t.category == "Transfer" || t.paymentMethod == "TRANSFER") continue
-        if (t.isIncome) incomePaise += t.amountPaise
-        else spentPaise += t.amountPaise
+        if (t.amountPaise <= 0L) continue
+        if (t.isIncome) incomePaise = Math.addExact(incomePaise, t.amountPaise)
+        else spentPaise = Math.addExact(spentPaise, t.amountPaise)
     }
     return FilteredTotals(spentPaise = spentPaise, incomePaise = incomePaise, count = txs.size)
 }

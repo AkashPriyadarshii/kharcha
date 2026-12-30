@@ -43,7 +43,7 @@ val KharchaDarkExtraColors = KharchaExtraColors(
     income = Color(0xFF34D399),
     spendOver = Color(0xFFFB7185),
     warn = Color(0xFFFBBF24),
-    hairline = Color.White.copy(alpha = 0.075f),
+    hairline = Color.White.copy(alpha = 0.10f),
     accentTint = Color(0xFF22C58B).copy(alpha = 0.12f),
     tabBarBg = Color(0xFF14141A),
 )
@@ -315,7 +315,7 @@ val KharchaTypography = Typography(
 val KharchaShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(20.dp),
+    medium = RoundedCornerShape(22.dp),
+    large = RoundedCornerShape(22.dp),
+    extraLarge = RoundedCornerShape(22.dp),
 )

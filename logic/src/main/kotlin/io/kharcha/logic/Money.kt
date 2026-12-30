@@ -60,9 +60,12 @@ object Money {
     private fun grouped(rupees: Long, grouping: NumberGrouping): String =
         if (grouping == NumberGrouping.INTL) groupIntl(rupees) else groupIn(rupees)
 
+    /** Magnitude saturated to [Long.MAX_VALUE] so `Long.MIN_VALUE` never wraps negative. */
+    fun safeAbsPaise(value: Long): Long = if (value == Long.MIN_VALUE) Long.MAX_VALUE else kotlin.math.abs(value)
+
     fun formatPaiseWithGrouping(paise: Long, grouping: NumberGrouping, showPlus: Boolean = false): String {
         val neg = paise < 0
-        val abs = kotlin.math.abs(paise)
+        val abs = safeAbsPaise(paise)
         val rupees = abs / 100
         val rem = (abs % 100).toInt()
         val dec = if (rem == 0) "" else "." + rem.toString().padStart(2, '0')
@@ -84,10 +87,11 @@ object Money {
     }
 
     fun formatPaiseWhole(paise: Long, showPlus: Boolean = false, grouping: NumberGrouping? = null): String {
-        val rupeesRounded = java.lang.Math.round(paise / 100.0)
-        val neg = rupeesRounded < 0
-        val prefix = if (neg) "-₹" else if (showPlus && rupeesRounded > 0) "+₹" else "₹"
-        return "$prefix${grouped(kotlin.math.abs(rupeesRounded), resolve(grouping))}"
+        val abs = safeAbsPaise(paise)
+        val rupeesRounded = (abs / 100L) + if (abs % 100L >= 50L) 1L else 0L
+        val neg = paise < 0L && rupeesRounded > 0L
+        val prefix = if (neg) "-₹" else if (showPlus && rupeesRounded > 0L) "+₹" else "₹"
+        return "$prefix${grouped(rupeesRounded, resolve(grouping))}"
     }
 
     fun formatPaiseWhole(paise: Double, showPlus: Boolean = false, grouping: NumberGrouping? = null): String {
@@ -97,7 +101,7 @@ object Money {
 
     fun splitRupeeParts(paise: Long, grouping: NumberGrouping? = null): RupeeParts {
         val neg = paise < 0
-        val abs = kotlin.math.abs(paise)
+        val abs = safeAbsPaise(paise)
         val rupees = abs / 100
         val rem = (abs % 100).toString().padStart(2, '0')
         return RupeeParts("${if (neg) "-₹" else "₹"}${grouped(rupees, resolve(grouping))}", ".$rem")

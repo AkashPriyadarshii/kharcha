@@ -310,4 +310,40 @@ class AccountBalanceTest {
             assertEquivalent(txs, pick(nowPool), "seeded ledger $ledger")
         }
     }
+
+    @Test(expected = ArithmeticException::class)
+    fun deriveBalanceAsOfPositiveOverflowThrows() {
+        val txs = listOf(
+            t(timestampMs = 1000L, balancePaise = Long.MAX_VALUE, amountPaise = 0L),
+            t(timestampMs = 2000L, amountPaise = 1L, isIncome = true),
+        )
+        AccountBalance.deriveBalanceAsOf(txs, "bank a|1234", 2000L)
+    }
+
+    @Test(expected = ArithmeticException::class)
+    fun deriveBalanceAsOfNegativeUnderflowThrows() {
+        val txs = listOf(
+            t(timestampMs = 1000L, balancePaise = Long.MIN_VALUE, amountPaise = 0L),
+            t(timestampMs = 2000L, amountPaise = 1L, isIncome = false),
+        )
+        AccountBalance.deriveBalanceAsOf(txs, "bank a|1234", 2000L)
+    }
+
+    @Test(expected = ArithmeticException::class)
+    fun derivedBalancesByAccountPositiveOverflowThrows() {
+        val txs = listOf(
+            t(timestampMs = 1000L, balancePaise = Long.MAX_VALUE, amountPaise = 0L),
+            t(timestampMs = 2000L, amountPaise = 1L, isIncome = true),
+        )
+        AccountBalance.derivedBalancesByAccount(txs, 2000L)
+    }
+
+    @Test(expected = ArithmeticException::class)
+    fun derivedBalancesByAccountNegativeUnderflowThrows() {
+        val txs = listOf(
+            t(timestampMs = 1000L, balancePaise = Long.MIN_VALUE, amountPaise = 0L),
+            t(timestampMs = 2000L, amountPaise = 1L, isIncome = false),
+        )
+        AccountBalance.derivedBalancesByAccount(txs, 2000L)
+    }
 }

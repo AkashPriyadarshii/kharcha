@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -134,6 +135,18 @@ class SplitScreenStateTest {
         assertEquals("0.01", SplitScreenState.rupeesText(1L))
         assertEquals("33.34", SplitScreenState.rupeesText(3334L))
         assertEquals("-2.5", SplitScreenState.rupeesText(-250L))
+    }
+
+    @Test
+    fun longMinValueNeverWrapsNegativeInRupeesTextOrUpiAmount() {
+        val rupees = SplitScreenState.rupeesText(Long.MIN_VALUE)
+        val upi = SplitScreenState.upiAmount(Long.MIN_VALUE)
+        assertEquals("-92233720368547758.07", rupees)
+        assertEquals("-92233720368547758.07", upi)
+        assertFalse(rupees.startsWith("--"))
+        assertFalse(rupees.drop(1).contains('-'))
+        assertFalse(upi.startsWith("--"))
+        assertFalse(upi.drop(1).contains('-'))
     }
 
     @Test

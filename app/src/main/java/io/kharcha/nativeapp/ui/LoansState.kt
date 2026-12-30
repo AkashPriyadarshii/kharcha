@@ -21,8 +21,8 @@ import java.time.ZoneId
  * - monthly interest = half-up(balance * rateBp / 120000), i.e. the annual
  *   basis-point rate divided by 12 and by 10000;
  * - the EMI is the standard annuity formula `P*r / (1 - (1+r)^-n)` rounded
- *   half-up once (Double is used only for this scalar; the schedule itself is
- *   all Long arithmetic);
+ *   half-up once (`BigDecimal` with `DECIMAL128` is used only for this scalar;
+ *   the schedule itself is all Long arithmetic);
  * - each installment is the EMI, and the LAST installment is
  *   `remaining principal + interest`, so the schedule always repays exactly
  *   [Loan.principalPaise] and `sum(payments) == principal + sum(interest)`.
@@ -60,13 +60,19 @@ fun computeLoanEmiPaise(principalPaise: Long, annualRateBp: Int, tenureMonths: I
     val tenure = tenureMonths.coerceIn(1, MAX_LOAN_TENURE_MONTHS)
     val rateBp = annualRateBp.coerceIn(0, MAX_LOAN_ANNUAL_RATE_BP)
     if (rateBp == 0) return maxOf(1L, halfUpDiv(principal, tenure.toLong()))
-    val monthlyRate = rateBp / MONTHLY_RATE_DENOMINATOR.toDouble()
-    // Rearranged so a long tenure underflows to 0 instead of overflowing pow().
-    val factor = 1.0 - Math.pow(1.0 + monthlyRate, -tenure.toDouble())
-    if (!factor.isFinite() || factor <= 0.0) return principal
-    val exact = principal * monthlyRate / factor
-    if (!exact.isFinite() || exact >= Long.MAX_VALUE.toDouble()) return MAX_LOAN_PAISE
-    return Math.floor(exact + 0.5).toLong().coerceIn(1L, MAX_LOAN_PAISE)
+    val mc = java.math.MathContext.DECIMAL128
+    val monthlyRate = BigDecimal.valueOf(rateBp.toLong())
+        .divide(BigDecimal.valueOf(MONTHLY_RATE_DENOMINATOR), mc)
+    val onePlusRate = BigDecimal.ONE.add(monthlyRate, mc)
+    val discount = BigDecimal.ONE.divide(onePlusRate.pow(tenure, mc), mc)
+    val factor = BigDecimal.ONE.subtract(discount, mc)
+    if (factor.signum() <= 0) return principal
+    val exact = BigDecimal.valueOf(principal)
+        .multiply(monthlyRate, mc)
+        .divide(factor, mc)
+    val maxLoan = BigDecimal.valueOf(MAX_LOAN_PAISE)
+    if (exact >= maxLoan) return MAX_LOAN_PAISE
+    return exact.setScale(0, RoundingMode.HALF_UP).toLong().coerceIn(1L, MAX_LOAN_PAISE)
 }
 
 /** The EMI actually charged: the stored one when usable, else the computed one. */

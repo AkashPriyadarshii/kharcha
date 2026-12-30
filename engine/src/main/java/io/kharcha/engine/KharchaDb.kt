@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteConstraintException
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import io.kharcha.engine.api.MAX_SAFE_AMOUNT_PAISE
 import io.kharcha.engine.api.isValidAmountPaise
 import uniffi.kharcha_core.ExistingRow
 
@@ -118,7 +119,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             """
             CREATE TABLE transactions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                amount_paise INTEGER NOT NULL,
+                amount_paise INTEGER NOT NULL CHECK(amount_paise > 0 AND amount_paise <= $MAX_SAFE_AMOUNT_PAISE),
                 merchant TEXT NOT NULL,
                 category TEXT NOT NULL,
                 is_income INTEGER NOT NULL,
@@ -513,28 +514,33 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         return out
     }
 
-    private fun toContentValues(tx: StoredTransaction): ContentValues = ContentValues().apply {
-        if (tx.id > 0L) put("id", tx.id)
-        put("amount_paise", tx.amountPaise)
-        put("merchant", tx.merchant)
-        put("category", tx.category)
-        put("is_income", if (tx.isIncome) 1 else 0)
-        put("upi_ref", tx.upiRef)
-        if (tx.balancePaise != null) put("balance_paise", tx.balancePaise) else putNull("balance_paise")
-        put("account_mask", tx.accountMask)
-        put("bank_name", tx.bankName)
-        put("needs_review", if (tx.needsReview) 1 else 0)
-        put("payment_method", tx.paymentMethod)
-        put("note", tx.note)
-        put("sender", tx.sender)
-        put("timestamp_ms", tx.timestampMs)
-        put("content_hash", tx.contentHash)
-        put("is_deleted", if (tx.isDeleted) 1 else 0)
-        if (tx.evidenceSnippet != null) put("evidence_snippet", tx.evidenceSnippet) else putNull("evidence_snippet")
-        if (tx.outcomeKind != null) put("outcome_kind", tx.outcomeKind) else putNull("outcome_kind")
-        if (tx.confidence != null) put("confidence", tx.confidence) else putNull("confidence")
-        if (tx.reviewReason != null) put("review_reason", tx.reviewReason) else putNull("review_reason")
-        if (tx.groupId != null) put("group_id", tx.groupId) else putNull("group_id")
+    private fun toContentValues(tx: StoredTransaction): ContentValues {
+        if (!isValidAmountPaise(tx.amountPaise)) {
+            throw SQLiteConstraintException("amount_paise out of range")
+        }
+        return ContentValues().apply {
+            if (tx.id > 0L) put("id", tx.id)
+            put("amount_paise", tx.amountPaise)
+            put("merchant", tx.merchant)
+            put("category", tx.category)
+            put("is_income", if (tx.isIncome) 1 else 0)
+            put("upi_ref", tx.upiRef)
+            if (tx.balancePaise != null) put("balance_paise", tx.balancePaise) else putNull("balance_paise")
+            put("account_mask", tx.accountMask)
+            put("bank_name", tx.bankName)
+            put("needs_review", if (tx.needsReview) 1 else 0)
+            put("payment_method", tx.paymentMethod)
+            put("note", tx.note)
+            put("sender", tx.sender)
+            put("timestamp_ms", tx.timestampMs)
+            put("content_hash", tx.contentHash)
+            put("is_deleted", if (tx.isDeleted) 1 else 0)
+            if (tx.evidenceSnippet != null) put("evidence_snippet", tx.evidenceSnippet) else putNull("evidence_snippet")
+            if (tx.outcomeKind != null) put("outcome_kind", tx.outcomeKind) else putNull("outcome_kind")
+            if (tx.confidence != null) put("confidence", tx.confidence) else putNull("confidence")
+            if (tx.reviewReason != null) put("review_reason", tx.reviewReason) else putNull("review_reason")
+            if (tx.groupId != null) put("group_id", tx.groupId) else putNull("group_id")
+        }
     }
 
     /**

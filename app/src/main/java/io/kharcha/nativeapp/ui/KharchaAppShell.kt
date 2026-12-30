@@ -165,7 +165,7 @@ fun KharchaAppShell(
     val enterMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Medium, reducedMotion)
     val exitMillis = KharchaMotion.durationMillis(KharchaMotion.Duration.Short, reducedMotion)
     val enterEasing = KharchaMotion.Easing.Decelerate.composeEasing
-    val exitEasing = KharchaMotion.Easing.Decelerate.composeEasing
+    val exitEasing = KharchaMotion.Easing.Accelerate.composeEasing
 
     // Each ACTION_SEND delivery opens the intake route exactly once. The
     // screen's session guard + content hash keep re-delivery of the same
@@ -705,7 +705,7 @@ private fun KharchaFloatingTabBar(
                                                 fontWeight = FontWeight.Bold,
                                                 fontFeatureSettings = "tnum",
                                             ),
-                                            color = if (darkTheme) Color(0xFF111114) else Color.White,
+                                            color = MaterialTheme.colorScheme.onError,
                                             maxLines = 1,
                                             softWrap = false,
                                         )

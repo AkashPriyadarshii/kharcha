@@ -82,7 +82,7 @@ object ExportData {
 
     /** Exact signed decimal rupees from paise: -1.05 / +2.50 / 0.00 (zero unsigned). */
     private fun formatAmountRupees(tx: ExportTxLike): String {
-        val magnitude = kotlin.math.abs(tx.amountPaise)
+        val magnitude = Money.safeAbsPaise(tx.amountPaise)
         if (magnitude == 0L) return "0.00"
         val rupees = magnitude / 100L
         val paise = (magnitude % 100L).toInt()

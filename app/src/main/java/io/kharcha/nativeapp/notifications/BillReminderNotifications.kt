@@ -82,18 +82,32 @@ object BillReminderNotificationState {
         lightColor = CHANNEL_LIGHT_COLOR,
     )
 
+    const val PUBLIC_TITLE: String = "Bill reminder"
+    const val PUBLIC_BODY: String = "You have a bill update. Unlock to view."
+
     /** Same usability guard as `buildBillNotificationRequest`: null when unusable. */
-    fun contentFor(intent: BillReminderIntent?): BillReminderNotificationContent? {
+    fun contentFor(
+        intent: BillReminderIntent?,
+        stealth: Boolean = false,
+    ): BillReminderNotificationContent? {
         if (intent == null) return null
         if (intent.id.trim().isEmpty()) return null
         if (intent.title.isEmpty()) return null
         if (intent.body.isEmpty()) return null
         if (intent.fireAtMs <= 0L) return null
-        return BillReminderNotificationContent(
-            title = intent.title,
-            body = intent.body,
-            actions = actionsFor(intent),
-        )
+        return if (stealth) {
+            BillReminderNotificationContent(
+                title = PUBLIC_TITLE,
+                body = PUBLIC_BODY,
+                actions = actionsFor(intent),
+            )
+        } else {
+            BillReminderNotificationContent(
+                title = intent.title,
+                body = intent.body,
+                actions = actionsFor(intent),
+            )
+        }
     }
 
     fun actionsFor(intent: BillReminderIntent): List<BillReminderAction> = buildList {
@@ -181,10 +195,21 @@ object BillReminderNotifications {
     )
 
     /** Posts one reminder. Returns false when it is unusable or cannot be shown. */
-    fun post(context: Context, intent: BillReminderIntent): Boolean {
-        val content = BillReminderNotificationState.contentFor(intent) ?: return false
+    fun post(
+        context: Context,
+        intent: BillReminderIntent,
+        maskSensitive: Boolean = true,
+    ): Boolean {
+        val content = BillReminderNotificationState.contentFor(intent, stealth = maskSensitive) ?: return false
         ensureChannel(context)
         if (!canPost(context)) return false
+        val publicVersion = NotificationCompat.Builder(context, BillReminderNotificationState.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_notif_bill)
+            .setContentTitle(BillReminderNotificationState.PUBLIC_TITLE)
+            .setContentText(BillReminderNotificationState.PUBLIC_BODY)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setAutoCancel(true)
+            .build()
         val builder = NotificationCompat.Builder(context, BillReminderNotificationState.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_notif_bill)
             .setContentTitle(content.title)
@@ -192,6 +217,8 @@ object BillReminderNotifications {
             .setStyle(NotificationCompat.BigTextStyle().bigText(content.body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
             .setAutoCancel(true)
             .setContentIntent(openAppPendingIntent(context, intent))
         for (action in content.actions) {

@@ -15,8 +15,18 @@ android {
         targetSdk = 36
         versionCode = 10
         versionName = "1.0.10"
-        ndk {
-            abiFilters += listOf("arm64-v8a", "x86_64")
+    }
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "x86_64")
+            isUniversalApk = false
+        }
+    }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
         }
     }
     signingConfigs {
@@ -59,6 +69,11 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+    }
+    lint {
+        abortOnError = true
+        checkReleaseBuilds = false
+        checkDependencies = false
     }
     testOptions {
         unitTests {

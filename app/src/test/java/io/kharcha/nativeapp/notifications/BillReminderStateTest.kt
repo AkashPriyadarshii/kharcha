@@ -69,6 +69,40 @@ class BillReminderStateTest {
     }
 
     @Test
+    fun contentForMasksAmountWhenStealthEnabled() {
+        val reminder = intent()
+        val content = BillReminderNotificationState.contentFor(reminder, stealth = true)
+        assertNotNull(content)
+        assertEquals(BillReminderNotificationState.PUBLIC_TITLE, content!!.title)
+        assertEquals(BillReminderNotificationState.PUBLIC_BODY, content.body)
+        assertFalse(content.title.contains('\u20B9'))
+        assertFalse(content.body.contains('\u20B9'))
+        assertFalse(content.title.contains("500"))
+        assertFalse(content.body.contains("500"))
+        assertFalse(content.body.contains("Electricity"))
+        assertEquals(BillReminderNotificationState.actionsFor(reminder), content.actions)
+    }
+
+    @Test
+    fun contentForStillRejectsUnusableIntentsWhenStealthEnabled() {
+        assertNull(BillReminderNotificationState.contentFor(null, stealth = true))
+        assertNull(BillReminderNotificationState.contentFor(intent(id = "   "), stealth = true))
+    }
+
+    @Test
+    fun publicStealthCopyContainsNoDigitsOrRupeeSymbols() {
+        val texts = listOf(
+            BillReminderNotificationState.PUBLIC_TITLE,
+            BillReminderNotificationState.PUBLIC_BODY,
+        )
+        for (text in texts) {
+            assertTrue("public stealth text must be non-blank", text.isNotBlank())
+            assertTrue("public stealth text must contain no digits: $text", text.none { it.isDigit() })
+            assertFalse("public stealth text must contain no rupee symbol: $text", text.contains('\u20B9'))
+        }
+    }
+
+    @Test
     fun billActionsOfferMarkPaidAndOpenPlan() {
         val actions = BillReminderNotificationState.actionsFor(intent(kind = BillReminderKind.BILL))
         assertEquals(

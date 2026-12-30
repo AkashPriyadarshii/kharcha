@@ -550,7 +550,12 @@ fun LedgerScreen(
                     .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                     .semantics { contentDescription = "Clear search" },
             ) {
-                Text(text = "✕", style = MaterialTheme.typography.titleMedium)
+                Icon(
+                    imageVector = LedgerCloseIcon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     } else {
@@ -711,7 +716,7 @@ fun LedgerScreen(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         KharchaPill(
-                            text = "Category: $activeCategory ✕",
+                            text = "Category: $activeCategory · Clear",
                             selected = true,
                             onClick = { activeCategory = "" },
                         )
@@ -800,7 +805,14 @@ fun LedgerScreen(
                                             sortMenuExpanded = false
                                         },
                                         trailingIcon = if (key == sortKey) {
-                                            { Text(text = "✓") }
+                                            {
+                                                Icon(
+                                                    imageVector = LedgerCheckIcon,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp),
+                                                )
+                                            }
                                         } else {
                                             null
                                         },
@@ -926,7 +938,12 @@ fun LedgerScreen(
                                 .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .semantics { contentDescription = "Dismiss message" },
                         ) {
-                            Text(text = "✕", style = MaterialTheme.typography.bodyMedium)
+                            Icon(
+                                imageVector = LedgerCloseIcon,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp),
+                            )
                         }
                     }
                 }
@@ -1275,6 +1292,49 @@ private val LedgerExportIcon: ImageVector by lazy {
             lineTo(18f, 21f)
             quadTo(20f, 21f, 20f, 19f)
             lineTo(20f, 14f)
+        }
+    }.build()
+}
+
+private val LedgerCheckIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LedgerCheck",
+        defaultWidth = 20.dp,
+        defaultHeight = 20.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(5f, 12.5f)
+            lineTo(9.5f, 17f)
+            lineTo(19f, 7.5f)
+        }
+    }.build()
+}
+
+private val LedgerCloseIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LedgerClose",
+        defaultWidth = 20.dp,
+        defaultHeight = 20.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(6f, 6f)
+            lineTo(18f, 18f)
+            moveTo(18f, 6f)
+            lineTo(6f, 18f)
         }
     }.build()
 }

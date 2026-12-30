@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui
 
+import io.kharcha.logic.Money
 import io.kharcha.logic.SplitLogic
 
 /** Which half of the Split screen is showing (JS `mode: 'split' | 'settle'`). */
@@ -97,7 +98,7 @@ object SplitScreenState {
     /** JS `String(paise / 100)` for a recent-expense amount (no padded zero). */
     fun rupeesText(paise: Long): String {
         val negative = paise < 0
-        val abs = if (negative) -paise else paise
+        val abs = Money.safeAbsPaise(paise)
         val whole = abs / 100
         val fraction = (abs % 100).toInt()
         val body = when {
@@ -134,7 +135,7 @@ object SplitScreenState {
     /** JS `(amountPaise / 100).toFixed(2)` without floating-point drift. */
     fun upiAmount(amountPaise: Long): String {
         val negative = amountPaise < 0
-        val abs = if (negative) -amountPaise else amountPaise
+        val abs = Money.safeAbsPaise(amountPaise)
         val body = "${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
         return if (negative) "-$body" else body
     }

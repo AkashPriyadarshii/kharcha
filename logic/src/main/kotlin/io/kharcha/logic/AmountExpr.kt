@@ -1,16 +1,18 @@
 package io.kharcha.logic
 
-import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.pow
+import java.math.BigDecimal
+import java.math.MathContext
+import java.math.RoundingMode
 
 private const val MAX_INPUT_LENGTH = 1000
 private const val MAX_DEPTH = 64
-// 2^53 exclusive: 2^53 - 1 rounds up to 2^53 in IEEE-754 Double.
-private const val MAX_SAFE_INT_DOUBLE = 9_007_199_254_740_992.0
+private val MAX_SAFE_INT_PAISE = BigDecimal.valueOf(9_007_199_254_740_991L)
+private val MAX_SAFE_INT_PAISE_EXCLUSIVE = MAX_SAFE_INT_PAISE.add(BigDecimal.ONE)
+private val HALF_PAISE = BigDecimal("0.5")
+private val MATH_CTX = MathContext.DECIMAL128
 
 private sealed class ExprToken {
-    data class Num(val value: Double) : ExprToken()
+    data class Num(val value: BigDecimal) : ExprToken()
     data class Op(val op: Char) : ExprToken()
     data object LParen : ExprToken()
     data object RParen : ExprToken()
@@ -18,22 +20,12 @@ private sealed class ExprToken {
 
 private class InvalidExpression(message: String) : RuntimeException(message)
 
-private fun literalToPaiseFloat(text: String): Double {
-    val dotIdx = text.indexOf('.')
-    val intPart = if (dotIdx == -1) text else text.substring(0, dotIdx)
-    val fracPart = if (dotIdx == -1) "" else text.substring(dotIdx + 1)
-    val intValue = if (intPart.isEmpty()) 0.0 else intPart.toDoubleOrNull() ?: throw InvalidExpression("bad int")
-    val fracValue = if (fracPart.isEmpty()) {
-        0.0
-    } else {
-        val fracNum = fracPart.toDoubleOrNull() ?: throw InvalidExpression("bad frac")
-        (fracNum * 100.0) / 10.0.pow(fracPart.length.toDouble())
-    }
-    val paise = intValue * 100.0 + fracValue
-    if (!paise.isFinite() || abs(paise) >= MAX_SAFE_INT_DOUBLE) {
+private fun literalToRupees(text: String): BigDecimal {
+    val value = text.toBigDecimalOrNull() ?: throw InvalidExpression("bad literal")
+    if (value.abs().movePointRight(2) > MAX_SAFE_INT_PAISE) {
         throw InvalidExpression("literal out of range")
     }
-    return paise
+    return value
 }
 
 private fun tokenizeAmountExpr(source: String): List<ExprToken> {
@@ -59,7 +51,7 @@ private fun tokenizeAmountExpr(source: String): List<ExprToken> {
                     }
                 }
                 if (!seenDigit) throw InvalidExpression("bare dot")
-                tokens.add(ExprToken.Num(literalToPaiseFloat(source.substring(i, j))))
+                tokens.add(ExprToken.Num(literalToRupees(source.substring(i, j))))
                 i = j
             }
             ch == '+' || ch == '-' || ch == '*' || ch == '/' -> {
@@ -78,11 +70,6 @@ private fun tokenizeAmountExpr(source: String): List<ExprToken> {
         }
     }
     return tokens
-}
-
-private fun assertFinite(value: Double): Double {
-    if (!value.isFinite()) throw InvalidExpression("non-finite intermediate")
-    return value
 }
 
 /**
@@ -114,27 +101,21 @@ fun parseAmountExpression(input: String?): Long? {
     var pos = 0
     fun peek(): ExprToken? = tokens.getOrNull(pos)
 
-    lateinit var parseExpression: (Int) -> Double
-    lateinit var parseFactor: (Int) -> Double
+    lateinit var parseExpression: (Int) -> BigDecimal
+    lateinit var parseFactor: (Int) -> BigDecimal
 
-    fun parseTerm(depth: Int): Double {
+    fun parseTerm(depth: Int): BigDecimal {
         var value = parseFactor(depth)
         while (true) {
-            val token = peek()
-            if (token !is ExprToken.Op || (token.op != '*' && token.op != '/')) return value
+            val tok = peek()
+            if (tok !is ExprToken.Op || (tok.op != '*' && tok.op != '/')) return value
             pos += 1
             val rhs = parseFactor(depth)
-            value = if (token.op == '*') {
-                assertFinite((value * rhs) / 100.0)
+            value = if (tok.op == '*') {
+                value.multiply(rhs)
             } else {
-                if (rhs == 0.0) throw InvalidExpression("division by zero")
-                assertFinite(
-                    if (abs(value) < MAX_SAFE_INT_DOUBLE / 100.0) {
-                        (value * 100.0) / rhs
-                    } else {
-                        (value / rhs) * 100.0
-                    },
-                )
+                if (rhs.signum() == 0) throw InvalidExpression("division by zero")
+                value.divide(rhs, MATH_CTX)
             }
         }
     }
@@ -142,31 +123,31 @@ fun parseAmountExpression(input: String?): Long? {
     parseExpression = { depth ->
         var value = parseTerm(depth)
         while (true) {
-            val token = peek()
-            if (token !is ExprToken.Op || (token.op != '+' && token.op != '-')) {
+            val tok = peek()
+            if (tok !is ExprToken.Op || (tok.op != '+' && tok.op != '-')) {
                 break
             }
             pos += 1
             val rhs = parseTerm(depth)
-            value = assertFinite(if (token.op == '+') value + rhs else value - rhs)
+            value = if (tok.op == '+') value.add(rhs) else value.subtract(rhs)
         }
         value
     }
 
     parseFactor = { depth ->
         if (depth > MAX_DEPTH) throw InvalidExpression("too deep")
-        val token = peek() ?: throw InvalidExpression("unexpected end")
+        val tok = peek() ?: throw InvalidExpression("unexpected end")
         when {
-            token is ExprToken.Op && (token.op == '-' || token.op == '+') -> {
+            tok is ExprToken.Op && (tok.op == '-' || tok.op == '+') -> {
                 pos += 1
                 val value = parseFactor(depth + 1)
-                if (token.op == '-') -value else value
+                if (tok.op == '-') value.negate() else value
             }
-            token is ExprToken.Num -> {
+            tok is ExprToken.Num -> {
                 pos += 1
-                token.value
+                tok.value
             }
-            token is ExprToken.LParen -> {
+            tok is ExprToken.LParen -> {
                 pos += 1
                 val value = parseExpression(depth + 1)
                 if (peek() !is ExprToken.RParen) throw InvalidExpression("unbalanced parentheses")
@@ -179,9 +160,11 @@ fun parseAmountExpression(input: String?): Long? {
 
     return try {
         val result = parseExpression(0)
-        if (pos != tokens.size || !result.isFinite()) return null
-        val rounded = java.lang.Math.round(result)
-        if (rounded <= 0L || rounded > 9_007_199_254_740_991L) null else rounded
+        if (pos != tokens.size) return null
+        val paise = result.movePointRight(2)
+        if (paise < HALF_PAISE || paise > MAX_SAFE_INT_PAISE_EXCLUSIVE) return null
+        val rounded = paise.setScale(0, RoundingMode.HALF_UP)
+        if (rounded.signum() <= 0 || rounded > MAX_SAFE_INT_PAISE) null else rounded.longValueExact()
     } catch (_: InvalidExpression) {
         null
     }

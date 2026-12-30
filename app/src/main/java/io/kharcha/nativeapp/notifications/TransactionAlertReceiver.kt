@@ -3,9 +3,10 @@ package io.kharcha.nativeapp.notifications
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.util.Log
 import androidx.core.app.NotificationManagerCompat
-import io.kharcha.engine.KharchaCapturePipeline
-import io.kharcha.engine.KharchaDb
+import io.kharcha.data.KharchaRepositoryImpl
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -26,11 +27,14 @@ class TransactionAlertReceiver : BroadcastReceiver() {
         val appContext = context.applicationContext
         CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
             try {
-                KharchaDb.getInstance(appContext).softDelete(txId)
-                KharchaCapturePipeline.noteTransactionChanged()
+                KharchaRepositoryImpl(appContext).softDelete(txId)
                 if (notificationId != 0) {
                     NotificationManagerCompat.from(appContext).cancel(notificationId)
                 }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("TxAlertReceiver", "Failed to handle notification action for tx $txId", e)
             } finally {
                 pending.finish()
             }

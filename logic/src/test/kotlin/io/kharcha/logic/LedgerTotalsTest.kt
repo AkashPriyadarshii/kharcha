@@ -72,4 +72,29 @@ class LedgerTotalsTest {
     fun `empty input is all zeros`() {
         assertEquals(FilteredTotals(spentPaise = 0L, incomePaise = 0L, count = 0), computeFilteredTotals(emptyList()))
     }
+
+    @Test
+    fun `non-positive amounts are excluded from sums`() {
+        val totals = computeFilteredTotals(
+            listOf(
+                tx(amountPaise = 0L),
+                tx(amountPaise = -5000L),
+                tx(amountPaise = -9000L, isIncome = true),
+                tx(amountPaise = 12000L),
+            ),
+        )
+        assertEquals(FilteredTotals(spentPaise = 12000L, incomePaise = 0L, count = 4), totals)
+    }
+
+    @Test(expected = ArithmeticException::class)
+    fun `spent overflow throws ArithmeticException`() {
+        computeFilteredTotals(listOf(tx(amountPaise = Long.MAX_VALUE), tx(amountPaise = 1L)))
+    }
+
+    @Test(expected = ArithmeticException::class)
+    fun `income overflow throws ArithmeticException`() {
+        computeFilteredTotals(
+            listOf(tx(amountPaise = Long.MAX_VALUE, isIncome = true), tx(amountPaise = 1L, isIncome = true)),
+        )
+    }
 }

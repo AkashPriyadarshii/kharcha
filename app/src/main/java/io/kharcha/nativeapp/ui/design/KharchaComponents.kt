@@ -1,10 +1,13 @@
 package io.kharcha.nativeapp.ui.design
 
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
@@ -75,13 +78,14 @@ fun Modifier.pressScale(
     val reducedMotion = rememberReducedMotion()
     val scale = animateFloatAsState(
         targetValue = if (pressed) 0.97f else 1f,
-        animationSpec = tween(
-            durationMillis = KharchaMotion.durationMillis(
-                KharchaMotion.Duration.Short,
-                reducedMotion,
-            ),
-            easing = KharchaMotion.Easing.Decelerate.composeEasing,
-        ),
+        animationSpec = if (reducedMotion) {
+            snap()
+        } else {
+            spring(
+                dampingRatio = 0.7f,
+                stiffness = Spring.StiffnessMediumLow,
+            )
+        },
         label = "pressScale",
     )
     return this

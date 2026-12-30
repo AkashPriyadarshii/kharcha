@@ -128,10 +128,39 @@ private fun decodeCategoryRegistry(raw: String?): CategoryRegistryState {
         }
         val limits = LinkedHashMap<String, Long>()
         obj.optJSONObject("limits")?.let { o ->
+            val maxLong = java.math.BigDecimal.valueOf(Long.MAX_VALUE)
+            val half = java.math.BigDecimal("0.5")
+            val maxBigInt = java.math.BigInteger.valueOf(Long.MAX_VALUE)
             for (key in o.keys()) {
-                val value = o.optDouble(key, Double.NaN)
-                if (!value.isFinite() || value <= 0.0) continue
-                val rounded = java.lang.Math.round(value)
+                val rounded = when (val raw = o.opt(key)) {
+                    is Long -> raw
+                    is Int -> raw.toLong()
+                    is Short -> raw.toLong()
+                    is Byte -> raw.toLong()
+                    is java.math.BigInteger -> if (raw.signum() > 0 && raw <= maxBigInt) raw.toLong() else continue
+                    is java.math.BigDecimal -> {
+                        if (raw < half || raw > maxLong) continue
+                        raw.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+                    }
+                    is Double -> {
+                        if (!raw.isFinite() || raw <= 0.0) continue
+                        val bd = java.math.BigDecimal.valueOf(raw)
+                        if (bd < half || bd > maxLong) continue
+                        bd.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+                    }
+                    is Float -> {
+                        if (!raw.isFinite() || raw <= 0f) continue
+                        val bd = raw.toString().toBigDecimalOrNull() ?: continue
+                        if (bd < half || bd > maxLong) continue
+                        bd.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+                    }
+                    is String -> {
+                        val bd = raw.trim().toBigDecimalOrNull() ?: continue
+                        if (bd < half || bd > maxLong) continue
+                        bd.setScale(0, java.math.RoundingMode.HALF_UP).toLong()
+                    }
+                    else -> continue
+                }
                 if (rounded > 0L) limits[key] = rounded
             }
         }

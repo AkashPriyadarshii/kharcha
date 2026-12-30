@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -441,8 +442,9 @@ fun SplitScreen(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
+            .navigationBarsPadding()
             .imePadding()
-            .padding(16.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(text = "Split", style = MaterialTheme.typography.headlineMedium)
@@ -871,7 +873,6 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                     modifier = Modifier.fillMaxWidth(),
                     shape = MaterialTheme.shapes.small,
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, extra.hairline),
                 ) {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -905,7 +906,6 @@ private fun SplitBillCard(state: SplitUiState, actions: SplitActions, stealth: B
                                 Surface(
                                     shape = pillShape,
                                     color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, extra.hairline),
                                 ) {
                                     Text(
                                         text = "P${indexed.index + 1}: ${splitMoney(indexed.value, stealth)}",

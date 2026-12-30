@@ -58,7 +58,7 @@ object CsvBuild {
     /** JS `(paise / 100).toFixed(2)` via integer math (sign-safe). */
     private fun formatRupees2dp(paise: Long): String {
         val sign = if (paise < 0) "-" else ""
-        val abs = kotlin.math.abs(paise)
+        val abs = Money.safeAbsPaise(paise)
         return "$sign${abs / 100}.${(abs % 100).toString().padStart(2, '0')}"
     }
 }
