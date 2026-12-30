@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.0.11] - 2026-12-30
+
+### APK Size & Performance
+- **APK size (`arm64-v8a`):** `9.68 MB` (`v1.0.10`) -> **`4.53 MB`** (`4,746,814 B`, `releasePreview` R8, **−53.2%**; **−90.1%** from `v1.0.7` Expo `45.81 MB`).
+- Converted all `242` bundled brand logos (`assets/logos/`) from PNG (`2,089.3 KB`) to WebP q85 (`466.9 KB`, **−77.7%**).
+- Enabled per-ABI APK splits (`arm64-v8a`, `x86_64`) and `packaging.jniLibs.useLegacyPackaging = true` (16 KB ELF page alignment preserved: `0x4000` on all 4 `LOAD` segments).
+
+### Privacy, Money Safety & Reliability
+- `BillReminderNotifications.post()`: removed `runBlocking` (was reachable on `Dispatchers.Main`), masks on `stealth || appLockEnabled` once on `Dispatchers.IO`, sets `VISIBILITY_PRIVATE` + redacted `publicVersion`.
+- `WidgetPass`: masks amounts when `stealth || appLockEnabled`.
+- `KharchaDb`: added `CHECK(amount_paise > 0 AND amount_paise <= $MAX_SAFE_AMOUNT_PAISE)` on `onCreate` and throws `SQLiteConstraintException` to preserve `KharchaCapturePipeline`'s row-drop fallback.
+- `KharchaApp`: rethrows `CancellationException`; `TransactionAlertReceiver`: routes `softDelete` through `KharchaRepositoryImpl` with `Log.w` catch.
+- `Money.safeAbsPaise` (prevents `Long.MIN_VALUE` wrap across `Money`, `CsvBuild`, `ExportData`, `SplitScreenState`), exact integer `formatPaiseWhole`, `Math.addExact` in `LedgerTotals`/`AccountBalance`, `BigDecimal` (`DECIMAL128`) in `AmountExpr`/`LoansState`, exact integer/BigDecimal parsing in `CategoriesScreen`, and `StatementXlsx.kt` `76 -> 0` `!!` assertions.
+
+### UI, Tests & CI
+- `Theme.kt`: aligned `22.dp` cards and `0.10f` dark hairline; spring `pressScale`, `Accelerate` exit easing, `Pulse`/`Split` FAB & bottom-inset clearance, whole-rupee daily pace, deduplicated `Category Budgets`, square heatmap cells, narrow `Ledger` scroll fade + stroke icons.
+- Added `scripts/verify-kharcha`, `:app:lintDebug` (`abortOnError = true`), `permissions: contents: read` on `ci.yml`, split-APK verification in `ci.yml`/`release.yml`, and hardened `NoSlopCheckTest`.
+- Verified: **`2,238/2,238` unit tests** (`logic: 1059 · data: 219 · app: 960`), `:app:lintDebug` `0` errors, `0` `INTERNET`/`ACCESS_NETWORK_STATE`/`FOREGROUND_SERVICE` permissions.
+
+---
+
 ## [1.0.8] - 2026-12-26
 
 Complete native Android rewrite: Kotlin + Jetpack Compose + R8 + Rust `kharcha-core` (UniFFI). Removes the Expo / React Native runtime entirely while preserving the zero-`INTERNET` offline privacy invariant.

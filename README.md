@@ -6,20 +6,19 @@ Zero cloud servers, zero accounts, zero ad SDKs. Bank SMS and UPI app notificati
 
 [![Website](https://img.shields.io/badge/site-kharcha--site.vercel.app-black?style=flat-square)](https://kharcha-site.vercel.app/)
 [![Release](https://img.shields.io/github/v/release/AkashPriyadarshii/kharcha?style=flat-square&label=release&color=16A34A)](https://github.com/AkashPriyadarshii/kharcha/releases/latest)
-[![Download APK](https://img.shields.io/badge/Download-Android_APK_(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.10-arm64-v8a.apk)
+[![Download APK](https://img.shields.io/badge/Download-Android_APK_(arm64--v8a)-3DDC84?style=flat-square&logo=android&logoColor=white)](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.11-arm64-v8a.apk)
 [![Downloads](https://img.shields.io/github/downloads/AkashPriyadarshii/kharcha/total?style=flat-square&label=downloads)](https://github.com/AkashPriyadarshii/kharcha/releases)
 [![Android](https://img.shields.io/badge/Android-8.0%2B_(API_26%2B)-informational?style=flat-square&logo=android)](https://github.com/AkashPriyadarshii/kharcha/releases/latest)
 [![License: Proprietary](https://img.shields.io/badge/License-Proprietary-red.svg?style=flat-square)](LICENSE)
 
 ---
 
-## Download & Install (`v1.0.10`)
+## Download & Install (`v1.0.11`)
 
-1. Download **[kharcha-v1.0.10-arm64-v8a.apk](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.10-arm64-v8a.apk)** (`9.68 MB`, Android 8.0+ / `arm64-v8a`, `com.akashpriyadarshii.kharcha` `versionCode 10`, signed & `apksigner`-verified).
-2. Verify checksum (optional):
+1. Download **[kharcha-v1.0.11-arm64-v8a.apk](https://github.com/AkashPriyadarshii/kharcha/releases/latest/download/kharcha-v1.0.11-arm64-v8a.apk)** (`~4.53 MB`, Android 8.0+ / `arm64-v8a`, `com.akashpriyadarshii.kharcha` `versionCode 11`, signed & `apksigner`-verified). *(Emulator build: `kharcha-v1.0.11-x86_64.apk`.)*
+2. Verify checksum (optional — compare against the published GitHub Release asset digest):
    ```powershell
-   Get-FileHash .\kharcha-v1.0.10-arm64-v8a.apk -Algorithm SHA256
-   # 6060669E84F50E6DB5292ECFA47C478DCD8186AEA2BC2FCA633DB5D52A443AC0
+   Get-FileHash .\kharcha-v1.0.11-arm64-v8a.apk -Algorithm SHA256
    ```
 3. Allow **Install unknown apps** when prompted by Android and open the APK. *(If upgrading from a debug build, uninstall the debug build first.)*
 
