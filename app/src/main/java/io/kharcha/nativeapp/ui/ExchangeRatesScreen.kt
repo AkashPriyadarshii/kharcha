@@ -35,6 +35,7 @@ import io.kharcha.data.RATE_SCALE
 import io.kharcha.data.SettingsStore
 import io.kharcha.data.formatScaledRate
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -111,12 +112,9 @@ fun ExchangeRatesScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Back")
-        }
-        Text(
-            text = "Exchange rates",
-            style = MaterialTheme.typography.headlineMedium,
+        KharchaBackHeader(
+            title = "Exchange rates",
+            onBack = onBack,
         )
         Text(
             text = "Manual rates only - no network. Enter what 1 unit of each " +

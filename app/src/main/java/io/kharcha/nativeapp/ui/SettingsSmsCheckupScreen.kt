@@ -45,6 +45,7 @@ import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.ScanRecord
 import io.kharcha.engine.SmsInboxScanner
 import io.kharcha.engine.SmsScanResult
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -193,15 +194,9 @@ fun SettingsSmsCheckupScreen(
     val nowMs = if (uiState.nowMs > 0L) uiState.nowMs else fallbackNowMs
 
     Column(modifier = modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp).sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Back")
-        }
-        Text(
-            text = "SMS check-up",
-            style = MaterialTheme.typography.headlineMedium,
+        KharchaBackHeader(
+            title = "SMS check-up",
+            onBack = onBack,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 

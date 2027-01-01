@@ -32,6 +32,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.InboxItem
 import io.kharcha.engine.api.KharchaRepository
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -220,10 +221,10 @@ fun UnrecognizedScreen(
     val now = remember(uiState.items, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
-        TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-            Text(text = "Back")
-        }
-        Text(text = "Unrecognized messages", style = MaterialTheme.typography.headlineMedium)
+        KharchaBackHeader(
+            title = "Unrecognized messages",
+            onBack = onBack,
+        )
         Text(
             text = "${counts[InboxFilter.WAITING] ?: 0} waiting · keeps newest $UNRECOGNIZED_FETCH_LIMIT on this device",
             style = MaterialTheme.typography.bodySmall.copy(fontFeatureSettings = "tnum"),
