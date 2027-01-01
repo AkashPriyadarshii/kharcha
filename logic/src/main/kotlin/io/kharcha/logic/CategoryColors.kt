@@ -37,13 +37,14 @@ object CategoryColors {
         CategoryIconKey.GROCERIES to 0,
         CategoryIconKey.CASH to 0,
         CategoryIconKey.TRANSPORT to 1,
-        CategoryIconKey.TRAVEL to 1,
         CategoryIconKey.TRANSFER to 1,
         CategoryIconKey.FOOD to 2,
         CategoryIconKey.COFFEE to 2,
-        CategoryIconKey.BILLS to 2,
         CategoryIconKey.HEALTH to 3,
-        CategoryIconKey.LOAN to 3,
+        CategoryIconKey.SHOPPING to 4,
+        CategoryIconKey.TRAVEL to 5,
+        CategoryIconKey.BILLS to 6,
+        CategoryIconKey.LOAN to 7,
     )
 
     /**

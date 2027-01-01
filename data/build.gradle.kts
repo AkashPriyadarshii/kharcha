@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "io.kharcha.data"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         minSdk = 26
