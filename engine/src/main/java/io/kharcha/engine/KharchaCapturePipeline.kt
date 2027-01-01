@@ -16,9 +16,9 @@ import uniffi.kharcha_core.CaptureInput
 import uniffi.kharcha_core.ExistingRow
 import uniffi.kharcha_core.ParseOutcome
 import uniffi.kharcha_core.ParsedTransaction
-import uniffi.kharcha_core.RuleCondition
 import uniffi.kharcha_core.SmartRule
 import uniffi.kharcha_core.applySmartRules
+import uniffi.kharcha_core.builtinSmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.parseCaptureOutcome
 import uniffi.kharcha_core.parseCaptureOutcomes
@@ -527,18 +527,7 @@ object KharchaCapturePipeline {
         return redactedMarkers().any { normalized.contains(it) }
     }
 
-    private val BUILTIN_RULES = listOf(
-        SmartRule("b1", RuleCondition.Contains("swiggy instamart"), "Groceries", "Swiggy Instamart", 10),
-        SmartRule("b2", RuleCondition.Contains("zepto"), "Groceries", "Zepto", 10),
-        SmartRule("b3", RuleCondition.Contains("blinkit"), "Groceries", "Blinkit", 10),
-        SmartRule("b4", RuleCondition.Contains("swiggy"), "Food", "Swiggy", 5),
-        SmartRule("b5", RuleCondition.Contains("zomato"), "Food", "Zomato", 5),
-        SmartRule("b6", RuleCondition.Contains("netflix"), "Subscriptions", "Netflix", 8),
-        SmartRule("b7", RuleCondition.Contains("spotify"), "Subscriptions", "Spotify", 8),
-        SmartRule("b8", RuleCondition.Contains("uber"), "Travel", "Uber", 5),
-        SmartRule("b9", RuleCondition.Contains("ola"), "Travel", "Ola", 5),
-        SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
-    )
+    private val BUILTIN_RULES: List<SmartRule> by lazy { builtinSmartRules() }
 
     /**
      * Card-bill persist with fail-closed queueing (K5/MEDIUM-1): an FFI/DB
@@ -728,23 +717,6 @@ object KharchaCapturePipeline {
                     (candidateHashStr.isNotBlank() && candidateHashStr != "0" && row.contentHash?.toString() == candidateHashStr)
             }.map { entry -> entry to entry.row }
         }
-        // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
-        // so enforce the deleted-row gate here: same ref or same content_hash
-        // on a soft-deleted row must not resurrect on SMS rescan.
-        val candidateRef = hit.payment.upiRef?.trim()?.takeIf { it.isNotEmpty() }
-        val deletedMatch = dedupePairs.any { (_, row) ->
-            row.isDeleted && (
-                (candidateRef != null &&
-                    row.upiRef?.trim()?.equals(candidateRef, ignoreCase = true) == true) ||
-                    row.contentHash == hit.contentHash
-                )
-        }
-        if (deletedMatch) {
-            if (isRealtime) {
-                recordCapturedSms(body)
-            }
-            return PaymentProcessingResult(none)
-        }
         val existingRows = dedupePairs.map { it.second }
 
         val decision = try {
@@ -762,6 +734,12 @@ object KharchaCapturePipeline {
         }
 
         return when (decision) {
+            is CaptureDecision.SkipDeleted -> {
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
+                PaymentProcessingResult(none)
+            }
             is CaptureDecision.Skip -> {
                 val ref = hit.payment.upiRef
                 if (decision.backfillRef && ref != null) {

@@ -424,8 +424,8 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     /**
      * Returns rows (INCLUDING soft-deleted) matching `upiRef` (any time), exact
      * `contentHash` (any time), OR within ±5 min of `txnMs`, newest-first.
-     * kharcha-core's `checkCapture` only dedupes live rows, so the caller
-     * applies its own deleted-row match gate on this result.
+     * kharcha-core v0.4.0 enforces `CaptureDecision.SkipDeleted` directly
+     * on soft-deleted rows returned here.
      */
     fun queryRowsForDedupe(upiRef: String?, txnMs: Long, contentHash: String?): List<Pair<Long, ExistingRow>> {
         val db = readableDatabase
