@@ -24,7 +24,23 @@ import io.kharcha.logic.MerchantDisplay
  * table; violet is deliberately absent so the hue filter in
  * [CategoryColors.getCategoryColor] is a no-op here.
  */
-val CategoryRingPalette: List<String> = listOf("#22C58B", "#60A5FA", "#FBBF24", "#FB7185")
+/**
+ * Eight distinct, violet-free category ring colours for Insights donuts and
+ * badges. Indices 0..3 stay identical to the legacy 4-colour palette so
+ * Groceries/Transport/Food/Health keep their anchors; indices 4..7 give
+ * Shopping, Travel, Bills, and Loan distinct slices with mod-4 parity when
+ * callers pass a 4-colour palette.
+ */
+val CategoryRingPalette: List<String> = listOf(
+    "#22C58B", // 0: Groceries / Cash (emerald)
+    "#60A5FA", // 1: Transport / Transfer (blue)
+    "#FBBF24", // 2: Food / Coffee (amber)
+    "#FB7185", // 3: Health (rose)
+    "#2DD4BF", // 4: Shopping (teal)
+    "#38BDF8", // 5: Travel (cyan, 5 % 4 == 1)
+    "#FB923C", // 6: Bills (orange, 6 % 4 == 2)
+    "#A3E635", // 7: Loan (lime, 7 % 4 == 3)
+)
 val CategoryFallbackArgb: Int = 0xFF888888.toInt()
 
 /** Stable ARGB for a category, falling back to neutral grey when unresolvable. */

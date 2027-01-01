@@ -9,7 +9,10 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
+import io.kharcha.logic.Money
+import io.kharcha.logic.NumberGrouping
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -118,6 +121,8 @@ internal fun resolveDarkTheme(themeMode: String?, systemDark: Boolean): Boolean 
     else -> systemDark
 }
 
+const val SHAKE_TO_HIDE_SETTINGS_KEY = "prefs.shakeToHide"
+
 data class ProfileUiState(
     val isLoading: Boolean = true,
     val listenerBound: Boolean = false,
@@ -136,6 +141,8 @@ data class ProfileUiState(
     /** Avatar glyph from [PROFILE_GLYPHS]; unknown values already sanitized. */
     val profileGlyph: String = DEFAULT_PROFILE_GLYPH,
     val stealth: Boolean = false,
+    val shakeToHide: Boolean = false,
+    val numberFormat: String = "in",
     val appLockEnabled: Boolean = false,
     val appLockTimeoutMs: Long = DEFAULT_LOCK_TIMEOUT_MS,
     val accounts: List<AccountChip> = emptyList(),
@@ -219,6 +226,18 @@ class ProfileViewModel(
             viewModelScope.launch {
                 settingsStore.booleanFlow(STEALTH_SETTINGS_KEY, false).collect { hide ->
                     _uiState.update { it.copy(stealth = hide) }
+                }
+            }
+            viewModelScope.launch {
+                settingsStore.booleanFlow(SHAKE_TO_HIDE_SETTINGS_KEY, false).collect { enabled ->
+                    _uiState.update { it.copy(shakeToHide = enabled) }
+                }
+            }
+            viewModelScope.launch {
+                settingsStore.stringFlow(NUMBER_FORMAT_SETTINGS_KEY).collect { fmt ->
+                    val normalized = if (fmt == "intl") "intl" else "in"
+                    Money.setNumberGroupingConfig(normalized)
+                    _uiState.update { it.copy(numberFormat = normalized) }
                 }
             }
         }
@@ -309,6 +328,32 @@ class ProfileViewModel(
         }
     }
 
+    /** Opt-in accelerometer toggle for privacy mode. */
+    fun onShakeToHideChange(enabled: Boolean) {
+        val store = settingsStore
+        if (store == null) {
+            _uiState.update { it.copy(shakeToHide = enabled) }
+            return
+        }
+        viewModelScope.launch {
+            store.setBoolean(SHAKE_TO_HIDE_SETTINGS_KEY, enabled)
+        }
+    }
+
+    /** Number grouping preference: "in" (lakh-crore) or "intl" (thousands). */
+    fun onNumberFormatChange(format: String) {
+        val normalized = if (format == "intl") "intl" else "in"
+        Money.setNumberGroupingConfig(normalized)
+        val store = settingsStore
+        if (store == null) {
+            _uiState.update { it.copy(numberFormat = normalized) }
+            return
+        }
+        viewModelScope.launch {
+            store.setString(NUMBER_FORMAT_SETTINGS_KEY, normalized)
+        }
+    }
+
     /** App lock: persisted gate flag, read by AppLockGate at the activity root. */
     fun onAppLockChange(enabled: Boolean) {
         viewModelScope.launch { appLockStore.setEnabled(enabled) }
@@ -362,6 +407,8 @@ fun ProfileRoute(
         onDynamicColorChange = viewModel::onDynamicColorChange,
         onProfileGlyphChange = viewModel::onProfileGlyphChange,
         onStealthChange = viewModel::onStealthChange,
+        onShakeToHideChange = viewModel::onShakeToHideChange,
+        onNumberFormatChange = viewModel::onNumberFormatChange,
         onAppLockChange = viewModel::onAppLockChange,
         onAppLockTimeoutChange = viewModel::onAppLockTimeoutChange,
         onOpenReview = onOpenReview,
@@ -416,6 +463,8 @@ fun ProfileScreen(
     onBack: () -> Unit,
     settingsStore: SettingsStore? = null,
     modifier: Modifier = Modifier,
+    onShakeToHideChange: (Boolean) -> Unit = {},
+    onNumberFormatChange: (String) -> Unit = {},
 ) {
     val extra = LocalKharchaExtraColors.current
     // Exchange rates is a settings sub-screen hosted in place: the Profile hub
@@ -646,7 +695,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(12.dp).clearAndSetSemantics { },
                                 )
                                 Text(
-                                    text = "Local-only · On this device",
+                                    text = "Local-only",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
@@ -975,6 +1024,86 @@ fun ProfileScreen(
                     modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
                         .semantics { contentDescription = "Hide amounts" },
                 )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Row(
+                modifier = Modifier.fillMaxWidth().sizeIn(minHeight = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Shake to hide", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Shake the phone to toggle privacy mode with a light haptic tick.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = uiState.shakeToHide,
+                    onCheckedChange = onShakeToHideChange,
+                    modifier = Modifier.sizeIn(minHeight = 48.dp, minWidth = 48.dp)
+                        .semantics { contentDescription = "Shake to hide" },
+                )
+            }
+            HorizontalDivider(color = extra.hairline)
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(text = "Number format", style = MaterialTheme.typography.titleMedium)
+                val sampleIn = Money.formatPaiseWithGrouping(12_345_678L, NumberGrouping.IN)
+                val sampleIntl = Money.formatPaiseWithGrouping(12_345_678L, NumberGrouping.INTL)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    KharchaPill(
+                        text = "Indian ($sampleIn)",
+                        selected = uiState.numberFormat != "intl",
+                        selectable = true,
+                        onClick = { onNumberFormatChange("in") },
+                    )
+                    KharchaPill(
+                        text = "Intl ($sampleIntl)",
+                        selected = uiState.numberFormat == "intl",
+                        selectable = true,
+                        onClick = { onNumberFormatChange("intl") },
+                    )
+                }
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                HorizontalDivider(color = extra.hairline)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .sizeIn(minHeight = 48.dp)
+                        .clickable {
+                            runCatching {
+                                val intent = Intent(Settings.ACTION_APP_LOCALE_SETTINGS).apply {
+                                    data = Uri.fromParts("package", context.packageName, null)
+                                }
+                                context.startActivity(intent)
+                            }
+                        }
+                        .padding(vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = "App language", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = "Opens Android per-app language settings.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Change",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
             }
             HorizontalDivider(color = extra.hairline)
             Row(

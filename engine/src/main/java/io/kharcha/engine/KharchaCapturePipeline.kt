@@ -12,15 +12,21 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import uniffi.kharcha_core.CaptureDecision
+import uniffi.kharcha_core.CaptureChannel
 import uniffi.kharcha_core.CaptureInput
+import uniffi.kharcha_core.CaptureInputV2
+import uniffi.kharcha_core.EvidencePolicy
 import uniffi.kharcha_core.ExistingRow
 import uniffi.kharcha_core.ParseOutcome
 import uniffi.kharcha_core.ParsedTransaction
-import uniffi.kharcha_core.RuleCondition
+import uniffi.kharcha_core.RuleTx
 import uniffi.kharcha_core.SmartRule
+import uniffi.kharcha_core.UserAction
 import uniffi.kharcha_core.applySmartRules
+import uniffi.kharcha_core.builtinSmartRules
 import uniffi.kharcha_core.checkCapture
-import uniffi.kharcha_core.parseCaptureOutcome
+import uniffi.kharcha_core.evaluateUserRules
+import uniffi.kharcha_core.parseCaptureOutcomeV2
 import uniffi.kharcha_core.parseCaptureOutcomes
 import uniffi.kharcha_core.senderTrustClass
 
@@ -480,8 +486,36 @@ object KharchaCapturePipeline {
         }
     }
 
+    private const val SYSTEM_RULE_IDS_MIGRATED_KEY = "system_rule_ids_migrated_v04"
+
+    private val LEGACY_BUILTIN_ID_TO_CORE: Map<String, String> = mapOf(
+        "b2" to "b5", // zepto
+        "b3" to "b4", // blinkit
+        "b4" to "b2", // swiggy
+        "b5" to "b3", // zomato
+        "b6" to "b8", // netflix
+        "b7" to "b9", // spotify
+        "b8" to "b6", // uber
+        "b9" to "b7", // ola
+    )
+
     private fun enabledBuiltinRules(appContext: Context): List<SmartRule> {
         val sharedPrefs = prefs(appContext)
+        if (!sharedPrefs.getBoolean(SYSTEM_RULE_IDS_MIGRATED_KEY, false)) {
+            val snapshot = LEGACY_BUILTIN_ID_TO_CORE.mapValues { (oldId, _) ->
+                if (sharedPrefs.contains("$SYSTEM_RULE_ENABLED_PREF_PREFIX$oldId")) {
+                    sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$oldId", true)
+                } else {
+                    null
+                }
+            }
+            val editor = sharedPrefs.edit()
+            snapshot.forEach { (oldId, value) ->
+                val newId = LEGACY_BUILTIN_ID_TO_CORE[oldId] ?: return@forEach
+                if (value != null) editor.putBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$newId", value)
+            }
+            editor.putBoolean(SYSTEM_RULE_IDS_MIGRATED_KEY, true).apply()
+        }
         return BUILTIN_RULES.filter {
             sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX${it.id}", true)
         }
@@ -527,18 +561,7 @@ object KharchaCapturePipeline {
         return redactedMarkers().any { normalized.contains(it) }
     }
 
-    private val BUILTIN_RULES = listOf(
-        SmartRule("b1", RuleCondition.Contains("swiggy instamart"), "Groceries", "Swiggy Instamart", 10),
-        SmartRule("b2", RuleCondition.Contains("zepto"), "Groceries", "Zepto", 10),
-        SmartRule("b3", RuleCondition.Contains("blinkit"), "Groceries", "Blinkit", 10),
-        SmartRule("b4", RuleCondition.Contains("swiggy"), "Food", "Swiggy", 5),
-        SmartRule("b5", RuleCondition.Contains("zomato"), "Food", "Zomato", 5),
-        SmartRule("b6", RuleCondition.Contains("netflix"), "Subscriptions", "Netflix", 8),
-        SmartRule("b7", RuleCondition.Contains("spotify"), "Subscriptions", "Spotify", 8),
-        SmartRule("b8", RuleCondition.Contains("uber"), "Travel", "Uber", 5),
-        SmartRule("b9", RuleCondition.Contains("ola"), "Travel", "Ola", 5),
-        SmartRule("b10", RuleCondition.Contains("amazon"), "Shopping", "Amazon", 4)
-    )
+    private val BUILTIN_RULES: List<SmartRule> by lazy { builtinSmartRules() }
 
     /**
      * Card-bill persist with fail-closed queueing (K5/MEDIUM-1): an FFI/DB
@@ -581,7 +604,7 @@ object KharchaCapturePipeline {
 
     // Drain passes JS-validated enabled rules explicitly. Live receiver /
     // listener calls use [ingestLive], which reads locally-stored rules JSON.
-    // Both use this same builtin-first + RuleEngineNative evaluator.
+    // Both use this same builtin-first + Rust evaluateUserRules pipeline.
     @Synchronized
     fun ingest(
         context: Context,
@@ -610,7 +633,20 @@ object KharchaCapturePipeline {
             return none
         }
         val outcome = try {
-            parseCaptureOutcome(body, sender, safeTimestampMs)
+            val channel = if (isPackageSender) {
+                CaptureChannel.Notification(`package` = sender, title = "", bigText = "")
+            } else {
+                CaptureChannel.Sms
+            }
+            parseCaptureOutcomeV2(
+                CaptureInputV2(
+                    body = body,
+                    sender = sender,
+                    timestampMs = safeTimestampMs,
+                    channel = channel,
+                    evidencePolicy = EvidencePolicy.REDACTED_ONLY,
+                ),
+            )
         } catch (e: Exception) {
             queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}", kind = "parse_error")
             return none
@@ -728,23 +764,6 @@ object KharchaCapturePipeline {
                     (candidateHashStr.isNotBlank() && candidateHashStr != "0" && row.contentHash?.toString() == candidateHashStr)
             }.map { entry -> entry to entry.row }
         }
-        // checkCapture only dedupes LIVE rows (a deleted row re-captures there),
-        // so enforce the deleted-row gate here: same ref or same content_hash
-        // on a soft-deleted row must not resurrect on SMS rescan.
-        val candidateRef = hit.payment.upiRef?.trim()?.takeIf { it.isNotEmpty() }
-        val deletedMatch = dedupePairs.any { (_, row) ->
-            row.isDeleted && (
-                (candidateRef != null &&
-                    row.upiRef?.trim()?.equals(candidateRef, ignoreCase = true) == true) ||
-                    row.contentHash == hit.contentHash
-                )
-        }
-        if (deletedMatch) {
-            if (isRealtime) {
-                recordCapturedSms(body)
-            }
-            return PaymentProcessingResult(none)
-        }
         val existingRows = dedupePairs.map { it.second }
 
         val decision = try {
@@ -762,6 +781,12 @@ object KharchaCapturePipeline {
         }
 
         return when (decision) {
+            is CaptureDecision.SkipDeleted -> {
+                if (isRealtime) {
+                    recordCapturedSms(body)
+                }
+                PaymentProcessingResult(none)
+            }
             is CaptureDecision.Skip -> {
                 val ref = hit.payment.upiRef
                 if (decision.backfillRef && ref != null) {
@@ -820,26 +845,49 @@ object KharchaCapturePipeline {
                     hit.payment.isIncome -> "Income"
                     else -> ruleMatch?.category ?: "Other"
                 }
-                val userOutcome = RuleEngineNative.evaluate(
-                    rulesJson,
-                    RuleEngineNative.Tx(
-                        amountPaise = hit.payment.amountPaise,
-                        isIncome = hit.payment.isIncome,
-                        merchant = builtinMerchant,
-                        category = builtinCategory,
-                        bank = hit.payment.bankName,
-                        mask = hit.payment.accountMask
-                    )
-                )
-                if (userOutcome.blocked) {
+                val userMatch = try {
+                    val userRules = UserRuleJson.parse(rulesJson)
+                    if (userRules.isEmpty()) {
+                        null
+                    } else {
+                        evaluateUserRules(
+                            userRules,
+                            RuleTx(
+                                merchant = builtinMerchant,
+                                amountPaise = hit.payment.amountPaise,
+                                isIncome = hit.payment.isIncome,
+                                paymentMethod = hit.payment.paymentMethod.orEmpty(),
+                                sender = hit.sender,
+                                note = hit.payment.note,
+                                category = builtinCategory,
+                                bank = hit.payment.bankName,
+                                mask = hit.payment.accountMask,
+                            ),
+                        )
+                    }
+                } catch (e: Exception) {
+                    android.util.Log.w("KharchaPipeline", "evaluateUserRules failed open", e)
+                    null
+                }
+                val isBlocked = userMatch?.actions?.any { it is UserAction.BlockSave } == true
+                if (isBlocked) {
                     // User-intentional block, not a parser miss: skip insert
                     // AND skip the unrecognized inbox queue.
-                    PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = true))
+                    PaymentProcessingResult(IngestOutcome(null, userMatch?.ruleId, blocked = true))
                 } else {
-                    val merchant = userOutcome.merchantOverride ?: builtinMerchant
+                    var merchantOverride: String? = null
+                    var categoryOverride: String? = null
+                    userMatch?.actions?.forEach { action ->
+                        when (action) {
+                            is UserAction.SetCategory -> categoryOverride = action.category
+                            is UserAction.RenameMerchant -> merchantOverride = action.name
+                            UserAction.BlockSave -> Unit
+                        }
+                    }
+                    val merchant = merchantOverride ?: builtinMerchant
                     val category = when {
                         isTransfer -> "Transfer"
-                        userOutcome.categoryOverride != null -> userOutcome.categoryOverride
+                        categoryOverride != null -> categoryOverride
                         else -> builtinCategory
                     }
                     val row = StoredTransaction(
@@ -890,7 +938,7 @@ object KharchaCapturePipeline {
                             chunk.pool.add(insertAt, poolEntry)
                         }
                         return PaymentProcessingResult(
-                            IngestOutcome(null, userOutcome.matchedRuleId, blocked = false),
+                            IngestOutcome(null, userMatch?.ruleId, blocked = false),
                             stagedIndex = stagedIndex
                         )
                     }
@@ -901,7 +949,7 @@ object KharchaCapturePipeline {
                         if (isRealtime) {
                             recordCapturedSms(body)
                         }
-                        return PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = false))
+                        return PaymentProcessingResult(IngestOutcome(null, userMatch?.ruleId, blocked = false))
                     }
                     if (isRealtime) {
                         val saved = row.copy(id = id)
@@ -909,7 +957,7 @@ object KharchaCapturePipeline {
                         recordCapturedSms(body)
                         notifyLiveTransactionInserted(context, saved)
                     }
-                    PaymentProcessingResult(IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false))
+                    PaymentProcessingResult(IngestOutcome(row.copy(id = id), userMatch?.ruleId, blocked = false))
                 }
             }
         }

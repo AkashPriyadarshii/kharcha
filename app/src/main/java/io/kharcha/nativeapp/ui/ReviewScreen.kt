@@ -60,6 +60,7 @@ import io.kharcha.logic.ReviewInboxSource
 import io.kharcha.logic.ReviewInboxSources
 import io.kharcha.logic.ReviewInboxTxLike
 import io.kharcha.logic.ReviewInboxUnrecognizedLike
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -377,37 +378,22 @@ fun ReviewScreen(
     val now = remember(uiState.mergedItems, uiState.allGaps, uiState.dismissals, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            IconButton(
-                onClick = onBack,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            ) {
-                Icon(
-                    imageVector = ReviewBackIcon,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-            Text(
-                text = "Review inbox",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(
-                onClick = onRefresh,
-                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
-            ) {
-                Icon(
-                    imageVector = ReviewRefreshIcon,
-                    contentDescription = "Refresh",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                )
-            }
-        }
+        KharchaBackHeader(
+            title = "Review inbox",
+            onBack = onBack,
+            trailing = {
+                IconButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
+                ) {
+                    Icon(
+                        imageVector = ReviewRefreshIcon,
+                        contentDescription = "Refresh",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            },
+        )
         Text(
             text = countLine,
             style = MaterialTheme.typography.bodySmall,

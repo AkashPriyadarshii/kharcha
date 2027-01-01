@@ -7,6 +7,7 @@ import android.os.PowerManager
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -33,6 +35,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -182,6 +185,7 @@ fun OnboardingScreen(
     ) {
         OnboardingHeader(
             pageIndex = pageIndex,
+            onBack = if (pageIndex > 0) ({ goTo(previousOnboardingPage(pageIndex)) }) else null,
             onClose = onDismiss,
         )
         HorizontalPager(
@@ -209,26 +213,15 @@ fun OnboardingScreen(
                 Text(text = page.primaryLabel, style = MaterialTheme.typography.titleMedium)
             }
             page.secondaryLabel?.let { label ->
-                OutlinedButton(
+                TextButton(
                     onClick = {
                         secondaryOnboardingAction(pageIndex)?.let { perform(it) }
                     },
                     modifier = Modifier
                         .fillMaxWidth()
                         .heightIn(min = 48.dp),
-                    shape = MaterialTheme.shapes.extraLarge,
                 ) {
                     Text(text = label, style = MaterialTheme.typography.titleMedium)
-                }
-            }
-            if (pageIndex > 0) {
-                TextButton(
-                    onClick = { goTo(previousOnboardingPage(pageIndex)) },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp),
-                ) {
-                    Text(text = "Back")
                 }
             }
         }
@@ -238,6 +231,7 @@ fun OnboardingScreen(
 @Composable
 private fun OnboardingHeader(
     pageIndex: Int,
+    onBack: (() -> Unit)? = null,
     onClose: () -> Unit,
 ) {
     val extra = LocalKharchaExtraColors.current
@@ -248,6 +242,24 @@ private fun OnboardingHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (onBack != null) {
+            Surface(
+                onClick = onBack,
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, extra.hairline),
+                modifier = Modifier.size(48.dp),
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = OnboardingBackIcon,
+                        contentDescription = "Back",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
         Column(
             modifier = Modifier.weight(1f),
             verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -317,12 +329,98 @@ private fun OnboardingPageBody(index: Int) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        if (index == 0) {
+            OnboardingTrustCard()
+        }
         if (index == 0 || index == 3) {
             page.disclosure?.let { DisclosureBox(it) }
         }
         if (index == 1) CaptureAccessCard()
         if (index == 2) OnboardingScanCard()
     }
+}
+
+@Composable
+private fun OnboardingTrustCard() {
+    val extra = LocalKharchaExtraColors.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(MaterialTheme.shapes.medium)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(1.dp, extra.hairline, MaterialTheme.shapes.medium)
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Text(
+            text = "OFFLINE PLEDGE",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+        listOf(
+            "Zero INTERNET permission in the app manifest.",
+            "Bank parsing runs 100% on this phone.",
+            "OTPs and personal chats are ignored.",
+        ).forEach { line ->
+            Row(
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 6.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.primary),
+                )
+                Text(
+                    text = line,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        HorizontalDivider(color = extra.hairline)
+        Text(
+            text = "QUICK SETUP",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        listOf(
+            "1. Allow bank SMS or notification access",
+            "2. Scan your last 30 days locally",
+            "3. Review and track automatically",
+        ).forEach { step ->
+            Text(
+                text = step,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private val OnboardingBackIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "KharchaOnboardingBack",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(19f, 12f)
+            lineTo(5f, 12f)
+            moveTo(11f, 6f)
+            lineTo(5f, 12f)
+            lineTo(11f, 18f)
+        }
+    }.build()
 }
 
 @Composable

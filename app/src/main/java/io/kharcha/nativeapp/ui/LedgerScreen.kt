@@ -44,8 +44,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -105,6 +108,7 @@ import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -410,6 +414,8 @@ fun LedgerScreen(
     // must never survive a process restart pointing at rows that changed.
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    // Null = All months; otherwise "YYYY-MM" matching YearMonth.toString().
+    var selectedMonth by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     // Bulk category change (picker + honest outcome) and the SAF CSV export.
@@ -424,9 +430,23 @@ fun LedgerScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    val zone = remember { ZoneId.systemDefault() }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH) }
+    val availableMonths = remember(transactions, zone) {
+        transactions.map { tx ->
+            Instant.ofEpochMilli(tx.timestampMs).atZone(zone).let { YearMonth.from(it) }
+        }.distinct().sortedDescending()
+    }
+    val monthFilteredTransactions = remember(transactions, selectedMonth, zone) {
+        val target = selectedMonth ?: return@remember transactions
+        transactions.filter { tx ->
+            Instant.ofEpochMilli(tx.timestampMs).atZone(zone)
+                .let { YearMonth.from(it).toString() == target }
+        }
+    }
     // Search/chip/sort all go through the ported logic layer; this screen only
     // maps stored rows to its input shape and back to rows by id.
-    val filterable = remember(transactions) { transactions.map { it.toFilterable() } }
+    val filterable = remember(monthFilteredTransactions) { monthFilteredTransactions.map { it.toFilterable() } }
     val filtered = remember(filterable, query, activeFilter, activeCategory) {
         filterTransactions(filterable, query, activeFilter, category = activeCategory.takeIf { it.isNotEmpty() })
     }
@@ -450,11 +470,12 @@ fun LedgerScreen(
         selectedRows.map { it.category }.distinct().singleOrNull()
     }
 
-    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter, activeCategory)
+    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter, activeCategory) || selectedMonth != null
     val clearFilters: () -> Unit = {
         query = ""
         activeFilter = LedgerFilterId.ALL
         activeCategory = ""
+        selectedMonth = null
     }
     val allFilteredSelected = isAllFilteredSelected(selectedIds, filtered)
     val exitSelection: () -> Unit = {
@@ -663,7 +684,7 @@ fun LedgerScreen(
                     LazyRow(
                         state = chipListState,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                        contentPadding = PaddingValues(end = 36.dp, top = 4.dp, bottom = 4.dp),
                     ) {
                         items(LedgerFilterChips, key = { it.id.name }) { chip ->
                             KharchaPill(
@@ -680,7 +701,7 @@ fun LedgerScreen(
                                 .align(Alignment.CenterEnd)
                                 .background(
                                     Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, bgColor, bgColor),
+                                        colors = listOf(Color.Transparent, bgColor.copy(alpha = 0.92f), bgColor),
                                     ),
                                 )
                                 .clickable {
@@ -695,7 +716,7 @@ fun LedgerScreen(
                                     }
                                 }
                                 .semantics { contentDescription = "More filters" }
-                                .padding(start = 20.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                                .padding(start = 28.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             contentAlignment = Alignment.CenterEnd,
                         ) {
                             Icon(
@@ -703,6 +724,31 @@ fun LedgerScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                if (availableMonths.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        item(key = "month:all") {
+                            KharchaPill(
+                                text = "All months",
+                                selected = selectedMonth == null,
+                                selectable = true,
+                                onClick = { selectedMonth = null },
+                            )
+                        }
+                        items(availableMonths, key = { "month:$it" }) { ym ->
+                            val key = ym.toString()
+                            KharchaPill(
+                                text = ym.format(monthFormatter),
+                                selected = selectedMonth == key,
+                                selectable = true,
+                                onClick = { selectedMonth = key },
                             )
                         }
                     }
@@ -1026,14 +1072,37 @@ fun LedgerScreen(
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             group.txs.forEachIndexed { index, txRow ->
                                                 val stored = byId[txRow.tx.id] ?: return@forEachIndexed
-                                                TransactionRow(
+                                                SwipeableLedgerRow(
                                                     tx = stored,
                                                     stealth = stealth,
                                                     selected = stored.id in selectedIds,
                                                     selectionMode = selectionMode,
+                                                    deleting = deleting,
                                                     showDivider = index < group.txs.lastIndex,
                                                     showDate = group.header == null,
                                                     inGroupedCard = true,
+                                                    onSwipeDelete = {
+                                                        val ids = setOf(stored.id)
+                                                        scope.launch {
+                                                            deleting = true
+                                                            val outcome = try {
+                                                                onDeleteSelected(ids)
+                                                            } catch (e: CancellationException) {
+                                                                throw e
+                                                            } catch (_: Exception) {
+                                                                BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = 1))
+                                                            }
+                                                            deleting = false
+                                                            lastDeletedIds = outcome.deletedIds
+                                                            banner = LedgerBanner(
+                                                                message = batchDeleteMessage(outcome.result),
+                                                                tone = if (outcome.result.failed > 0) LedgerBannerTone.WARN
+                                                                else LedgerBannerTone.NEUTRAL,
+                                                                canUndo = outcome.deletedIds.isNotEmpty(),
+                                                            )
+                                                            onRefresh()
+                                                        }
+                                                    },
                                                     onClick = {
                                                         if (selectionMode) {
                                                             val next = LedgerSelection.toggle(selectedIds, stored.id)
@@ -1062,13 +1131,36 @@ fun LedgerScreen(
                                 group.txs.forEachIndexed { index, txRow ->
                                     val stored = byId[txRow.tx.id] ?: return@forEachIndexed
                                     item(key = "tx:${txRow.tx.id}") {
-                                        TransactionRow(
+                                        SwipeableLedgerRow(
                                             tx = stored,
                                             stealth = stealth,
                                             selected = stored.id in selectedIds,
                                             selectionMode = selectionMode,
+                                            deleting = deleting,
                                             showDivider = index < group.txs.lastIndex,
                                             showDate = group.header == null,
+                                            onSwipeDelete = {
+                                                val ids = setOf(stored.id)
+                                                scope.launch {
+                                                    deleting = true
+                                                    val outcome = try {
+                                                        onDeleteSelected(ids)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = 1))
+                                                    }
+                                                    deleting = false
+                                                    lastDeletedIds = outcome.deletedIds
+                                                    banner = LedgerBanner(
+                                                        message = batchDeleteMessage(outcome.result),
+                                                        tone = if (outcome.result.failed > 0) LedgerBannerTone.WARN
+                                                        else LedgerBannerTone.NEUTRAL,
+                                                        canUndo = outcome.deletedIds.isNotEmpty(),
+                                                    )
+                                                    onRefresh()
+                                                }
+                                            },
                                             onClick = {
                                                 if (selectionMode) {
                                                     val next = LedgerSelection.toggle(selectedIds, stored.id)
@@ -1539,6 +1631,87 @@ private fun LedgerDayHeader(
  * a checkbox leads the row, the surface tints, and the click toggles instead
  * of opening anything while selection mode is on.
  */
+@Composable
+private fun SwipeableLedgerRow(
+    tx: StoredTransaction,
+    stealth: Boolean,
+    selected: Boolean,
+    selectionMode: Boolean,
+    deleting: Boolean,
+    showDivider: Boolean,
+    showDate: Boolean,
+    inGroupedCard: Boolean = false,
+    onSwipeDelete: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    if (selectionMode || deleting) {
+        TransactionRow(
+            tx = tx,
+            stealth = stealth,
+            selected = selected,
+            selectionMode = selectionMode,
+            showDivider = showDivider,
+            showDate = showDate,
+            inGroupedCard = inGroupedCard,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+        return
+    }
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onSwipeDelete()
+                true
+            } else {
+                false
+            }
+        },
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    text = "Delete",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+        content = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (inGroupedCard) MaterialTheme.colorScheme.surface
+                        else MaterialTheme.colorScheme.background,
+                    ),
+            ) {
+                TransactionRow(
+                    tx = tx,
+                    stealth = stealth,
+                    selected = selected,
+                    selectionMode = false,
+                    showDivider = showDivider,
+                    showDate = showDate,
+                    inGroupedCard = inGroupedCard,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TransactionRow(

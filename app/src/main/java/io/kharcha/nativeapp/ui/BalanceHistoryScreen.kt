@@ -43,6 +43,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaPill
@@ -159,20 +160,10 @@ fun BalanceHistoryScreen(
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-            Text(
-                text = "Balance history",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        KharchaBackHeader(
+            title = "Balance history",
+            onBack = onBack,
+        )
 
         when {
             uiState.error != null -> KharchaEmptyState(
@@ -309,10 +300,32 @@ private fun BalanceChart(
         buckets.any { it.balancePaise < 0L } && buckets.any { it.balancePaise > 0L }
     }
 
-    Box(modifier = modifier.semantics { contentDescription = description }) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
+    Row(modifier = modifier.semantics { contentDescription = description }) {
+        if (buckets.isNotEmpty() && selectedLabel == null) {
+            Column(
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .height(160.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MoneyText(
+                    paise = maxValue,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                MoneyText(
+                    paise = minValue,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f).height(160.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
                 .pointerInput(buckets) {
                     val plotWidth = size.width.toFloat()
                     fun selectAt(xPx: Float) {
@@ -396,23 +409,6 @@ private fun BalanceChart(
             }
         }
 
-        if (buckets.isNotEmpty() && selectedLabel == null) {
-            MoneyText(
-                paise = maxValue,
-                stealth = stealth,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
-            )
-            MoneyText(
-                paise = minValue,
-                stealth = stealth,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.BottomStart).padding(2.dp),
-            )
-        }
-
         if (selectedLabel != null) {
             // Flip to the nearer edge so the callout always sits inside the
             // chart bounds instead of clipping at the right/left edge.
@@ -423,6 +419,7 @@ private fun BalanceChart(
                     .align(if (nearStart) Alignment.TopStart else Alignment.TopEnd)
                     .padding(4.dp),
             )
+        }
         }
     }
 }

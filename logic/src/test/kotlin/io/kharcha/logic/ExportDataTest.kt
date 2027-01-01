@@ -129,7 +129,10 @@ class ExportDataTest {
     @Test fun buildExportCsvHeaderPlusRowsRowCount() {
         val (csv, rowCount) = ExportData.buildExportCsv(listOf(tx(), tx(merchant = "Cafe")), ExportRange.ALL, now)
         val lines = csv.split("\n")
-        assertEquals("id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref", lines[0])
+        assertEquals(
+            "id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref,needs_review,balance_paise,sender,currency",
+            lines[0],
+        )
         assertEquals(3, lines.size)
         assertEquals(2, rowCount)
     }
@@ -236,7 +239,10 @@ class ExportDataTest {
 
     @Test fun buildExportCsvEmptyHeaderOnly() {
         val (csv, rowCount) = ExportData.buildExportCsv(emptyList(), ExportRange.ALL, now)
-        assertEquals("id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref", csv)
+        assertEquals(
+            "id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref,needs_review,balance_paise,sender,currency",
+            csv,
+        )
         assertEquals(0, rowCount)
     }
 
@@ -276,5 +282,28 @@ class ExportDataTest {
         val (json, rowCount) = ExportData.buildExportJson(listOf(tx(isDeleted = true)), ExportRange.ALL, now)
         assertEquals(0, rowCount)
         assertTrue(json.contains("\"transactions\": []"))
+    }
+
+    @Test fun buildExportCsvAndJsonIncludeAuditFieldsAndCurrency() {
+        val enriched = tx(merchant = "Chai").copy(
+            needsReview = true,
+            balancePaise = 425000L,
+            sender = "AX-HDFCBK-S",
+            currency = "USD",
+        )
+        val (csv, rowCount) = ExportData.buildExportCsv(listOf(enriched), ExportRange.ALL, now)
+        assertEquals(1, rowCount)
+        val cells = csv.split("\n")[1].split(",")
+        assertEquals("yes", cells[12])
+        assertEquals("425000", cells[13])
+        assertEquals("AX-HDFCBK-S", cells[14])
+        assertEquals("USD", cells[15])
+
+        val (json, jsonCount) = ExportData.buildExportJson(listOf(enriched), ExportRange.ALL, now)
+        assertEquals(1, jsonCount)
+        assertTrue(json.contains("\"needsReview\": true"))
+        assertTrue(json.contains("\"balancePaise\": 425000"))
+        assertTrue(json.contains("\"sender\": \"AX-HDFCBK-S\""))
+        assertTrue(json.contains("\"currency\": \"USD\""))
     }
 }

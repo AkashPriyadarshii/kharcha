@@ -1,5 +1,6 @@
 package io.kharcha.nativeapp.ui.design
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
@@ -9,6 +10,11 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -196,6 +202,57 @@ fun MoneyText(
         overflow = overflow,
         softWrap = softWrap,
     )
+}
+
+/**
+ * Animated numeric readout matching [MoneyText]'s tabular figures and stealth
+ * contract. Slides subtly on value changes (200ms) and snaps instantly when
+ * reduced motion is enabled.
+ */
+@Composable
+fun RollingCurrencyText(
+    paise: Long,
+    modifier: Modifier = Modifier,
+    stealth: Boolean = false,
+    showPlus: Boolean = false,
+    style: TextStyle = MaterialTheme.typography.titleMedium,
+    color: Color = Color.Unspecified,
+    isIncome: Boolean = false,
+    maxLines: Int = 1,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
+    softWrap: Boolean = false,
+) {
+    val reducedMotion = rememberReducedMotion()
+    val duration = KharchaMotion.durationMillis(KharchaMotion.Duration.Short, reducedMotion)
+    val resolvedColor = if (isIncome) LocalKharchaExtraColors.current.income else color
+    AnimatedContent(
+        targetState = paise,
+        transitionSpec = {
+            if (reducedMotion || duration == 0) {
+                fadeIn(snap()) togetherWith fadeOut(snap())
+            } else {
+                val dir = if (targetState >= initialState) -1 else 1
+                (slideInVertically(tween(duration)) { it / 3 * -dir } + fadeIn(tween(duration)))
+                    .togetherWith(
+                        slideOutVertically(tween(duration)) { it / 3 * dir } + fadeOut(tween(duration)),
+                    )
+            }
+        },
+        label = "rolling_currency",
+        modifier = modifier,
+    ) { targetPaise ->
+        MoneyText(
+            paise = targetPaise,
+            stealth = stealth,
+            showPlus = showPlus,
+            style = style,
+            color = resolvedColor,
+            isIncome = false,
+            maxLines = maxLines,
+            overflow = overflow,
+            softWrap = softWrap,
+        )
+    }
 }
 
 /** Thin rounded progress track used by goals, challenges and budgets. */

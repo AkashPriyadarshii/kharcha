@@ -38,6 +38,7 @@ import io.kharcha.logic.CategoryEntry
 import io.kharcha.logic.CategoryRegistry
 import io.kharcha.logic.MerchantCategory
 import io.kharcha.logic.Money
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -379,23 +380,15 @@ fun CategoriesScreen(
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-            Text(
-                text = "Categories",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-            Button(onClick = onCreate, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("New category")
-            }
-        }
+        KharchaBackHeader(
+            title = "Categories",
+            onBack = onBack,
+            trailing = {
+                Button(onClick = onCreate, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
+                    Text("New category")
+                }
+            },
+        )
 
         if (status != null) {
             Text(

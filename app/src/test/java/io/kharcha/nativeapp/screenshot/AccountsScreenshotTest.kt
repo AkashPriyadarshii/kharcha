@@ -28,7 +28,7 @@ class AccountsScreenshotTest {
     private val rows = listOf(
         AccountListRow(
             key = "hdfc|4521",
-            label = "Hdfc",
+            label = "HDFC",
             mask = "4521",
             balancePaise = 18_425_075L, // ₹1,84,250.75
             txCount = 42,
@@ -39,7 +39,7 @@ class AccountsScreenshotTest {
         ),
         AccountListRow(
             key = "icici|8830",
-            label = "Icici",
+            label = "ICICI",
             mask = "8830",
             balancePaise = -2_341_000L, // -₹23,410.00
             txCount = 17,
@@ -50,7 +50,7 @@ class AccountsScreenshotTest {
         ),
         AccountListRow(
             key = "sbi|1102",
-            label = "Sbi",
+            label = "SBI",
             mask = "1102",
             balancePaise = -45_000_000L, // -₹4,50,000.00
             txCount = 1,

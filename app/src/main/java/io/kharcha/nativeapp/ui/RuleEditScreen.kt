@@ -38,6 +38,7 @@ import io.kharcha.logic.RuleConnector
 import io.kharcha.logic.RuleEngine
 import io.kharcha.logic.RuleField
 import io.kharcha.logic.RuleValueKind
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -73,7 +74,7 @@ fun RuleEditRoute(
     val currentDraft = draft
     if (seeded && currentDraft == null) {
         Column(modifier = Modifier.fillMaxSize().padding(16.dp)) {
-            TextButton(onClick = onBack) { Text("Back") }
+            KharchaBackHeader(title = "Rule", onBack = onBack)
             Text("Rule not found.", style = MaterialTheme.typography.bodyLarge)
         }
         return
@@ -142,20 +143,10 @@ fun RuleEditScreen(
         modifier = modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text("Back")
-            }
-            Text(
-                text = if (draft.id == null) "New rule" else "Edit rule",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.weight(1f),
-            )
-        }
+        KharchaBackHeader(
+            title = if (draft.id == null) "New rule" else "Edit rule",
+            onBack = onBack,
+        )
 
         if (isSystem) {
             KharchaCard {

@@ -53,6 +53,7 @@ import io.kharcha.engine.CaptureHealth
 import io.kharcha.engine.KharchaCapturePipeline
 import io.kharcha.engine.ScanRecord
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
 import io.kharcha.nativeapp.ui.design.KharchaSkeleton
@@ -188,15 +189,9 @@ fun SettingsTrackingScreen(
     val now = remember(uiState.latest, nowMs) { nowMs }
 
     Column(modifier = modifier.fillMaxSize()) {
-        TextButton(
-            onClick = onBack,
-            modifier = Modifier.padding(horizontal = 8.dp).sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Back")
-        }
-        Text(
-            text = "Capture status",
-            style = MaterialTheme.typography.headlineMedium,
+        KharchaBackHeader(
+            title = "Capture status",
+            onBack = onBack,
             modifier = Modifier.padding(horizontal = 16.dp),
         )
 

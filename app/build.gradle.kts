@@ -7,7 +7,7 @@ plugins {
 
 android {
     namespace = "io.kharcha.nativeapp"
-    compileSdk = 37
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "com.akashpriyadarshii.kharcha"

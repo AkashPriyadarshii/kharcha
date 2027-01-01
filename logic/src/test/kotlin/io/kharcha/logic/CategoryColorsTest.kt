@@ -81,4 +81,15 @@ class CategoryColorsTest {
         assertEquals("#888888", CategoryColors.getCategoryColor("Food", listOf("#A78BFA")))
         assertEquals("#123456", CategoryColors.getCategoryColor("Food", listOf("#7C3AED"), "#123456"))
     }
+
+    @Test
+    fun eightColorPaletteGivesCoreCategoriesDistinctColors() {
+        val eight = listOf(
+            "#22C58B", "#60A5FA", "#FBBF24", "#FB7185",
+            "#2DD4BF", "#38BDF8", "#FB923C", "#A3E635",
+        )
+        val cats = listOf("Groceries", "Transport", "Food", "Health", "Shopping", "Travel", "Bills", "Loan")
+        val resolved = cats.map { CategoryColors.getCategoryColor(it, eight) }
+        assertEquals(8, resolved.toSet().size)
+    }
 }
