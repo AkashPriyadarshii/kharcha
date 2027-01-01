@@ -61,7 +61,7 @@ class LockScreenScreenshotTest {
     }
 
     @Test
-    fun lock_no_credential_dark() = composeRule.captureGolden("lock-no-credential-dark", dark = true) {
+    fun lock_no_device_lock_dark() = composeRule.captureGolden("lock-no-device-lock-dark", dark = true) {
         LockScreen(
             mode = LockOverlayMode.NoCredential,
             verifying = false,
