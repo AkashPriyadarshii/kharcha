@@ -38,7 +38,9 @@ data class StoredTransaction(
     val outcomeKind: String? = null,
     val confidence: Double? = null,
     val reviewReason: String? = null,
-    val groupId: String? = null
+    val groupId: String? = null,
+    // DB v8: ISO-4217 currency code; legacy/manual rows default to "INR".
+    val currency: String = "INR"
 ) {
     fun toMap(): Map<String, Any?> = mapOf(
         "id" to id,
@@ -61,7 +63,8 @@ data class StoredTransaction(
         "outcomeKind" to outcomeKind,
         "confidence" to confidence,
         "reviewReason" to reviewReason,
-        "groupId" to groupId
+        "groupId" to groupId,
+        "currency" to currency
     )
 }
 
@@ -94,7 +97,7 @@ data class StoredCardBill(
     )
 }
 
-class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 7) {
+class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context, "kharcha_core.db", null, 8) {
 
     private val writeLock = Any()
 
@@ -138,7 +141,8 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                 outcome_kind TEXT,
                 confidence REAL,
                 review_reason TEXT,
-                group_id TEXT
+                group_id TEXT,
+                currency TEXT NOT NULL DEFAULT 'INR'
             )
             """.trimIndent()
         )
@@ -388,6 +392,10 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             addColumnIfMissing(db, "unrecognized_inbox", "reason", "TEXT")
             createCardBillsTables(db)
         }
+        if (oldVersion < 8) {
+            // v7 -> v8: additive multi-currency column; legacy rows default to INR.
+            addColumnIfMissing(db, "transactions", "currency", "TEXT NOT NULL DEFAULT 'INR'")
+        }
     }
 
     // table/column are internal constants only (never user input).
@@ -540,6 +548,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
             if (tx.confidence != null) put("confidence", tx.confidence) else putNull("confidence")
             if (tx.reviewReason != null) put("review_reason", tx.reviewReason) else putNull("review_reason")
             if (tx.groupId != null) put("group_id", tx.groupId) else putNull("group_id")
+            put("currency", tx.currency.ifBlank { "INR" })
         }
     }
 
@@ -696,7 +705,7 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
     fun getAllLive(): List<StoredTransaction> {
         val out = mutableListOf<StoredTransaction>()
         readableDatabase.rawQuery(
-            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted, evidence_snippet, outcome_kind, confidence, review_reason, group_id FROM transactions WHERE is_deleted = 0 ORDER BY timestamp_ms DESC",
+            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted, evidence_snippet, outcome_kind, confidence, review_reason, group_id, currency FROM transactions WHERE is_deleted = 0 ORDER BY timestamp_ms DESC",
             null
         ).use { c ->
             while (c.moveToNext()) {
@@ -721,7 +730,8 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
                     outcomeKind = if (c.isNull(17)) null else c.getString(17),
                     confidence = if (c.isNull(18)) null else c.getDouble(18),
                     reviewReason = if (c.isNull(19)) null else c.getString(19),
-                    groupId = if (c.isNull(20)) null else c.getString(20)
+                    groupId = if (c.isNull(20)) null else c.getString(20),
+                    currency = if (c.isNull(21)) "INR" else c.getString(21).ifBlank { "INR" }
                 )
             }
         }

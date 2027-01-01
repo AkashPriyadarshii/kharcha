@@ -1062,6 +1062,7 @@ private fun StoredTransaction.toExportTxLike(): ExportTxLike = ExportTxLike(
     needsReview = needsReview,
     balancePaise = balancePaise,
     sender = sender,
+    currency = currency,
 )
 
 /** One named settings write, executed in order after the ledger replace. */
