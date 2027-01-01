@@ -486,8 +486,36 @@ object KharchaCapturePipeline {
         }
     }
 
+    private const val SYSTEM_RULE_IDS_MIGRATED_KEY = "system_rule_ids_migrated_v04"
+
+    private val LEGACY_BUILTIN_ID_TO_CORE: Map<String, String> = mapOf(
+        "b2" to "b5", // zepto
+        "b3" to "b4", // blinkit
+        "b4" to "b2", // swiggy
+        "b5" to "b3", // zomato
+        "b6" to "b8", // netflix
+        "b7" to "b9", // spotify
+        "b8" to "b6", // uber
+        "b9" to "b7", // ola
+    )
+
     private fun enabledBuiltinRules(appContext: Context): List<SmartRule> {
         val sharedPrefs = prefs(appContext)
+        if (!sharedPrefs.getBoolean(SYSTEM_RULE_IDS_MIGRATED_KEY, false)) {
+            val snapshot = LEGACY_BUILTIN_ID_TO_CORE.mapValues { (oldId, _) ->
+                if (sharedPrefs.contains("$SYSTEM_RULE_ENABLED_PREF_PREFIX$oldId")) {
+                    sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$oldId", true)
+                } else {
+                    null
+                }
+            }
+            val editor = sharedPrefs.edit()
+            snapshot.forEach { (oldId, value) ->
+                val newId = LEGACY_BUILTIN_ID_TO_CORE[oldId] ?: return@forEach
+                if (value != null) editor.putBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX$newId", value)
+            }
+            editor.putBoolean(SYSTEM_RULE_IDS_MIGRATED_KEY, true).apply()
+        }
         return BUILTIN_RULES.filter {
             sharedPrefs.getBoolean("$SYSTEM_RULE_ENABLED_PREF_PREFIX${it.id}", true)
         }
@@ -837,7 +865,8 @@ object KharchaCapturePipeline {
                             ),
                         )
                     }
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    android.util.Log.w("KharchaPipeline", "evaluateUserRules failed open", e)
                     null
                 }
                 val isBlocked = userMatch?.actions?.any { it is UserAction.BlockSave } == true

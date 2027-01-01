@@ -17,7 +17,7 @@ fun isValidAmountPaise(amountPaise: Long): Boolean = amountPaise in 1..MAX_SAFE_
  * The seam (PORT_PLAN §3): plain-Kotlin replacement for the Expo bridge
  * contract in `kharcha/modules/kharcha-engine/index.ts`. UI and data
  * layers depend only on this interface; the implementation wraps
- * `KharchaDb` (same SQLite schema v7, same `kharcha_core.db`).
+ * `KharchaDb` (same SQLite schema v8, same `kharcha_core.db`).
  */
 interface KharchaRepository {
     /** All live (non-deleted) transactions, newest first — `KharchaDb.getAllLive()` order. */

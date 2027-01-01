@@ -311,6 +311,8 @@ fun mergeNotificationText(
     if (big.isNotEmpty() && !big.equals(body, ignoreCase = true)) {
         if (body.isNotEmpty() && big.contains(body, ignoreCase = true)) {
             parts[parts.lastIndex] = big
+        } else if (body.isNotEmpty() && body.contains(big, ignoreCase = true)) {
+            // bigText is already a shorter subset of text; avoid duplicating it.
         } else {
             parts += big
         }

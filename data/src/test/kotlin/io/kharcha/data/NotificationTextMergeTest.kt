@@ -81,6 +81,19 @@ class NotificationTextMergeTest {
     }
 
     @Test
+    fun ignoresShorterBigTextAlreadyContainedInText() {
+        assertEquals(
+            "PhonePe · Paid ₹499 to Zomato · Ref 123456789012",
+            mergeNotificationText(
+                title = "PhonePe",
+                text = "Paid ₹499 to Zomato · Ref 123456789012",
+                bigText = "Paid ₹499 to Zomato",
+                ticker = "",
+            ),
+        )
+    }
+
+    @Test
     fun returnsEmptyForBlankInputs() {
         assertEquals(
             "",
