@@ -222,7 +222,7 @@ fun UnrecognizedScreen(
 
     Column(modifier = modifier.fillMaxSize().padding(horizontal = 16.dp)) {
         KharchaBackHeader(
-            title = "Unrecognized messages",
+            title = "Unrecognized",
             onBack = onBack,
         )
         Text(

@@ -471,7 +471,7 @@ private fun LatestScanCard(record: ScanRecord, nowMs: Long) {
             }
         }
         Text(
-            text = "per-scan counts from the capture engine",
+            text = "Per-scan counts from the capture engine",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

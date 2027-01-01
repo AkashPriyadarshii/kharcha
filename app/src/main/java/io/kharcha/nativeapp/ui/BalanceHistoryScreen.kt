@@ -300,10 +300,32 @@ private fun BalanceChart(
         buckets.any { it.balancePaise < 0L } && buckets.any { it.balancePaise > 0L }
     }
 
-    Box(modifier = modifier.semantics { contentDescription = description }) {
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
+    Row(modifier = modifier.semantics { contentDescription = description }) {
+        if (buckets.isNotEmpty() && selectedLabel == null) {
+            Column(
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .height(160.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+            ) {
+                MoneyText(
+                    paise = maxValue,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                MoneyText(
+                    paise = minValue,
+                    stealth = stealth,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Box(modifier = Modifier.weight(1f).height(160.dp)) {
+            Canvas(
+                modifier = Modifier
+                    .fillMaxSize()
                 .pointerInput(buckets) {
                     val plotWidth = size.width.toFloat()
                     fun selectAt(xPx: Float) {
@@ -387,23 +409,6 @@ private fun BalanceChart(
             }
         }
 
-        if (buckets.isNotEmpty() && selectedLabel == null) {
-            MoneyText(
-                paise = maxValue,
-                stealth = stealth,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.TopStart).padding(2.dp),
-            )
-            MoneyText(
-                paise = minValue,
-                stealth = stealth,
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.align(Alignment.BottomStart).padding(2.dp),
-            )
-        }
-
         if (selectedLabel != null) {
             // Flip to the nearer edge so the callout always sits inside the
             // chart bounds instead of clipping at the right/left edge.
@@ -414,6 +419,7 @@ private fun BalanceChart(
                     .align(if (nearStart) Alignment.TopStart else Alignment.TopEnd)
                     .padding(4.dp),
             )
+        }
         }
     }
 }
