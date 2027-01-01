@@ -235,16 +235,14 @@ class KharchaNotificationListenerService : NotificationListenerService() {
         if (pkg == packageName) return
         if (pkg !in DEFAULT_UPI_PACKAGES) return
         if ((notification.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+        if ((notification.flags and Notification.FLAG_ONGOING_EVENT) != 0) return
 
         val extras = notification.extras ?: return
-        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.trim().orEmpty()
-        var text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()?.trim().orEmpty()
-        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()?.trim().orEmpty()
-        if (bigText.isNotEmpty()) text = bigText
-        if (text.isEmpty() && notification.tickerText != null) {
-            text = notification.tickerText.toString().trim()
-        }
-        val combined = listOf(title, text).filter { it.isNotEmpty() }.joinToString(" · ")
+        val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
+        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+        val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+        val ticker = notification.tickerText?.toString().orEmpty()
+        val combined = mergeNotificationText(title, text, bigText, ticker)
         if (combined.isEmpty()) return
         if (KharchaCapturePipeline.isAndroidRedactedContent(combined)) {
             // Android 15 can hide OTP-bearing content from untrusted listeners.
@@ -294,4 +292,31 @@ class KharchaNotificationListenerService : NotificationListenerService() {
             }
         }
     }
+}
+
+/** Pure notification text merger (title + text + bigText, ticker fallback) safe for JVM unit tests. */
+fun mergeNotificationText(
+    title: String,
+    text: String,
+    bigText: String,
+    ticker: String
+): String {
+    val t = title.trim()
+    val body = text.trim()
+    val big = bigText.trim()
+    val tick = ticker.trim()
+    val parts = mutableListOf<String>()
+    if (t.isNotEmpty()) parts += t
+    if (body.isNotEmpty()) parts += body
+    if (big.isNotEmpty() && !big.equals(body, ignoreCase = true)) {
+        if (body.isNotEmpty() && big.contains(body, ignoreCase = true)) {
+            parts[parts.lastIndex] = big
+        } else {
+            parts += big
+        }
+    }
+    if (body.isEmpty() && big.isEmpty() && tick.isNotEmpty()) {
+        parts += tick
+    }
+    return parts.joinToString(" · ")
 }
