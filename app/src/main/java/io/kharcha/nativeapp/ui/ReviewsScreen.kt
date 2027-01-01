@@ -56,6 +56,7 @@ import io.kharcha.logic.PeriodReviewResult
 import io.kharcha.logic.PeriodReviewTx
 import io.kharcha.logic.PeriodReviews
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaEmptyState
 import io.kharcha.nativeapp.ui.design.KharchaInitialTile
@@ -309,15 +310,10 @@ fun ReviewsScreen(
             .padding(horizontal = 16.dp, vertical = 16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                Text(text = "Back")
-            }
-            Text(text = "Reviews", style = MaterialTheme.typography.headlineMedium)
-        }
+        KharchaBackHeader(
+            title = "Reviews",
+            onBack = onBack,
+        )
 
         ReviewPeriodTabs(selected = uiState.period, onSelect = onPeriodSelected)
 

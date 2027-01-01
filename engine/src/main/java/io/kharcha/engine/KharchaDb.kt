@@ -702,10 +702,15 @@ class KharchaDb private constructor(context: Context) : SQLiteOpenHelper(context
         writableDatabase.update("transactions", cv, "id = ?", arrayOf(id.toString()))
     }
 
-    fun getAllLive(): List<StoredTransaction> {
+    fun getAllLive(): List<StoredTransaction> = queryTransactions("WHERE is_deleted = 0 ")
+
+    /** Returns every row including soft-deleted tombstones (used by auto-backup so restore does not resurrect deleted SMS). */
+    fun getAllIncludingDeleted(): List<StoredTransaction> = queryTransactions("")
+
+    private fun queryTransactions(whereClause: String): List<StoredTransaction> {
         val out = mutableListOf<StoredTransaction>()
         readableDatabase.rawQuery(
-            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted, evidence_snippet, outcome_kind, confidence, review_reason, group_id, currency FROM transactions WHERE is_deleted = 0 ORDER BY timestamp_ms DESC",
+            "SELECT id, amount_paise, merchant, category, is_income, upi_ref, balance_paise, account_mask, bank_name, needs_review, payment_method, note, sender, timestamp_ms, content_hash, is_deleted, evidence_snippet, outcome_kind, confidence, review_reason, group_id, currency FROM transactions ${whereClause}ORDER BY timestamp_ms DESC",
             null
         ).use { c ->
             while (c.moveToNext()) {

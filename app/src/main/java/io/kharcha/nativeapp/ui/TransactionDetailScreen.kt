@@ -44,6 +44,7 @@ import io.kharcha.data.ReceiptStore
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.KharchaSectionHeader
@@ -155,19 +156,11 @@ fun TransactionDetailScreen(
         color = MaterialTheme.colorScheme.background,
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack, modifier = Modifier.sizeIn(minHeight = 48.dp)) {
-                    Text(text = "Back")
-                }
-                Text(
-                    text = "Transaction",
-                    style = MaterialTheme.typography.headlineMedium,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            KharchaBackHeader(
+                title = "Transaction",
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
 
             Column(
                 modifier = Modifier

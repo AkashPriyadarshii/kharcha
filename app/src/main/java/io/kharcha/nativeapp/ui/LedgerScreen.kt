@@ -663,7 +663,7 @@ fun LedgerScreen(
                     LazyRow(
                         state = chipListState,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        contentPadding = PaddingValues(vertical = 4.dp),
+                        contentPadding = PaddingValues(end = 36.dp, top = 4.dp, bottom = 4.dp),
                     ) {
                         items(LedgerFilterChips, key = { it.id.name }) { chip ->
                             KharchaPill(
@@ -680,7 +680,7 @@ fun LedgerScreen(
                                 .align(Alignment.CenterEnd)
                                 .background(
                                     Brush.horizontalGradient(
-                                        colors = listOf(Color.Transparent, bgColor, bgColor),
+                                        colors = listOf(Color.Transparent, bgColor.copy(alpha = 0.92f), bgColor),
                                     ),
                                 )
                                 .clickable {
@@ -695,7 +695,7 @@ fun LedgerScreen(
                                     }
                                 }
                                 .semantics { contentDescription = "More filters" }
-                                .padding(start = 20.dp, end = 2.dp, top = 10.dp, bottom = 10.dp),
+                                .padding(start = 28.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                             contentAlignment = Alignment.CenterEnd,
                         ) {
                             Icon(

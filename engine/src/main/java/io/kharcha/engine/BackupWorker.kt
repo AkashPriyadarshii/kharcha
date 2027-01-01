@@ -13,22 +13,15 @@ import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
 /**
- * Periodic backup-due marker (scheduled backup, honest delivery semantics).
+ * Periodic backup worker (scheduled auto-backup + honest due-flag fallback).
  *
- * This worker deliberately does NOT build or encrypt a backup: the full
- * backup payload needs JS-only settings (goals/rules/limits live in
- * AsyncStorage, not the native DB) and the encrypted envelope needs a
- * user passphrase that existing secret hygiene never persists
- * (EncryptedBackupSheet/backupCrypto keep it in memory for one export
- * only). A native DB-only file would be a misleading partial backup.
- *
- * So the worker only stamps `backup_due` + `backup_last_run_ms` in the
- * shared `kharcha_engine` prefs. JS reads that flag via
- * KharchaEngine.getBackupDue in checkBackupDue, which runs after settings
- * hydration and on AppState 'active' (foreground) transitions registered
- * at store module init; the existing manual plain/encrypted
- * export flow completes the backup; a successful export clears the flag
- * (markBackupExported -> clearBackupDue).
+ * When the user has chosen a persistent SAF URI via [BackupSchedule.setSafUri],
+ * the worker encrypts all SQLite transactions (including soft-delete tombstones
+ * so restores do not resurrect deleted SMS) with the device-bound Android
+ * Keystore AES-256-GCM key (`KBA1` envelope) and writes to that URI. Full
+ * portable backups including settings still use the manual passphrase export
+ * flow. On missing URI or any I/O/keystore error, the worker fails closed by
+ * leaving `backup_due = true`.
  */
 class BackupWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {
     override fun doWork(): Result {
@@ -155,13 +148,14 @@ object BackupSchedule {
         prefs(ctx).getString(KEY_SAF_URI, null)?.trim()?.takeIf { it.isNotEmpty() }
 
     /**
-     * Encrypts live SQLite transactions with the device-bound Android Keystore
-     * AES-256-GCM key (`KBA1` envelope) and writes to the user-selected SAF URI.
-     * Fails closed to `false` on any I/O or keystore error so `backup_due` stays set.
+     * Encrypts all SQLite transactions (including soft-delete tombstones) with
+     * the device-bound Android Keystore AES-256-GCM key (`KBA1` envelope) and
+     * writes to the user-selected SAF URI. Fails closed to `false` on any I/O
+     * or keystore error so `backup_due` stays set.
      */
     internal fun writeEncryptedAutoBackup(ctx: Context, uriString: String, nowMs: Long): Boolean {
         return runCatching {
-            val rows = KharchaDb.getInstance(ctx).getAllLive()
+            val rows = KharchaDb.getInstance(ctx).getAllIncludingDeleted()
             val txArray = JSONArray()
             for (tx in rows) {
                 txArray.put(JSONObject(tx.toMap()))
@@ -175,6 +169,10 @@ object BackupSchedule {
                 .toByteArray(Charsets.UTF_8)
             val encrypted = BackupKeystore.encrypt(payload)
             val uri = Uri.parse(uriString)
+            // ponytail: `encrypted` is fully materialized before opening the SAF
+            // stream so serialization/keystore failures never truncate a prior file.
+            // True atomic rename requires a SAF document tree URI; single-document
+            // "wt" can still truncate only on mid-write I/O errors.
             val out = ctx.contentResolver.openOutputStream(uri, "wt") ?: return false
             out.use { it.write(encrypted) }
             true

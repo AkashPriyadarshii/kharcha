@@ -39,6 +39,7 @@ import io.kharcha.logic.MerchantDisplay
 import io.kharcha.logic.MerchantLabelInput
 import io.kharcha.logic.selectUnsortedQueue
 import io.kharcha.nativeapp.theme.LocalKharchaExtraColors
+import io.kharcha.nativeapp.ui.design.KharchaBackHeader
 import io.kharcha.nativeapp.ui.design.KharchaCard
 import io.kharcha.nativeapp.ui.design.KharchaPill
 import io.kharcha.nativeapp.ui.design.MoneyText
@@ -230,14 +231,12 @@ fun UnsortedWalkScreen(
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp),
     ) {
-        TextButton(
-            onClick = onBack,
-            enabled = !uiState.busy,
-            modifier = Modifier.sizeIn(minHeight = 48.dp),
-        ) {
-            Text(text = "Back")
-        }
-        Text(text = "Unsorted expenses", style = MaterialTheme.typography.headlineMedium)
+        KharchaBackHeader(
+            title = "Unsorted expenses",
+            onBack = onBack,
+            backEnabled = !uiState.busy,
+            modifier = Modifier.padding(top = 8.dp),
+        )
         uiState.progress?.let { progress ->
             Text(
                 text = progress,

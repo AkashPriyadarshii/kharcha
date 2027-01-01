@@ -1,6 +1,7 @@
 package io.kharcha.nativeapp.ui
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.provider.OpenableColumns
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -47,6 +48,7 @@ import io.kharcha.data.buildBackupPayload
 import io.kharcha.data.extractBackupSettingsPatch
 import io.kharcha.data.sanitizeThemeMode
 import io.kharcha.data.storedTransactionFromBackup
+import io.kharcha.engine.BackupSchedule
 import io.kharcha.engine.StoredTransaction
 import io.kharcha.engine.api.KharchaRepository
 import io.kharcha.logic.BackupCrypto
@@ -138,6 +140,7 @@ data class BackupUiState(
     val plainAnchorMs: Long = 0L,
     val confirmPlainExport: Boolean = false,
     val plainBusy: Boolean = false,
+    val autoBackupFileName: String? = null,
 ) {
     /** Rows the current range would export; pure, so goldens pin [plainAnchorMs]. */
     val plainExportCount: Int
@@ -201,8 +204,17 @@ fun BackupRoute(
         }
         uiState = uiState.copy(currentTransactionCount = count)
         val loaded = loadPlainExportRows(repository)
+        val savedAutoUri = withContext(Dispatchers.IO) {
+            BackupSchedule.getSafUri(context)?.let { raw ->
+                displayNameOf(context, Uri.parse(raw)) ?: Uri.parse(raw).lastPathSegment ?: "Auto-backup file"
+            }
+        }
         // Null error = the export rows loaded; a message means the load failed.
-        uiState = uiState.copy(plainRows = loaded.rows, plainRowsError = loaded.error)
+        uiState = uiState.copy(
+            plainRows = loaded.rows,
+            plainRowsError = loaded.error,
+            autoBackupFileName = savedAutoUri,
+        )
     }
 
     fun clearSecrets() {
@@ -230,6 +242,24 @@ fun BackupRoute(
         privacyStore = privacyStore,
         appLockStore = appLockStore,
     )
+
+    val autoBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        runCatching {
+            val flags = Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+            context.contentResolver.takePersistableUriPermission(uri, flags)
+        }
+        BackupSchedule.setSafUri(context, uri.toString())
+        val name = displayNameOf(context, uri) ?: uri.lastPathSegment ?: "kharcha-auto.kba"
+        uiState = uiState.copy(
+            autoBackupFileName = name,
+            status = "Scheduled auto-backup destination set to $name.",
+            error = null,
+        )
+    }
 
     val exportLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
@@ -457,6 +487,15 @@ fun BackupRoute(
         onPlainFormatChange = { uiState = uiState.copy(plainFormat = it) },
         onPlainRangeChange = { uiState = uiState.copy(plainRange = it) },
         onRequestPlainExport = { requestPlainExport(it) },
+        onPickAutoBackupFile = { autoBackupLauncher.launch("kharcha-auto.kba") },
+        onClearAutoBackupFile = {
+            BackupSchedule.setSafUri(context, null)
+            uiState = uiState.copy(
+                autoBackupFileName = null,
+                status = "Scheduled auto-backup destination cleared.",
+                error = null,
+            )
+        },
         onPickImportFile = { importLauncher.launch(arrayOf("application/json", "text/plain")) },
         onDecrypt = { decryptPickedFile() },
     )
@@ -620,6 +659,8 @@ fun BackupScreen(
     onPlainFormatChange: (PlainExportFormat) -> Unit = {},
     onPlainRangeChange: (ExportRange) -> Unit = {},
     onRequestPlainExport: (PlainExportFormat) -> Unit = {},
+    onPickAutoBackupFile: () -> Unit = {},
+    onClearAutoBackupFile: () -> Unit = {},
     onPickImportFile: () -> Unit = {},
     onDecrypt: () -> Unit = {},
 ) {
@@ -802,6 +843,49 @@ fun BackupScreen(
                             "Export ${uiState.plainFormat.label}"
                         },
                     )
+                }
+            }
+
+            KharchaCard {
+                KharchaSectionHeader(title = "Scheduled auto-backup (this device)")
+                Text(
+                    text = "Saves live and deleted transactions encrypted with a device-bound " +
+                        "Android Keystore key. Readable only on this device; use passphrase " +
+                        "export above for portable backups including settings.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = uiState.autoBackupFileName?.let { "Destination: $it" }
+                        ?: "No destination file chosen yet.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (uiState.autoBackupFileName != null) {
+                        OutlinedButton(
+                            onClick = onClearAutoBackupFile,
+                            enabled = !uiState.busy,
+                            modifier = Modifier.sizeIn(minHeight = 48.dp),
+                        ) {
+                            Text("Clear")
+                        }
+                    }
+                    Button(
+                        onClick = onPickAutoBackupFile,
+                        enabled = !uiState.busy,
+                        modifier = Modifier.weight(1f).sizeIn(minHeight = 48.dp),
+                    ) {
+                        Text(
+                            if (uiState.autoBackupFileName == null) {
+                                "Choose file"
+                            } else {
+                                "Change file"
+                            },
+                        )
+                    }
                 }
             }
         } else {
