@@ -108,6 +108,7 @@ import io.kharcha.nativeapp.ui.design.MoneyText
 import io.kharcha.nativeapp.ui.design.rememberReducedMotion
 import io.kharcha.nativeapp.ui.icons.MerchantAvatarWithBadge
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -413,6 +414,8 @@ fun LedgerScreen(
     // must never survive a process restart pointing at rows that changed.
     var selectionMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    // Null = All months; otherwise "YYYY-MM" matching YearMonth.toString().
+    var selectedMonth by rememberSaveable { mutableStateOf<String?>(null) }
     var confirmBatchDelete by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf(false) }
     // Bulk category change (picker + honest outcome) and the SAF CSV export.
@@ -427,9 +430,23 @@ fun LedgerScreen(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
+    val zone = remember { ZoneId.systemDefault() }
+    val monthFormatter = remember { DateTimeFormatter.ofPattern("MMM yyyy", Locale.ENGLISH) }
+    val availableMonths = remember(transactions, zone) {
+        transactions.map { tx ->
+            Instant.ofEpochMilli(tx.timestampMs).atZone(zone).let { YearMonth.from(it) }
+        }.distinct().sortedDescending()
+    }
+    val monthFilteredTransactions = remember(transactions, selectedMonth, zone) {
+        val target = selectedMonth ?: return@remember transactions
+        transactions.filter { tx ->
+            Instant.ofEpochMilli(tx.timestampMs).atZone(zone)
+                .let { YearMonth.from(it).toString() == target }
+        }
+    }
     // Search/chip/sort all go through the ported logic layer; this screen only
     // maps stored rows to its input shape and back to rows by id.
-    val filterable = remember(transactions) { transactions.map { it.toFilterable() } }
+    val filterable = remember(monthFilteredTransactions) { monthFilteredTransactions.map { it.toFilterable() } }
     val filtered = remember(filterable, query, activeFilter, activeCategory) {
         filterTransactions(filterable, query, activeFilter, category = activeCategory.takeIf { it.isNotEmpty() })
     }
@@ -453,11 +470,12 @@ fun LedgerScreen(
         selectedRows.map { it.category }.distinct().singleOrNull()
     }
 
-    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter, activeCategory)
+    val hasActiveFilters = hasActiveLedgerFilters(query, activeFilter, activeCategory) || selectedMonth != null
     val clearFilters: () -> Unit = {
         query = ""
         activeFilter = LedgerFilterId.ALL
         activeCategory = ""
+        selectedMonth = null
     }
     val allFilteredSelected = isAllFilteredSelected(selectedIds, filtered)
     val exitSelection: () -> Unit = {
@@ -706,6 +724,31 @@ fun LedgerScreen(
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(16.dp),
+                            )
+                        }
+                    }
+                }
+                if (availableMonths.size > 1) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        contentPadding = PaddingValues(top = 4.dp, bottom = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        item(key = "month:all") {
+                            KharchaPill(
+                                text = "All months",
+                                selected = selectedMonth == null,
+                                selectable = true,
+                                onClick = { selectedMonth = null },
+                            )
+                        }
+                        items(availableMonths, key = { "month:$it" }) { ym ->
+                            val key = ym.toString()
+                            KharchaPill(
+                                text = ym.format(monthFormatter),
+                                selected = selectedMonth == key,
+                                selectable = true,
+                                onClick = { selectedMonth = key },
                             )
                         }
                     }
