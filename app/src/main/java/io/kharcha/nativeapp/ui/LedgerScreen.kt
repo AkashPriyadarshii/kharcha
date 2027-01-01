@@ -44,8 +44,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -1026,14 +1029,37 @@ fun LedgerScreen(
                                         Column(modifier = Modifier.fillMaxWidth()) {
                                             group.txs.forEachIndexed { index, txRow ->
                                                 val stored = byId[txRow.tx.id] ?: return@forEachIndexed
-                                                TransactionRow(
+                                                SwipeableLedgerRow(
                                                     tx = stored,
                                                     stealth = stealth,
                                                     selected = stored.id in selectedIds,
                                                     selectionMode = selectionMode,
+                                                    deleting = deleting,
                                                     showDivider = index < group.txs.lastIndex,
                                                     showDate = group.header == null,
                                                     inGroupedCard = true,
+                                                    onSwipeDelete = {
+                                                        val ids = setOf(stored.id)
+                                                        scope.launch {
+                                                            deleting = true
+                                                            val outcome = try {
+                                                                onDeleteSelected(ids)
+                                                            } catch (e: CancellationException) {
+                                                                throw e
+                                                            } catch (_: Exception) {
+                                                                BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = 1))
+                                                            }
+                                                            deleting = false
+                                                            lastDeletedIds = outcome.deletedIds
+                                                            banner = LedgerBanner(
+                                                                message = batchDeleteMessage(outcome.result),
+                                                                tone = if (outcome.result.failed > 0) LedgerBannerTone.WARN
+                                                                else LedgerBannerTone.NEUTRAL,
+                                                                canUndo = outcome.deletedIds.isNotEmpty(),
+                                                            )
+                                                            onRefresh()
+                                                        }
+                                                    },
                                                     onClick = {
                                                         if (selectionMode) {
                                                             val next = LedgerSelection.toggle(selectedIds, stored.id)
@@ -1062,13 +1088,36 @@ fun LedgerScreen(
                                 group.txs.forEachIndexed { index, txRow ->
                                     val stored = byId[txRow.tx.id] ?: return@forEachIndexed
                                     item(key = "tx:${txRow.tx.id}") {
-                                        TransactionRow(
+                                        SwipeableLedgerRow(
                                             tx = stored,
                                             stealth = stealth,
                                             selected = stored.id in selectedIds,
                                             selectionMode = selectionMode,
+                                            deleting = deleting,
                                             showDivider = index < group.txs.lastIndex,
                                             showDate = group.header == null,
+                                            onSwipeDelete = {
+                                                val ids = setOf(stored.id)
+                                                scope.launch {
+                                                    deleting = true
+                                                    val outcome = try {
+                                                        onDeleteSelected(ids)
+                                                    } catch (e: CancellationException) {
+                                                        throw e
+                                                    } catch (_: Exception) {
+                                                        BatchDeleteOutcome(BatchDeleteResult(deleted = 0, failed = 1))
+                                                    }
+                                                    deleting = false
+                                                    lastDeletedIds = outcome.deletedIds
+                                                    banner = LedgerBanner(
+                                                        message = batchDeleteMessage(outcome.result),
+                                                        tone = if (outcome.result.failed > 0) LedgerBannerTone.WARN
+                                                        else LedgerBannerTone.NEUTRAL,
+                                                        canUndo = outcome.deletedIds.isNotEmpty(),
+                                                    )
+                                                    onRefresh()
+                                                }
+                                            },
                                             onClick = {
                                                 if (selectionMode) {
                                                     val next = LedgerSelection.toggle(selectedIds, stored.id)
@@ -1539,6 +1588,87 @@ private fun LedgerDayHeader(
  * a checkbox leads the row, the surface tints, and the click toggles instead
  * of opening anything while selection mode is on.
  */
+@Composable
+private fun SwipeableLedgerRow(
+    tx: StoredTransaction,
+    stealth: Boolean,
+    selected: Boolean,
+    selectionMode: Boolean,
+    deleting: Boolean,
+    showDivider: Boolean,
+    showDate: Boolean,
+    inGroupedCard: Boolean = false,
+    onSwipeDelete: () -> Unit,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+) {
+    if (selectionMode || deleting) {
+        TransactionRow(
+            tx = tx,
+            stealth = stealth,
+            selected = selected,
+            selectionMode = selectionMode,
+            showDivider = showDivider,
+            showDate = showDate,
+            inGroupedCard = inGroupedCard,
+            onClick = onClick,
+            onLongClick = onLongClick,
+        )
+        return
+    }
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart) {
+                onSwipeDelete()
+                true
+            } else {
+                false
+            }
+        },
+    )
+    SwipeToDismissBox(
+        state = dismissState,
+        enableDismissFromStartToEnd = false,
+        backgroundContent = {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.errorContainer)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd,
+            ) {
+                Text(
+                    text = "Delete",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onErrorContainer,
+                )
+            }
+        },
+        content = {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(
+                        if (inGroupedCard) MaterialTheme.colorScheme.surface
+                        else MaterialTheme.colorScheme.background,
+                    ),
+            ) {
+                TransactionRow(
+                    tx = tx,
+                    stealth = stealth,
+                    selected = selected,
+                    selectionMode = false,
+                    showDivider = showDivider,
+                    showDate = showDate,
+                    inGroupedCard = inGroupedCard,
+                    onClick = onClick,
+                    onLongClick = onLongClick,
+                )
+            }
+        },
+    )
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun TransactionRow(
