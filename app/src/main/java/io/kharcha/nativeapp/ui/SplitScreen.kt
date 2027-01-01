@@ -315,41 +315,26 @@ class SplitViewModel(
     }
 
     /**
-     * Same greedy pass as the JS fallback `simplifyDebts`: largest debtor pays
-     * largest creditor each round (stable descending sort). The Rust solver is
-     * not part of the Kotlin logic module yet, so this is the local equivalent.
+     * Delegates debt simplification to the deterministic Rust solver in
+     * `kharcha-core`. Passes participant `id` as `BalanceInput.name` so
+     * duplicate display names cannot collide, then maps IDs back to names.
      */
     private fun simplifyDebts(parsed: List<SplitLogic.PreparedBalance>): List<SettlementLine> {
-        data class Obligation(val id: String, val name: String, val amount: Long)
-
-        val debtors = parsed.filter { it.netBalancePaise < 0 }
-            .map { Obligation(it.id, it.name, -it.netBalancePaise) }
-            .toMutableList()
-        val creditors = parsed.filter { it.netBalancePaise > 0 }
-            .map { Obligation(it.id, it.name, it.netBalancePaise) }
-            .toMutableList()
-        val lines = mutableListOf<SettlementLine>()
-        while (debtors.isNotEmpty() && creditors.isNotEmpty()) {
-            debtors.sortByDescending { it.amount }
-            creditors.sortByDescending { it.amount }
-            val debtor = debtors.removeAt(0)
-            val creditor = creditors.removeAt(0)
-            val pay = minOf(debtor.amount, creditor.amount)
-            lines += SettlementLine(
+        val byId = parsed.associateBy { it.id }
+        val inputs = parsed.map {
+            uniffi.kharcha_core.BalanceInput(name = it.id, netBalancePaise = it.netBalancePaise)
+        }
+        return uniffi.kharcha_core.simplifyDebts(inputs).mapNotNull { line ->
+            val debtor = byId[line.debtor] ?: return@mapNotNull null
+            val creditor = byId[line.creditor] ?: return@mapNotNull null
+            SettlementLine(
                 debtorId = debtor.id,
                 debtorName = debtor.name,
                 creditorId = creditor.id,
                 creditorName = creditor.name,
-                amountPaise = pay,
+                amountPaise = line.amountPaise,
             )
-            if (debtor.amount > pay) {
-                debtors += Obligation(debtor.id, debtor.name, debtor.amount - pay)
-            }
-            if (creditor.amount > pay) {
-                creditors += Obligation(creditor.id, creditor.name, creditor.amount - pay)
-            }
         }
-        return lines
     }
 }
 
