@@ -16,10 +16,13 @@ import uniffi.kharcha_core.CaptureInput
 import uniffi.kharcha_core.ExistingRow
 import uniffi.kharcha_core.ParseOutcome
 import uniffi.kharcha_core.ParsedTransaction
+import uniffi.kharcha_core.RuleTx
 import uniffi.kharcha_core.SmartRule
+import uniffi.kharcha_core.UserAction
 import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.builtinSmartRules
 import uniffi.kharcha_core.checkCapture
+import uniffi.kharcha_core.evaluateUserRules
 import uniffi.kharcha_core.parseCaptureOutcome
 import uniffi.kharcha_core.parseCaptureOutcomes
 import uniffi.kharcha_core.senderTrustClass
@@ -570,7 +573,7 @@ object KharchaCapturePipeline {
 
     // Drain passes JS-validated enabled rules explicitly. Live receiver /
     // listener calls use [ingestLive], which reads locally-stored rules JSON.
-    // Both use this same builtin-first + RuleEngineNative evaluator.
+    // Both use this same builtin-first + Rust evaluateUserRules pipeline.
     @Synchronized
     fun ingest(
         context: Context,
@@ -798,26 +801,48 @@ object KharchaCapturePipeline {
                     hit.payment.isIncome -> "Income"
                     else -> ruleMatch?.category ?: "Other"
                 }
-                val userOutcome = RuleEngineNative.evaluate(
-                    rulesJson,
-                    RuleEngineNative.Tx(
-                        amountPaise = hit.payment.amountPaise,
-                        isIncome = hit.payment.isIncome,
-                        merchant = builtinMerchant,
-                        category = builtinCategory,
-                        bank = hit.payment.bankName,
-                        mask = hit.payment.accountMask
-                    )
-                )
-                if (userOutcome.blocked) {
+                val userMatch = try {
+                    val userRules = UserRuleJson.parse(rulesJson)
+                    if (userRules.isEmpty()) {
+                        null
+                    } else {
+                        evaluateUserRules(
+                            userRules,
+                            RuleTx(
+                                merchant = builtinMerchant,
+                                amountPaise = hit.payment.amountPaise,
+                                isIncome = hit.payment.isIncome,
+                                paymentMethod = hit.payment.paymentMethod.orEmpty(),
+                                sender = hit.sender,
+                                note = hit.payment.note,
+                                category = builtinCategory,
+                                bank = hit.payment.bankName,
+                                mask = hit.payment.accountMask,
+                            ),
+                        )
+                    }
+                } catch (_: Exception) {
+                    null
+                }
+                val isBlocked = userMatch?.actions?.any { it is UserAction.BlockSave } == true
+                if (isBlocked) {
                     // User-intentional block, not a parser miss: skip insert
                     // AND skip the unrecognized inbox queue.
-                    PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = true))
+                    PaymentProcessingResult(IngestOutcome(null, userMatch?.ruleId, blocked = true))
                 } else {
-                    val merchant = userOutcome.merchantOverride ?: builtinMerchant
+                    var merchantOverride: String? = null
+                    var categoryOverride: String? = null
+                    userMatch?.actions?.forEach { action ->
+                        when (action) {
+                            is UserAction.SetCategory -> categoryOverride = action.category
+                            is UserAction.RenameMerchant -> merchantOverride = action.name
+                            UserAction.BlockSave -> Unit
+                        }
+                    }
+                    val merchant = merchantOverride ?: builtinMerchant
                     val category = when {
                         isTransfer -> "Transfer"
-                        userOutcome.categoryOverride != null -> userOutcome.categoryOverride
+                        categoryOverride != null -> categoryOverride
                         else -> builtinCategory
                     }
                     val row = StoredTransaction(
@@ -868,7 +893,7 @@ object KharchaCapturePipeline {
                             chunk.pool.add(insertAt, poolEntry)
                         }
                         return PaymentProcessingResult(
-                            IngestOutcome(null, userOutcome.matchedRuleId, blocked = false),
+                            IngestOutcome(null, userMatch?.ruleId, blocked = false),
                             stagedIndex = stagedIndex
                         )
                     }
@@ -879,7 +904,7 @@ object KharchaCapturePipeline {
                         if (isRealtime) {
                             recordCapturedSms(body)
                         }
-                        return PaymentProcessingResult(IngestOutcome(null, userOutcome.matchedRuleId, blocked = false))
+                        return PaymentProcessingResult(IngestOutcome(null, userMatch?.ruleId, blocked = false))
                     }
                     if (isRealtime) {
                         val saved = row.copy(id = id)
@@ -887,7 +912,7 @@ object KharchaCapturePipeline {
                         recordCapturedSms(body)
                         notifyLiveTransactionInserted(context, saved)
                     }
-                    PaymentProcessingResult(IngestOutcome(row.copy(id = id), userOutcome.matchedRuleId, blocked = false))
+                    PaymentProcessingResult(IngestOutcome(row.copy(id = id), userMatch?.ruleId, blocked = false))
                 }
             }
         }
