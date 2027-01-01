@@ -12,7 +12,10 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.updateAndGet
 import uniffi.kharcha_core.CaptureDecision
+import uniffi.kharcha_core.CaptureChannel
 import uniffi.kharcha_core.CaptureInput
+import uniffi.kharcha_core.CaptureInputV2
+import uniffi.kharcha_core.EvidencePolicy
 import uniffi.kharcha_core.ExistingRow
 import uniffi.kharcha_core.ParseOutcome
 import uniffi.kharcha_core.ParsedTransaction
@@ -23,7 +26,7 @@ import uniffi.kharcha_core.applySmartRules
 import uniffi.kharcha_core.builtinSmartRules
 import uniffi.kharcha_core.checkCapture
 import uniffi.kharcha_core.evaluateUserRules
-import uniffi.kharcha_core.parseCaptureOutcome
+import uniffi.kharcha_core.parseCaptureOutcomeV2
 import uniffi.kharcha_core.parseCaptureOutcomes
 import uniffi.kharcha_core.senderTrustClass
 
@@ -602,7 +605,20 @@ object KharchaCapturePipeline {
             return none
         }
         val outcome = try {
-            parseCaptureOutcome(body, sender, safeTimestampMs)
+            val channel = if (isPackageSender) {
+                CaptureChannel.Notification(`package` = sender, title = "", bigText = "")
+            } else {
+                CaptureChannel.Sms
+            }
+            parseCaptureOutcomeV2(
+                CaptureInputV2(
+                    body = body,
+                    sender = sender,
+                    timestampMs = safeTimestampMs,
+                    channel = channel,
+                    evidencePolicy = EvidencePolicy.REDACTED_ONLY,
+                ),
+            )
         } catch (e: Exception) {
             queueUnrecognized(context, body, sender, safeTimestampMs, "parse_error: ${e.message ?: e::class.java.simpleName}", kind = "parse_error")
             return none
