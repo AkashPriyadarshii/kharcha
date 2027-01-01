@@ -695,7 +695,7 @@ fun ProfileScreen(
                                     modifier = Modifier.size(12.dp).clearAndSetSemantics { },
                                 )
                                 Text(
-                                    text = "Local-only · On this device",
+                                    text = "Local-only",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     maxLines = 1,
