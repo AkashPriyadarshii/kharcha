@@ -738,6 +738,8 @@ internal object IntegrityCheckingUniffiLib {
     ): Int
     external fun uniffi_kharcha_core_checksum_func_builtin_smart_rules(
     ): Int
+    external fun uniffi_kharcha_core_checksum_func_canonical_sender_key(
+    ): Int
     external fun uniffi_kharcha_core_checksum_func_categorize_merchant(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_check_capture(
@@ -759,6 +761,8 @@ internal object IntegrityCheckingUniffiLib {
     external fun uniffi_kharcha_core_checksum_func_evaluate_user_rules(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_is_known_bank_sender(
+    ): Int
+    external fun uniffi_kharcha_core_checksum_func_is_placeholder_merchant(
     ): Int
     external fun uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender(
     ): Int
@@ -816,6 +820,8 @@ internal object UniffiLib {
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_builtin_smart_rules(uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
+    external fun uniffi_kharcha_core_fn_func_canonical_sender_key(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_categorize_merchant(`merchant`: RustBuffer.ByValue,`rules`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_check_capture(`candidateRef`: RustBuffer.ByValue,`amountPaise`: Long,`isIncome`: Byte,`txnMs`: Long,`candidateHash`: RustBuffer.ByValue,`existing`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
@@ -837,6 +843,8 @@ internal object UniffiLib {
     external fun uniffi_kharcha_core_fn_func_evaluate_user_rules(`rules`: RustBuffer.ByValue,`tx`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): RustBuffer.ByValue
     external fun uniffi_kharcha_core_fn_func_is_known_bank_sender(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
+    ): Byte
+    external fun uniffi_kharcha_core_fn_func_is_placeholder_merchant(`merchant`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
     external fun uniffi_kharcha_core_fn_func_is_promotional_dlt_sender(`sender`: RustBuffer.ByValue,uniffi_out_err: Pointer, 
     ): Byte
@@ -1000,6 +1008,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
     if ((lib.uniffi_kharcha_core_checksum_func_builtin_smart_rules() and 0xFFFF) != 54032) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
+    if ((lib.uniffi_kharcha_core_checksum_func_canonical_sender_key() and 0xFFFF) != 16361) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
     if ((lib.uniffi_kharcha_core_checksum_func_categorize_merchant() and 0xFFFF) != 49224) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
@@ -1031,6 +1042,9 @@ private fun uniffiCheckApiChecksums(lib: IntegrityCheckingUniffiLib) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_is_known_bank_sender() and 0xFFFF) != 5773) {
+        throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
+    }
+    if ((lib.uniffi_kharcha_core_checksum_func_is_placeholder_merchant() and 0xFFFF) != 40851) {
         throw RuntimeException("UniFFI API checksum mismatch: try cleaning and rebuilding your project")
     }
     if ((lib.uniffi_kharcha_core_checksum_func_is_promotional_dlt_sender() and 0xFFFF) != 19326) {
@@ -2246,6 +2260,12 @@ data class RuleTx (
     var `sender`: kotlin.String
     , 
     var `note`: kotlin.String?
+    , 
+    var `category`: kotlin.String
+    , 
+    var `bank`: kotlin.String?
+    , 
+    var `mask`: kotlin.String?
     
 ){
     
@@ -2268,6 +2288,9 @@ public object FfiConverterTypeRuleTx: FfiConverterRustBuffer<RuleTx> {
             FfiConverterString.read(buf),
             FfiConverterString.read(buf),
             FfiConverterOptionalString.read(buf),
+            FfiConverterString.read(buf),
+            FfiConverterOptionalString.read(buf),
+            FfiConverterOptionalString.read(buf),
         )
     }
 
@@ -2277,7 +2300,10 @@ public object FfiConverterTypeRuleTx: FfiConverterRustBuffer<RuleTx> {
             FfiConverterBoolean.allocationSize(value.`isIncome`) +
             FfiConverterString.allocationSize(value.`paymentMethod`) +
             FfiConverterString.allocationSize(value.`sender`) +
-            FfiConverterOptionalString.allocationSize(value.`note`)
+            FfiConverterOptionalString.allocationSize(value.`note`) +
+            FfiConverterString.allocationSize(value.`category`) +
+            FfiConverterOptionalString.allocationSize(value.`bank`) +
+            FfiConverterOptionalString.allocationSize(value.`mask`)
     )
 
     override fun write(value: RuleTx, buf: ByteBuffer) {
@@ -2287,6 +2313,9 @@ public object FfiConverterTypeRuleTx: FfiConverterRustBuffer<RuleTx> {
             FfiConverterString.write(value.`paymentMethod`, buf)
             FfiConverterString.write(value.`sender`, buf)
             FfiConverterOptionalString.write(value.`note`, buf)
+            FfiConverterString.write(value.`category`, buf)
+            FfiConverterOptionalString.write(value.`bank`, buf)
+            FfiConverterOptionalString.write(value.`mask`, buf)
     }
 }
 
@@ -3158,7 +3187,10 @@ enum class RuleField {
     IS_INCOME,
     PAYMENT_METHOD,
     SENDER,
-    NOTE;
+    NOTE,
+    CATEGORY,
+    BANK,
+    MASK;
 
     
 
@@ -4417,6 +4449,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     )
     }
     
+ fun `canonicalSenderKey`(`sender`: kotlin.String): kotlin.String {
+            return FfiConverterString.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_canonical_sender_key(
+    
+        
+        FfiConverterString.lower(`sender`),_status)
+}
+    )
+    }
+    
  fun `categorizeMerchant`(`merchant`: kotlin.String, `rules`: List<Rule>): Rule? {
             return FfiConverterOptionalTypeRule.lift(
     uniffiRustCall() { _status ->
@@ -4543,6 +4586,17 @@ public object FfiConverterSequenceOptionalTypeParsedTransaction: FfiConverterRus
     
         
         FfiConverterString.lower(`sender`),_status)
+}
+    )
+    }
+    
+ fun `isPlaceholderMerchant`(`merchant`: kotlin.String): kotlin.Boolean {
+            return FfiConverterBoolean.lift(
+    uniffiRustCall() { _status ->
+    UniffiLib.uniffi_kharcha_core_fn_func_is_placeholder_merchant(
+    
+        
+        FfiConverterString.lower(`merchant`),_status)
 }
     )
     }
