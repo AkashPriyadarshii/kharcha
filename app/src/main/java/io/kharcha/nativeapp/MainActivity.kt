@@ -1,7 +1,20 @@
 package io.kharcha.nativeapp
 
 import android.content.Intent
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import android.os.Bundle
+import android.view.HapticFeedbackConstants
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalView
+import io.kharcha.logic.Money
+import io.kharcha.nativeapp.ui.NUMBER_FORMAT_SETTINGS_KEY
+import io.kharcha.nativeapp.ui.SHAKE_TO_HIDE_SETTINGS_KEY
+import io.kharcha.nativeapp.ui.STEALTH_SETTINGS_KEY
+import kotlin.math.sqrt
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -148,6 +161,45 @@ class MainActivity : ComponentActivity() {
             // LocalHapticsEnabled instead of re-collecting this key.
             val hapticsEnabled by settingsStore.booleanFlow(HAPTICS_SETTINGS_KEY, true)
                 .collectAsStateWithLifecycle(initialValue = true)
+            val numberFormat by settingsStore.stringFlow(NUMBER_FORMAT_SETTINGS_KEY)
+                .collectAsStateWithLifecycle(initialValue = "in")
+            LaunchedEffect(numberFormat) {
+                Money.setNumberGroupingConfig(numberFormat ?: "in")
+            }
+            val shakeToHide by settingsStore.booleanFlow(SHAKE_TO_HIDE_SETTINGS_KEY, false)
+                .collectAsStateWithLifecycle(initialValue = false)
+            val stealthEnabled by settingsStore.booleanFlow(STEALTH_SETTINGS_KEY, false)
+                .collectAsStateWithLifecycle(initialValue = false)
+            val rootView = LocalView.current
+            DisposableEffect(shakeToHide, stealthEnabled) {
+                if (!shakeToHide) return@DisposableEffect onDispose {}
+                val sensorManager = getSystemService(SensorManager::class.java)
+                val accelerometer = sensorManager?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+                    ?: return@DisposableEffect onDispose {}
+                var lastShakeMs = 0L
+                val listener = object : SensorEventListener {
+                    override fun onSensorChanged(event: SensorEvent) {
+                        val x = event.values[0]
+                        val y = event.values[1]
+                        val z = event.values[2]
+                        val mag = sqrt(x * x + y * y + z * z)
+                        val now = System.currentTimeMillis()
+                        if (mag > 14f && now - lastShakeMs > 1200L) {
+                            lastShakeMs = now
+                            if (hapticsEnabled) {
+                                rootView.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                            }
+                            lifecycleScope.launch(Dispatchers.IO) {
+                                settingsStore.setBoolean(STEALTH_SETTINGS_KEY, !stealthEnabled)
+                            }
+                        }
+                    }
+
+                    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+                }
+                sensorManager.registerListener(listener, accelerometer, SensorManager.SENSOR_DELAY_NORMAL)
+                onDispose { sensorManager.unregisterListener(listener) }
+            }
             KharchaTheme(darkTheme = darkTheme, accent = accent, amoled = amoled, dynamicColor = dynamicColor) {
                 KharchaReducedMotionProvider {
                 KharchaHapticsProvider(enabled = hapticsEnabled) {
