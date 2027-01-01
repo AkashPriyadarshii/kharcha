@@ -25,6 +25,10 @@ data class ExportTxLike(
     val paymentMethod: String? = null,
     val upiRef: String? = null,
     val isDeleted: Boolean? = null,
+    val needsReview: Boolean = false,
+    val balancePaise: Long? = null,
+    val sender: String? = null,
+    val currency: String = "INR",
 )
 
 data class ExportRow(
@@ -40,6 +44,10 @@ data class ExportRow(
     val paymentMethod: String,
     val upiRef: String,
     val deleted: String,
+    val needsReview: Boolean = false,
+    val balancePaise: Long? = null,
+    val sender: String = "",
+    val currency: String = "INR",
 )
 
 data class ExportCsvResult(val csv: String, val rowCount: Int)
@@ -55,7 +63,7 @@ data class ExportJsonResult(val json: String, val rowCount: Int)
  */
 object ExportData {
     const val EXPORT_CSV_HEADER =
-        "id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref"
+        "id,date,merchant,category,type,amount_inr,bank_name,account_mask,note,deleted,payment_method,upi_ref,needs_review,balance_paise,sender,currency"
 
     private val zone: ZoneId get() = ZoneId.systemDefault()
     private const val MAX_DATE_MS = 8_640_000_000_000_000L
@@ -103,6 +111,10 @@ object ExportData {
         paymentMethod = tx.paymentMethod ?: "",
         upiRef = tx.upiRef ?: "",
         deleted = if (tx.isDeleted == true) "yes" else "no",
+        needsReview = tx.needsReview,
+        balancePaise = tx.balancePaise,
+        sender = tx.sender ?: "",
+        currency = tx.currency.ifBlank { "INR" },
     )
 
     fun filterExportRange(
@@ -168,6 +180,10 @@ object ExportData {
         escapeCsvCell(row.deleted),
         escapeCsvCell(guardFormulaCell(row.paymentMethod)),
         escapeCsvCell(guardFormulaCell(row.upiRef)),
+        escapeCsvCell(if (row.needsReview) "yes" else "no"),
+        escapeCsvCell(row.balancePaise?.toString() ?: ""),
+        escapeCsvCell(guardFormulaCell(row.sender)),
+        escapeCsvCell(guardFormulaCell(row.currency)),
     ).joinToString(",")
 
     fun buildExportCsv(
@@ -228,6 +244,10 @@ object ExportData {
             "paymentMethod" to jsonString(row.paymentMethod),
             "upiRef" to jsonString(row.upiRef),
             "deleted" to jsonString(row.deleted),
+            "needsReview" to row.needsReview.toString(),
+            "balancePaise" to (row.balancePaise?.toString() ?: "null"),
+            "sender" to jsonString(row.sender),
+            "currency" to jsonString(row.currency),
         )
         sb.append("    {\n")
         fields.forEachIndexed { idx, (key, value) ->
