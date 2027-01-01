@@ -134,4 +134,4 @@ Copyright © 2026 **Akash Priyadarshi (`AkashPriyadarshii`)**. See [LICENSE](LIC
 - [`jev-curate`](https://github.com/AkashPriyadarshii/jev-curate) — High-throughput dataset sifter in Rust & Python
 - [`jev-seo`](https://github.com/AkashPriyadarshii/jev-seo) — Rust SEO/GEO CLI & 19-tool MCP server
 
-**Author:** **Akash Priyadarshi** — Patna, Bihar, India · [GitHub](https://github.com/AkashPriyadarshii) · [Portfolio](https://akashpriyadarshi.is-a.dev) · [LinkedIn](https://linkedin.com/in/akash-priyadarshii) · [Resume](https://akashpriyadarshii.github.io/Resume/) · [X](https://x.com/Akash__ydv001)
+**Author:** **Akash Priyadarshi** — Patna, Bihar, India · [GitHub](https://github.com/AkashPriyadarshii) · [Portfolio](https://akashpriyadarshi.is-a.dev) · [LinkedIn](https://linkedin.com/in/akash-priyadarshii) · [Resume](https://akashpriyadarshi.is-a.dev/resume/) · [X](https://x.com/Akash__ydv001)
